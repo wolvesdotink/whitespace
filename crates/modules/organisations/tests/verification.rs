@@ -35,6 +35,7 @@ impl WebsiteReader for Web {
             let answer = self.answers.lock().unwrap().get(website.name()).cloned();
             let (status, body) = answer.unwrap_or(Err(FetchError::NameNotResolved))?;
             Ok(Answer {
+                retry_after: None,
                 status,
                 content_type: None,
                 body: body.into(),

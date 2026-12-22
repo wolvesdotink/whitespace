@@ -1,6 +1,6 @@
 # 0005: Connecting a storage node to an account
 
-Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`).
+Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`), the node's HTTPS client and its reads of the hub's keys.
 
 ## Decision
 
@@ -99,7 +99,7 @@ A node can lie in every answer it gives. It can say it stores what it dropped, a
 The platform stays responsible for what the app shows (plan, "Storage providers", constraint 2). Three things enforce it:
 
 1. **The hub scans every object before publication.**
-2. **The node polls signed delist pages** (HTTP binding section 7.1), at least every five minutes. The feed and its route do not exist yet and come before any publication from a node. `ws-node` polls over plain `http://` today, which needs a local proxy; it gains an HTTPS client.
+2. **The node polls signed delist pages** (HTTP binding section 7.1), at least every five minutes. The feed and its route do not exist yet and come before any publication from a node. `ws-node` polls over HTTPS.
 3. **The app refuses delisted objects**, whatever the node serves. The hub names them with every manifest, and the app asks again before it shows an object it checked more than 24 hours ago (HTTP binding section 7.2).
 
 A node that is offline or hostile can serve the bytes without bound to anyone who asks it directly with the content id. It cannot make the app show them.
@@ -150,7 +150,7 @@ The owner chose seven days. Rejected: two days, the minimum the code has (`MIN_L
 
 ## Connect-time checks and the steps
 
-The hub runs one upload check, not the conformance suite: a grant for the account, an upload of a small random object, a lease of one hour, a read back, all over HTTPS. The object goes with the upload hold after six hours. The whole connect attempt has one deadline of 20 seconds, inside the request timeout, so the person gets the answer. The full suite is the operator's tool before connecting. Rejected: the hub running the suite against a stranger's address on request.
+The hub runs one upload check, not the conformance suite: a grant for the account, an upload of a small random object, a lease of one hour, a read back, all over HTTPS. The object goes with the upload hold after six hours. The whole connect attempt has one deadline of 20 seconds, inside the request timeout, so the person gets the answer. The full suite is the operator's tool before connecting, against a node with a database and a directory of its own (`bins/ws-conformance/README.md`). Rejected: the hub running the suite against a stranger's address on request.
 
 **Build steps.** Each is a few hundred lines and breaks nothing that works when it lands.
 
@@ -160,7 +160,7 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 4. **The fetcher.** Done.
 5. **`infra/` egress** for the fetcher (question 4).
 6. **The upload check as a library** over HTTPS and for a named account. `ws-conformance` has it over plain HTTP for a fixed account.
-7. **The delist feed per provider, and the node's HTTPS poll.**
+7. **The delist feed per provider.** The node's HTTPS poll is done.
 8. **The preview store.**
 9. **The connection record**, `POST` and `DELETE /media/nodes`, the daily check, deletion and export. Needs 4 to 6.
 10. **The directory's read of connected nodes.** Needs 9.
@@ -169,7 +169,7 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 13. **The node on the footprint screen.**
 14. **Conformance checks that need the provider's clock**, story expiry first.
 15. **The proxy.**
-16. **The node reads the hub's key certificates.** A certificate names its signer only by the key id, so the node needs the hub root key itself, 2,593 bytes. The hub serves that key on a new public route; the node takes it only if its key id is the one its operator gave to `--connect`, stores it, and checks the certificates of `GET /directory/hub-keys` with it. Rejected: a setting for the key, a text of about 3,500 characters to copy by hand. Needs 2 and the poll of 7. Today an operator copies the hub grant key into the node's settings by hand. After a rotation of that key, a node whose operator did nothing refuses every lease with `wrong_signer` and loses all its media within seven days. So this step comes before 11.
+16. **The node reads the hub's key certificates.** Done. A certificate names its signer only by the key id, so the node needs the hub root key itself, 2,593 bytes. The hub serves that key on `GET /directory/hub-root-key`; the node takes it only if its key id is the one its operator gave to `--connect`, stores it, and checks the certificates of `GET /directory/hub-keys` with it (`bins/ws-node/README.md`, "The hub's keys"). A rotation of the hub grant key asks nothing of an operator. Rejected: a setting for the root key, a text of about 3,500 characters to copy by hand; and a setting for the grant key, with which a node whose operator did nothing after a rotation would refuse every lease and lose all its media within seven days.
 
 ## The connect flow and the footprint screen
 

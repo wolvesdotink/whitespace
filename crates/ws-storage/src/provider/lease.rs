@@ -135,8 +135,9 @@ where
         let key = self
             .inner
             .keys
-            .hub_grant_key(&signer, StructureType::Lease, clock);
-        let lease = signed.verify(&key.key, &self.inner.id, clock)?;
+            .hub_grant_key(&signer, StructureType::Lease, clock)
+            .ok_or_else(|| signed.refusal_without_key())?;
+        let lease = signed.verify(&key, &self.inner.id, clock)?;
         hook!(self.inner.hooks, LeaseVerified);
 
         let contents = lease.contents();

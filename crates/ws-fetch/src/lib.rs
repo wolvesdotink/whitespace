@@ -1,4 +1,6 @@
-//! Guarded HTTPS fetcher for an address a stranger named.
+//! HTTPS for a hub and its storage nodes: the guarded fetcher for an address
+//! a stranger named, and [`HubClient`], the way back from a node to the hub
+//! its operator named.
 //!
 //! The hub fetches from a storage node or an organisation's website, whose
 //! address a stranger chose. [`Fetcher::fetch`]
@@ -9,8 +11,9 @@
 //! goes to a checked address, TLS verifies the name, no redirect is
 //! followed, and size, time and [`Slots`] are bounded.
 //!
-//! The organisations module checks a website with it. The media module will
-//! fetch objects from a connected node and deliver leases with it.
+//! The organisations module checks a website with the fetcher. The media
+//! module will fetch objects from a connected node and deliver leases with
+//! it.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -35,10 +38,12 @@
 )]
 
 mod address;
+mod hub;
 mod ranges;
 mod request;
 mod slots;
 
 pub use address::{AddressError, CheckedAddress, check_address};
+pub use hub::HubClient;
 pub use request::{Answer, FetchError, FetchRequest, Fetcher, deadline_for_size};
 pub use slots::Slots;

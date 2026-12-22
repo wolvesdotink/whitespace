@@ -5,7 +5,7 @@
 
 use crate::Rotation;
 use crate::moov::track_size;
-use crate::parse::Movie;
+use crate::parse::{Codec, Movie};
 use crate::segments::{Cut, Segment};
 
 /// Every playlist starts with these. `EXT-X-MAP` needs version 6.
@@ -36,22 +36,28 @@ pub(crate) fn media(cut: &Cut, initialisation: &[u8; 33], ids: &[[u8; 33]]) -> S
 
 /// The multivariant playlist with the one rendition there is.
 pub(crate) fn multivariant(movie: &Movie, cut: &Cut, media: &[u8; 33]) -> String {
-    let picture = &movie.video.1;
-    let [profile, flags, level] = picture.format.stated;
-    let sound = movie.audio.as_ref().map_or("", |_| ",mp4a.40.2");
-    // As it is shown: stretched, then turned.
-    let [width, height] = track_size(&picture.format).map(|side| (side >> 16).max(1));
-    let (width, height) = match picture.rotation {
-        Rotation::None | Rotation::Cw180 => (width, height),
-        Rotation::Cw90 | Rotation::Cw270 => (height, width),
+    let rendition = match &movie.main.codec {
+        Codec::Picture(picture) => {
+            let [profile, flags, level] = picture.format.stated;
+            let sound = movie.sound.as_ref().map_or("", |_| ",mp4a.40.2");
+            // As it is shown: stretched, then turned.
+            let [width, height] = track_size(&picture.format).map(|side| (side >> 16).max(1));
+            let (width, height) = match picture.rotation {
+                Rotation::None | Rotation::Cw180 => (width, height),
+                Rotation::Cw90 | Rotation::Cw270 => (height, width),
+            };
+            format!(
+                "CODECS=\"avc1.{profile:02x}{flags:02x}{level:02x}{sound}\",\
+                 RESOLUTION={width}x{height},CLOSED-CAPTIONS=NONE"
+            )
+        }
+        Codec::Sound(_) => "CODECS=\"mp4a.40.2\"".into(),
     };
     let average = rate(cut.segments.iter().fold((0, 0), add));
     let peak = peak(&cut.segments, target(cut)).max(average);
     let mut lines = START.map(String::from).to_vec();
     lines.push(format!(
-        "#EXT-X-STREAM-INF:BANDWIDTH={peak},AVERAGE-BANDWIDTH={average},\
-         CODECS=\"avc1.{profile:02x}{flags:02x}{level:02x}{sound}\",\
-         RESOLUTION={width}x{height},CLOSED-CAPTIONS=NONE"
+        "#EXT-X-STREAM-INF:BANDWIDTH={peak},AVERAGE-BANDWIDTH={average},{rendition}"
     ));
     lines.push(text(media));
     lines.push(String::new());

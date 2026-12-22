@@ -28,6 +28,17 @@ async fn hub_keys_lists_every_certificate_and_may_be_cached_an_hour(pool: PgPool
 }
 
 #[sqlx::test(migrations = false)]
+async fn the_hub_root_key_is_the_key_that_signed_the_certificates(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let reply = site.get("/directory/hub-root-key").await;
+    assert_eq!(
+        reply.bytes("root_key"),
+        hub_root().verifying_key().as_bytes()
+    );
+    assert_eq!(reply.cache_control(), "public, max-age=3600");
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_key_standing_verifies_for_a_viewer_with_only_the_root_key(pool: PgPool) {
     let site = Site::start(pool).await;
     let quill = site.account(1).await;
@@ -408,6 +419,7 @@ fn every_directory_route_is_described() {
             "/directory/accounts/{account}/key-standings",
             "/directory/accounts/{account}/root-key",
             "/directory/hub-keys",
+            "/directory/hub-root-key",
             "/directory/key-standings/{key_id}",
             "/directory/providers/{provider_id}",
         ]
@@ -446,6 +458,7 @@ async fn every_route_refuses_any_query(pool: PgPool) {
     let account = hex(quill.id.as_bytes());
     for path in [
         "/directory/hub-keys".to_owned(),
+        "/directory/hub-root-key".to_owned(),
         format!(
             "/directory/key-standings/{}",
             hex(phone.key_id().as_bytes())
@@ -683,6 +696,7 @@ async fn a_new_configuration_stops_the_old_one_from_serving(pool: PgPool) {
         format!("/directory/accounts/{}/root-key", hex(quill.id.as_bytes())),
         entry.clone(),
         "/directory/hub-keys".to_owned(),
+        "/directory/hub-root-key".to_owned(),
         // A provider the old process does not answer for: its settings
         // are not the active ones, so it does not say "unknown" either.
         format!("/directory/providers/{}", hex(&[0x01; 32])),

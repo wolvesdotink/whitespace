@@ -1,6 +1,6 @@
 [package]
 name = "ws-fetch"
-description = "Guarded HTTPS fetcher for an address a stranger named: address validation, DNS range checks, TLS, size and time limits."
+description = "HTTPS for a hub and its storage nodes: the guarded fetcher for an address a stranger named, and a node's client for its hub."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -24,6 +24,8 @@ tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false }
 
 [dev-dependencies]
+# A certificate for the test's own HTTPS hub.
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util", "time"] }
 
 [lints]

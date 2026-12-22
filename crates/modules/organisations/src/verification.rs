@@ -127,7 +127,12 @@ fn proves(answer: Result<Answer, FetchError>, code: &str) -> Result<(), Failure>
                 "The hub checks too many websites right now. Try again in a minute.",
             );
         }
-        Err(own @ (FetchError::InvalidRequest | FetchError::NoRoots | FetchError::TlsSetup)) => {
+        Err(
+            own @ (FetchError::InvalidRequest
+            | FetchError::NoRoots
+            | FetchError::TlsSetup
+            | FetchError::HubAddress),
+        ) => {
             return Err(Failure::Internal(own.code()));
         }
         Err(

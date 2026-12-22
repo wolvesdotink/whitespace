@@ -191,8 +191,9 @@ where
         let key = self
             .inner
             .keys
-            .hub_grant_key(&signer, StructureType::UploadGrant, clock);
-        let verified = signed.verify(&key.key, &self.inner.id, clock)?;
+            .hub_grant_key(&signer, StructureType::UploadGrant, clock)
+            .ok_or_else(|| signed.refusal_without_key())?;
+        let verified = signed.verify(&key, &self.inner.id, clock)?;
         let grant = *verified.contents().fields();
         if declared_len.is_some_and(|len| len != grant.size) {
             return Err(ws_protocol::Error::SizeMismatch.into());

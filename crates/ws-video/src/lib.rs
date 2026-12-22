@@ -15,18 +15,20 @@
 //!
 //! [`inspect`] is [`describe`] and then the rules for a file that is stored
 //! and served as it is: it is a clean copy, byte by byte up to its samples
-//! and unit by unit in those of the video, its durations agree, and it is
+//! and by the rules of the filter in them, its durations agree, and it is
 //! within the limits. The hub uses it.
 //!
 //! [`repackage`] is [`inspect`] and then the segments and playlists that a
 //! player streams. The hub stores and signs them.
 //!
+//! The module [`audio`] has the same four for a file of sound alone.
+//!
 //! # Bound on bytes read
 //!
 //! The parser reads through [`VideoInput`]: the header of each box of the
 //! file, at most 256 of them, and one `moov` of at most [`MAX_MOOV_BYTES`].
-//! `inspect` reads up to the samples a second time, and then in the video
-//! samples what lies between the slices. Only `clean_copy` and `repackage`
+//! `inspect` reads up to the samples a second time, then the sound, and in the
+//! video samples what lies between the slices. Only `clean_copy` and `repackage`
 //! read all of `mdat`, through a buffer of fixed size. The README gives the
 //! bounds.
 
@@ -53,6 +55,7 @@
 )]
 #![forbid(unsafe_code)]
 
+pub mod audio;
 mod copy;
 mod error;
 mod moov;
@@ -63,6 +66,8 @@ mod units;
 
 pub use error::{Limit, Refusal};
 pub use segments::{Object, ObjectKind};
+
+use parse::{Codec, Medium, Parsed, Picture};
 
 /// The moov box is read into memory whole; a larger one is refused.
 pub const MAX_MOOV_BYTES: usize = 4 * 1024 * 1024;
@@ -249,7 +254,7 @@ pub struct VideoDesc {
 /// Returns `Err` for structurally invalid files, missing video tracks, or
 /// codecs the parser cannot read (not H.264, not AAC-LC).
 pub fn describe(input: &(impl VideoInput + ?Sized)) -> Result<VideoDesc, Refusal> {
-    Ok(parse::parse_file(input)?.desc)
+    parse::parse_file(input, Medium::Video)?.video()
 }
 
 /// Write a new MP4 from the boxes, the fields and the samples of `input` that
@@ -268,22 +273,32 @@ pub fn clean_copy(
     max_duration_secs: u32,
     out: &mut (impl std::io::Write + ?Sized),
 ) -> Result<VideoDesc, Refusal> {
-    let mut parsed = parse::parse_file(input)?;
-    one_of_each(&parsed.desc)?;
+    write_copy(input, Medium::Video, max_duration_secs, out)?.video()
+}
+
+/// Writes the clean copy and returns what [`check`] says of it.
+fn write_copy(
+    input: &(impl VideoInput + ?Sized),
+    medium: Medium,
+    max_duration_secs: u32,
+    out: &mut (impl std::io::Write + ?Sized),
+) -> Result<Parsed, Refusal> {
+    let mut parsed = parse::parse_file(input, medium)?;
+    one_of_each(&parsed)?;
     // Before the cut, which starts at a sync sample.
-    units::filter(input, &mut parsed.movie.video)?;
+    units::filter(input, &mut parsed.movie)?;
     let plan = copy::plan(&mut parsed.movie)?;
-    let desc = check(&plan, max_duration_secs)?.desc;
+    let (copy, _) = check(&plan, medium, max_duration_secs)?;
     plan.write(input, out)?;
-    Ok(desc)
+    Ok(copy)
 }
 
 /// Refuses a file with more tracks of a kind than a copy can hold.
-fn one_of_each(desc: &VideoDesc) -> Result<(), Refusal> {
-    if desc.extra_video_tracks > 0 {
+fn one_of_each(parsed: &Parsed) -> Result<(), Refusal> {
+    if parsed.extra_video_tracks > 0 {
         return Err(Refusal::MultipleVideoTracks);
     }
-    if desc.extra_audio_tracks > 0 {
+    if parsed.extra_audio_tracks > 0 {
         return Err(Refusal::MultipleAudioTracks);
     }
     Ok(())
@@ -299,7 +314,7 @@ pub fn inspect(
     input: &(impl VideoInput + ?Sized),
     max_duration_secs: u32,
 ) -> Result<VideoDesc, Refusal> {
-    Ok(judge(input, max_duration_secs)?.desc)
+    judge(input, Medium::Video, max_duration_secs)?.0.video()
 }
 
 /// Write the objects a player streams the video from, without decoding or
@@ -315,76 +330,82 @@ pub fn inspect(
 /// form of storage section 5.1; the playlists name the objects by its text
 /// form. An error of `store` ends the call as [`Refusal::Io`], and the caller
 /// gives up the objects it stored.
+///
+/// `original` is the content id of `input` itself, which the caller answers
+/// for. Every segment holds it, so no two originals share an object, and the
+/// hub can delist one with all that was made of it.
 pub fn repackage<I: VideoInput + ?Sized>(
     input: &I,
+    original: &[u8; 33],
     max_duration_secs: u32,
     store: impl FnMut(&Object<'_, I>) -> std::io::Result<[u8; 33]>,
 ) -> Result<VideoDesc, Refusal> {
-    let judged = judge(input, max_duration_secs)?;
-    segments::write(input, &judged.movie, &judged.cut, store)?;
-    Ok(judged.desc)
+    let (parsed, cut) = judge(input, Medium::Video, max_duration_secs)?;
+    segments::write(input, original, &parsed.movie, &cut, store)?;
+    parsed.video()
 }
 
-/// A file within every rule.
-struct Judged {
-    desc: VideoDesc,
-    movie: parse::Movie,
-    cut: segments::Cut,
-}
-
-/// Every rule of [`inspect`].
-fn judge(input: &(impl VideoInput + ?Sized), max_duration_secs: u32) -> Result<Judged, Refusal> {
-    let mut judged = check(input, max_duration_secs)?;
-    if units::filter(input, &mut judged.movie.video)? {
+/// Every rule of [`inspect`]. Returns the file and how it becomes segments.
+fn judge(
+    input: &(impl VideoInput + ?Sized),
+    medium: Medium,
+    max_duration_secs: u32,
+) -> Result<(Parsed, segments::Cut), Refusal> {
+    let (mut parsed, cut) = check(input, medium, max_duration_secs)?;
+    if units::filter(input, &mut parsed.movie)? {
         return Err(Refusal::NotACleanCopy);
     }
-    Ok(judged)
+    Ok((parsed, cut))
 }
 
 /// Every rule of [`inspect`] but the one for what the samples hold, of which
 /// it reads nothing.
-fn check(input: &(impl VideoInput + ?Sized), max_duration_secs: u32) -> Result<Judged, Refusal> {
+fn check(
+    input: &(impl VideoInput + ?Sized),
+    medium: Medium,
+    max_duration_secs: u32,
+) -> Result<(Parsed, segments::Cut), Refusal> {
     let file_len = input.len();
     if file_len > MAX_FILE_BYTES {
         return Err(Refusal::OverLimit(Limit::FileSize));
     }
 
-    let parsed = parse::parse_file(input)?;
-    let desc = parsed.desc;
+    let mut parsed = parse::parse_file(input, medium)?;
 
-    one_of_each(&desc)?;
-    if desc.disallowed_tracks > 0 {
+    one_of_each(&parsed)?;
+    if parsed.disallowed_tracks > 0 {
         return Err(Refusal::DisallowedTrack);
     }
-    if !desc.non_allowlist_boxes.is_empty() {
+    if !parsed.noted.is_empty() {
         return Err(Refusal::NonAllowlistBoxes);
     }
-    // The transfer codes of PQ and HLG.
-    if desc.colour.is_some_and(|c| matches!(c.transfer, 16 | 18)) {
-        return Err(Refusal::UnsupportedProfile("high dynamic range"));
-    }
-
-    let long = desc.display_width.max(desc.display_height);
-    let short = desc.display_width.min(desc.display_height);
-    if long > MAX_DIMENSION || short > MAX_SHORT_SIDE {
-        return Err(Refusal::OverLimit(Limit::Dimensions));
+    if let Codec::Picture(Picture { format, .. }) = &parsed.movie.main.codec {
+        // The transfer codes of PQ and HLG.
+        if format.colour.is_some_and(|c| matches!(c.transfer, 16 | 18)) {
+            return Err(Refusal::UnsupportedProfile("high dynamic range"));
+        }
+        let long = format.width.max(format.height);
+        let short = format.width.min(format.height);
+        if long > MAX_DIMENSION || short > MAX_SHORT_SIDE {
+            return Err(Refusal::OverLimit(Limit::Dimensions));
+        }
     }
     let durations = &parsed.durations;
     if durations.iter().any(|d| d.exceeds(max_duration_secs)) {
         return Err(Refusal::OverLimit(Limit::Duration));
     }
-    if !durations.iter().all(|d| d.agrees_with(parsed.played))
+    let played = parsed.movie.main.played;
+    if !durations.iter().all(|d| d.agrees_with(played))
         || parsed.waits.iter().any(|wait| wait.exceeds(1))
     {
         return Err(Refusal::Malformed("the durations disagree"));
     }
-    if desc.average_bitrate_bps > MAX_BITRATE_BPS {
+    if parsed.average_bitrate_bps > MAX_BITRATE_BPS {
         return Err(Refusal::OverLimit(Limit::Bitrate));
     }
-    let mut movie = parsed.movie;
-    let cut = segments::plan(&movie)?;
-    if !copy::plan(&mut movie)?.is(input, parsed.payload_start)? {
+    let cut = segments::plan(&parsed.movie)?;
+    if !copy::plan(&mut parsed.movie)?.is(input, parsed.payload_start)? {
         return Err(Refusal::NotACleanCopy);
     }
-    Ok(Judged { desc, movie, cut })
+    Ok((parsed, cut))
 }

@@ -1,10 +1,14 @@
 # ws-fetch
 
-Guarded HTTPS fetcher for an address a stranger named. The hub fetches from an address a stranger chose; this crate makes one request under the rules of [decision 0005](../../docs/decisions/0005-connect-a-node.md), "Fetcher rules for the hub", and gives the caller the status, the media type and a body no longer than the caller allowed, or a refusal. The organisations module checks an organisation's website with it. The media module will fetch objects from a connected node and deliver leases with it.
+HTTPS for a hub and its storage nodes: the guarded fetcher for an address a stranger named, and `HubClient`, a node's client for its hub.
+
+The hub fetches from an address a stranger chose; this crate makes one request under the rules of [decision 0005](../../docs/decisions/0005-connect-a-node.md), "Fetcher rules for the hub", and gives the caller the status, the media type and a body no longer than the caller allowed, or a refusal. The organisations module checks an organisation's website with it. The media module will fetch objects from a connected node and deliver leases with it.
 
 ## Use
 
 `check_address` turns a base URL into a `CheckedAddress`. A `Fetcher`, built once with its `Slots`, takes a `FetchRequest` for it. `deadline_for_size` gives the total deadline for an expected size.
+
+`HubClient` is for the other direction. A node's operator names the hub, so none of the address rules below apply: it takes `https` with any host and port, and plain `http` only to a loopback address. It sends `GET` alone and shares the fetcher's TLS, answer and time rules (3, 5 and 6). Its base must never come from a request.
 
 ## Rules
 
@@ -24,8 +28,9 @@ Guarded HTTPS fetcher for an address a stranger named. The hub fetches from an a
 |---|---|
 | One connection per request | A pool: it adds state whose timing a stranger can observe |
 | The address and path syntax of `ws-protocol` | A second copy here: two copies of a security rule drift |
-| No way to allow loopback: tests replace the network inside the crate | A feature or a flag for tests: features unify across the workspace, so a release could carry it |
+| `HubClient` as a type of its own, which takes no `CheckedAddress` | A switch on `Fetcher` that turns the address rules off: one wrong caller would send the hub to a stranger's address unchecked. An HTTPS client in `ws-storage-http`: a second copy of the TLS and answer rules |
+| No way to allow loopback in the fetcher: tests replace the network inside the crate | A feature or a flag for tests: features unify across the workspace, so a release could carry it |
 
 ## Not verified
 
-No test runs TLS to a global address: neither CI nor a development machine has such a node. The tests run the composition over a fake network and the request over an in-memory stream.
+No test runs TLS to a global address: neither CI nor a development machine has such a node. The fetcher's tests run the composition over a fake network and the request over an in-memory stream. `HubClient`, which shares the handshake, is tested over TLS on loopback.

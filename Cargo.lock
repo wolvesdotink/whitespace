@@ -4370,6 +4370,8 @@ dependencies = [
 name = "ws-conformance"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "base64",
  "bytes",
  "http-body-util",
  "hyper",
@@ -4475,6 +4477,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "rcgen",
  "rustls",
  "rustls-native-certs",
  "thiserror",
@@ -4630,13 +4633,17 @@ dependencies = [
 name = "ws-node"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "base64",
+ "serde",
+ "serde_json",
  "sqlx",
  "thiserror",
  "time",
  "tokio",
  "tokio-util",
  "tracing",
+ "ws-conformance",
  "ws-core",
  "ws-crypto",
  "ws-fetch",
@@ -4908,6 +4915,7 @@ dependencies = [
  "tracing",
  "ws-core",
  "ws-crypto",
+ "ws-fetch",
  "ws-protocol",
  "ws-storage",
 ]
