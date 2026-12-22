@@ -627,11 +627,8 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
                     fields["content"]["alt_text"].as_str(),
                     "{name}"
                 );
-                assert!(*image_size > 0, "{name}: image_size must be positive");
-                assert!(
-                    *image_media_type > 0,
-                    "{name}: image_media_type must be set"
-                );
+                assert_eq!(*image_size, 1000, "{name}: image_size");
+                assert_eq!(*image_media_type, 1, "{name}: image_media_type (JPEG)");
                 assert!(
                     !image_locations.is_empty(),
                     "{name}: image_locations must not be empty"

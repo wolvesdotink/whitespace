@@ -76,12 +76,25 @@ fn number(value: u64) -> JsResult<f64> {
     }
 }
 
-/// The single image of `draft`, or `InvalidInput`.
-fn single_image(draft: &crate::PostDraft) -> JsResult<&crate::DraftImage> {
-    match draft.blocks.as_slice() {
-        [crate::DraftBlock::Image { image }] => Ok(image),
-        _ => Err(js_error(ErrorCode::InvalidInput.into())),
-    }
+/// Builds a `DraftImage` from the WebAssembly adapter's arguments.
+fn draft_image(
+    content_id: Vec<u8>,
+    size: f64,
+    media_type: u16,
+    width: u32,
+    height: u32,
+    aspect_ratio: u8,
+    alt_text: String,
+) -> JsResult<crate::DraftImage> {
+    Ok(crate::DraftImage {
+        content_id,
+        size: byte_count(size)?,
+        media_type,
+        width,
+        height,
+        aspect_ratio,
+        alt_text,
+    })
 }
 
 /// Copies a secret into a new JavaScript array and wipes the original.
@@ -549,33 +562,63 @@ impl Session {
 
     /// Signs the media manifest of one original for an image story.
     #[wasm_bindgen(js_name = signStoryManifest)]
+    #[expect(clippy::too_many_arguments, reason = "the fields of one image")]
     pub fn sign_story_manifest(
         &self,
-        draft: &PostDraft,
+        content_id: Vec<u8>,
+        size: f64,
+        media_type: u16,
+        width: u32,
+        height: u32,
+        aspect_ratio: u8,
+        alt_text: String,
         provider: &[u8],
         created_at: f64,
     ) -> JsResult<SignedManifest> {
-        let image = single_image(&draft.0)?;
+        let image = draft_image(
+            content_id,
+            size,
+            media_type,
+            width,
+            height,
+            aspect_ratio,
+            alt_text,
+        )?;
         wrap(
             self.0
-                .sign_story_manifest(image, provider, time(created_at)?),
+                .sign_story_manifest(&image, provider, time(created_at)?),
         )
         .map(SignedManifest)
     }
 
     /// Signs an image story that names the manifest and its original.
     #[wasm_bindgen(js_name = signImageStory)]
+    #[expect(clippy::too_many_arguments, reason = "the fields of one image")]
     pub fn sign_image_story(
         &self,
-        draft: &PostDraft,
+        content_id: Vec<u8>,
+        size: f64,
+        media_type: u16,
+        width: u32,
+        height: u32,
+        aspect_ratio: u8,
+        alt_text: String,
         manifest: &[u8],
         language: Option<String>,
         paid_partnership: bool,
         created_at: f64,
     ) -> JsResult<SignedStory> {
-        let image = single_image(&draft.0)?;
+        let image = draft_image(
+            content_id,
+            size,
+            media_type,
+            width,
+            height,
+            aspect_ratio,
+            alt_text,
+        )?;
         wrap(self.0.sign_image_story(
-            image,
+            &image,
             manifest,
             language,
             paid_partnership,

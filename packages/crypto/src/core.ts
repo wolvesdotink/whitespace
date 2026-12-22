@@ -568,6 +568,24 @@ function moduleDraft(module: Module, draft: PostDraft): wasm.PostDraft {
   }
 }
 
+/** The image fields the WASM adapter takes for a story's image. */
+function imageArgs(module: Module, image: DraftImage) {
+  const code = module.mediaTypeCode(wellFormed(image.mediaType)) ?? 0xffff;
+  const ratio = image.aspectRatio;
+  if (!Number.isInteger(ratio) || ratio < 0 || ratio > 255) {
+    throw new CryptoError("invalid_input");
+  }
+  return {
+    contentId: plainCopy(image.contentId),
+    size: byteCount(image.size),
+    mediaTypeCode: code,
+    width: pixels(image.width),
+    height: pixels(image.height),
+    ratio,
+    altText: wellFormed(image.altText ?? ""),
+  };
+}
+
 /** Runs `use` with the module's draft of `draft`, then frees it. */
 function withDraft<T>(module: Module, draft: PostDraft, use: (made: wasm.PostDraft) => T): T {
   const made = moduleDraft(module, draft);
@@ -967,14 +985,27 @@ export class Session {
    * Sign once per story attempt and pass the result to `signImageStory`.
    */
   signStoryManifest(
-    draft: PostDraft,
+    image: DraftImage,
     provider: Uint8Array,
     createdAt: UnixSeconds,
   ): SignedManifest {
     const time = unixSeconds(createdAt);
     const id = plainCopy(provider);
-    return withDraft(this.#module, draft, (made) =>
-      signedManifest(call(() => this.#session.signStoryManifest(made, id, time))),
+    const args = imageArgs(this.#module, image);
+    return signedManifest(
+      call(() =>
+        this.#session.signStoryManifest(
+          args.contentId,
+          args.size,
+          args.mediaTypeCode,
+          args.width,
+          args.height,
+          args.ratio,
+          args.altText,
+          id,
+          time,
+        ),
+      ),
     );
   }
 
@@ -984,7 +1015,7 @@ export class Session {
    * publish rule runs first, so a text the hub would refuse is not signed.
    */
   signImageStory(
-    draft: PostDraft,
+    image: DraftImage,
     manifest: Uint8Array,
     options: {
       readonly language?: string;
@@ -996,8 +1027,23 @@ export class Session {
     const bytes = plainCopy(manifest);
     const language = options.language === undefined ? undefined : wellFormed(options.language);
     const paid = options.paidPartnership ?? false;
-    return withDraft(this.#module, draft, (made) =>
-      signedStory(call(() => this.#session.signImageStory(made, bytes, language, paid, time))),
+    const args = imageArgs(this.#module, image);
+    return signedStory(
+      call(() =>
+        this.#session.signImageStory(
+          args.contentId,
+          args.size,
+          args.mediaTypeCode,
+          args.width,
+          args.height,
+          args.ratio,
+          args.altText,
+          bytes,
+          language,
+          paid,
+          time,
+        ),
+      ),
     );
   }
 

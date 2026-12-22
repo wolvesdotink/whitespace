@@ -7,7 +7,7 @@
 import type { ApiClient, ApiError } from "@whitespace/api-client";
 import { fromBase64, fromHex } from "./bytes.ts";
 import type { SignedStory, VerifiedStory, ViewerState } from "./core.ts";
-import { checkedHints, type DisplayHints, type HubHints } from "./download.ts";
+import { checkedHints, type HubHints } from "./download.ts";
 import { CryptoError } from "./errors.ts";
 
 /** A verified story with the hub's metadata for its media. */
@@ -146,24 +146,26 @@ export async function readAccountStories(options: {
       const { content } = story;
       if (content.kind === "image") {
         const rawDelisted: unknown = entry.delisted;
-        if (!Array.isArray(rawDelisted)) {
+        if (!Array.isArray(rawDelisted) || !rawDelisted.every((id) => typeof id === "string")) {
           failed++;
           continue;
         }
         const original = content.imageOriginal;
-        if (rawDelisted.some((id) => isHexString(id) && id.toLowerCase() === original)) {
+        if (rawDelisted.some((id: string) => id.toLowerCase() === original)) {
           delistedCount++;
           continue;
         }
       }
-      const displayHints: HubHints | null =
-        content.kind === "image"
-          ? checkedHints(
-              entry.display_hints.find(
-                (h) => h.original === content.imageOriginal,
-              ),
-            )
-          : null;
+      let displayHints: HubHints | null = null;
+      if (content.kind === "image") {
+        const raw: unknown = entry.display_hints;
+        if (Array.isArray(raw)) {
+          const match = raw.find(
+            (h) => h != null && typeof h === "object" && h.original === content.imageOriginal,
+          );
+          if (match != null) displayHints = checkedHints(match);
+        }
+      }
       stories.push(
         Object.freeze({
           story,

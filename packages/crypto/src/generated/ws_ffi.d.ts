@@ -246,7 +246,7 @@ export class Session {
     /**
      * Signs an image story that names the manifest and its original.
      */
-    signImageStory(draft: PostDraft, manifest: Uint8Array | number[], language: string | null | undefined, paid_partnership: boolean, created_at: number): SignedStory;
+    signImageStory(content_id: Uint8Array | number[], size: number, media_type: number, width: number, height: number, aspect_ratio: number, alt_text: string, manifest: Uint8Array | number[], language: string | null | undefined, paid_partnership: boolean, created_at: number): SignedStory;
     /**
      * Signs the media manifest of the draft's originals at `provider`.
      */
@@ -266,7 +266,7 @@ export class Session {
     /**
      * Signs the media manifest of one original for an image story.
      */
-    signStoryManifest(draft: PostDraft, provider: Uint8Array | number[], created_at: number): SignedManifest;
+    signStoryManifest(content_id: Uint8Array | number[], size: number, media_type: number, width: number, height: number, aspect_ratio: number, alt_text: string, provider: Uint8Array | number[], created_at: number): SignedManifest;
     /**
      * Signs a text story.
      */
@@ -789,13 +789,13 @@ export interface InitOutput {
     readonly session_openOwnComment: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_restore: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_signComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
-    readonly session_signImageStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
+    readonly session_signImageStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];
     readonly session_signManifest: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly session_signOut: (a: number, b: number) => [number, number, number];
     readonly session_signPost: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly session_signRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
     readonly session_signStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
-    readonly session_signStoryManifest: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly session_signStoryManifest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number, number];
     readonly signedcomment_body: (a: number) => [number, number];
     readonly signedcomment_commentId: (a: number) => [number, number];
     readonly signedcomment_commentIdText: (a: number) => [number, number];

@@ -789,13 +789,16 @@ fn an_image_story_signs_and_verifies_through_the_client_core() {
             aspect_ratio,
             alt_text,
             image_size,
-            ..
+            image_media_type,
+            image_locations,
         } => {
             assert_eq!(*manifest_id_text, manifest.manifest_id_text);
             assert!(!image_original.is_empty());
             assert_eq!(*aspect_ratio, 4);
             assert_eq!(alt_text.as_deref(), Some("A lake at dawn"));
             assert_eq!(*image_size, 1024);
+            assert_eq!(*image_media_type, 1);
+            assert!(!image_locations.is_empty());
         }
         crate::VerifiedStoryContent::Text { .. } => panic!("expected Image, got Text"),
     }
@@ -872,7 +875,12 @@ fn image_story_signing_refuses_wrong_drafts() {
     assert_eq!(
         code(device.sign_image_story(&square, &manifest.envelope, None, false, created_at)),
         ErrorCode::Malformed,
-        "aspect ratio other than 9:16"
+        "aspect ratio other than 9:16 in sign_image_story"
+    );
+    assert_eq!(
+        code(device.sign_story_manifest(&square, &provider, created_at)),
+        ErrorCode::Malformed,
+        "aspect ratio other than 9:16 in sign_story_manifest"
     );
     // created_at at the top of the range.
     assert_eq!(

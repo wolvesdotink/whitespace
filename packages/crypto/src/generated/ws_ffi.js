@@ -837,29 +837,45 @@ export class Session {
     }
     /**
      * Signs an image story that names the manifest and its original.
-     * @param {PostDraft} draft
+     * @param {Uint8Array | number[]} content_id
+     * @param {number} size
+     * @param {number} media_type
+     * @param {number} width
+     * @param {number} height
+     * @param {number} aspect_ratio
+     * @param {string} alt_text
      * @param {Uint8Array | number[]} manifest
      * @param {string | null | undefined} language
      * @param {boolean} paid_partnership
      * @param {number} created_at
      * @returns {SignedStory}
      */
-    signImageStory(draft, manifest, language, paid_partnership, created_at) {
-        _assertClass(draft, PostDraft);
-        const val3 = +paid_partnership;
-        const val4 = +created_at;
-        let ptr0, len0, ptr1, len1;
+    signImageStory(content_id, size, media_type, width, height, aspect_ratio, alt_text, manifest, language, paid_partnership, created_at) {
+        const val5 = +size;
+        const val6 = +media_type;
+        const val7 = +width;
+        const val8 = +height;
+        const val9 = +aspect_ratio;
+        const val10 = +paid_partnership;
+        const val11 = +created_at;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
         try {
-            ptr0 = passArray8ToWasm0(manifest, wasm.__wbindgen_malloc);
+            ptr0 = passArray8ToWasm0(content_id, wasm.__wbindgen_malloc);
             len0 = WASM_VECTOR_LEN;
-            ptr1 = isLikeNone(language) ? 0 : passStringToWasm0(language, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            ptr1 = passStringToWasm0(alt_text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(manifest, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = isLikeNone(language) ? 0 : passStringToWasm0(language, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len3 = WASM_VECTOR_LEN;
         } catch (e) {
+            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
             if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
             if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
             throw e;
         }
-        const ret = wasm.session_signImageStory(this.__wbg_ptr, draft.__wbg_ptr, ptr0, len0, ptr1, len1, val3, val4);
+        const ret = wasm.session_signImageStory(this.__wbg_ptr, ptr0, len0, val5, val6, val7, val8, val9, ptr1, len1, ptr2, len2, ptr3, len3, val10, val11);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -960,17 +976,39 @@ export class Session {
     }
     /**
      * Signs the media manifest of one original for an image story.
-     * @param {PostDraft} draft
+     * @param {Uint8Array | number[]} content_id
+     * @param {number} size
+     * @param {number} media_type
+     * @param {number} width
+     * @param {number} height
+     * @param {number} aspect_ratio
+     * @param {string} alt_text
      * @param {Uint8Array | number[]} provider
      * @param {number} created_at
      * @returns {SignedManifest}
      */
-    signStoryManifest(draft, provider, created_at) {
-        _assertClass(draft, PostDraft);
-        const val2 = +created_at;
-        const ptr0 = passArray8ToWasm0(provider, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.session_signStoryManifest(this.__wbg_ptr, draft.__wbg_ptr, ptr0, len0, val2);
+    signStoryManifest(content_id, size, media_type, width, height, aspect_ratio, alt_text, provider, created_at) {
+        const val4 = +size;
+        const val5 = +media_type;
+        const val6 = +width;
+        const val7 = +height;
+        const val8 = +aspect_ratio;
+        const val9 = +created_at;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(content_id, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(alt_text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(provider, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.session_signStoryManifest(this.__wbg_ptr, ptr0, len0, val4, val5, val6, val7, val8, ptr1, len1, ptr2, len2, val9);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }

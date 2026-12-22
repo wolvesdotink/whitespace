@@ -8,7 +8,7 @@ use ws_protocol::comment::Comment;
 use ws_protocol::identity::{
     Audience, DEVICE_KEY_ALGORITHM, HttpRequest, RequestSignature, SignOut, SignedDeviceCertificate,
 };
-use ws_protocol::post::ImageBlock;
+use ws_protocol::post::{AspectRatio, ImageBlock};
 use ws_protocol::post::{DirectoryAnswers, KeyStatus, LanguageTag, TextBlock};
 use ws_protocol::story::{Story, StoryContent};
 use ws_protocol::{AccountId, ContentId, KeyId, Manifest, ProviderId, UnixTime, VerifiedManifest};
@@ -536,7 +536,9 @@ impl Session {
     /// [`SignedOut`](ErrorCode::SignedOut),
     /// [`InvalidInput`](ErrorCode::InvalidInput) for a content id that is
     /// not 33 bytes, a provider id that is not 32 bytes, or a `created_at`
-    /// at which the expiry overflows, and the signing errors.
+    /// at which the expiry overflows,
+    /// [`Malformed`](ErrorCode::Malformed) for an aspect ratio other than
+    /// 9:16, and the signing errors.
     pub fn sign_story_manifest(
         &self,
         image: &DraftImage,
@@ -551,7 +553,8 @@ impl Session {
             .filter(|&s| s < UnixTime::NEVER.as_secs())
             .ok_or(ErrorCode::InvalidInput)?;
         let expires_at = UnixTime::from_secs(expires_secs);
-        let (entry, _block) = media::image_entry(image)?;
+        let (entry, block) = media::image_entry(image)?;
+        require_story_ratio(&block)?;
         let manifest = Manifest::new(
             self.account,
             created_at,
@@ -603,6 +606,7 @@ impl Session {
     ) -> Result<SignedStory> {
         let created_at = UnixTime::from_secs(created_at);
         let (entry, block) = media::image_entry(image)?;
+        require_story_ratio(&block)?;
         let verified = self.own_manifest(manifest, created_at)?;
         if verified.contents().expires_at().is_none() {
             return Err(ErrorCode::LastingManifest.into());
@@ -708,6 +712,14 @@ impl fmt::Debug for Session {
             .field("signed_out", &self.is_signed_out())
             .finish_non_exhaustive()
     }
+}
+
+/// Stories require a 9:16 image (stories section 7.2).
+fn require_story_ratio(block: &ImageBlock) -> Result<()> {
+    if block.aspect_ratio() != AspectRatio::Portrait9x16 {
+        return Err(ErrorCode::Malformed.into());
+    }
+    Ok(())
 }
 
 /// The content id of `envelope` as a post id, after checking that it is a
