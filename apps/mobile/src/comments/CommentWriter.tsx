@@ -45,7 +45,7 @@ function keepsComment(problem: Problem): boolean {
 }
 
 /** The comment being replaced, or none. */
-export type Replacing = { readonly id: string; readonly text: string } | null;
+export type Replacing = { readonly id: string } | null;
 
 /**
  * The text, the sending state and the comment being replaced, owned
@@ -65,6 +65,7 @@ export function useCommentMode(
   const [text, setText] = useState("");
   const [sending, setSending] = useState<Sending>({ kind: "open", problem: null, kept: null });
   const [replacing, setReplacing] = useState<Replacing>(null);
+  const replacingRef = useRef<Replacing>(null);
   const field = useRef<FocusTarget>(null);
   // A callback, which takes the input as the view focus moves to.
   const fieldRef = useCallback((view: FocusTarget | null) => {
@@ -105,15 +106,21 @@ export function useCommentMode(
       if (!signed.ok) return fail(signed.problem, null);
       comment = signed.comment;
     }
+    const sentReplaces = replacingRef.current?.id;
     setSending({ kind: "sending" });
-    const answer = await api.sendComment(comment, signal, replacing?.id);
+    const answer = await api.sendComment(comment, signal, sentReplaces);
     if (signal.aborted) return;
-    if (!answer.ok) return fail(answer.problem, keepsComment(answer.problem) ? comment : null);
-    const wasReplacing = replacing !== null;
+    if (!answer.ok) {
+      const replaceDrifted =
+        sentReplaces !== undefined && replacingRef.current?.id !== sentReplaces;
+      return fail(answer.problem, !replaceDrifted && keepsComment(answer.problem) ? comment : null);
+    }
+    const wasReplacing = sentReplaces !== undefined;
     landing.current = field.current;
     setText("");
     setSending({ kind: "open", problem: null, kept: null });
     setReplacing(null);
+    replacingRef.current = null;
     announcer.say(
       wasReplacing
         ? answer.value === "published"
@@ -124,13 +131,15 @@ export function useCommentMode(
           : "comments.sent",
     );
     onSent(answer.value);
-  }, [sending, text, api, post, language, signal, replacing, fail, announcer, onSent]);
+  }, [sending, text, api, post, language, signal, fail, announcer, onSent]);
 
   const replace = useCallback(
     (comment: OwnComment) => {
       if (sending.kind === "sending") return;
-      if (text === "") setText(comment.text);
-      setReplacing({ id: comment.id, text: comment.text });
+      if (commentRoomOf(text).kind === "empty") setText(comment.text);
+      const next = { id: comment.id };
+      setReplacing(next);
+      replacingRef.current = next;
       setSending({ kind: "open", problem: null, kept: null });
       focus(field.current);
       announcer.say("comments.replacingAnnounce");
@@ -140,12 +149,15 @@ export function useCommentMode(
 
   const cancelReplace = useCallback(() => {
     setReplacing(null);
+    replacingRef.current = null;
     setSending((s) => (s.kind === "open" ? { kind: "open", problem: null, kept: null } : s));
     focus(field.current);
   }, []);
 
-  const endReplace = useCallback(() => {
+  const endReplace = useCallback((id: string) => {
+    if (replacingRef.current?.id !== id) return;
     setReplacing(null);
+    replacingRef.current = null;
     setSending((s) => (s.kind === "open" ? { kind: "open", problem: null, kept: null } : s));
   }, []);
 
@@ -166,7 +178,6 @@ export function useCommentMode(
     cancelReplace,
     endReplace,
     send,
-    field,
     fieldRef,
     button,
   };

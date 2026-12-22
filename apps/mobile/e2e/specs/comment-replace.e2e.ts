@@ -31,23 +31,8 @@ test("a writer replaces a comment the reviewer sent back @desktop", async ({ pag
   await expect(field).toBeVisible();
 
   // Send a comment; the reviewer sends it back.
-  const isSend = (url: URL) => /^\/comments\/[0-9a-f]{66}$/.test(url.pathname);
-  let releaseSend = () => {};
-  const sendHeld = new Promise<void>((resolve) => {
-    releaseSend = resolve;
-  });
-  await page.route(
-    isSend,
-    async (route) => {
-      await sendHeld;
-      await route.fallback();
-    },
-    { times: 1 },
-  );
   await field.fill("Not the best phrasing.");
   await page.getByRole("button", { name: text("comments.send") }).click();
-  await expect(page.getByRole("button", { name: text("comments.sending") })).toBeDisabled();
-  releaseSend();
   await expectAnnounced(page, "announcements", text("comments.sent"));
   await expect(field).toHaveValue("");
 
@@ -70,6 +55,13 @@ test("a writer replaces a comment the reviewer sent back @desktop", async ({ pag
   await expect(page.getByTestId("replacing-notice")).toBeVisible();
   await expect(page.getByTestId("replacing-mark")).toBeVisible();
 
+  // Axe while replacing mode is on screen.
+  for (const scheme of ["light", "dark"] as const) {
+    await showScheme(page, scheme);
+    await expectAccessible(page, `comment replace (${scheme})`);
+  }
+  await showScheme(page, null);
+
   // Cancel puts focus in the field.
   await page.getByTestId("cancel-replace").click();
   await expect(field).toBeFocused();
@@ -79,34 +71,27 @@ test("a writer replaces a comment the reviewer sent back @desktop", async ({ pag
   await replaceButton.click();
   await field.fill("A kinder answer.");
 
-  let releaseSend2 = () => {};
-  const sendHeld2 = new Promise<void>((resolve) => {
-    releaseSend2 = resolve;
+  const isSend = (url: URL) => /^\/comments\/[0-9a-f]{66}$/.test(url.pathname);
+  let releaseSend = () => {};
+  const sendHeld = new Promise<void>((resolve) => {
+    releaseSend = resolve;
   });
   await page.route(
     isSend,
     async (route) => {
-      await sendHeld2;
+      await sendHeld;
       await route.fallback();
     },
     { times: 1 },
   );
   await page.getByRole("button", { name: text("comments.send") }).click();
   await expect(page.getByRole("button", { name: text("comments.sending") })).toBeDisabled();
-  releaseSend2();
+  await expect(page.getByTestId("cancel-replace")).toBeDisabled();
+  releaseSend();
   await expectAnnounced(page, "announcements", text("comments.replaced"));
   await expect(field).toHaveValue("");
 
-  // The old comment is gone; the new one waits or was published.
-  await expect(async () => {
-    await openApp(page, address);
-    await expect(page.getByText("Not the best phrasing.", { exact: true })).toHaveCount(0);
-  }).toPass();
-
-  // Axe.
-  for (const scheme of ["light", "dark"] as const) {
-    await showScheme(page, scheme);
-    await expectAccessible(page, `comment replace (${scheme})`);
-  }
-  await showScheme(page, null);
+  // The old comment is gone; the new one is listed.
+  await expect(own.getByText("A kinder answer.")).toBeVisible();
+  await expect(page.getByText("Not the best phrasing.", { exact: true })).toHaveCount(0);
 });

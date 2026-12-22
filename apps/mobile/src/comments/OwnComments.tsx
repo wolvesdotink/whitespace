@@ -1,5 +1,5 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Notice, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
+import { Notice, Panel, PillButton, Text, excerptOf, useTheme } from "@whitespace/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -35,9 +35,9 @@ const REASONS: Record<NonNullable<OwnComment["reason"]>, MessageId> = {
 
 /** The start of a comment's text, for a screen reader name. */
 function commentLabel(text: string): string {
-  const limit = 40;
-  const label = [...text].slice(0, limit).join("");
-  return label.length < text.length ? `${label}…` : label;
+  const flat = text.replace(/\s+/g, " ");
+  const label = excerptOf(flat, 40);
+  return label === "" ? "" : label;
 }
 
 /**
@@ -157,15 +157,17 @@ export function OwnComments({
                       label={intl.formatMessage({
                         id: comment.state === "rephrase" ? "comments.rephrase" : "comments.resend",
                       })}
-                      name={intl.formatMessage(
-                        {
-                          id:
-                            comment.state === "rephrase"
-                              ? "comments.rephraseName"
-                              : "comments.resendName",
-                        },
-                        { text: isolate(commentLabel(comment.text)) },
-                      )}
+                      {...(commentLabel(comment.text) !== "" && {
+                        name: intl.formatMessage(
+                          {
+                            id:
+                              comment.state === "rephrase"
+                                ? "comments.rephraseName"
+                                : "comments.resendName",
+                          },
+                          { text: isolate(commentLabel(comment.text)) },
+                        ),
+                      })}
                       disabled={isSending}
                       onPress={() => mode.replace(comment)}
                     />

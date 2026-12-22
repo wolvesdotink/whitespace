@@ -161,8 +161,8 @@ export function useCommentRows(
  * it deletes a post: focus then goes to the start of the list, and the
  * announcements say that the comment is deleted. A comment in `rephrase`
  * or `unreviewable` offers a control to write it in other words or send it
- * again: pressing it puts its text into the field and enters replacing
- * mode.
+ * again: pressing it enters replacing mode and puts its text into an empty
+ * field.
  *
  * For the post's `author`, when it is this account, each comment of
  * another account offers "Hide" beside "Report", after a question, with
@@ -215,7 +215,7 @@ export function CommentsScreen({
       if (!answer.ok) return answer;
       remove(id);
       list.filter((entry) => entry.id !== id);
-      if (mode.replacing?.id === id) mode.endReplace();
+      mode.endReplace(id);
       // The focused menu left with its comment.
       focus(start.current);
       announcer.say("commentMenu.deleted");
@@ -275,6 +275,13 @@ export function CommentsScreen({
           ),
         }
       : own.state;
+  useEffect(() => {
+    if (ownShown.kind !== "ready" || mode.replacing === null) return;
+    const found = ownShown.comments.find((c) => c.id === mode.replacing?.id);
+    if (found === undefined || (found.state !== "rephrase" && found.state !== "unreviewable")) {
+      mode.endReplace(mode.replacing.id);
+    }
+  }, [ownShown, mode]);
   const title = intl.formatMessage({ id: "comments.title" });
   return (
     <View style={{ flex: 1 }} testID="comments">
