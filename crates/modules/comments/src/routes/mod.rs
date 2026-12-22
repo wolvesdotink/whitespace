@@ -7,8 +7,8 @@
 //! carries no account or device, so nothing links a reader to what it
 //! read.
 //!
-//! A page of published comments carries, in `directory`, the answers of
-//! the key directory a viewer needs to verify them (section 9 of
+//! A page of comments carries, in `directory`, the answers of the key
+//! directory a viewer or the writer needs to verify them (section 9 of
 //! docs/protocol/comments.md), from the [`HubDirectory`] of the app state,
 //! once per answer.
 

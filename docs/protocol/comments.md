@@ -206,6 +206,16 @@ A viewer checks the text by the format rule of section 6.3 only, not by the publ
 
 What a viewer may conclude: the writer's device signed this text as an answer to this post, and the holder of the hub media key states it received it from this account at this time and chose to publish it. Nothing about whether the comment still exists, nor about the reviewer's verdict beyond the hub's choice.
 
+### 9.1 Decision: the writer verifies its own comments without a record
+
+A writer reads its comments that are not published, and those a moderator removed, on any device of its account. The hub serves each envelope with the receipt time it recorded, unsigned, and beside them the directory's answers for the keys that signed them. The writer's client runs steps 4 to 9 of section 9 but step 8, with its own account and that receipt time in place of the record's.
+
+The client MUST hold its account's root key from its own store or the recovery phrase, not from the hub's statement. Then only a device key that root key certified counts, and the hub cannot show a person words as their own that no device of theirs signed.
+
+A comment of a key that was revoked since still verifies, if the hub received it before the revocation: it was the writer's own when it was sent, and the writer can rewrite, appeal or delete it from any device. The receipt time is the hub's word here, as in the record. A hub that lies about it can pass a comment of a stolen key off as older than the revocation, which section 4 already allows it.
+
+Rejected alternatives: serving the record with the comment, which section 7.3 rules out before publication; checking against the key of the reading device alone, which hides the writer's comments from their next device.
+
 ## 10. Receiving a comment
 
 The hub MUST require an identity section 10 signed request from the writer's account that carries the comment envelope, and in it, in this order:

@@ -564,6 +564,36 @@
                 }
               }
             }
+          },
+          "500": {
+            "description": "Internal error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable`: the directory cannot serve with its current configuration or key. `busy`: it reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -656,6 +686,36 @@
           },
           "429": {
             "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable`: the directory cannot serve with its current configuration or key. `busy`: it reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18033,7 +18093,8 @@
         "type": "object",
         "description": "One page of the caller's comments that are not published.",
         "required": [
-          "comments"
+          "comments",
+          "directory"
         ],
         "properties": {
           "comments": {
@@ -18042,6 +18103,10 @@
               "$ref": "#/components/schemas/OwnComment"
             },
             "description": "The comments of this page, newest first."
+          },
+          "directory": {
+            "$ref": "#/components/schemas/CommentDirectory",
+            "description": "The directory answers for every comment of the page (section 9.1 of\ndocs/protocol/comments.md)."
           },
           "next_cursor": {
             "type": [
@@ -21285,7 +21350,8 @@
           "case_id",
           "received_at",
           "published_at",
-          "comment"
+          "comment",
+          "directory"
         ],
         "properties": {
           "case_id": {
@@ -21299,6 +21365,10 @@
           "comment_id": {
             "type": "string",
             "description": "The comment id, 66 lowercase hex digits."
+          },
+          "directory": {
+            "$ref": "#/components/schemas/CommentDirectory",
+            "description": "The directory answers for its signing key (section 9.1 of\ndocs/protocol/comments.md)."
           },
           "post_id": {
             "type": "string",

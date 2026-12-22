@@ -14,9 +14,9 @@ Every answer carries `Cache-Control: no-store`, so a deleted comment stops being
 |---|---|---|---|
 | `PUT /comments/{comment_id}` | yes | Sends a comment, or a new one in place of one the reviewer sent back or the hub could not review | 202 received, 200 already held, 400, 401, 403, 404, 409, 410, 413, 422, 503 |
 | `GET /comments/{comment_id}` | yes | One of the caller's comments, in any state but withheld, with its reason | 200, 400, 401, 404, 410, 413 |
-| `GET /comments/withheld/{comment_id}` | yes | One of the caller's comments that a moderator removed, with the case id | 200, 400, 401, 404, 410, 413 |
+| `GET /comments/withheld/{comment_id}` | yes | One of the caller's comments that a moderator removed, with the case id | 200, 400, 401, 404, 410, 413, 500, 503 |
 | `DELETE /comments/{comment_id}` | yes | Deletes one of the caller's comments, in any state | 204, 400, 401, 404, 410, 413 |
-| `GET /comments/mine` | yes | The caller's comments that are not published, newest first, in pages | 200, 400, 401, 410, 413 |
+| `GET /comments/mine` | yes | The caller's comments that are not published, newest first, in pages | 200, 400, 401, 410, 413, 500, 503 |
 | `GET /comments/by-post/{post_id}` | no | The post's published comments, oldest first, in pages, with the directory answers to verify them | 200, 400, 401, 404, 500, 503 |
 | `PUT /comments/{comment_id}/hidden` | yes | The post's author hides a published comment under the post | 204, 400, 401, 404, 410, 413 |
 | `DELETE /comments/{comment_id}/hidden` | yes | The post's author shows a hidden comment again, in its place | 204, 400, 401, 404, 410, 413 |
@@ -32,8 +32,8 @@ Bodies:
 
 - `PUT /comments/{comment_id}` takes `{"comment": "<base64url envelope>", "replaces": "<66 hex digits>"?}`. The comment id in the path is the content id of the envelope's bytes. A 202 has `Location: /comments/{comment_id}`.
 - `PUT`, `GET /comments/{comment_id}` and each entry of `GET /comments/mine` answer the writer's view: `{"comment_id", "post_id", "state": "waiting"|"published"|"rephrase"|"held"|"unreviewable"|"hidden", "reason": "<code>"|null, "received_at", "published_at": n|null, "replaces": "<id>"|null, "comment": "<base64url envelope>", "record": "<base64url record>"|null, "appeal": "open"|"rejected"?}`. The record is shown once the comment is published. `appeal` says whether the writer lodged an appeal: `open` while a moderator has not decided, `rejected` after `appeal_rejected`, absent when no appeal was lodged and once the comment is published after `appeal_upheld`.
-- `GET /comments/withheld/{comment_id}`: `{"comment_id", "post_id", "case_id": "<32 hex digits>", "received_at", "published_at", "comment": "<base64url envelope>"}`. The case id is the `case_id` of the comment's statement of reasons at `GET /moderation/statements`.
-- `GET /comments/mine`: `{"comments": [...], "next_cursor": "<opaque>"|null}`, with `limit` (1 to 50, default 20) and `cursor`. Newest first by receipt time; comments received in the same second come by comment id, descending.
+- `GET /comments/withheld/{comment_id}`: `{"comment_id", "post_id", "case_id": "<32 hex digits>", "received_at", "published_at", "comment": "<base64url envelope>", "directory": {...}}`. The case id is the `case_id` of the comment's statement of reasons at `GET /moderation/statements`.
+- `GET /comments/mine`: `{"comments": [...], "directory": {...}, "next_cursor": "<opaque>"|null}`, with the directory answers to verify the comments (section 9.1 of the protocol), as a post's list has them, with `limit` (1 to 50, default 20) and `cursor`. Newest first by receipt time; comments received in the same second come by comment id, descending.
 - `GET /comments/by-post/{post_id}`: `{"comments": [{"comment_id", "comment", "record", "published_at"}, ...], "directory": {"key_standings": [...], "hub_key_certificates": [...]}, "next_cursor": "<opaque>"|null, "closed": true?}`, with `limit` and `cursor` as above. `closed` is present only when the post's author turned comments off; a client that does not know it ignores it. `GET /comments/by-post/{post_id}/hidden` answers the same shape with the hidden comments, without `closed`.
 - `PUT` and `DELETE /comments/{comment_id}/hidden` take no body and answer 204, also when the comment was already in the state asked for.
 - `PUT` and `DELETE /comments/by-post/{post_id}/closed` take no body and answer 204, also when comments are already in the state asked for. Another account's post gets the same 404 as a post the hub does not serve.

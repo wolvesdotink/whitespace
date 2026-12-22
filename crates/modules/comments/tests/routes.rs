@@ -9,7 +9,7 @@ mod common;
 use axum::http::StatusCode;
 use common::*;
 use serde_json::json;
-use ws_protocol::ContentId;
+use ws_protocol::{ContentId, KeyId};
 
 #[sqlx::test(migrations = false)]
 async fn a_sent_comment_waits_and_only_its_writer_sees_it(pool: sqlx::PgPool) {
@@ -501,6 +501,13 @@ async fn the_writer_s_list_holds_what_is_not_published_newest_first(pool: sqlx::
         .await;
     assert_eq!(third.comment_ids(), expected[4..]);
     assert_eq!(third.cursor(), None);
+    // The signed answers for the keys that signed the page come with it.
+    assert_eq!(
+        third.body["directory"]["key_standings"],
+        json!([b64(&TestHubDirectory::standing(&KeyId::of(
+            ada.key.verifying_key()
+        )))])
+    );
     let all = site.mine(ada.account, "").await;
     let states: Vec<&str> = all.body["comments"]
         .as_array()
@@ -891,7 +898,9 @@ async fn a_withheld_comment_answers_as_deleted_but_to_its_writer_until_its_case_
     assert_eq!(
         *read.assert_status(StatusCode::OK),
         json!({"comment_id": published, "post_id": post.to_text(), "case_id": hex(&case),
-               "received_at": START, "published_at": START, "comment": b64(&envelopes[0])})
+               "received_at": START, "published_at": START, "comment": b64(&envelopes[0]),
+               "directory": {"key_standings": [b64(&TestHubDirectory::standing(&KeyId::of(ada.key.verifying_key())))],
+                             "hub_key_certificates": []}})
     );
     for (caller, id) in [
         (author, &published),
