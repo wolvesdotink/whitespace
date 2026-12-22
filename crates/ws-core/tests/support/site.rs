@@ -320,6 +320,7 @@ impl Site {
         ws_core::write_bundle(
             &mut tx,
             &TestStanding,
+            Some(&TestBlockCheck),
             &exports,
             &account,
             &header,

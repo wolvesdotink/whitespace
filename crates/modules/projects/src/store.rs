@@ -1,4 +1,15 @@
 //! The records of projects and of who belongs to them.
+//!
+//! # Lock order
+//!
+//! 1. Account standings (shared, through `AccountStanding::lock_standing`).
+//! 2. Project rows: `FOR UPDATE` in [`lock_for_member`], which archiving,
+//!    every change of a project's members and an invite go through, and in
+//!    both erasures, in ascending id order there. `FOR SHARE` in
+//!    [`crate::invitations::accept`].
+//! 3. Invitation rows: `FOR UPDATE` in an accept, through the unique
+//!    constraint in an invite, through the delete in a removal and in
+//!    archiving.
 
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -7,7 +18,8 @@ use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
 
-/// How many projects one account may own at most: 25. A person may run
+/// An account that owns this many projects creates no other: 25. A
+/// hand-over and the deletion handler can still make it the owner of more. A person may run
 /// more projects than organisations (which allows 10), since projects
 /// are lighter: a photographer, a musician or a studio may have many
 /// active ones at once. 25 is generous without being unbounded.
@@ -70,6 +82,135 @@ pub(crate) fn not_a_member() -> Failure {
     )
 }
 
+pub(crate) fn below_admin() -> Failure {
+    Failure::refuse(Code::Forbidden, "Only an admin or the owner may do this.")
+}
+
+/// The role of `account` in the project, and when they joined.
+pub(crate) async fn membership(
+    conn: &mut PgConnection,
+    project: &[u8; 16],
+    account: &AccountId,
+) -> Result<Option<(i16, OffsetDateTime)>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT role, joined_at FROM projects.members
+         WHERE project = $1 AND member_kind = 0 AND member = $2",
+    )
+    .bind(&project[..])
+    .bind(id(account))
+    .fetch_optional(conn)
+    .await?)
+}
+
+/// The caller's role, or the 404 that a project which does not exist gives
+/// too.
+pub(crate) async fn require_member(
+    conn: &mut PgConnection,
+    project: &[u8; 16],
+    caller: &AccountId,
+) -> Result<i16, Failure> {
+    let (role, _) = membership(conn, project, caller)
+        .await?
+        .ok_or_else(not_a_member)?;
+    Ok(role)
+}
+
+/// A project that a member holds locked.
+pub(crate) struct Locked {
+    pub(crate) name: String,
+    pub(crate) archived: bool,
+    /// The role of the member.
+    pub(crate) role: i16,
+}
+
+/// Locks the project `FOR UPDATE` for a member. `None` for anyone else, who
+/// never waits for the lock: to them a project that is locked would answer
+/// later than one that does not exist.
+///
+/// Reads the role after the lock is held, so it is the one that a change
+/// which committed during the wait left.
+pub(crate) async fn lock_for_member(
+    conn: &mut PgConnection,
+    project: &[u8; 16],
+    caller: &AccountId,
+) -> Result<Option<Locked>, Failure> {
+    let found: Option<(String, bool)> = sqlx::query_as(
+        "SELECT p.name, p.archived_at IS NOT NULL FROM projects.projects p
+         WHERE p.id = $1 AND EXISTS (
+             SELECT 1 FROM projects.members m
+             WHERE m.project = p.id AND m.member_kind = 0 AND m.member = $2)
+         FOR UPDATE OF p",
+    )
+    .bind(&project[..])
+    .bind(id(caller))
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((name, archived)) = found else {
+        return Ok(None);
+    };
+    let member = membership(conn, project, caller).await?;
+    Ok(member.map(|(role, _)| Locked {
+        name,
+        archived,
+        role,
+    }))
+}
+
+/// [`lock_for_member`] for a change that an archived project refuses.
+/// Returns the project's name and the caller's role.
+pub(crate) async fn lock_to_change(
+    conn: &mut PgConnection,
+    project: &[u8; 16],
+    caller: &AccountId,
+) -> Result<Option<(String, i16)>, Failure> {
+    match lock_for_member(conn, project, caller).await? {
+        Some(locked) if locked.archived => Err(Failure::refuse(
+            Code::ProjectArchived,
+            "This project is archived. Its members can only leave it.",
+        )),
+        locked => Ok(locked.map(|locked| (locked.name, locked.role))),
+    }
+}
+
+/// The owner archives the project. A repeat changes nothing.
+pub(crate) async fn archive(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    project: &[u8; 16],
+) -> Result<(), Failure> {
+    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    let locked = lock_for_member(&mut tx, project, caller)
+        .await?
+        .ok_or_else(not_a_member)?;
+    if locked.role < ROLE_OWNER {
+        return Err(Failure::refuse(
+            Code::Forbidden,
+            "Only the owner may archive the project.",
+        ));
+    }
+    write_archived(&mut tx, project).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Marks a project the caller holds `FOR UPDATE` as archived, and removes
+/// its open invitations, which nobody can accept any more.
+async fn write_archived(conn: &mut PgConnection, project: &[u8]) -> Result<(), Failure> {
+    sqlx::query(
+        "UPDATE projects.projects SET archived_at = now()
+         WHERE id = $1 AND archived_at IS NULL",
+    )
+    .bind(project)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("DELETE FROM projects.invitations WHERE project = $1")
+        .bind(project)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// One project as a member sees it.
 #[derive(Debug, Clone)]
 pub(crate) struct Project {
@@ -78,6 +219,7 @@ pub(crate) struct Project {
     pub(crate) description: String,
     pub(crate) created_at: OffsetDateTime,
     pub(crate) is_private: bool,
+    pub(crate) archived_at: Option<OffsetDateTime>,
     /// The caller's role.
     pub(crate) role: i16,
 }
@@ -87,7 +229,7 @@ pub(crate) struct Project {
 ///
 /// The caller and the 16 bytes the client drew at random are the creation
 /// key. A repeat with it returns the existing project and compares nothing
-/// of the body.
+/// of the body, or refuses when the caller is no longer a member.
 pub(crate) async fn create(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -173,6 +315,7 @@ pub(crate) async fn create(
         description: description.to_owned(),
         created_at,
         is_private,
+        archived_at: None,
         role: ROLE_OWNER,
     };
     Ok((created, true))
@@ -183,8 +326,15 @@ async fn read(
     caller: &AccountId,
     project: &[u8; 16],
 ) -> Result<Option<Project>, Failure> {
-    let row: Option<(String, String, OffsetDateTime, bool, i16)> = sqlx::query_as(
-        "SELECT p.name, p.description, p.created_at, p.is_private, m.role
+    let row: Option<(
+        String,
+        String,
+        OffsetDateTime,
+        bool,
+        Option<OffsetDateTime>,
+        i16,
+    )> = sqlx::query_as(
+        "SELECT p.name, p.description, p.created_at, p.is_private, p.archived_at, m.role
          FROM projects.projects p
          JOIN projects.members m ON m.project = p.id
          WHERE p.id = $1 AND m.member = $2 AND m.member_kind = 0",
@@ -194,12 +344,13 @@ async fn read(
     .fetch_optional(conn)
     .await?;
     Ok(row.map(
-        |(name, description, created_at, is_private, role)| Project {
+        |(name, description, created_at, is_private, archived_at, role)| Project {
             id: *project,
             name,
             description,
             created_at,
             is_private,
+            archived_at,
             role,
         },
     ))
@@ -258,13 +409,11 @@ pub(crate) async fn list(
 /// Removes the memberships of a deleted account. When a project has
 /// no members left, its rows go. When the owner goes and others remain,
 /// the longest-serving admin becomes the owner; with no admin the project
-/// stays without an owner.
+/// is archived. In an archived project nobody follows the owner.
 ///
 /// Works in batches, in `ORDER BY project` to avoid deadlocks with
 /// another concurrent erasure. Locks project rows `FOR UPDATE` before
-/// counting members. After all batches, a separate transaction
-/// deletes the account's creation keys without holding any project
-/// lock, so it cannot deadlock with another erasure's cascade.
+/// counting members. The account's creation keys go last.
 /// Idempotent: if the rows are gone, does nothing.
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     let me = id(account);
@@ -302,7 +451,9 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
                  DELETE FROM projects.members
                  WHERE member = $1 AND member_kind = 0 AND project = ANY($2)
                  RETURNING project, role)
-             SELECT project FROM gone WHERE role = $3",
+             SELECT gone.project FROM gone
+             JOIN projects.projects p ON p.id = gone.project
+             WHERE gone.role = $3 AND p.archived_at IS NULL",
         )
         .bind(me)
         .bind(&projects)
@@ -310,7 +461,7 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         .fetch_all(&mut *tx)
         .await?;
         for project_id in &owned {
-            sqlx::query(
+            let promoted = sqlx::query(
                 "UPDATE projects.members SET role = $2
                  WHERE project = $1 AND member_kind = 0 AND member = (
                      SELECT member FROM projects.members
@@ -323,43 +474,23 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
             .bind(ROLE_ADMIN)
             .execute(&mut *tx)
             .await?;
+            if promoted.rows_affected() == 0 {
+                write_archived(&mut tx, project_id).await?;
+            }
         }
-        // One at a time in ascending id order: the cascade then takes the
-        // creation keys in the order that the end of this function does.
-        let empty: Vec<Vec<u8>> = sqlx::query_scalar(
-            "SELECT p.id FROM projects.projects p
+        sqlx::query(
+            "DELETE FROM projects.projects p
              WHERE p.id = ANY($1) AND NOT EXISTS (
-                 SELECT 1 FROM projects.members m WHERE m.project = p.id)
-             ORDER BY p.id",
+                 SELECT 1 FROM projects.members m WHERE m.project = p.id)",
         )
         .bind(&projects)
-        .fetch_all(&mut *tx)
+        .execute(&mut *tx)
         .await?;
-        for project_id in &empty {
-            sqlx::query("DELETE FROM projects.projects WHERE id = $1")
-                .bind(project_id)
-                .execute(&mut *tx)
-                .await?;
-        }
 
         tx.commit().await?;
     }
 
-    // Delete the creation keys in a transaction of their own, which
-    // holds no project lock, and lock them by project first.
-    // Another erasure that closes several projects takes their
-    // creation keys through the cascade in the same order, so the two
-    // can wait for each other but never in a cycle.
     let mut tx = begin_write(pool).await?;
-    sqlx::query(
-        "SELECT 1 FROM projects.creation_keys
-         WHERE account = $1
-         ORDER BY project
-         FOR UPDATE",
-    )
-    .bind(me)
-    .execute(&mut *tx)
-    .await?;
     sqlx::query("DELETE FROM projects.creation_keys WHERE account = $1")
         .bind(me)
         .execute(&mut *tx)

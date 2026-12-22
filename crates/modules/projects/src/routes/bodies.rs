@@ -32,6 +32,9 @@ pub struct ProjectViewResponse {
     pub created_at: i64,
     /// Whether the project is private.
     pub is_private: bool,
+    /// When the project was archived, in seconds since the Unix epoch, or
+    /// null.
+    pub archived_at: Option<i64>,
     /// The caller's role: `owner`, `admin` or `contributor`.
     pub role: String,
 }
@@ -63,6 +66,13 @@ pub struct ProjectInviteInput {
     /// The account to invite, 32 lowercase hex digits.
     pub account: String,
     /// The role: `contributor` or `admin`.
+    pub role: String,
+}
+
+/// The body of `PUT /projects/{id}/members/{account}`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct ProjectSetRoleInput {
+    /// The new role: `contributor`, `admin` or `owner`.
     pub role: String,
 }
 

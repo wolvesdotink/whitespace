@@ -5,12 +5,14 @@
 
 mod bodies;
 mod invitations;
+mod members;
 
 use axum::Json;
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
+use time::OffsetDateTime;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
@@ -36,6 +38,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             LimitClass::InvitationWrite,
             routes!(invitations::invite_to_project),
         ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(members::set_project_member_role),
+        ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT));
     // A body of one byte or more gets 413 before the signature is checked.
     let without_body = OpenApiRouter::default()
@@ -47,6 +53,15 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             LimitClass::InvitationWrite,
             routes!(invitations::remove_project_invitation),
         ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(members::remove_project_member),
+        ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(members::leave_project),
+        ))
+        .routes(limited(LimitClass::ProjectWrite, routes!(archive_project)))
         .routes(limited(LimitClass::AccountRead, routes!(get_project)))
         .routes(limited(LimitClass::AccountRead, routes!(list_my_projects)))
         .routes(limited(
@@ -59,7 +74,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         ))
         .routes(limited(
             LimitClass::AccountRead,
-            routes!(invitations::list_project_members),
+            routes!(members::list_project_members),
         ))
         .layer(DefaultBodyLimit::max(0));
     with_body.merge(without_body).layer(map_response(no_store))
@@ -100,6 +115,7 @@ fn view(project: store::Project) -> ProjectViewResponse {
         description: project.description,
         created_at: project.created_at.unix_timestamp(),
         is_private: project.is_private,
+        archived_at: project.archived_at.map(OffsetDateTime::unix_timestamp),
         role: store::role_name(project.role).to_owned(),
     }
 }
@@ -143,6 +159,13 @@ fn view(project: store::Project) -> ProjectViewResponse {
         (
             status = 401,
             description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`not_found`: the creation key was used before, and the \
+                           caller is no longer a member of that project.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -254,6 +277,39 @@ async fn get_project(
     let caller = signed.caller().account();
     let found = store::get(state.pool(), standing(&state)?, &caller, &id).await?;
     Ok(Json(view(found)))
+}
+
+/// Archive a project.
+///
+/// The owner archives the project for good. Whoever could read it still
+/// can. It takes no invitation and no change of its members, except that
+/// they may leave, and its open invitations go. A repeat answers 204.
+#[utoipa::path(
+    post,
+    path = "/{id}/archive",
+    tag = "projects",
+    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The project is archived."),
+        (status = 400, description = "`malformed`: the id does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: the caller is not the owner.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn archive_project(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let id = project_id(path)?;
+    no_query::<Code>(&signed)?;
+    let caller = signed.caller().account();
+    store::archive(state.pool(), standing(&state)?, &caller, &id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Your projects.
