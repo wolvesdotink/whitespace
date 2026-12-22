@@ -144,11 +144,12 @@ export function caseOutcomesFor(startedBy: string, kind: string | null = null): 
 
 /**
  * What an outcome does, where its name does not say it: for an appeal's
- * outcomes, for the removal of a story, which takes nothing down once the
- * story ended, and for the removal of a profile, which hides the parts
- * chosen and leaves the account. Where the removal of a story leaves its
- * author without a statement, `suspends`, whether the form offers the
- * suspension now, adds that one brings a statement.
+ * outcomes, for the removal of a post that is gone, for that of a story,
+ * which takes nothing down once the story ended, and for the removal of a
+ * profile, which hides the parts chosen and leaves the account. Where the
+ * removal of a post or a story leaves its author without a statement,
+ * `suspends`, whether the form offers the suspension now, adds that one
+ * brings a statement.
  */
 export function outcomeHintOf(
   t: Format,
@@ -165,21 +166,26 @@ export function outcomeHintOf(
     const state = shown?.kind === "profile" ? shown.state : (shown?.kind ?? "loading");
     return t("decide.outcome_removed_profile_hint", { state });
   }
+  const suspend = suspends ? "yes" : "no";
+  if (content.kind === "post" && content.read?.kind === "not_found") {
+    return t("decide.outcome_removed_post_gone_hint", { suspend });
+  }
   if (content.kind !== "story") return null;
   const { shown } = content;
   const state = shown === null ? "loading" : "state" in shown ? shown.state : shown.kind;
-  return t("decide.outcome_removed_story_hint", { state, suspend: suspends ? "yes" : "no" });
+  return t("decide.outcome_removed_story_hint", { state, suspend });
 }
 
 /**
  * Whether the form offers to delist the media of `content`. Not for a
- * comment or a profile, which have none, nor for a story the page knows to hold no
- * picture, or to have ended or gone: the hub then delists nothing.
+ * comment or a profile, which have none, nor for a post that is gone, or a
+ * story the page knows to hold no picture, or to have ended or gone: the
+ * hub then delists nothing.
  */
 export function offersDelisting(content: Shown): boolean {
   switch (content.kind) {
     case "post":
-      return true;
+      return content.read?.kind !== "not_found";
     case "comment":
     case "profile":
       return false;

@@ -139,6 +139,7 @@ export {
 } from "./publish.ts";
 export {
   type CaseCommentRead,
+  type CasePostRead,
   type CaseStoryRead,
   StaffClient,
   StaffOpsClient,

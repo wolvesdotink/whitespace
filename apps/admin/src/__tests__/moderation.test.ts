@@ -10,7 +10,6 @@ import {
   type ContentRef,
   caseRow,
   commentShown,
-  type Decision,
   plain,
   postNotice,
   postParts,
@@ -108,59 +107,25 @@ test("a case whose author's account was deleted says so instead of an id", () =>
   expect(says("case.about_appeal", null)).toMatch(/Their account was deleted since\. The post /);
 });
 
-// The hub sends the closed sets in lowercase, whatever api/openapi.json says.
-const removed = { outcome: "removed", withheld: true } as unknown as Decision;
-const noAction = { outcome: "no_action" } as unknown as Decision;
 const verified: PostRead = { kind: "verified", post: {} as VerifiedPost, delisted: [] };
+const unanswered: PostRead = { kind: "failed", error: new ApiNetworkError(false) };
+test.each<[string, PostRead, string | null, string | null]>([
+  ["a verified post", verified, "withheld", null],
+  ["the post of a case, which is gone", { kind: "not_found" }, "gone", "case.post_absent"],
+  ["the post above a comment, not served", { kind: "not_found" }, null, "case.post_not_found"],
+  ["a post that does not verify", { kind: "unverified" }, "published", "case.post_unverified"],
+  ["a read with no answer", unanswered, null, "refusal.unreachable"],
+])("%s gets its sentence", (_, read, state, expected) => {
+  expect(postNotice(read, state)).toBe(expected);
+});
 
-test.each<[string, PostRead, Decision | null, boolean, string | null]>([
-  ["a verified post", verified, null, false, null],
-  [
-    "a post the hub no longer serves, in an open case",
-    { kind: "not_found" },
-    null,
-    false,
-    "case.post_not_found",
-  ],
-  [
-    "a post the hub no longer serves, after no action",
-    { kind: "not_found" },
-    noAction,
-    false,
-    "case.post_not_found",
-  ],
-  ["a post this case removed", { kind: "not_found" }, removed, false, "case.post_withheld"],
-  [
-    "a post this case removed after it was gone",
-    { kind: "not_found" },
-    { ...removed, withheld: false },
-    false,
-    "case.post_not_found",
-  ],
-  [
-    "a post whose removal a complaint reversed",
-    { kind: "not_found" },
-    removed,
-    true,
-    "case.post_not_found",
-  ],
-  [
-    "a post a complaint's reversal of no action removed",
-    { kind: "not_found" },
-    noAction,
-    true,
-    "case.post_removed",
-  ],
-  ["a post that does not verify", { kind: "unverified" }, null, false, "case.post_unverified"],
-  [
-    "a read with no answer",
-    { kind: "failed", error: new ApiNetworkError(false) },
-    null,
-    false,
-    "refusal.unreachable",
-  ],
-])("%s gets its sentence", (_, read, decision, reversed, expected) => {
-  expect(postNotice(read, decision, reversed)).toBe(expected);
+test.each([
+  ["published", /no removal withheld the post/],
+  ["withheld", /a removal withheld the post: the hub serves it to its author alone/],
+  ["withheld_deleted", /its author had deleted it since\. .+ reversing the removal deletes it/],
+  ["later", /a state of the post this version does not know/],
+])("a post the hub names %s says who it is served to", (state, expected) => {
+  expect(intl.formatMessage({ id: "case.post_state" }, { state })).toMatch(expected);
 });
 
 test.each([
