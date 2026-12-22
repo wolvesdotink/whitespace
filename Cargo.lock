@@ -4722,6 +4722,7 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "ws-core",
+ "ws-fetch",
  "ws-protocol",
 ]
 

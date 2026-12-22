@@ -29,10 +29,17 @@ async fn write(
         let Some(last) = rows.last() else { break };
         after = Some(last.0);
         for (organisation, name, role) in &rows {
+            // An owner answers for the website and the legal notice.
+            let own = match *role {
+                store::ROLE_OWNER => store::read(conn, account, organisation).await?,
+                _ => None,
+            };
             let data = json!({
                 "organisation": hex(organisation),
                 "name": name,
                 "role": store::role_name(*role),
+                "website": own.as_ref().map(|own| &own.website),
+                "legal_notice": own.as_ref().map(|own| &own.legal_notice),
             });
             sink.record("membership", &data).await?;
         }

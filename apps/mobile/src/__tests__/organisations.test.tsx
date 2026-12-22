@@ -1,9 +1,10 @@
 // What can harm a person in the organisation screens: an answer that is
 // lost, a refusal, and a control their role does not have.
 
+import { createApiClient } from "@whitespace/api-client";
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
-import type { Role } from "../organisations/api";
+import { organisationsApi, type Role } from "../organisations/api";
 import { NewOrganisationScreen } from "../organisations/NewOrganisationScreen";
 import { OrganisationScreen } from "../organisations/OrganisationScreen";
 import { OrganisationsScreen } from "../organisations/OrganisationsScreen";
@@ -211,6 +212,18 @@ describe("a refusal", () => {
     await waitFor(() => expect(screen.queryByTestId("invitation")).toBeNull());
     expect(screen.queryByText("Studio North")).toBeNull();
   });
+});
+
+it("reads the public page of a verified organisation as gone for a person who is no member", async () => {
+  const page = { id: ID, name: "Studio North", description: "", verified: true };
+  const hub = createApiClient({
+    baseUrl: "https://hub.test",
+    fetch: async () =>
+      new Response(JSON.stringify(page), { headers: { "Content-Type": "application/json" } }),
+    signer: () => "AAAA",
+  });
+  const gone = { kind: "organisation", code: "not_found" };
+  expect(await organisationsApi(hub).read(ID)).toEqual({ ok: false, problem: gone });
 });
 
 describe("what a role is offered", () => {

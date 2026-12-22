@@ -26,6 +26,9 @@ async fn a_creator_owns_the_organisation_and_a_repeat_returns_it(pool: PgPool) {
             "description": "A company",
             "created_at": created_at,
             "verified": false,
+            "verified_at": null,
+            "website": null,
+            "legal_notice": null,
             "role": "owner",
         })
     );
@@ -169,6 +172,7 @@ async fn a_deleted_caller_gets_410_on_every_route(pool: PgPool) {
         ("GET", format!("/{org}/invitations")),
         ("GET", format!("/{org}/members")),
         ("POST", format!("/{org}/leave")),
+        ("POST", format!("/{org}/website/check")),
         ("POST", format!("{invitation}/accept")),
         ("DELETE", invitation),
         ("DELETE", own),
@@ -177,6 +181,8 @@ async fn a_deleted_caller_gets_410_on_every_route(pool: PgPool) {
         assert_eq!(reply.status, StatusCode::GONE, "{method} {path}");
     }
     for reply in [
+        site.set_notice(1, &org).await,
+        site.set_website(1, &org, "https://example.org").await,
         site.create(account(1), "New", "", 2).await,
         site.invite(account(1), &org, bob, "member").await,
         site.set_role(1, &org, 1, "member").await,
@@ -192,7 +198,13 @@ async fn the_export_holds_the_memberships(pool: PgPool) {
     let records = site.export(account(1)).await;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0]["kind"], "membership");
-    let data = json!({"organisation": id, "name": "Acme", "role": "owner"});
+    let data = json!({
+        "organisation": id,
+        "name": "Acme",
+        "role": "owner",
+        "website": null,
+        "legal_notice": null,
+    });
     assert_eq!(records[0]["data"], data);
 }
 

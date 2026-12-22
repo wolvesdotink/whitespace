@@ -48,7 +48,7 @@ Rejected: an allowlist in the node's settings alone (the hub sees no proof); a o
 
 ## Fetcher rules for the hub
 
-These hold for every request the hub makes to a node's address, at connect time and later. `crates/ws-fetch` implements them; its README has the details.
+These hold for every request the hub makes to a node's address, at connect time and later. `crates/ws-fetch` implements them; its README has the details. The check of an organisation's website uses it too, with a cap and slots of its own.
 
 1. **The address is `https`, a DNS name, port 443.** Rejected: any port, which makes the hub a port scanner of strangers' hosts.
 2. **Resolve once, check, connect to a checked address.** The hub refuses unless every answer is global, and verifies the TLS certificate for the name. It refuses every range the IANA special-purpose registries mark as not globally reachable, as well as multicast, 6to4, NAT64 and the forms that embed an IPv4 address. For IPv6 only `2000::/3` can be global, so an unassigned address is refused too. The table in `crates/ws-fetch/src/lib.rs` was checked against both registries on 2026-12-22.

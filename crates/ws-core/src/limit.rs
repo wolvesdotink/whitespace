@@ -147,8 +147,10 @@ classes! {
     Report = "report",
     /// Profile search, more costly than a single lookup.
     ProfileSearch = "profile_search",
-    /// Creating and later writing organisations.
+    /// Creating and writing organisations.
     OrganisationWrite = "organisation_write",
+    /// Fetching the proof of an organisation's website from that website.
+    WebsiteCheck = "website_check",
     /// Creating and later writing projects.
     ProjectWrite = "project_write",
     /// Inviting, accepting, declining and withdrawing invitations.
@@ -208,6 +210,7 @@ impl LimitClass {
             | LimitClass::CommentHide
             | LimitClass::Report
             | LimitClass::OrganisationWrite
+            | LimitClass::WebsiteCheck
             | LimitClass::ProjectWrite
             | LimitClass::InvitationWrite
             | LimitClass::KeyPackagePublish

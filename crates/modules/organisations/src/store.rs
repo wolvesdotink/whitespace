@@ -4,11 +4,13 @@
 //!
 //! 1. Account standings (shared, through `AccountStanding::lock_standing`).
 //! 2. Organisation rows: `FOR UPDATE` in [`lock_for_member`], which every
-//!    change of an organisation's members and an invite go through, and in
+//!    change of an organisation or its members and an invite go through, and in
 //!    both erasures, in ascending id order there. `FOR SHARE` in
 //!    [`crate::invitations::accept`].
 //! 3. Invitation rows: `FOR UPDATE` in an accept, through the unique
 //!    constraint in an invite, through the delete in a removal.
+//! 4. Rows of verified websites, after the row of the organisation that
+//!    takes or gives up the website.
 
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -16,6 +18,7 @@ use ws_core::{AccountStanding, Page, Position, begin_read_as, begin_write, begin
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
+use crate::routes::LegalNotice;
 
 /// An account that owns this many organisations creates no other. An
 /// owner's invitation or promotion, and the deletion handler, can still
@@ -140,15 +143,19 @@ pub(crate) async fn lock_for_member(
     Ok(role.map(|(role, _)| (name, role)))
 }
 
-/// One organisation as a member sees it.
+/// One organisation as a member sees it, or anyone once it is verified.
 #[derive(Debug, Clone)]
 pub(crate) struct Organisation {
     pub(crate) id: [u8; 16],
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) created_at: OffsetDateTime,
-    /// The caller's role.
-    pub(crate) role: i16,
+    pub(crate) website: Option<String>,
+    pub(crate) legal_notice: Option<LegalNotice>,
+    /// When the website was verified, if it is.
+    pub(crate) verified_at: Option<OffsetDateTime>,
+    /// The caller's role, `None` for someone who is not a member.
+    pub(crate) role: Option<i16>,
 }
 
 /// Creates an organisation with the caller as its owner. Returns it, and
@@ -186,7 +193,10 @@ pub(crate) async fn create(
     .await?;
     if let Some(org) = existing {
         let found = read(&mut tx, caller, &org).await?;
-        return found.map(|org| (org, false)).ok_or_else(not_a_member);
+        return match found {
+            Some(org) if org.role.is_some() => Ok((org, false)),
+            _ => Err(not_a_member()),
+        };
     }
 
     let owned: i64 = sqlx::query_scalar(
@@ -205,15 +215,14 @@ pub(crate) async fn create(
     }
 
     let org = random_id()?;
-    let created_at = sqlx::query_scalar(
+    sqlx::query(
         "INSERT INTO organisations.organisations (id, name, description)
-         VALUES ($1, $2, $3)
-         RETURNING created_at",
+         VALUES ($1, $2, $3)",
     )
     .bind(&org[..])
     .bind(name)
     .bind(description)
-    .fetch_one(&mut *tx)
+    .execute(&mut *tx)
     .await?;
     sqlx::query(
         "INSERT INTO organisations.creation_keys (account, client_key, organisation)
@@ -233,44 +242,71 @@ pub(crate) async fn create(
     .bind(ROLE_OWNER)
     .execute(&mut *tx)
     .await?;
+    let created = read(&mut tx, caller, &org)
+        .await?
+        .ok_or_else(not_a_member)?;
     tx.commit().await?;
-    let created = Organisation {
-        id: org,
-        name: name.to_owned(),
-        description: description.to_owned(),
-        created_at,
-        role: ROLE_OWNER,
-    };
     Ok((created, true))
 }
 
-async fn read(
+/// The columns of [`read`]: name, description, creation time, website,
+/// legal notice, time of verification and the caller's role.
+type OrganisationRow = (
+    String,
+    String,
+    OffsetDateTime,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<OffsetDateTime>,
+    Option<i16>,
+);
+
+/// The organisation, if the caller is a member or it is verified.
+pub(crate) async fn read(
     conn: &mut PgConnection,
     caller: &AccountId,
     org: &[u8; 16],
 ) -> Result<Option<Organisation>, Failure> {
-    let row: Option<(String, String, OffsetDateTime, i16)> = sqlx::query_as(
-        "SELECT o.name, o.description, o.created_at, m.role
+    let row: Option<OrganisationRow> = sqlx::query_as(
+        "SELECT o.name, o.description, o.created_at, o.website,
+                o.legal_entity, o.legal_address, o.legal_contact, v.verified_at, m.role
          FROM organisations.organisations o
-         JOIN organisations.members m ON m.organisation = o.id
-         WHERE o.id = $1 AND m.account = $2",
+         LEFT JOIN organisations.members m ON m.organisation = o.id AND m.account = $2
+         LEFT JOIN organisations.verified_websites v ON v.organisation = o.id
+         WHERE o.id = $1 AND (m.role IS NOT NULL OR v.website IS NOT NULL)",
     )
     .bind(&org[..])
     .bind(id(caller))
     .fetch_optional(conn)
     .await?;
-    Ok(
-        row.map(|(name, description, created_at, role)| Organisation {
-            id: *org,
-            name,
-            description,
-            created_at,
-            role,
+    let Some((name, description, created_at, website, entity, address, contact, at, role)) = row
+    else {
+        return Ok(None);
+    };
+    let legal_notice = match (entity, address, contact) {
+        (Some(entity), Some(address), Some(contact)) => Some(LegalNotice {
+            entity,
+            address,
+            contact,
         }),
-    )
+        (None, None, None) => None,
+        _ => return Err(Failure::Internal("a legal notice is incomplete")),
+    };
+    Ok(Some(Organisation {
+        id: *org,
+        name,
+        description,
+        created_at,
+        website,
+        legal_notice,
+        verified_at: at,
+        role,
+    }))
 }
 
-/// Reads one organisation for a member.
+/// Reads one organisation for a member, or for anyone once it is verified.
 pub(crate) async fn get(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -318,7 +354,10 @@ pub(crate) async fn list(
 /// Removes the memberships and the creation keys of a deleted account.
 ///
 /// Where no owner remains, the longest-serving admin becomes the owner,
-/// and an organisation with no admin either closes. Works in batches and
+/// and an organisation with no admin either closes. The new owner starts
+/// without the legal notice and the verification: the notice can hold the
+/// name and address of the person who left, and the new owner vouched for
+/// neither. Works in batches and
 /// locks the organisations of each in ascending id order. The creation
 /// keys go last, in a transaction that holds no organisation. It locks
 /// them in the order of their organisations, the order in which the
@@ -383,6 +422,15 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
                     .bind(org)
                     .execute(&mut *tx)
                     .await?;
+                continue;
+            }
+            for sql in [
+                "DELETE FROM organisations.verified_websites WHERE organisation = $1",
+                "UPDATE organisations.organisations
+                 SET legal_entity = NULL, legal_address = NULL, legal_contact = NULL
+                 WHERE id = $1",
+            ] {
+                sqlx::query(sql).bind(org).execute(&mut *tx).await?;
             }
         }
         tx.commit().await?;
