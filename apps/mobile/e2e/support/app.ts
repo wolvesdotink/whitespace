@@ -225,6 +225,15 @@ export async function hubSignOut(page: Page): Promise<HubSignOut> {
   return { url: response.url(), body: response.request().postData() ?? "", status, receipt };
 }
 
+/** The button that confirms the open sign-out question, once the app knows what the question has to say. */
+export async function signOutConfirm(page: Page): Promise<Locator> {
+  const confirm = page
+    .getByTestId("confirm")
+    .getByRole("button", { name: text("account.signOut") });
+  await expect(confirm).toBeEnabled();
+  return confirm;
+}
+
 /**
  * On the account screen: signs out, confirming the question, and checks that
  * the hub took the sign-out. Ends on the welcome screen, as the person has
@@ -233,10 +242,7 @@ export async function hubSignOut(page: Page): Promise<HubSignOut> {
 export async function signOut(page: Page): Promise<HubSignOut> {
   await page.getByRole("button", { name: text("account.signOut") }).click();
   const atHub = hubSignOut(page);
-  await page
-    .getByTestId("confirm")
-    .getByRole("button", { name: text("account.signOut") })
-    .click();
+  await (await signOutConfirm(page)).click();
   const answered = await atHub;
   await expect(page.getByTestId("welcome-ended")).toBeVisible({ timeout: 20_000 });
   return answered;

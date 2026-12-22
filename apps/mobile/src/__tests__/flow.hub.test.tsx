@@ -26,7 +26,7 @@ import { SessionController } from "../session/controller";
 import { IndexedDbSecretStore } from "../session/indexedDbStore";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { nodeFetch } from "../testing/nodeFetch";
-import { typePhrase } from "../testing/phrase";
+import { confirmSignOut, typePhrase } from "../testing/phrase";
 import { ROUTES } from "../testing/routes";
 
 // This project runs with the native preset, which would pick
@@ -195,8 +195,7 @@ it("creates an account, sets up and reads the profile with a post, edits it and 
   await fireEvent.press(screen.getByRole("button", { name: en["ownProfile.account"] }));
   await heading(en["account.title"]);
   await fireEvent.press(screen.getByRole("button", { name: en["account.signOut"] }));
-  const confirm = await screen.findAllByRole("button", { name: en["account.signOut"] }, WAIT);
-  await fireEvent.press(confirm.at(-1) as (typeof confirm)[number]);
+  await confirmSignOut(en);
   expect(await screen.findByText(en["welcome.signedOut"], {}, WAIT)).toBeOnTheScreen();
   // The person has the words, so nothing of the account stays here.
   expect(await readAccountRecord(new IndexedDbSecretStore(browser.indexedDB))).toBeNull();

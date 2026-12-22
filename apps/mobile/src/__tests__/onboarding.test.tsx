@@ -14,7 +14,7 @@ import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
 import { nodePhotoEncoder } from "../testing/nodePhotos";
-import { putPhraseOff, typePhrase } from "../testing/phrase";
+import { confirmSignOut, putPhraseOff, typePhrase } from "../testing/phrase";
 import { ROUTES } from "../testing/routes";
 import { environmentFor, newDevice, type TestDevice } from "../testing/session";
 
@@ -57,8 +57,10 @@ async function renderApp(
 const heading = (name: string) => screen.findByRole("heading", { name });
 const button = (name: string) => screen.findByRole("button", { name });
 
-/** The question before a sign-out that also gives up an unfinished post. */
-const UNSENT = `${en["account.confirmDue"]} ${en["account.confirmUnsent"]}`;
+/** The question before a sign-out of `@quill`, who has not kept the phrase. */
+const QUESTION = `${en["account.confirm"].replace("{handle}", "\u2068@quill\u2069")} ${en["account.confirmDue"]}`;
+/** The question that also gives up an unfinished post. */
+const UNSENT = `${QUESTION} ${en["account.confirmUnsent"]}`;
 
 /** Walks from the welcome screen to the profile setup. */
 async function createAccount() {
@@ -103,9 +105,7 @@ it("creates an account, sets up the profile, shows it and signs out", async () =
   await heading(en["account.title"]);
   await fireEvent.press(await button(en["account.signOut"]));
   // The confirmation asks first; its own button signs out.
-  await screen.findByText(en["account.confirmDue"]);
-  const signOuts = await screen.findAllByRole("button", { name: en["account.signOut"] });
-  await fireEvent.press(signOuts.at(-1) as (typeof signOuts)[number]);
+  await confirmSignOut(en);
   await heading(en["signedOut.title"]);
   expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(1);
 
@@ -179,8 +179,7 @@ it("keeps the device signed in when the hub does not take the sign-out", async (
   await heading(en["account.title"]);
   hub.queue("POST /identity/accounts/{account}/sign-outs", "lost");
   await fireEvent.press(await button(en["account.signOut"]));
-  const signOuts = await screen.findAllByRole("button", { name: en["account.signOut"] });
-  await fireEvent.press(signOuts.at(-1) as (typeof signOuts)[number]);
+  await confirmSignOut(en);
   expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
   expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
   // Only a copy of a post that may still arrive offers to sign out anyway.
@@ -207,15 +206,14 @@ it("gives an unfinished post up before signing out, and stays signed in while a 
   await heading(en["account.title"]);
   await fireEvent.press(await button(en["account.signOut"]));
   expect(await screen.findByText(UNSENT)).toBeOnTheScreen();
-  expect(screen.queryByText(en["account.confirmDue"])).toBeNull();
+  expect(screen.queryByText(QUESTION)).toBeNull();
   // The hub has no such post, by its clock 60 seconds after the copy left:
   // a copy may still arrive for 371 seconds after it.
   hub.queue("GET /posts/{post_id}", {
     ...problem(404, "post_not_found"),
     headers: { Date: "Fri, 15 Jan 2027 08:01:00 GMT" },
   });
-  const signOuts = await screen.findAllByRole("button", { name: en["account.signOut"] });
-  await fireEvent.press(signOuts.at(-1) as (typeof signOuts)[number]);
+  await confirmSignOut(en);
   expect(await screen.findByText(/Try again in 6 minutes\./)).toBeOnTheScreen();
   expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
   expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(0);
@@ -263,8 +261,7 @@ it("gives up a post with photos that nothing signed yet before signing out", asy
   await heading(en["account.title"]);
   await fireEvent.press(await button(en["account.signOut"]));
   expect(await screen.findByText(UNSENT)).toBeOnTheScreen();
-  const signOuts = await screen.findAllByRole("button", { name: en["account.signOut"] });
-  await fireEvent.press(signOuts.at(-1) as (typeof signOuts)[number]);
+  await confirmSignOut(en);
   expect(await heading(en["signedOut.title"])).toBeOnTheScreen();
   expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(1);
   // Nothing was registered or posted, so giving it up asked the hub nothing.
@@ -309,10 +306,10 @@ it("closes the sign-out question when the post at stake ends while it is open", 
   await act(async () => answered.resolve());
   await waitFor(() => expect(screen.queryByText(UNSENT)).toBeNull());
   // The question does not turn into the other one under the person's finger.
-  expect(screen.queryByText(en["account.confirmDue"])).toBeNull();
+  expect(screen.queryByText(QUESTION)).toBeNull();
   expect(screen.getAllByRole("button", { name: en["account.signOut"] })).toHaveLength(1);
   await fireEvent.press(await button(en["account.signOut"]));
-  expect(await screen.findByText(en["account.confirmDue"])).toBeOnTheScreen();
+  expect(await screen.findByText(QUESTION)).toBeOnTheScreen();
   expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(0);
 });
 
@@ -330,8 +327,7 @@ it("signs out from the profile step when the hub no longer accepts the device", 
   await fireEvent.press(await button(en["account.signOut"]));
   await heading(en["account.title"]);
   await fireEvent.press(await button(en["account.signOut"]));
-  const signOuts = await screen.findAllByRole("button", { name: en["account.signOut"] });
-  await fireEvent.press(signOuts.at(-1) as (typeof signOuts)[number]);
+  await confirmSignOut(en);
   expect(await heading(en["signedOut.title"])).toBeOnTheScreen();
   expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(1);
   // The device may hold the only copy of the words, so it offers them once more.

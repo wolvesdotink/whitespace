@@ -1,7 +1,8 @@
 import { IconButton, List, Panel, PillButton, Text, TextField } from "@whitespace/ui";
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
+import type { TextInput } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
@@ -59,7 +60,14 @@ export function DeleteScreen({
   const [expected, setExpected] = useState<Expected | null>(null);
   const [typed, setTyped] = useState("");
   const [sent, setSent] = useState(false);
-  const { confirming, ask, cancel, trigger } = useConfirmation();
+  // The question closes when another tab confirms the phrase: from then on
+  // it asks for the words.
+  const { confirming, ask, cancel, close, trigger } = useConfirmation(state.phraseDue);
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const reset = () => {
+    setTyped("");
+    setSent(false);
+  };
 
   useEffect(() => {
     let live = true;
@@ -91,6 +99,9 @@ export function DeleteScreen({
   const busy = state.busy !== null;
   const problem = sent ? state.problem : null;
   const phraseProblem = problem?.kind === "phrase" || problem?.kind === "sign_in" ? problem : null;
+  useEffect(() => {
+    if (phraseProblem !== null) field.current?.focus();
+  }, [phraseProblem]);
 
   return (
     <ActionScreen
@@ -110,7 +121,7 @@ export function DeleteScreen({
               onDelete(state.phraseDue ? null : typed);
             }}
             onCancel={() => {
-              setTyped("");
+              reset();
               cancel();
             }}
             busy={busy}
@@ -118,6 +129,7 @@ export function DeleteScreen({
               ready,
               field: !state.phraseDue ? (
                 <PhraseField
+                  ref={field}
                   value={typed}
                   onChangeText={setTyped}
                   {...(phraseProblem !== null && {
@@ -157,7 +169,10 @@ export function DeleteScreen({
           <PillButton
             ref={trigger}
             label={intl.formatMessage({ id: "deleteAccount.delete" })}
-            onPress={ask}
+            onPress={() => {
+              reset();
+              ask();
+            }}
             disabled={busy}
           />
         )
@@ -195,7 +210,12 @@ export function DeleteScreen({
         <Text>{intl.formatMessage({ id: "deleteAccount.exportFirst" })}</Text>
         <PillButton
           label={intl.formatMessage({ id: "account.export" })}
-          onPress={() => router.push("/export-data")}
+          onPress={() => {
+            // This screen stays under the next one: no words stay in it.
+            reset();
+            close();
+            router.push("/export-data");
+          }}
           disabled={busy}
         />
       </Panel>
