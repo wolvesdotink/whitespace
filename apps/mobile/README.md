@@ -440,7 +440,7 @@ Tab is unchanged and still stops at every control of every entry. On iOS and And
 - Taking a photo with the camera, filters, and editing a photo beyond choosing its frame.
 - A draft or a pending post that outlives the tab.
 - A native photo picker and encoder: the native builds have no `pickPhotos` or `encodePhoto`, so their composer shows no "Add photos".
-- Posting photos to a story.
+- Posting photos to a story. The client core signs and verifies image stories, but the app leaves them out of the stories screen without notice until the image story viewer exists. It does not count them into failed, because the sentence for failed stories says they could not be checked, which is not true of a story this version cannot show.
 - Photo and video stories, the camera, mentions and the paid-partnership label in a story; unopened previews first in the story row, the own account's preview with a way to write a story, and live updates of the row; swipe gestures in the viewer; image and video stories; likes and replies of stories, a view count, the archive and highlights; and a story draft that outlives a reload.
 - A compact composer for many photos: thumbnails three across at 360 pixels, each with "Add description", and a photo opened full width with its frame, move and remove, keeping the full preview for one or two photos. Today each photo shows at full width with its field and buttons: with 10 photos the form is 6,729 pixels tall at 360 by 780 (8.6 screens) and 7,332 on a desktop, with 52 Tab stops before Post.
 - An end to the lease of a manifest no post names: the hub should let such a manifest's lease run out after a while, so one left behind in the ways "Known gaps" lists is deleted. This is a change to the hub's media module, not to the app.

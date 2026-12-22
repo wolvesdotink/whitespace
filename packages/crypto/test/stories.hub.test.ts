@@ -77,6 +77,7 @@ test("a text story is published, read back verified and once, refused when tampe
   const read = await readAccountStories({ client: reader, viewer, account });
   if (!read.ok) throw new Error(read.error.message);
   expect(read.failed).toBe(0);
+  expect(read.delisted).toBe(0);
   expect(read.stories).toHaveLength(1);
   const shown = read.stories[0];
   if (shown === undefined) throw new Error("no story");
@@ -92,7 +93,7 @@ test("a text story is published, read back verified and once, refused when tampe
   const through = (edit: (list: Listed) => void) =>
     createApiClient({ baseUrl: hub.url, fetch: editing(edit) });
   const tampered = await readAccountStories({ client: through(tamper), viewer, account });
-  expect(tampered).toEqual({ ok: true, stories: [], failed: 1 });
+  expect(tampered).toEqual({ ok: true, stories: [], failed: 1, delisted: 0 });
   // A story served again, under its own id and under another, shows once;
   // both repeats fail.
   const twice = await readAccountStories({
@@ -106,7 +107,7 @@ test("a text story is published, read back verified and once, refused when tampe
     viewer,
     account,
   });
-  expect(twice.ok && [twice.stories.length, twice.failed]).toEqual([1, 2]);
+  expect(twice.ok && [twice.stories.length, twice.failed, twice.delisted]).toEqual([1, 2, 0]);
   // A viewer whose clock reached the end leaves the story out, and does
   // not count it against the hub.
   const late = crypto.createViewerState(hub.rootKey, () => unixSeconds(systemClock() + 86_400));
@@ -114,6 +115,7 @@ test("a text story is published, read back verified and once, refused when tampe
     ok: true,
     stories: [],
     failed: 0,
+    delisted: 0,
   });
 
   expect(await deleteStory({ client, storyId: story.storyIdText })).toEqual({ ok: true });
@@ -121,6 +123,7 @@ test("a text story is published, read back verified and once, refused when tampe
     ok: true,
     stories: [],
     failed: 0,
+    delisted: 0,
   });
 });
 

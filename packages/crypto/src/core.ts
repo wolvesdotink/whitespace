@@ -459,16 +459,28 @@ function verifiedStory(module: Module, made: wasm.VerifiedStory): VerifiedStory 
   try {
     let content: VerifiedStoryContent;
     if (made.kind === "image") {
+      const manifestIdText = made.manifestIdText;
+      const imageOriginal = made.imageOriginal;
+      const aspectRatio = made.aspectRatio;
       const mediaTypeCode = made.imageMediaType;
+      const imageSize = made.imageSize;
+      if (
+        manifestIdText === undefined ||
+        imageOriginal === undefined ||
+        aspectRatio === undefined ||
+        mediaTypeCode === undefined ||
+        imageSize === undefined
+      ) {
+        throw new CryptoError("unexpected");
+      }
       content = Object.freeze({
         kind: "image" as const,
-        manifestIdText: made.manifestIdText ?? "",
-        imageOriginal: made.imageOriginal ?? "",
-        aspectRatio: made.aspectRatio ?? 4,
+        manifestIdText,
+        imageOriginal,
+        aspectRatio,
         altText: made.altText ?? null,
-        imageSize: made.imageSize ?? 0,
-        imageMediaType:
-          mediaTypeCode === undefined ? null : (module.mediaTypeMime(mediaTypeCode) ?? null),
+        imageSize,
+        imageMediaType: module.mediaTypeMime(mediaTypeCode) ?? null,
         imageLocations: Object.freeze([...made.imageLocations]),
       });
     } else {
@@ -984,8 +996,9 @@ export class Session {
     const bytes = plainCopy(manifest);
     const language = options.language === undefined ? undefined : wellFormed(options.language);
     const paid = options.paidPartnership ?? false;
-    const made = moduleDraft(this.#module, draft);
-    return signedStory(call(() => this.#session.signImageStory(made, bytes, language, paid, time)));
+    return withDraft(this.#module, draft, (made) =>
+      signedStory(call(() => this.#session.signImageStory(made, bytes, language, paid, time))),
+    );
   }
 
   /**

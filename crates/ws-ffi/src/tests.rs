@@ -9,15 +9,18 @@
 
 use serde_json::Value;
 use ws_crypto::{SignatureAlgorithm, VerifyingKey};
+use ws_protocol::directory::{
+    HubKeyCertificate, HubKeyRole, HubKeyState, KeyStanding, RootKeyStatement,
+};
 use ws_protocol::identity::{
-    Audience, HttpRequest, RequestSignature, SignedAccountDeletion, SignedDeviceCertificate,
-    SignedDeviceRevocation, SignedSignOut, canonical_request,
+    Audience, DeviceCertificate, HttpRequest, RequestSignature, SignedAccountDeletion,
+    SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut, canonical_request,
 };
 use ws_protocol::post::{DirectoryAnswers, KeyStatus, Receipts, SignedPost as ProtocolPost};
 use ws_protocol::{AccountId, ENVELOPE_HEADER_LEN, KeyId, UnixTime};
 
 use crate::stored::{self, Kind};
-use crate::{ErrorCode, PostDraft, RootKey, Session, StaffKey};
+use crate::{DraftImage, ErrorCode, PostDraft, RootKey, Session, StaffKey, ViewerState};
 
 const IDENTITY: &str = include_str!("../../ws-protocol/tests/vectors/identity-v1.json");
 const POSTS: &str = include_str!("../../ws-protocol/tests/vectors/posts-v1.json");
@@ -651,29 +654,22 @@ fn a_text_story_matches_the_vector_and_only_a_publishable_one_is_signed() {
 fn an_image_story_signs_and_verifies_through_the_client_core() {
     let v = json(STORIES);
     let pv = json(POSTS);
-    let account = account(&v, "account");
-    let device = session(&pv, "creator", &account, POSTS_HUB);
+    let account_bytes = account(&v, "account");
+    let device = session(&pv, "creator", &account_bytes, POSTS_HUB);
     let created_at: u64 = 1_800_000_000;
-    let original = crate::content_id(b"test-image-bytes-for-story");
-    let draft = PostDraft {
-        blocks: vec![crate::DraftBlock::Image {
-            image: crate::DraftImage {
-                content_id: original.clone(),
-                size: 1024,
-                media_type: 1,
-                width: 1080,
-                height: 1920,
-                aspect_ratio: 4,
-                alt_text: "A lake at dawn".to_owned(),
-            },
-        }],
-        language: None,
+    let image = DraftImage {
+        content_id: crate::content_id(b"test-image-bytes-for-story"),
+        size: 1024,
+        media_type: 1,
+        width: 1080,
+        height: 1920,
+        aspect_ratio: 4,
+        alt_text: "A lake at dawn".to_owned(),
     };
     let provider = [0xaa; 32];
     let manifest = device
-        .sign_story_manifest(&draft, &provider, created_at)
+        .sign_story_manifest(&image, &provider, created_at)
         .unwrap();
-    // The manifest expires at created_at plus 86400 seconds.
     let device_vk = VerifyingKey::from_bytes(&verifying_key(&pv, "creator")).unwrap();
     let manifest_verified = ws_protocol::SignedManifest::from_bytes(&manifest.envelope)
         .unwrap()
@@ -685,7 +681,7 @@ fn an_image_story_signs_and_verifies_through_the_client_core() {
     );
     let story = device
         .sign_image_story(
-            &draft,
+            &image,
             &manifest.envelope,
             Some("en".to_owned()),
             false,
@@ -693,12 +689,18 @@ fn an_image_story_signs_and_verifies_through_the_client_core() {
         )
         .unwrap();
     assert_eq!(story.story_id_text, crate::content_id_text(&story.envelope));
-    // Verify through the reference verifier with a publication record.
+    // Verify through ViewerState::verify_story with a publication record.
+    let hub_root_key =
+        ws_crypto::SigningKey::from_random_seed(SignatureAlgorithm::MlDsa87, &[0xa1; 32]);
     let hub_media_key = ws_crypto::SigningKey::from_random_seed(
         SignatureAlgorithm::MlDsa65,
         &seed(&v, "hub-media"),
     );
-    let account_id = AccountId::from_bytes(account.try_into().unwrap());
+    let hub_directory_key =
+        ws_crypto::SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[0xa2; 32]);
+    let account_root_key =
+        ws_crypto::SigningKey::from_random_seed(SignatureAlgorithm::MlDsa87, &[0xb1; 32]);
+    let account_id = AccountId::from_bytes(account_bytes.clone().try_into().unwrap());
     let pub_time = UnixTime::from_secs(created_at);
     let manifest_id = ws_protocol::ContentId::from_bytes(&manifest.manifest_id).unwrap();
     let receipts = Receipts::new(pub_time, Some((manifest_id, pub_time)));
@@ -711,6 +713,93 @@ fn an_image_story_signs_and_verifies_through_the_client_core() {
     .unwrap()
     .sign(&hub_media_key)
     .unwrap();
+    let media_cert = HubKeyCertificate::new(
+        HubKeyRole::Media,
+        hub_media_key.verifying_key(),
+        UnixTime::from_secs(created_at - 86_400),
+        UnixTime::from_secs(created_at + 30 * 86_400),
+        HubKeyState::Active,
+    )
+    .unwrap()
+    .sign(&hub_root_key)
+    .unwrap();
+    let directory_cert = HubKeyCertificate::new(
+        HubKeyRole::Directory,
+        hub_directory_key.verifying_key(),
+        UnixTime::from_secs(created_at - 86_400),
+        UnixTime::from_secs(created_at + 30 * 86_400),
+        HubKeyState::Active,
+    )
+    .unwrap()
+    .sign(&hub_root_key)
+    .unwrap();
+    let root_statement = RootKeyStatement::new(
+        account_id,
+        account_root_key.verifying_key(),
+        UnixTime::from_secs(created_at - 3_600),
+        UnixTime::from_secs(created_at - 60),
+    )
+    .unwrap()
+    .sign(&hub_directory_key)
+    .unwrap();
+    let device_cert = DeviceCertificate::new(
+        account_id,
+        &device_vk,
+        UnixTime::from_secs(created_at - 3_000),
+    )
+    .unwrap()
+    .sign(&account_root_key)
+    .unwrap();
+    let standing = KeyStanding::new(
+        account_id,
+        UnixTime::from_secs(created_at - 60),
+        UnixTime::from_secs(created_at - 2_900),
+        device_cert,
+        None,
+    )
+    .unwrap()
+    .sign(&hub_directory_key)
+    .unwrap();
+    let viewer = ViewerState::new(hub_root_key.verifying_key().as_bytes()).unwrap();
+    viewer
+        .add_hub_key_certificate(directory_cert.as_bytes(), created_at)
+        .unwrap();
+    viewer
+        .add_hub_key_certificate(media_cert.as_bytes(), created_at)
+        .unwrap();
+    viewer
+        .pin_root_key(&account_bytes, root_statement.as_bytes(), created_at)
+        .unwrap();
+    let verified = viewer
+        .verify_story(
+            record.as_bytes(),
+            &story.envelope,
+            Some(manifest.envelope.clone()),
+            vec![standing.as_bytes().to_vec()],
+            &account_bytes,
+            created_at,
+        )
+        .unwrap();
+    assert_eq!(verified.story_id_text, story.story_id_text);
+    assert_eq!(verified.published_at + 86_400, verified.expires_at);
+    match &verified.content {
+        crate::VerifiedStoryContent::Image {
+            manifest_id_text,
+            image_original,
+            aspect_ratio,
+            alt_text,
+            image_size,
+            ..
+        } => {
+            assert_eq!(*manifest_id_text, manifest.manifest_id_text);
+            assert!(!image_original.is_empty());
+            assert_eq!(*aspect_ratio, 4);
+            assert_eq!(alt_text.as_deref(), Some("A lake at dawn"));
+            assert_eq!(*image_size, 1024);
+        }
+        crate::VerifiedStoryContent::Text { .. } => panic!("expected Image, got Text"),
+    }
+    // Also verify through the reference verifier, as before.
     let directory = DirectoryAnswers::from_hub_records()
         .with_device_key(&device_vk, account_id, KeyStatus::Active)
         .with_hub_media_key(hub_media_key.verifying_key(), KeyStatus::Active);
@@ -735,68 +824,76 @@ fn image_story_signing_refuses_wrong_drafts() {
     let device = session(&pv, "creator", &account, POSTS_HUB);
     let created_at: u64 = 1_800_000_000;
     let original = crate::content_id(b"test-image-bytes");
+    let image = DraftImage {
+        content_id: original.clone(),
+        size: 1024,
+        media_type: 1,
+        width: 1080,
+        height: 1920,
+        aspect_ratio: 4,
+        alt_text: String::new(),
+    };
     let draft = PostDraft {
         blocks: vec![crate::DraftBlock::Image {
-            image: crate::DraftImage {
-                content_id: original.clone(),
-                size: 1024,
-                media_type: 1,
-                width: 1080,
-                height: 1920,
-                aspect_ratio: 4,
-                alt_text: String::new(),
-            },
+            image: image.clone(),
         }],
         language: None,
     };
     let provider = [0xaa; 32];
     let manifest = device
-        .sign_story_manifest(&draft, &provider, created_at)
+        .sign_story_manifest(&image, &provider, created_at)
         .unwrap();
     // A manifest without an expiry time (from sign_manifest, not sign_story_manifest).
     let lasting_manifest = device.sign_manifest(&draft, &provider, created_at).unwrap();
+    // Lasting manifest.
     assert_eq!(
-        code(device.sign_image_story(&draft, &lasting_manifest.envelope, None, false, created_at)),
-        ErrorCode::LastingManifest
+        code(device.sign_image_story(&image, &lasting_manifest.envelope, None, false, created_at)),
+        ErrorCode::LastingManifest,
+        "lasting manifest"
     );
-    // A manifest of another original.
-    let other_original = crate::content_id(b"other-image-bytes");
-    let other_draft = PostDraft {
-        blocks: vec![crate::DraftBlock::Image {
-            image: crate::DraftImage {
-                content_id: other_original,
-                size: 512,
-                media_type: 1,
-                width: 1080,
-                height: 1920,
-                aspect_ratio: 4,
-                alt_text: String::new(),
-            },
-        }],
-        language: None,
+    // Manifest of another original.
+    let other = DraftImage {
+        content_id: crate::content_id(b"other-image-bytes"),
+        ..image.clone()
     };
     assert_eq!(
-        code(device.sign_image_story(&other_draft, &manifest.envelope, None, false, created_at)),
-        ErrorCode::ManifestMismatch
+        code(device.sign_image_story(&other, &manifest.envelope, None, false, created_at)),
+        ErrorCode::ManifestMismatch,
+        "manifest of another original"
     );
-    // An aspect ratio other than 9:16.
-    let wrong_ratio = PostDraft {
-        blocks: vec![crate::DraftBlock::Image {
-            image: crate::DraftImage {
-                content_id: original,
-                size: 1024,
-                media_type: 1,
-                width: 1000,
-                height: 1000,
-                aspect_ratio: 1,
-                alt_text: String::new(),
-            },
-        }],
-        language: None,
+    // Aspect ratio other than 9:16.
+    let square = DraftImage {
+        content_id: original,
+        width: 1000,
+        height: 1000,
+        aspect_ratio: 1,
+        ..image.clone()
     };
     assert_eq!(
-        code(device.sign_image_story(&wrong_ratio, &manifest.envelope, None, false, created_at)),
-        ErrorCode::Malformed
+        code(device.sign_image_story(&square, &manifest.envelope, None, false, created_at)),
+        ErrorCode::Malformed,
+        "aspect ratio other than 9:16"
+    );
+    // created_at at the top of the range.
+    assert_eq!(
+        code(device.sign_story_manifest(&image, &provider, u64::MAX - 86_400)),
+        ErrorCode::InvalidInput,
+        "created_at at the top of the range"
+    );
+    // Expiring manifest to sign_post.
+    assert_eq!(
+        code(device.sign_post(&draft, Some(&manifest.envelope), created_at)),
+        ErrorCode::ExpiringManifest,
+        "expiring manifest to sign_post"
+    );
+    // Manifest too old at created_at.
+    let old = device
+        .sign_story_manifest(&image, &provider, created_at - 400)
+        .unwrap();
+    assert_eq!(
+        code(device.sign_image_story(&image, &old.envelope, None, false, created_at)),
+        ErrorCode::Expired,
+        "manifest too old at created_at"
     );
 }
 

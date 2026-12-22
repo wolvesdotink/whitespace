@@ -599,18 +599,42 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
                 assert_eq!(text.as_str(), fields["content"]["text"], "{name}");
             }
             ws_ffi::VerifiedStoryContent::Image {
-                image_original,
                 manifest_id_text,
-                ..
+                image_original,
+                aspect_ratio,
+                alt_text,
+                image_size,
+                image_media_type,
+                image_locations,
             } => {
                 assert_eq!(
                     image_original.as_str(),
                     fields["content"]["original"],
                     "{name}"
                 );
+                assert_eq!(
+                    manifest_id_text.as_str(),
+                    fields["content"]["manifest"],
+                    "{name}"
+                );
+                assert_eq!(
+                    *aspect_ratio,
+                    fields["content"]["aspect_ratio"].as_u64().unwrap() as u8,
+                    "{name}"
+                );
+                assert_eq!(
+                    alt_text.as_deref(),
+                    fields["content"]["alt_text"].as_str(),
+                    "{name}"
+                );
+                assert!(*image_size > 0, "{name}: image_size must be positive");
                 assert!(
-                    !manifest_id_text.is_empty(),
-                    "{name}: image story must have a manifest id"
+                    *image_media_type > 0,
+                    "{name}: image_media_type must be set"
+                );
+                assert!(
+                    !image_locations.is_empty(),
+                    "{name}: image_locations must not be empty"
                 );
             }
         }

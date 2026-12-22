@@ -135,7 +135,6 @@ export {
   saveViewerState,
 } from "./store.ts";
 export {
-  type DisplayHint,
   deleteStory,
   type FollowedStory,
   publishStory,

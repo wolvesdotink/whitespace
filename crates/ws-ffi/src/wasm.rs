@@ -76,6 +76,14 @@ fn number(value: u64) -> JsResult<f64> {
     }
 }
 
+/// The single image of `draft`, or `InvalidInput`.
+fn single_image(draft: &crate::PostDraft) -> JsResult<&crate::DraftImage> {
+    match draft.blocks.as_slice() {
+        [crate::DraftBlock::Image { image }] => Ok(image),
+        _ => Err(js_error(ErrorCode::InvalidInput.into())),
+    }
+}
+
 /// Copies a secret into a new JavaScript array and wipes the original.
 fn secret_out(mut bytes: Vec<u8>) -> Uint8Array {
     let out = Uint8Array::from(bytes.as_slice());
@@ -547,9 +555,10 @@ impl Session {
         provider: &[u8],
         created_at: f64,
     ) -> JsResult<SignedManifest> {
+        let image = single_image(&draft.0)?;
         wrap(
             self.0
-                .sign_story_manifest(&draft.0, provider, time(created_at)?),
+                .sign_story_manifest(image, provider, time(created_at)?),
         )
         .map(SignedManifest)
     }
@@ -564,8 +573,9 @@ impl Session {
         paid_partnership: bool,
         created_at: f64,
     ) -> JsResult<SignedStory> {
+        let image = single_image(&draft.0)?;
         wrap(self.0.sign_image_story(
-            &draft.0,
+            image,
             manifest,
             language,
             paid_partnership,
@@ -1174,7 +1184,7 @@ impl VerifiedComment {
     }
 }
 
-/// A signed text story.
+/// A signed story.
 #[wasm_bindgen]
 pub struct SignedStory(crate::SignedStory);
 

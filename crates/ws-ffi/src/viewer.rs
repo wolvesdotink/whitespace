@@ -466,20 +466,21 @@ impl ViewerState {
                 text: text.text().to_owned(),
             },
             StoryContent::Image { image, .. } => {
-                let entry = manifest.and_then(|m| m.object(&image.original()));
+                let entry = manifest
+                    .and_then(|m| m.object(&image.original()))
+                    .ok_or(ErrorCode::Unexpected)?;
+                let fields = image_fields(entry);
                 VerifiedStoryContent::Image {
                     manifest_id_text: contents
                         .manifest()
                         .map(|id| id.to_text())
-                        .unwrap_or_default(),
+                        .ok_or(ErrorCode::Unexpected)?,
                     image_original: image.original().to_text(),
                     aspect_ratio: image.aspect_ratio().code(),
                     alt_text: image.alt_text().map(str::to_owned),
-                    image_size: entry.map(ObjectEntry::size).unwrap_or(0),
-                    image_media_type: entry.map(|e| e.media_type().code()).unwrap_or(0),
-                    image_locations: entry
-                        .map(|e| e.locations().iter().map(|p| hex(p.as_bytes())).collect())
-                        .unwrap_or_default(),
+                    image_size: fields.size,
+                    image_media_type: fields.media_type_code,
+                    image_locations: fields.locations,
                 }
             }
         };
@@ -569,22 +570,41 @@ fn block_view(block: &Block, manifest: Option<&Manifest>) -> PostBlock {
         },
         Block::Image(image) => {
             let entry = manifest.and_then(|m| m.object(&image.original()));
+            let fields = entry.map(image_fields);
             PostBlock {
                 kind: BlockKind::Image,
                 image_original: Some(image.original().to_text()),
                 aspect_ratio: Some(image.aspect_ratio().code()),
                 alt_text: image.alt_text().map(str::to_owned),
-                image_size: entry.map(ObjectEntry::size),
-                image_media_type: entry.map(|e| e.media_type().code()),
-                image_locations: entry
-                    .map(|e| e.locations().iter().map(|p| hex(p.as_bytes())).collect())
-                    .unwrap_or_default(),
+                image_size: fields.as_ref().map(|f| f.size),
+                image_media_type: fields.as_ref().map(|f| f.media_type_code),
+                image_locations: fields.map(|f| f.locations).unwrap_or_default(),
                 ..empty
             }
         }
         // An unknown block: the app draws a neutral fallback card (posts
         // section 7).
         Block::Unsupported(_) => empty,
+    }
+}
+
+/// The fields of one image that the verified manifest holds.
+struct ImageFields {
+    size: u64,
+    media_type_code: u16,
+    locations: Vec<String>,
+}
+
+/// The image fields of a verified manifest entry.
+fn image_fields(entry: &ObjectEntry) -> ImageFields {
+    ImageFields {
+        size: entry.size(),
+        media_type_code: entry.media_type().code(),
+        locations: entry
+            .locations()
+            .iter()
+            .map(|p| hex(p.as_bytes()))
+            .collect(),
     }
 }
 

@@ -2489,6 +2489,7 @@ export class SessionController {
       if (!list.ok) return { ok: false, problem: problemOf(list.error) };
       if (!live() || this.#othersPins !== viewer) return unexpected;
       const stories = list.stories
+        .filter((shown) => shown.story.content.kind === "text")
         .map(
           (shown): Story => ({
             id: shown.story.storyIdText,
