@@ -1,0 +1,128 @@
+//! The bodies of requests and answers.
+
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+/// The body of `POST /projects`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CreateProjectInput {
+    /// The name: 1 to 60 grapheme clusters, at least one letter, number
+    /// or emoji, same character rules as a display name.
+    pub name: String,
+    /// The description: 0 to 300 grapheme clusters, at most 5 line
+    /// breaks, same character rules as a bio.
+    #[serde(default)]
+    pub description: String,
+    /// 32 lowercase hex digits the client drew at random. A retry with
+    /// the same key returns the existing project.
+    pub creation_key: String,
+}
+
+/// One project as a member sees it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProjectViewResponse {
+    /// The id, 32 lowercase hex digits.
+    #[schema(example = "8f14e45fceea167a5a36dedd4bea2543")]
+    pub id: String,
+    /// The name.
+    pub name: String,
+    /// The description.
+    pub description: String,
+    /// Seconds since the Unix epoch.
+    pub created_at: i64,
+    /// Whether the project is private.
+    pub is_private: bool,
+    /// The caller's role: `owner`, `admin` or `contributor`.
+    pub role: String,
+}
+
+/// One project in a list.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProjectEntry {
+    /// The id, 32 lowercase hex digits.
+    #[schema(example = "8f14e45fceea167a5a36dedd4bea2543")]
+    pub id: String,
+    /// The name.
+    pub name: String,
+    /// The caller's role.
+    pub role: String,
+}
+
+/// One page of the caller's projects.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProjectPage {
+    /// The projects of this page, newest membership first.
+    pub projects: Vec<ProjectEntry>,
+    /// The cursor of the next page, or null on the last page.
+    pub next_cursor: Option<String>,
+}
+
+/// The body of `POST /projects/{id}/invitations`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct ProjectInviteInput {
+    /// The account to invite, 32 lowercase hex digits.
+    pub account: String,
+    /// The role: `contributor` or `admin`.
+    pub role: String,
+}
+
+/// One open invitation, as the invited person and the project see it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProjectInvitation {
+    /// The invitation, 32 lowercase hex digits.
+    pub id: String,
+    /// The project, 32 lowercase hex digits.
+    pub project: String,
+    /// The project's name.
+    pub name: String,
+    /// The invited account, 32 lowercase hex digits.
+    pub account: String,
+    /// The offered role.
+    pub role: String,
+    /// Who invited, or null when the hub deleted that account.
+    pub invited_by: Option<String>,
+    /// Seconds since the Unix epoch.
+    pub invited_at: i64,
+}
+
+/// One page of open invitations.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProjectInvitationPage {
+    /// The invitations of this page, newest first.
+    pub invitations: Vec<ProjectInvitation>,
+    /// The cursor of the next page, or null on the last page.
+    pub next_cursor: Option<String>,
+}
+
+/// The membership of a person who accepted an invitation.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProjectAcceptView {
+    /// The project, 32 lowercase hex digits.
+    pub project: String,
+    /// The project's name.
+    pub name: String,
+    /// The caller's role.
+    pub role: String,
+    /// When the caller joined, in seconds since the Unix epoch.
+    pub joined_at: i64,
+}
+
+/// One member of a project.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProjectMemberEntry {
+    /// The account, 32 lowercase hex digits.
+    pub account: String,
+    /// The role.
+    pub role: String,
+    /// When the person joined, in seconds since the Unix epoch.
+    pub joined_at: i64,
+}
+
+/// One page of a project's members.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProjectMemberPage {
+    /// The members of this page, newest first.
+    pub members: Vec<ProjectMemberEntry>,
+    /// The cursor of the next page, or null on the last page.
+    pub next_cursor: Option<String>,
+}

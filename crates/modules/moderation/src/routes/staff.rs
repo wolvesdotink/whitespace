@@ -186,7 +186,7 @@ pub(super) async fn get_case_comment(
     )
     .await?;
     let base64 = |bytes: &[u8]| URL_SAFE_NO_PAD.encode(bytes);
-    let writer = hex(writer.as_bytes());
+    let writer = writer.map(|writer| hex(writer.as_bytes()));
     let Some(held) = held else {
         return Ok(Json(CaseComment {
             writer,

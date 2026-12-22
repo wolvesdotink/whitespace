@@ -108,11 +108,14 @@ pub(crate) async fn export_appeals(
     .await?)
 }
 
-/// Takes the account off its reports and its complaints, in batches, each
-/// its own transaction. They stay with their cases. A second run finds
-/// nothing to change.
+/// Takes the account off the cases about its content, off its reports and
+/// off its complaints, in batches, each its own transaction. The rows stay.
+/// A second run finds nothing to change.
 pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     for sql in [
+        "UPDATE moderation.cases SET author = NULL WHERE case_id IN (
+             SELECT case_id FROM moderation.cases WHERE author = $1
+             ORDER BY seq LIMIT $2 FOR UPDATE)",
         "UPDATE moderation.reports SET reporter = NULL WHERE report_id IN (
              SELECT report_id FROM moderation.reports WHERE reporter = $1
              ORDER BY report_id LIMIT $2 FOR UPDATE)",

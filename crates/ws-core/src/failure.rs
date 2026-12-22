@@ -1,0 +1,110 @@
+//! What a module's routes fail with, and the answer each failure gives.
+
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use tracing::error;
+
+use crate::{ExportError, HandlerError, LookupError, Problem, loggable_database_error};
+
+/// The refusal codes of one module, as they appear in the `code` member of
+/// a problem.
+pub trait RefusalCode: Copy + Send + 'static {
+    /// The name of the module, for the log.
+    const MODULE: &'static str;
+    /// The request does not parse: `malformed`.
+    const MALFORMED: Self;
+    /// The `cursor` of a list does not parse: `invalid_cursor`.
+    const INVALID_CURSOR: Self;
+    /// The `limit` of a list is out of range: `invalid_limit`.
+    const INVALID_LIMIT: Self;
+    /// The hub deleted the caller's account: `account_deleted`.
+    const ACCOUNT_DELETED: Self;
+
+    /// The code as it appears in the problem.
+    fn as_str(self) -> &'static str;
+
+    /// The HTTP status of a refusal with this code.
+    fn status(self) -> StatusCode;
+}
+
+/// Everything a route can fail with.
+#[derive(Debug)]
+pub enum Failure<C> {
+    /// The request breaks a rule. The client gets the code and the detail.
+    Refused {
+        /// Which rule.
+        code: C,
+        /// The sentence that explains it.
+        detail: &'static str,
+    },
+    /// The database failed. The client gets a 503.
+    Database(sqlx::Error),
+    /// The module's own records are inconsistent. The client gets a 500.
+    Internal(&'static str),
+}
+
+impl<C> Failure<C> {
+    /// A refusal with `code`, explained by `detail`.
+    pub const fn refuse(code: C, detail: &'static str) -> Self {
+        Self::Refused { code, detail }
+    }
+
+    /// The failure of an event handler, as the dispatcher logs it.
+    pub fn into_handler_error(self) -> HandlerError {
+        match self {
+            Self::Database(err) => loggable_database_error(&err).into(),
+            Self::Internal(what) => what.into(),
+            Self::Refused { .. } => "a refusal".into(),
+        }
+    }
+}
+
+impl<C> From<sqlx::Error> for Failure<C> {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl<C> From<LookupError> for Failure<C> {
+    fn from(error: LookupError) -> Self {
+        match error {
+            LookupError::Database(err) => Self::Database(err),
+            LookupError::Internal(what) => Self::Internal(what),
+            LookupError::HubKeyUnusable(_) => {
+                Self::Internal("a lookup of another module found a hub key unusable")
+            }
+            LookupError::Busy => Self::Internal("a lookup of another module was busy"),
+        }
+    }
+}
+
+impl<C> From<Failure<C>> for ExportError {
+    fn from(failure: Failure<C>) -> Self {
+        match failure {
+            Failure::Database(err) => Self::Database(err),
+            Failure::Internal(what) => Self::Internal(what),
+            Failure::Refused { .. } => Self::Internal("a read was refused"),
+        }
+    }
+}
+
+impl<C: RefusalCode> IntoResponse for Failure<C> {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Refused { code, detail } => Problem::new(code.status())
+                .with_code(code.as_str())
+                .with_detail(detail)
+                .into_response(),
+            Self::Database(err) => {
+                error!(error = %loggable_database_error(&err), "{}: database error", C::MODULE);
+                Problem::new(StatusCode::SERVICE_UNAVAILABLE)
+                    .with_detail("The database did not answer.")
+                    .into_response()
+            }
+            Self::Internal(what) => {
+                error!(what, "{}: internal error", C::MODULE);
+                Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response()
+            }
+        }
+    }
+}

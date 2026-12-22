@@ -4,7 +4,7 @@ use sqlx::{Postgres, Transaction};
 use ws_core::StaffCaller;
 
 use super::decisions::{Decision, Restrictions, record_decision};
-use super::{Content, id16, random_id};
+use super::{Content, id16, lock_author, random_id};
 use crate::CaseState;
 use crate::error::{Code, Failure};
 
@@ -75,10 +75,20 @@ pub(super) async fn remove_on_reversal(
         Some(open) => id16(open.clone())?,
         None => random_id()?,
     };
-    let withheld = match (reversal.removal, content.comment_id) {
-        (Some(_), Some(comment_id)) => with.comments.withhold(tx, &comment_id, case_id).await?,
-        (Some(_), None) => with.posts.withhold(tx, &content.post_id, case_id).await?,
-        (None, _) => false,
+    // The author's standing is locked after the post id and before the
+    // comment's row, for the case a removal may insert below.
+    let (withheld, author) = match (reversal.removal, content.comment_id) {
+        (Some(_), Some(comment_id)) => {
+            let author = lock_author(tx, with.standing, content.author).await?;
+            let withheld = with.comments.withhold(tx, &comment_id, case_id).await?;
+            (withheld, author)
+        }
+        (Some(_), None) => {
+            let withheld = with.posts.withhold(tx, &content.post_id, case_id).await?;
+            let author = lock_author(tx, with.standing, content.author).await?;
+            (withheld, author)
+        }
+        (None, _) => (false, None),
     };
     // A comment that is gone locks nothing in its withholding, so the
     // contested case's row puts two reversals that remove on the same
@@ -184,7 +194,7 @@ pub(super) async fn remove_on_reversal(
             )
             .bind(&case_id[..])
             .bind(kind)
-            .bind(&content.author.as_bytes()[..])
+            .bind(author.map(|author| *author.as_bytes()))
             .bind(content_id)
             .bind(content.comment_id.map(|_| content.post_id.to_bytes()))
             .bind(CaseState::Open.as_str())

@@ -17,8 +17,7 @@
 mod support;
 
 use openmls::prelude::tls_codec::Serialize as _;
-use support::{CertifiedClient, serialize_key_package};
-use ws_protocol::AccountId;
+use support::{CertifiedClient, account, serialize_key_package};
 
 const APPLICATION_PLAINTEXT_LEN: usize = 100;
 
@@ -32,17 +31,11 @@ struct Sizes {
     application_overhead: usize,
 }
 
-fn test_account(n: u8) -> AccountId {
-    let mut bytes = [0u8; 16];
-    bytes[15] = n;
-    AccountId::from_bytes(bytes)
-}
-
 /// Builds a group of `members`, the last of them added in a commit of its
 /// own, then removes one member.
 fn measure(members: usize) -> Sizes {
     assert!(members >= 2);
-    let mut a = CertifiedClient::new(test_account(0));
+    let mut a = CertifiedClient::new(account(0));
     a.create_group();
 
     // Everyone but A and the last member, in one commit.
@@ -52,7 +45,7 @@ fn measure(members: usize) -> Sizes {
                 clippy::cast_possible_truncation,
                 reason = "test with small member counts"
             )]
-            let c = CertifiedClient::new(test_account(i as u8));
+            let c = CertifiedClient::new(account(i as u8));
             c.key_package()
         })
         .collect();
@@ -66,7 +59,7 @@ fn measure(members: usize) -> Sizes {
         clippy::cast_possible_truncation,
         reason = "test with small member counts"
     )]
-    let mut last = CertifiedClient::new(test_account((members - 1) as u8));
+    let mut last = CertifiedClient::new(account((members - 1) as u8));
     let key_package = last.key_package();
     let key_package_len = serialize_key_package(&key_package).len();
     let (add_commit, welcome) = a.add(&[key_package]);

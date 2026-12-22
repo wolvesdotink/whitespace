@@ -36,14 +36,13 @@ pub(crate) async fn report(
     let content = match report.comment_id {
         None => {
             let Some(author) = with.posts.lock_post(&mut tx, &report.post_id).await? else {
-                return Err(Failure::refuse(
-                    Code::PostNotFound,
-                    "No published post has this id.",
-                ));
+                return Err(post_not_found());
             };
-            lock_active(&mut tx, with.standing, reporter, &[]).await?;
+            if lock_active(&mut tx, with.standing, reporter, &[author]).await? {
+                return Err(post_not_found());
+            }
             Content {
-                author,
+                author: Some(author),
                 post_id: report.post_id,
                 comment_id: None,
             }
@@ -67,7 +66,7 @@ pub(crate) async fn report(
                 return Err(comment_not_visible());
             }
             Content {
-                author: comment.writer,
+                author: Some(comment.writer),
                 post_id: report.post_id,
                 comment_id: Some(comment_id),
             }
@@ -85,7 +84,7 @@ pub(crate) async fn report(
     )
     .bind(&random_id()?[..])
     .bind(content.kind().as_str())
-    .bind(&content.author.as_bytes()[..])
+    .bind(content.author.map(|author| *author.as_bytes()))
     .bind(&content.content_id().to_bytes()[..])
     .bind(content.comment_id.map(|_| content.post_id.to_bytes()))
     .bind(CaseState::Open.as_str())
@@ -139,6 +138,10 @@ pub(crate) async fn report(
     };
     tx.commit().await?;
     Ok(outcome)
+}
+
+fn post_not_found() -> Failure {
+    Failure::refuse(Code::PostNotFound, "No published post has this id.")
 }
 
 fn comment_not_visible() -> Failure {

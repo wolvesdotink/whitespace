@@ -198,9 +198,7 @@ where
             return Err(ws_protocol::Error::SizeMismatch.into());
         }
         let policy = &self.inner.options.uploads;
-        if !policy.serves(&grant.account) {
-            return Err(Refusal::AccountNotServed.into());
-        }
+        policy.check_served(grant.account).await?;
         if self.inner.state.is_delisted(grant.object).await? {
             return Err(Refusal::Delisted.into());
         }

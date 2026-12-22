@@ -26,6 +26,14 @@ export function kindOf(content: ContentRef): Kind | null {
   return kind === "comment" && content.comment_id != null ? kind : null;
 }
 
+/**
+ * The account that wrote what a case names, as the messages take it: its
+ * id, or `none` once the account was deleted, which the message says.
+ */
+export function authorOf(content: ContentRef): string {
+  return content.author ?? "none";
+}
+
 /** Whether the case is closed. The state is read as a string, see `wordFor`. */
 export function closed(view: CaseView): boolean {
   const state: string = view.state;
