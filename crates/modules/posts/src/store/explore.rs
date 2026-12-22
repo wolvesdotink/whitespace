@@ -211,12 +211,11 @@ pub(crate) async fn explore_page(
             from = i64::from(position) + 1;
             read.push(post);
         }
-        let mut kept = servable(&mut tx, directory, hub, records, read).await?;
-        let accounts: Vec<AccountId> = kept.iter().map(|post| post.account).collect();
+        let accounts: Vec<AccountId> = read.iter().map(|post| post.account).collect();
         let gone = standing.deleted(&mut tx, &accounts).await?;
         let closed = reader.closed_to(&mut tx, &accounts).await?;
-        kept.retain(|post| !gone.contains(&post.account) && !closed.contains(&post.account));
-        rows.extend(kept);
+        read.retain(|post| !gone.contains(&post.account) && !closed.contains(&post.account));
+        rows.extend(servable(&mut tx, directory, hub, records, read).await?);
         if rows.len() > take || ended {
             break;
         }
