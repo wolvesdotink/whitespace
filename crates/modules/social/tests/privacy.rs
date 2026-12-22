@@ -47,6 +47,10 @@ const WREN: u8 = 3;
 const FERN: u8 = 4;
 /// An account that follows quill in the second world only.
 const ROOK: u8 = 5;
+/// An account quill blocks in world 1 only, which the script does not follow.
+const LARK: u8 = 6;
+/// An account quill blocks in world 2 only, which the script does not follow.
+const DOVE: u8 = 7;
 /// An id that no account in either world uses.
 const NOBODY: u8 = 0x99;
 
@@ -111,6 +115,10 @@ async fn build(site: &Site, which: u8) {
             site.follow(fern, quill)
                 .await
                 .assert_status(StatusCode::CREATED);
+            // Quill blocks lark in this world only.
+            site.block(quill, account(LARK))
+                .await
+                .assert_status(StatusCode::CREATED);
         }
         _ => {
             // Quill's post has three more likes, before and after moss's,
@@ -149,6 +157,13 @@ async fn build(site: &Site, which: u8) {
             site.follow(wren, fern)
                 .await
                 .assert_status(StatusCode::CREATED);
+            // Quill blocks dove and lark in this world only.
+            site.block(quill, account(DOVE))
+                .await
+                .assert_status(StatusCode::CREATED);
+            site.block(quill, account(LARK))
+                .await
+                .assert_status(StatusCode::CREATED);
         }
     }
 }
@@ -162,6 +177,8 @@ fn requests(template: &str, method: &str) -> Option<Vec<String>> {
         id(account(WREN)),
         id(account(FERN)),
         id(account(ROOK)),
+        id(account(LARK)),
+        id(account(DOVE)),
         id(account(NOBODY)),
         "not-an-id".to_owned(),
     ];
@@ -266,10 +283,28 @@ async fn script(
     let reply = site.call("DELETE", &never_liked, caller).await;
     out.push((format!("delete {never_liked} before any put"), reply));
     for method in ORDER {
-        for (template, route_method) in routes {
-            if route_method != method {
-                continue;
-            }
+        // Sort follow routes before block routes within a put pass, so
+        // the follows succeed before blocks prevent them.
+        let mut templates: Vec<_> = routes
+            .iter()
+            .filter(|(_, m)| m == method)
+            .map(|(t, _)| t.as_str())
+            .collect();
+        if method == "put" {
+            templates.sort_by(|a, b| {
+                let rank = |t: &str| -> u8 {
+                    if t.contains("/following") {
+                        0
+                    } else if t.contains("/post-likes") {
+                        1
+                    } else {
+                        2
+                    }
+                };
+                rank(a).cmp(&rank(b)).then(a.cmp(b))
+            });
+        }
+        for template in &templates {
             let paths = requests(template, method)
                 .unwrap_or_else(|| panic!("the privacy script does not call {method} {template}"));
             for path in paths {
@@ -304,13 +339,14 @@ async fn script(
 
 /// What an account's own routes show of its graph and its likes: its
 /// counts, its following list and its followers list, each walked to the
-/// end, the likes of its post, and which posts it likes.
+/// end, its blocks, the likes of its post, and which posts it likes.
 #[derive(Debug, PartialEq)]
 struct Graph {
     following_count: u64,
     follower_count: u64,
     following: Vec<String>,
     followers: Vec<String>,
+    blocks: Vec<String>,
     likes_of_own_post: (u64, Vec<String>),
     likes: Vec<bool>,
 }
@@ -322,6 +358,7 @@ async fn graph(site: &Site, account: AccountId, own_post: ContentId) -> Graph {
         follower_count,
         following: site.walk(account, false, 100).await,
         followers: site.walk(account, true, 100).await,
+        blocks: site.walk_blocks(account, 100).await,
         likes_of_own_post: site.walk_likers(account, own_post, 100).await,
         likes: site
             .liked(
@@ -453,6 +490,7 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
     assert_ne!(a.follower_count, b.follower_count);
     assert_ne!(a.following, b.following);
     assert_ne!(a.followers, b.followers);
+    assert_ne!(a.blocks, b.blocks);
     assert_ne!(a.likes_of_own_post.0, b.likes_of_own_post.0);
     assert_ne!(a.likes_of_own_post.1, b.likes_of_own_post.1);
     assert_ne!(a.likes, b.likes);
@@ -527,27 +565,26 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
         heads += 1;
     }
     // Every path of the script, and the page that a cursor leads to.
-    assert!(heads > 2 * (7 + 6 + 6 + 1 + 4 + 6 * 6), "{heads}");
+    assert!(heads > 2 * (9 + 6 + 6 + 1 + 4 + 6 * 6), "{heads}");
     assert!(
         one.0
             .iter()
             .any(|(request, _)| request.starts_with("head /social/followers?limit=1&cursor=")),
         "no HEAD of a page that a cursor leads to"
     );
-    // Moss's writes went through in both worlds. The block routes come
-    // before the follow routes in the script's order, so moss blocks quill
-    // before it tries to follow, and the follow is refused. The refusal is
-    // the same indistinguishable 409 in both worlds.
+    // Moss's writes went through in both worlds. The script runs follows
+    // before blocks, so moss follows quill first (201), then the block
+    // ends that follow. The result is the same in both worlds.
     let follow = one
         .0
         .iter()
         .find(|(request, _)| *request == format!("put /social/following/{}", id(account(QUILL))))
         .map(|(_, reply)| reply.status);
-    assert_eq!(follow, Some(StatusCode::CONFLICT));
+    assert_eq!(follow, Some(StatusCode::CREATED));
 
     // The likes routes showed moss its own likes and the likes of its own
     // post, and no other account's like and no other total.
-    let others = [WREN, FERN, ROOK].map(|seed| id(account(seed)));
+    let others = [WREN, FERN, ROOK, LARK, DOVE].map(|seed| id(account(seed)));
     let mut totals = 0;
     for (request, reply) in &one.0 {
         if !request.contains("/social/post-likes") || request.starts_with("head ") {

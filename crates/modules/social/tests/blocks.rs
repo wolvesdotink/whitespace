@@ -25,7 +25,7 @@ async fn a_block_ends_both_follows_and_moves_the_counts(pool: PgPool) {
     let reply = site.block(quill, moss).await;
     assert_eq!(reply.status, StatusCode::CREATED);
     assert_eq!(reply.body["account"], id(moss));
-    assert_eq!(reply.body["following"], true);
+    assert_eq!(reply.body["blocked"], true);
     assert!(reply.header("location").is_some());
     assert_eq!(reply.header("cache-control"), Some("no-store"));
 
@@ -46,14 +46,13 @@ async fn the_blocked_account_cannot_follow_the_blocker(pool: PgPool) {
         .await
         .assert_status(StatusCode::CREATED);
 
-    // Moss tries to follow quill: refused, indistinguishable from the
-    // limit.
+    // Moss tries to follow quill: refused with a neutral code.
     let reply = site.follow(moss, quill).await;
-    reply.assert_refused(StatusCode::CONFLICT, "following_limit_reached");
+    reply.assert_refused(StatusCode::CONFLICT, "follow_not_allowed");
 
     // Quill cannot follow moss either while the block stands.
     let reply = site.follow(quill, moss).await;
-    reply.assert_refused(StatusCode::CONFLICT, "following_limit_reached");
+    reply.assert_refused(StatusCode::CONFLICT, "follow_not_allowed");
 
     // Moss does not learn more than that the follow was refused.
     let reply = site.is_following(moss, quill).await;
@@ -117,9 +116,11 @@ async fn blocking_twice_converges(pool: PgPool) {
     site.block(quill, moss)
         .await
         .assert_status(StatusCode::CREATED);
+    let events_before = site.events("social.blocked").await;
     let reply = site.block(quill, moss).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(site.walk_blocks(quill, 50).await, [id(moss)]);
+    assert_eq!(site.events("social.blocked").await, events_before);
 }
 
 #[sqlx::test(migrations = false)]
@@ -132,9 +133,30 @@ async fn lifting_twice_converges(pool: PgPool) {
     site.unblock(quill, moss)
         .await
         .assert_status(StatusCode::NO_CONTENT);
+    let events_before = site.events("social.unblocked").await;
     let reply = site.unblock(quill, moss).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT);
     assert!(site.walk_blocks(quill, 50).await.is_empty());
+    assert_eq!(site.events("social.unblocked").await, events_before);
+}
+
+#[sqlx::test(migrations = false)]
+async fn block_limit_reached(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = account(1);
+    let limit = i32::try_from(ws_social::BLOCK_LIMIT).unwrap();
+    sqlx::query(
+        "INSERT INTO social.accounts (account, block_count, blocks_issued)
+         VALUES ($1, $2, $2) ON CONFLICT (account) DO UPDATE
+         SET block_count = $2, blocks_issued = $2",
+    )
+    .bind(quill.as_bytes().to_vec())
+    .bind(limit)
+    .execute(&site.pool)
+    .await
+    .unwrap();
+    let reply = site.block(quill, account(2)).await;
+    reply.assert_refused(StatusCode::CONFLICT, "block_limit_reached");
 }
 
 #[sqlx::test(migrations = false)]

@@ -2035,15 +2035,25 @@ export interface components {
         };
         /** @description One page of a list of accounts. */
         AccountPage: {
-            /** @description The accounts of this page, newest follow first. */
+            /** @description The accounts of this page, newest first. */
             accounts: components["schemas"]["AccountEntry"][];
             /**
              * @description The cursor of the next page, or null on the last page. Pass it as
              *     `cursor` to read on. It is a position in this list of the caller,
-             *     so it leads only through the caller's own list, and the other list
+             *     so it leads only through the caller's own list, and another list
              *     refuses it. Treat it as opaque: its format may change.
              */
             next_cursor?: string | null;
+        };
+        /** @description Whether the caller blocks an account. */
+        BlockView: {
+            /**
+             * @description The account, 32 lowercase hex digits.
+             * @example 8f14e45fceea167a5a36dedd4bea2543
+             */
+            account: string;
+            /** @description Whether the caller blocks it. */
+            blocked: boolean;
         };
         /**
          * @description The comment a case names, as the hub holds it now. The hub does not
@@ -8239,7 +8249,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FollowView"];
+                    "application/json": components["schemas"]["BlockView"];
                 };
             };
             /** @description The caller blocks the account now. */
@@ -8250,7 +8260,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FollowView"];
+                    "application/json": components["schemas"]["BlockView"];
                 };
             };
             /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
@@ -8708,7 +8718,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `following_limit_reached`: the caller already follows 5,000 accounts. */
+            /** @description `following_limit_reached`: the caller already follows 5,000 accounts. `follow_not_allowed`: a block between the two accounts prevents the follow. */
             409: {
                 headers: {
                     [name: string]: unknown;

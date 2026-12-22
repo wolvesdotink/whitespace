@@ -1,19 +1,22 @@
 //! The events the module publishes through the outbox of `ws-core`.
 //!
-//! Each change of the graph publishes exactly one event, in the same
-//! transaction as the change, so the event exists if and only if the
-//! change does. A request that changes nothing publishes nothing, and so
-//! does a refused or failed one.
+//! Each change of the follow graph or the blocks publishes exactly one
+//! event, in the same transaction as the change, so the event exists if
+//! and only if the change does. A block that also ends follows publishes
+//! the unfollow and follower-removed events alongside the block event. A
+//! request that changes nothing publishes nothing, and so does a refused
+//! or failed one.
 //!
-//! Every payload names the two accounts of the follow and nothing else,
-//! each as 32 lowercase hex digits. The topic says what happened and who
-//! did it:
+//! Every payload names the two accounts and nothing else, each as 32
+//! lowercase hex digits. The topic says what happened and who did it:
 //!
 //! | Topic | Who acted | Payload |
 //! |---|---|---|
 //! | `social.followed` | the follower | `follower`, `followee` |
 //! | `social.unfollowed` | the follower | `follower`, `followee` |
 //! | `social.follower_removed` | the followee | `follower`, `followee` |
+//! | `social.blocked` | the blocker | `blocker`, `blocked` |
+//! | `social.unblocked` | the blocker | `blocker`, `blocked` |
 //!
 //! No payload carries a count, a position or a time. A subscriber that
 //! needs a count keeps its own, and the outbox records when the event

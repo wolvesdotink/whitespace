@@ -198,7 +198,7 @@ async fn signed_blocks_end_follows_and_prevent_new_ones(pool: PgPool) {
         .call(&quill, "PUT", &format!("/social/blocks/{moss_id}"))
         .await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
-    assert_eq!(reply.json(), json!({"account": moss_id, "following": true}));
+    assert_eq!(reply.json(), json!({"account": moss_id, "blocked": true}));
     assert_eq!(reply.header("cache-control"), "no-store");
 
     // Both follows are gone.
@@ -210,7 +210,7 @@ async fn signed_blocks_end_follows_and_prevent_new_ones(pool: PgPool) {
     let reply = setup
         .call(&moss, "PUT", &format!("/social/following/{quill_id}"))
         .await;
-    assert_refused(&reply, StatusCode::CONFLICT, "following_limit_reached");
+    assert_refused(&reply, StatusCode::CONFLICT, "follow_not_allowed");
 
     // The blocks list shows moss.
     let reply = setup.call(&quill, "GET", "/social/blocks").await;

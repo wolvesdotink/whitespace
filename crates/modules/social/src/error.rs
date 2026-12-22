@@ -23,6 +23,9 @@ pub enum Code {
     /// `following_limit_reached`: the account already follows as many
     /// accounts as it may.
     FollowingLimitReached,
+    /// `follow_not_allowed`: a block between the two accounts prevents the
+    /// follow. The detail does not say who blocked whom.
+    FollowNotAllowed,
     /// `account_deleted`: the hub deleted the caller's account or the
     /// account the caller wants to follow.
     AccountDeleted,
@@ -39,12 +42,13 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Malformed,
         Self::InvalidCursor,
         Self::InvalidLimit,
         Self::CannotFollowSelf,
         Self::FollowingLimitReached,
+        Self::FollowNotAllowed,
         Self::AccountDeleted,
         Self::CannotBlockSelf,
         Self::BlockLimitReached,
@@ -59,6 +63,7 @@ impl Code {
             Self::InvalidLimit => "invalid_limit",
             Self::CannotFollowSelf => "cannot_follow_self",
             Self::FollowingLimitReached => "following_limit_reached",
+            Self::FollowNotAllowed => "follow_not_allowed",
             Self::AccountDeleted => "account_deleted",
             Self::CannotBlockSelf => "cannot_block_self",
             Self::BlockLimitReached => "block_limit_reached",
@@ -77,7 +82,9 @@ impl Code {
         match self {
             Self::Malformed | Self::InvalidCursor | Self::InvalidLimit => StatusCode::BAD_REQUEST,
             Self::CannotFollowSelf | Self::CannotBlockSelf => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::FollowingLimitReached | Self::BlockLimitReached => StatusCode::CONFLICT,
+            Self::FollowingLimitReached | Self::FollowNotAllowed | Self::BlockLimitReached => {
+                StatusCode::CONFLICT
+            }
             Self::AccountDeleted => StatusCode::GONE,
             Self::PostNotFound => StatusCode::NOT_FOUND,
         }

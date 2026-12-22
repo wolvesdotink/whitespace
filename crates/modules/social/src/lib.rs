@@ -119,12 +119,14 @@
 //!
 //! # Events
 //!
-//! Each change publishes exactly one event through the outbox, in the same
-//! transaction: `social.followed`, `social.unfollowed` and
-//! `social.follower_removed`, see [`events`]. Each names the two accounts
-//! and nothing else. A request that changes nothing publishes nothing, and
-//! neither does a refused or failed one. A like and an unlike publish
-//! nothing at all.
+//! Each change of the follow graph or the blocks publishes exactly one
+//! event through the outbox, in the same transaction: `social.followed`,
+//! `social.unfollowed`, `social.follower_removed`, `social.blocked` and
+//! `social.unblocked`, see [`events`]. A block that also ends follows
+//! publishes the unfollow and follower-removed events alongside the block
+//! event. Each names the two accounts and nothing else. A request that
+//! changes nothing publishes nothing, and neither does a refused or failed
+//! one. A like and an unlike publish nothing at all.
 //!
 //! # Concurrency
 //!
@@ -172,8 +174,8 @@ use crate::env::Env;
 pub use error::Code;
 pub use graph::SocialGraph;
 pub use routes::{
-    AccountEntry, AccountPage, BODY_LIMIT_BYTES, CountsView, DEFAULT_PAGE_LIMIT, FollowView,
-    LikeView, LikersPage, LikesView, MAX_LIKE_QUERY, MAX_PAGE_LIMIT, NO_STORE,
+    AccountEntry, AccountPage, BODY_LIMIT_BYTES, BlockView, CountsView, DEFAULT_PAGE_LIMIT,
+    FollowView, LikeView, LikersPage, LikesView, MAX_LIKE_QUERY, MAX_PAGE_LIMIT, NO_STORE,
 };
 pub use store::{BLOCK_LIMIT, FOLLOWING_LIMIT};
 

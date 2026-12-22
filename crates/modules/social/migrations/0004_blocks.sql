@@ -16,3 +16,7 @@ CREATE TABLE blocks (
     CHECK (blocker <> blocked),
     UNIQUE (blocker, position)
 );
+
+-- The erasure of an account removes blocks that name it. The primary key
+-- covers the blocker; this index covers the blocked end.
+CREATE INDEX blocks_by_blocked_blocker ON blocks (blocked, blocker);

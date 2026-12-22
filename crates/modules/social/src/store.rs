@@ -1,6 +1,6 @@
-//! The module's records: the follow graph and the counts of each account,
-//! and the likes of posts with the total of each post. Every query of the
-//! module lives here.
+//! The module's records: the follow graph, the blocks and the counts of
+//! each account, and the likes of posts with the total of each post.
+//! Every query of the module lives here.
 //!
 //! # Isolation
 //!
@@ -60,8 +60,9 @@
 //!
 //! | Transaction | Locks, in order |
 //! |---|---|
-//! | [`follow`], [`unfollow`], [`remove_follower`] | 0. standing of both accounts, shared; 1. the two rows of `accounts`, smaller id first |
+//! | [`follow`], [`unfollow`], [`remove_follower`], [`block`], [`unblock`] | 0. standing of both accounts, shared; 1. the two rows of `accounts`, smaller id first |
 //! | An account deletion (identity module) | the deleted account's standing, exclusive; then only tables of the identity module and the outbox |
+//! | [`erase_blocks`], one batch | the rows of `accounts` of the deleted account and of up to [`ERASE_BATCH`] accounts at the other end of a block, in one statement, in the order of their ids |
 //! | [`erase`], one batch | the rows of `accounts` of the deleted account and of up to [`ERASE_BATCH`] accounts it follows or that follow it, in one statement, in the order of their ids |
 //! | [`like`] | 0. the post id, shared, through [`PublishedPosts::lock_post`]; 1. standing of the liker and of the post's account, shared; 2. the post's row of `liked_posts`, inserted just before if it is missing |
 //! | [`unlike`] | 1. standing of the liker, shared; 2. the post's row of `liked_posts` |
@@ -299,26 +300,33 @@ async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Fai
     Ok(tx)
 }
 
-/// Locks the rows of `follower` and `followee`, the smaller id first, see
-/// the module docs. With `insert`, inserts a missing row just before it
-/// locks it. Returns the follower's `following_count`, or `None` if a row
-/// is missing, which without `insert` means that no edge between the two
-/// exists. Then it may hold the lock of the first row.
+/// The counts of the first account after [`lock_accounts`] locked both
+/// rows.
+struct LockedCounts {
+    following: u32,
+    blocks: u32,
+}
+
+/// Locks the rows of `first_account` and `second_account`, the smaller id
+/// first, see the module docs. With `insert`, inserts a missing row just
+/// before it locks it. Returns the counts of `first_account`, or `None`
+/// if a row is missing, which without `insert` means that no edge between
+/// the two exists. Then it may hold the lock of the first row.
 ///
 /// Each `SELECT ... FOR UPDATE` reads only the row it locks.
 async fn lock_accounts(
     conn: &mut PgConnection,
-    follower: &AccountId,
-    followee: &AccountId,
+    first_account: &AccountId,
+    second_account: &AccountId,
     insert: bool,
     env: &Env,
-) -> Result<Option<u32>, Failure> {
-    let (first, second) = if id(follower) < id(followee) {
-        (follower, followee)
+) -> Result<Option<LockedCounts>, Failure> {
+    let (first, second) = if id(first_account) < id(second_account) {
+        (first_account, second_account)
     } else {
-        (followee, follower)
+        (second_account, first_account)
     };
-    let mut following = None;
+    let mut counts = None;
     for (index, account) in [first, second].into_iter().enumerate() {
         if insert {
             sqlx::query("INSERT INTO social.accounts (account) VALUES ($1) ON CONFLICT DO NOTHING")
@@ -326,27 +334,29 @@ async fn lock_accounts(
                 .execute(&mut *conn)
                 .await?;
         }
-        let count: Option<i32> = sqlx::query_scalar(
-            "SELECT following_count FROM social.accounts WHERE account = $1 FOR UPDATE",
+        let row: Option<(i32, i32)> = sqlx::query_as(
+            "SELECT following_count, block_count FROM social.accounts WHERE account = $1 FOR UPDATE",
         )
         .bind(id(account))
         .fetch_optional(&mut *conn)
         .await?;
-        let Some(count) = count else {
+        let Some((following, blocks)) = row else {
             return Ok(None);
         };
-        if account == follower {
-            following = Some(
-                u32::try_from(count)
+        if account == first_account {
+            counts = Some(LockedCounts {
+                following: u32::try_from(following)
                     .map_err(|_| Failure::Internal("a negative count in the database"))?,
-            );
+                blocks: u32::try_from(blocks)
+                    .map_err(|_| Failure::Internal("a negative block count in the database"))?,
+            });
         }
         if index == 0 {
             hook!(env, FirstAccountLocked);
         }
     }
     hook!(env, AccountsLocked);
-    Ok(following)
+    Ok(counts)
 }
 
 /// Whether `follower` follows `followee`, in a statement of its own.
@@ -463,7 +473,7 @@ pub(crate) async fn follow(
     if lock_standing(&mut tx, standing, follower, followee, env).await? {
         return Err(deleted());
     }
-    let following = lock_accounts(&mut tx, follower, followee, true, env)
+    let counts = lock_accounts(&mut tx, follower, followee, true, env)
         .await?
         .ok_or(Failure::Internal(
             "an account row vanished after its insert",
@@ -472,27 +482,22 @@ pub(crate) async fn follow(
         tx.rollback().await?;
         return Ok(Follow::Already);
     }
-    if following >= FOLLOWING_LIMIT {
+    if counts.following >= FOLLOWING_LIMIT {
         tx.rollback().await?;
         return Err(Failure::refuse(
             Code::FollowingLimitReached,
             "This account follows 5,000 accounts, the most it may.",
         ));
     }
-    // A blocked account cannot follow its blocker.
-    if block_exists(&mut tx, followee, follower).await? {
+    // A blocked account cannot follow its blocker, and the blocker cannot
+    // follow the account they blocked.
+    if block_exists(&mut tx, followee, follower).await?
+        || block_exists(&mut tx, follower, followee).await?
+    {
         tx.rollback().await?;
         return Err(Failure::refuse(
-            Code::FollowingLimitReached,
-            "This account follows 5,000 accounts, the most it may.",
-        ));
-    }
-    // The blocker cannot follow the account they blocked.
-    if block_exists(&mut tx, follower, followee).await? {
-        tx.rollback().await?;
-        return Err(Failure::refuse(
-            Code::FollowingLimitReached,
-            "This account follows 5,000 accounts, the most it may.",
+            Code::FollowNotAllowed,
+            "This account cannot follow that account.",
         ));
     }
     insert_edge(&mut tx, follower, followee).await?;
@@ -523,10 +528,13 @@ pub(crate) async fn unfollow(
     env: &Env,
 ) -> Result<bool, Failure> {
     let mut tx = begin(pool).await?;
-    if lock_standing(&mut tx, standing, follower, followee, env).await?
-        || lock_accounts(&mut tx, follower, followee, false, env)
-            .await?
-            .is_none()
+    if lock_standing(&mut tx, standing, follower, followee, env).await? {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    if lock_accounts(&mut tx, follower, followee, false, env)
+        .await?
+        .is_none()
         || !delete_edge(&mut tx, follower, followee).await?
     {
         tx.rollback().await?;
@@ -560,10 +568,13 @@ pub(crate) async fn remove_follower(
     env: &Env,
 ) -> Result<bool, Failure> {
     let mut tx = begin(pool).await?;
-    if lock_standing(&mut tx, standing, account, follower, env).await?
-        || lock_accounts(&mut tx, follower, account, false, env)
-            .await?
-            .is_none()
+    if lock_standing(&mut tx, standing, account, follower, env).await? {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    if lock_accounts(&mut tx, follower, account, false, env)
+        .await?
+        .is_none()
         || !delete_edge(&mut tx, follower, account).await?
     {
         tx.rollback().await?;
@@ -601,14 +612,16 @@ pub(crate) async fn follows(
     Ok(follows)
 }
 
-/// A list that a page reads: one of an account's two lists, or the likes
-/// of a post.
+/// A list that a page reads: one of an account's two lists, the likes of
+/// a post, or the blocks of an account.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Rows<'a> {
     /// The list `List` of the account.
     Follows(&'a AccountId, List),
     /// The accounts that like the post.
     Likes(&'a ContentId),
+    /// The accounts the account blocks.
+    Blocks(&'a AccountId),
 }
 
 /// Up to `fetch` rows of `rows` with a position of at most `upto`, newest
@@ -640,6 +653,13 @@ async fn list_rows(
              ORDER BY position DESC
              LIMIT $3",
             post_id.to_bytes().to_vec(),
+        ),
+        Rows::Blocks(account) => (
+            "SELECT blocked, position FROM social.blocks
+             WHERE blocker = $1 AND position <= $2
+             ORDER BY position DESC
+             LIMIT $3",
+            id(account).to_vec(),
         ),
     };
     Ok(sqlx::query_as(sql)
@@ -835,7 +855,7 @@ pub(crate) async fn block(
     if lock_standing(&mut tx, standing, blocker, blocked, env).await? {
         return Err(deleted());
     }
-    lock_accounts(&mut tx, blocker, blocked, true, env)
+    let counts = lock_accounts(&mut tx, blocker, blocked, true, env)
         .await?
         .ok_or(Failure::Internal(
             "an account row vanished after its insert",
@@ -844,14 +864,7 @@ pub(crate) async fn block(
         tx.rollback().await?;
         return Ok(Block::Already);
     }
-    // The block count is on the blocker's locked row.
-    let bc: i32 = sqlx::query_scalar("SELECT block_count FROM social.accounts WHERE account = $1")
-        .bind(id(blocker))
-        .fetch_one(&mut *tx)
-        .await?;
-    let block_count = u32::try_from(bc)
-        .map_err(|_| Failure::Internal("a negative block count in the database"))?;
-    if block_count >= BLOCK_LIMIT {
+    if counts.blocks >= BLOCK_LIMIT {
         tx.rollback().await?;
         return Err(Failure::refuse(
             Code::BlockLimitReached,
@@ -926,10 +939,13 @@ pub(crate) async fn unblock(
     env: &Env,
 ) -> Result<bool, Failure> {
     let mut tx = begin(pool).await?;
-    if lock_standing(&mut tx, standing, blocker, blocked, env).await?
-        || lock_accounts(&mut tx, blocker, blocked, false, env)
-            .await?
-            .is_none()
+    if lock_standing(&mut tx, standing, blocker, blocked, env).await? {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    if lock_accounts(&mut tx, blocker, blocked, false, env)
+        .await?
+        .is_none()
         || !block_exists(&mut tx, blocker, blocked).await?
     {
         tx.rollback().await?;
@@ -960,7 +976,8 @@ pub(crate) async fn unblock(
 
 /// One page of the caller's blocks: at most `limit` accounts with a
 /// position below `before`, or from the newest if `before` is `None`,
-/// newest first, in one read snapshot. Refuses a deleted `account`.
+/// newest first, in one read snapshot. Refuses a deleted `account`. See
+/// [`visible_page`].
 pub(crate) async fn blocks_page(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -970,56 +987,24 @@ pub(crate) async fn blocks_page(
 ) -> Result<Page, Failure> {
     let mut tx = begin_read(pool).await?;
     refuse_deleted_caller(&mut tx, standing, account).await?;
-    let upto = match before {
-        Some(position) => position_to_db(position)?.saturating_sub(1),
-        None => i64::MAX,
-    };
-    let take = usize::try_from(limit).unwrap_or(usize::MAX);
-    let batch = i64::from(limit) + 1;
-    let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
-        "SELECT blocked, position FROM social.blocks
-         WHERE blocker = $1 AND position <= $2
-         ORDER BY position DESC
-         LIMIT $3",
-    )
-    .bind(id(account))
-    .bind(upto)
-    .bind(batch)
-    .fetch_all(&mut *tx)
-    .await?;
-    let mut visible = Vec::with_capacity(rows.len());
-    for (other, position) in rows {
-        visible.push((text::account_from_db(&other)?, position_from_db(position)?));
-    }
-    let gone = deleted_among(
-        &mut tx,
-        standing,
-        &visible.iter().map(|(a, _)| *a).collect::<Vec<_>>(),
-    )
-    .await?;
-    visible.retain(|(a, _)| !gone.contains(a));
+    let page = visible_page(&mut tx, standing, Rows::Blocks(account), before, limit).await?;
     tx.commit().await?;
-    let more = visible.len() > take;
-    visible.truncate(take);
-    let next = if more {
-        visible.last().map(|(_, position)| *position)
-    } else {
-        None
-    };
-    Ok(Page {
-        accounts: visible.into_iter().map(|(other, _)| other).collect(),
-        next,
-    })
+    Ok(page)
 }
 
 /// Removes all blocks of and naming `account` (which the hub deleted), in
-/// batches. Takes block counts from the other end. Runs before [`erase`]
-/// so the foreign keys from `blocks` to `accounts` are gone when `erase`
-/// deletes the account's row.
+/// batches. Takes block counts from the other end and from the account
+/// itself. Runs before [`erase`] so the foreign keys from `blocks` to
+/// `accounts` are gone when `erase` deletes the account's row.
+///
+/// Each batch locks the other accounts and the deleted account itself in
+/// one statement in ascending order, as [`erase`] does for follows, so
+/// two erasures at once never deadlock: each waits only for the row of a
+/// larger id than any row it holds.
 pub(crate) async fn erase_blocks(
     pool: &PgPool,
     account: &AccountId,
-    _env: &Env,
+    env: &Env,
 ) -> Result<(), Failure> {
     let me = id(account);
     loop {
@@ -1041,20 +1026,30 @@ pub(crate) async fn erase_blocks(
             tx.rollback().await?;
             return Ok(());
         }
-        // Lock the rows of the other accounts in order.
-        sqlx::query(
+        let mut rows = others.clone();
+        rows.push(me.to_vec());
+        rows.sort_unstable();
+        rows.dedup();
+        let locked: Vec<Vec<u8>> = sqlx::query_scalar(
             "SELECT account FROM social.accounts WHERE account = ANY($1)
              ORDER BY account FOR UPDATE",
         )
-        .bind(&others)
+        .bind(&rows)
         .fetch_all(&mut *tx)
         .await?;
-        // Delete blocks where we are the blocker.
-        sqlx::query("DELETE FROM social.blocks WHERE blocker = $1 AND blocked = ANY($2)")
-            .bind(me)
-            .bind(&others)
-            .execute(&mut *tx)
-            .await?;
+        hook!(env, ErasureLocked);
+        if !locked.iter().any(|row| row == me) {
+            tx.rollback().await?;
+            return Ok(());
+        }
+        // Delete blocks where we are the blocker and take from our count.
+        let outbound =
+            sqlx::query("DELETE FROM social.blocks WHERE blocker = $1 AND blocked = ANY($2)")
+                .bind(me)
+                .bind(&others)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
         // Delete blocks where we are the blocked and take from their counts.
         sqlx::query(
             "WITH gone AS (
@@ -1067,6 +1062,15 @@ pub(crate) async fn erase_blocks(
         .bind(&others)
         .execute(&mut *tx)
         .await?;
+        if outbound > 0 {
+            sqlx::query(
+                "UPDATE social.accounts SET block_count = block_count - $2 WHERE account = $1",
+            )
+            .bind(me)
+            .bind(i32::try_from(outbound).map_err(|_| Failure::Internal("a batch beyond i32"))?)
+            .execute(&mut *tx)
+            .await?;
+        }
         tx.commit().await?;
     }
 }
@@ -1084,17 +1088,7 @@ pub(crate) async fn export_blocks(
         Some(position) => position_to_db(position)?.saturating_sub(1),
         None => i64::MAX,
     };
-    let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
-        "SELECT blocked, position FROM social.blocks
-         WHERE blocker = $1 AND position <= $2
-         ORDER BY position DESC
-         LIMIT $3",
-    )
-    .bind(id(account))
-    .bind(upto)
-    .bind(EXPORT_PAGE)
-    .fetch_all(&mut *conn)
-    .await?;
+    let rows = list_rows(conn, Rows::Blocks(account), upto, EXPORT_PAGE).await?;
     let full = rows.len() == usize::try_from(EXPORT_PAGE).unwrap_or(usize::MAX);
     let mut accounts = Vec::with_capacity(rows.len());
     let mut last = None;

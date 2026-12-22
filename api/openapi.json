@@ -5391,7 +5391,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FollowView"
+                  "$ref": "#/components/schemas/BlockView"
                 }
               }
             }
@@ -5409,7 +5409,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FollowView"
+                  "$ref": "#/components/schemas/BlockView"
                 }
               }
             }
@@ -6013,7 +6013,7 @@
             }
           },
           "409": {
-            "description": "`following_limit_reached`: the caller already follows 5,000 accounts.",
+            "description": "`following_limit_reached`: the caller already follows 5,000 accounts. `follow_not_allowed`: a block between the two accounts prevents the follow.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7830,14 +7830,33 @@
             "items": {
               "$ref": "#/components/schemas/AccountEntry"
             },
-            "description": "The accounts of this page, newest follow first."
+            "description": "The accounts of this page, newest first."
           },
           "next_cursor": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The cursor of the next page, or null on the last page. Pass it as\n`cursor` to read on. It is a position in this list of the caller,\nso it leads only through the caller's own list, and the other list\nrefuses it. Treat it as opaque: its format may change."
+            "description": "The cursor of the next page, or null on the last page. Pass it as\n`cursor` to read on. It is a position in this list of the caller,\nso it leads only through the caller's own list, and another list\nrefuses it. Treat it as opaque: its format may change."
+          }
+        }
+      },
+      "BlockView": {
+        "type": "object",
+        "description": "Whether the caller blocks an account.",
+        "required": [
+          "account",
+          "blocked"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account, 32 lowercase hex digits.",
+            "example": "8f14e45fceea167a5a36dedd4bea2543"
+          },
+          "blocked": {
+            "type": "boolean",
+            "description": "Whether the caller blocks it."
           }
         }
       },

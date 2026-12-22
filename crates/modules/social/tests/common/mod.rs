@@ -724,7 +724,7 @@ impl Site {
     }
 
     /// Asserts that every stored count equals the rows it counts, and that
-    /// no account follows more than the limit.
+    /// no account follows or blocks more than the limit.
     pub async fn assert_counts_match_rows(&self) {
         let wrong: Vec<(Vec<u8>, i32, i64, i64, i64)> = sqlx::query_as(
             "SELECT a.account, a.following_count, a.follower_count,
@@ -740,6 +740,20 @@ impl Site {
         .await
         .unwrap_or_else(|err| panic!("{err}"));
         assert!(wrong.is_empty(), "counts differ from the rows: {wrong:?}");
+        let wrong_blocks: Vec<(Vec<u8>, i32, i64)> = sqlx::query_as(
+            "SELECT a.account, a.block_count,
+                    (SELECT count(*) FROM social.blocks b WHERE b.blocker = a.account)
+             FROM social.accounts a
+             WHERE a.block_count
+                       <> (SELECT count(*) FROM social.blocks b WHERE b.blocker = a.account)",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        assert!(
+            wrong_blocks.is_empty(),
+            "block counts differ from the rows: {wrong_blocks:?}"
+        );
         let over: i64 =
             sqlx::query_scalar("SELECT count(*) FROM social.accounts WHERE following_count > $1")
                 .bind(i64::from(ws_social::FOLLOWING_LIMIT))

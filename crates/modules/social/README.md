@@ -30,7 +30,7 @@ Rate limit classes of `ws-api`: the five routes that change the graph (`PUT` and
 Bodies:
 
 - `PUT` and `GET /social/following/{account}`: `{"account": "<32 hex digits>", "following": true|false}`. A 201 also has `Location: /social/following/{account}`.
-- `PUT /social/blocks/{account}`: `{"account": "<32 hex digits>", "following": true}`. A 201 also has `Location: /social/blocks/{account}`.
+- `PUT /social/blocks/{account}`: `{"account": "<32 hex digits>", "blocked": true}`. A 201 also has `Location: /social/blocks/{account}`.
 - The three lists: `{"accounts": [{"account": "<32 hex digits>"}, ...], "next_cursor": "<opaque>"|null}`.
 - `GET /social/me`: `{"following_count": n, "follower_count": n, "following_limit": 5000}`.
 - `PUT /social/post-likes/{post_id}`: `{"post_id": "<66 hex digits>", "liked": true}`, the same for a new like and a retry.
@@ -47,7 +47,8 @@ Refusals are problem details with a `code`:
 | `invalid_limit` | 400 | `limit` is not a whole number from 1 to 100 |
 | `cannot_follow_self` | 422 | `PUT /social/following/{account}` names the caller |
 | `cannot_block_self` | 422 | `PUT /social/blocks/{account}` names the caller |
-| `following_limit_reached` | 409 | The caller already follows 5,000 accounts, or a block between the two accounts prevents the follow |
+| `following_limit_reached` | 409 | The caller already follows 5,000 accounts |
+| `follow_not_allowed` | 409 | A block between the two accounts prevents the follow |
 | `block_limit_reached` | 409 | The caller already has 5,000 blocks |
 | `account_deleted` | 410 | The hub deleted the caller's account, or the write names an account the hub deleted |
 | `post_not_found` | 404 | `PUT /social/post-likes/{post_id}` names a post the hub never published, deleted, or whose account it deleted. `GET /social/post-likes/{post_id}/likers` the same, or a post of another account than the caller |
@@ -64,7 +65,7 @@ The module stores nothing about who looks at what. A read is a query and nothing
 
 ### Blocks
 
-Only the blocker reads their blocks. No route tells anyone else that a block exists, how many an account made or how many name it, also not through a count that moves: the blocked account can still infer that its follow ended and cannot begin again (`following_limit_reached` for each attempt), but nothing else moves. The block count is on the blocker's own row and visible only through `GET /social/me` if it is ever shown; it is not shown today.
+Only the blocker reads their blocks. No route tells anyone else that a block exists, how many an account made or how many name it, also not through a count that moves: the blocked account can infer that its follow ended and that a new one is refused with a code that names no reason (`follow_not_allowed`), but nothing else moves. The block count is on the blocker's own row and visible only through `GET /social/me` if it is ever shown; it is not shown today.
 
 ### Likes
 
@@ -127,7 +128,7 @@ These are the rules and defaults of the first version. The project owner may cha
 | The caller's likes for a page of posts | A batch read of this module, `GET /social/post-likes?post_ids=…`, up to 50 ids, the most a page of posts holds | A field of the posts module's `PostView` filled through a ws-core trait: the post reads are unsigned and public, and a per-caller field would make the feed and the creator's list signed, and put the liker's state into a shape that is otherwise the same for everyone |
 | Total | Stored on the post's row and changed with the like, under the same lock | Counting rows on every read: the cost grows with the likes of a post |
 | How many likes an account may give | No limit but the rate limit, `like`: 120, then one every 5 seconds | A limit like the follow limit: a like is not shown to anyone but its author, so many likes cost only rows, and the rate limit bounds those |
-| What a blocked follow answers | 409 `following_limit_reached`, the same answer as the real limit, so the blocked account cannot tell it was blocked | A code of its own, such as `blocked`: it tells a hostile person something to act on |
+| What a blocked follow answers | 409 `follow_not_allowed` with "This account cannot follow that account.", the same for both directions: it does not say who blocked whom, or that a block is the reason | The limit's code (`following_limit_reached`): hides nothing and makes a client say something false. A code that names the block: tells a hostile person more than the refusal has to |
 | Whether the blocker can follow the blocked | Neither side can follow while the block stands. A block means "I do not want this account near me", and a follow from the blocker would contradict that | Allowing the blocker to follow: it surprises because the blocker asked for distance |
 | Block limit | 5,000 blocks per account, the same as the follow limit, `block_limit_reached` (409) above it | No limit: one account could store as many rows as it likes |
 | Blocking an account that does not exist | Allowed, as a follow of a nonexistent id is | Checking: the module reads no other module's data |
@@ -163,7 +164,7 @@ The module subscribes to two events, and neither handler publishes anything:
 
 | Topic | Handler | Does |
 |---|---|---|
-| `identity.account_deleted` | `social.erase_account` | Removes the account's follows, its likes and the likes of its posts, see below |
+| `identity.account_deleted` | `social.erase_account` | Removes the account's blocks and follows, its likes and the likes of its posts, see below |
 | `posts.post_deleted` | `social.remove_post_likes` | Removes every like of the post, in batches of 100, and the post's row |
 
 ## Account deletion
