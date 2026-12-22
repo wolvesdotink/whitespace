@@ -1395,7 +1395,8 @@ export interface paths {
          * One case with its reports. Requires `moderate`.
          * @description Each report shows its category, ground, explanation and the time the
          *     hub received it, and for an `illegal` report the name and email address
-         *     the reporter gave. No report names the reporter's account. The case
+         *     the reporter gave, until the hub clears them some time after the last
+         *     decision. No report names the reporter's account. The case
          *     names the content; read the post through the routes that serve it to
          *     everyone. Every read writes an entry `case_read` to the staff log.
          */

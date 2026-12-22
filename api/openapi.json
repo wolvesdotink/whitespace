@@ -5481,7 +5481,7 @@
           "moderation"
         ],
         "summary": "One case with its reports. Requires `moderate`.",
-        "description": "Each report shows its category, ground, explanation and the time the\nhub received it, and for an `illegal` report the name and email address\nthe reporter gave. No report names the reporter's account. The case\nnames the content; read the post through the routes that serve it to\neveryone. Every read writes an entry `case_read` to the staff log.",
+        "description": "Each report shows its category, ground, explanation and the time the\nhub received it, and for an `illegal` report the name and email address\nthe reporter gave, until the hub clears them some time after the last\ndecision. No report names the reporter's account. The case\nnames the content; read the post through the routes that serve it to\neveryone. Every read writes an entry `case_read` to the staff log.",
         "operationId": "get_case",
         "parameters": [
           {
