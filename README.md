@@ -48,6 +48,7 @@ crates/       Rust library crates
     moderation Reports of posts and comments, the cases moderators work on and their decisions
     notifications Each account's list of what was done to it or decided about it
     messaging MLS key packages: publishing, handing one out per device, counting, deleting
+    payments  The record of money: payments, an append-only ledger and the intents to transfer. No routes yet
 api/          OpenAPI documents of the hub and of ws-ops, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
