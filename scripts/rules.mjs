@@ -857,6 +857,7 @@ export const HOSTILE_CRATES = [
   "crates/ws-mls",
   "bins/ws-ops",
   "bins/ws-conformance",
+  "crates/ws-fetch",
 ];
 
 /** The block every hostile crate's lib.rs carries, verbatim. */
