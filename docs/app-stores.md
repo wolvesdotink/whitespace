@@ -78,6 +78,7 @@ Collected means that it reaches the hub and stays there. Everything is linked to
 | Legal notice of an organisation, optional | Contact info: physical address, other contact info | Personal info: address |
 | Account id, handle, public keys | Identifiers: user ID | Personal info: user IDs |
 | The push address, once the person turned notifications on | Identifiers: device ID | Device or other IDs |
+| To Google alone, on Android, while notifications are on: the app's version and up to 30 days on which it was opened, from Firebase | Not on an iPhone | App activity: app interactions |
 | Photos of posts and stories | User content: photos or videos | Photos and videos: photos |
 | Posts, comments, stories, bio, reports, projects | User content: other user content | App activity: other user-generated content |
 | Follows, blocks, likes | Contacts (Apple counts a social graph here); usage data: product interaction | App activity: app interactions |
