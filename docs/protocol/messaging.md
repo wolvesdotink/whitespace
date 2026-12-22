@@ -1,6 +1,6 @@
 # Whitespace messaging protocol, version 1
 
-Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, and verifies credentials. `crates/modules/messaging` stores key packages on the hub, with publishing, fetching, deletion, the last-resort package and the seven checks of section 6.1. It has no delivery and no persistent MLS state.
+Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, and verifies credentials. `crates/modules/messaging` stores key packages on the hub, with publishing, fetching, deletion, the last-resort package and the seven checks of section 6.1. `ws_mls::HubGroup` decides what the hub accepts for a group; no route calls it yet. There is no delivery and no persistent MLS state.
 
 This document defines how devices exchange end-to-end encrypted messages through the hub: the MLS groups that carry conversations, the keys and credentials that bind MLS to the identity protocol, the delivery of ciphertext, the plaintext format inside application messages, encrypted attachments, backups and reporting abuse. It is written so that anyone can build a client or a hub from this text alone, under any licence, without our code.
 
@@ -370,7 +370,7 @@ If no device of a group can commit any more, for example because both devices of
 
 MLS does not let a member commit a Remove of its own leaf (RFC 9420, section 12.2). So a device leaves by a proposal: one signed request with a Remove for each leaf of its account, as `PublicMessage`. This is the only proposal the hub accepts outside a commit, and only for leaves of the sender's own account. From then on:
 
-1. The hub delivers the proposals to the other members, and refuses application messages and commits from the leaving account. It queues no more application messages for it.
+1. The hub delivers the proposals to the other members, and refuses application messages, commits and proposals from the leaving account with `not_a_member`. It queues no more application messages for it.
 2. The hub refuses a commit that does not remove the leaving leaves, with `epoch_conflict`. The committer finds the proposals in its queue and commits again.
 3. Every member device that is online commits the proposals at once, as in section 5.5, so that a leave does not wait for the next change of the group.
 4. The leaving device deletes its group state when the commit arrives, or after 30 days.
@@ -417,7 +417,7 @@ Decision: the hub keeps undelivered entries for 30 days and then drops them, and
 
 Decision: the hub serves the ratchet tree instead of putting it in the welcome (decision 0002, item 5). Rejected alternative: the tree in the welcome. It is about 1.5 MB at 100 leaves, once per welcome, which is too much on mobile networks.
 
-The device that creates a group uploads the tree of epoch 0, which is its own leaf, and the signed `GroupInfo` of epoch 0, without the `external_pub` extension. The hub needs the `GroupInfo` and not the leaf alone: the signature of a handshake message covers the group context, whose transcript hash runs over the confirmation tag of every epoch from 0 (RFC 9420, sections 6.1, 8.2 and 11), and the hub cannot compute that first tag. From there it advances the public group state with each commit it accepts. OpenMLS does this with `PublicGroup`.
+The device that creates a group uploads the tree of epoch 0, which is its own leaf, and the signed `GroupInfo` of epoch 0, without the `external_pub` extension. The group context has no extensions: section 8.7 lets no commit change them, and every member would have to live with what the creator put there. The hub needs the `GroupInfo` and not the leaf alone: the signature of a handshake message covers the group context, whose transcript hash runs over the confirmation tag of every epoch from 0 (RFC 9420, sections 6.1, 8.2 and 11), and the hub cannot compute that first tag. From there it advances the public group state with each commit it accepts. OpenMLS does this with `PublicGroup`.
 
 The hub keeps the tree of an epoch while a welcome of that epoch waits: not acknowledged, not expired (section 8.5), and not overtaken. A later commit that removes the welcomed device, or a later welcome for it into the same group, ends the wait, and the hub drops the old welcome. So a group never keeps more trees than it has leaves, however often a member adds and removes the same device.
 
@@ -845,7 +845,10 @@ Each step is small enough for one change and states what it needs from the ones 
 
 4. **Persistent, encrypted MLS state on the device.** `openmls_sqlite_storage` or a custom `StorageProvider`, encrypted at rest (decision 0002, item 4). It keeps the private keys of the last-resort package (section 6.3). Needs: step 2.
 
-5. **Delivery, commit ordering and the hub-served tree.** Per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, `PublicMessage` for handshakes, `PrivateMessage` for application messages, the hub-served ratchet tree and its per-epoch retention for welcomes. Needs: step 3.
+5. **Delivery, commit ordering and the hub-served tree.** Needs: step 3. In two halves:
+
+   1. **The group as the hub sees it.** Done. `ws_mls::HubGroup` holds the public state of one group and makes the checks of sections 7.8, 8.6 and 8.7 that need no database, on epoch 0, a commit with its welcome, a leave and an application message. It gives the ratchet tree with its hash, the devices of the group, and what a commit adds and removes. It is one value to store for each group. Not done: the hub does not look again at leaves that are already in the tree.
+   2. **The routes and the queues.** Per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, blocks and direct chats on an Add, the check that the sender of an application message has a leaf and has not left, the tree's per-epoch retention for welcomes, the limits in section 13.
 
 6. **A conversation of two.** Create a group, add one other account's devices, send and receive one application message. The plaintext format, the franking commitment and the hub's tag. Add keyed BLAKE3 to `crates/ws-crypto` for the commitment. No attachments, no groups larger than two. Needs: steps 4 and 5.
 
