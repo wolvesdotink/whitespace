@@ -1,16 +1,20 @@
 // Stories against the real hub: a text story published, read back verified
 // by a viewer, refused when the answer was tampered with, shown once when
 // served twice, left out once it ended by the viewer's clock, and gone
-// once deleted; and the story row, which names a followed account with a
-// live story and not one without.
+// once deleted; an image story published, read back with content kind
+// `image` and downloadable; a retry that finds the same story id; and
+// the story row.
 
 import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
   createAccount,
   deleteStory,
+  directoryAddresses,
+  downloadImage,
   fromBase64,
   loadCrypto,
   MemorySecretStore,
+  publishImageStory,
   publishStory,
   readAccountStories,
   readFollowedStories,
@@ -19,7 +23,8 @@ import {
   unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
-import { startHub, stopAllHubs } from "./hub.ts";
+import { startHub, stopAllHubs, withHandlers } from "./hub.ts";
+import { png } from "./png.ts";
 
 let crypto: WhitespaceCrypto;
 
@@ -125,6 +130,132 @@ test("a text story is published, read back verified and once, refused when tampe
     failed: 0,
     delisted: 0,
   });
+});
+
+test("an image story is published, read back with content kind image, and downloadable", async () => {
+  const hub = await startHub(withHandlers);
+  const created = await createAccount(crypto, {
+    baseUrl: hub.url,
+    hubRootKey: hub.rootKey,
+    store: new MemorySecretStore(),
+    allowCleartextSigning: true,
+  });
+  if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
+  const { session, client } = created;
+  const image = png(9, 16, 1);
+  const contentId = crypto.contentId(image);
+  const draftImage = {
+    contentId,
+    size: image.length,
+    mediaType: "image/png" as const,
+    width: 9,
+    height: 16,
+    aspectRatio: 4 as const,
+    altText: "Nine by sixteen.",
+  };
+  const result = await publishImageStory({
+    crypto,
+    session,
+    client,
+    clock: systemClock,
+    image: draftImage,
+    bytes: async () => image,
+    language: "en",
+  });
+  expect(result.kind).toBe("published");
+  if (result.kind !== "published") throw new Error(result.kind);
+  const { storyId } = result;
+
+  const account = session.accountText;
+  const viewer = crypto.createViewerState(hub.rootKey);
+  const reader = createApiClient({ baseUrl: hub.url });
+  const read = await readAccountStories({ client: reader, viewer, account });
+  if (!read.ok) throw new Error(read.error.message);
+  expect(read.failed).toBe(0);
+  expect(read.stories).toHaveLength(1);
+  const shown = read.stories[0];
+  if (shown === undefined) throw new Error("no story");
+  expect(shown.story.storyIdText).toBe(storyId);
+  expect(shown.story.content.kind).toBe("image");
+
+  const content = shown.story.content;
+  if (content.kind !== "image") throw new Error("not an image");
+  const addresses = directoryAddresses(reader, viewer);
+  const downloaded = await downloadImage({
+    crypto,
+    image: {
+      original: content.imageOriginal,
+      size: content.imageSize,
+      mediaType: content.imageMediaType,
+      locations: content.imageLocations,
+    },
+    addresses,
+  });
+  expect(downloaded.ok).toBe(true);
+  if (!downloaded.ok) throw new Error(downloaded.reason);
+  expect(Buffer.from(downloaded.bytes).equals(Buffer.from(image))).toBe(true);
+});
+
+test("a second call after a lost publication answer gives the same story id and uploads nothing", async () => {
+  const hub = await startHub(withHandlers);
+  const created = await createAccount(crypto, {
+    baseUrl: hub.url,
+    hubRootKey: hub.rootKey,
+    store: new MemorySecretStore(),
+    allowCleartextSigning: true,
+  });
+  if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
+  const { session } = created;
+  const image = png(9, 16, 2);
+  const draftImage = {
+    contentId: crypto.contentId(image),
+    size: image.length,
+    mediaType: "image/png" as const,
+    width: 9,
+    height: 16,
+    aspectRatio: 4 as const,
+  };
+
+  let grantCount = 0;
+  const counting: FetchFunction = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/media/grants") grantCount += 1;
+    return globalThis.fetch(input, init);
+  };
+  const countingClient = createApiClient({
+    baseUrl: hub.url,
+    allowCleartextSigning: true,
+    signer: session.signer(),
+    fetch: counting,
+  });
+
+  const first = await publishImageStory({
+    crypto,
+    session,
+    client: countingClient,
+    fetch: counting,
+    clock: systemClock,
+    image: draftImage,
+    bytes: async () => image,
+  });
+  expect(first.kind).toBe("published");
+  if (first.kind !== "published") throw new Error(first.kind);
+  const firstGrants = grantCount;
+
+  const second = await publishImageStory({
+    crypto,
+    session,
+    client: countingClient,
+    fetch: counting,
+    clock: systemClock,
+    image: draftImage,
+    bytes: async () => image,
+    resumable: first.resumable,
+  });
+  expect(second.kind).toBe("published");
+  if (second.kind !== "published") throw new Error(second.kind);
+  expect(second.storyId).toBe(first.storyId);
+  expect(grantCount).toBe(firstGrants);
 });
 
 test("the story row names a followed account with a live story, and not a followed one without", async () => {

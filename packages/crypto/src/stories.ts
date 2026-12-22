@@ -584,6 +584,7 @@ async function uploadOriginal(
   let rounds = 0;
   let grant: { token: string; id: string; expiresAt: number } | null = null;
   let sent = false;
+  let baseUrl = state.provider?.baseUrl ?? "";
 
   const providerFetch = async (url: string, init: RequestInit): Promise<Response | null> => {
     if (signal?.aborted) return null;
@@ -600,21 +601,22 @@ async function uploadOriginal(
   };
 
   const holds = async (): Promise<boolean | null> => {
-    const base = state.provider?.baseUrl ?? "";
-    const response = await providerFetch(`${base}/v1/objects/${contentIdHex}`, { method: "HEAD" });
+    const response = await providerFetch(`${baseUrl}/v1/objects/${contentIdHex}`, {
+      method: "HEAD",
+    });
     if (response === null) return null;
     if (response.status === 200) return true;
     if (response.status === 404) return false;
     if (response.status === 429)
       return retry("rate_limited", retryAfter(response.headers)) as never;
-    if (response.status === 503) return retry("unavailable", retryAfter(response.headers)) as never;
+    if (response.status === 503)
+      return retry("unavailable", retryAfter(response.headers)) as never;
     return null;
   };
 
   for (;;) {
     if (signal?.aborted === true) return { kind: "aborted", resumable: state };
 
-    // Get a grant if needed.
     if (grant === null) {
       if (grantUsed) {
         if (regranted) return refuse("unexpected", [contentIdHex]);
@@ -630,21 +632,19 @@ async function uploadOriginal(
       grantUsed = true;
       const data = answer.data;
       if (!isSafeAddress(data.base_url)) return refuse("unsafe_address");
-      const providerInfo = { id: data.provider_id, baseUrl: data.base_url };
-      update({ provider: Object.freeze(providerInfo) });
+      baseUrl = data.base_url;
+      update({ provider: Object.freeze({ id: data.provider_id, baseUrl: data.base_url }) });
       if (data.expires_at <= clock()) return refuse("device_clock", [contentIdHex]);
       grant = { token: data.grant, id: data.grant_id, expiresAt: data.expires_at };
       sent = false;
       rounds = 0;
     }
 
-    // Check expiry.
     if (grant.expiresAt <= clock()) {
       grant = null;
       continue;
     }
 
-    // If we sent before, check HEAD first.
     if (sent) {
       const held = await holds();
       if (held === true) {
@@ -654,11 +654,9 @@ async function uploadOriginal(
       if (held === null) return retry("network");
     }
 
-    // Upload.
     const bytes = await readBytes();
     sent = true;
-    const base = state.provider?.baseUrl ?? "";
-    const response = await providerFetch(`${base}/v1/uploads`, {
+    const response = await providerFetch(`${baseUrl}/v1/uploads`, {
       method: "POST",
       headers: { "Whitespace-Grant": grant.token, "Content-Type": "application/octet-stream" },
       body: bytes,
