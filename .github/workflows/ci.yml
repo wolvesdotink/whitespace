@@ -422,7 +422,7 @@ jobs:
           fi
       - name: Install it, use it, lose it and restore it
         env:
-          WS_ROOTKEY: target/release/ws-rootkey
+          WS_ROOTKEY: ${{ github.workspace }}/target/release/ws-rootkey
         run: deploy/prove/run.sh "$RUNNER_TEMP"/release/*.tar.gz "$RUNNER_TEMP/keys"
 
   deny:
