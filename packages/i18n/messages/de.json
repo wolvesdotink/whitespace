@@ -295,7 +295,7 @@
   "block.blocking": "Wird blockiert …",
   "block.unblock": "Entsperren",
   "block.unblocking": "Wird entsperrt …",
-  "block.confirm": "@{handle} blockieren? Folgen und „Gefällt mir“ zwischen euch enden, und Kommentare des Kontos unter deinen Beiträgen werden ausgeblendet. Entsperren bringt nichts davon zurück. Neue sind für euch beide nicht möglich. Deine öffentlichen Beiträge bleiben lesbar.",
+  "block.confirm": "@{handle} blockieren? Folgen und „Gefällt mir“ zwischen euch enden, und Kommentare des Kontos unter deinen Beiträgen werden ausgeblendet. Entsperren bringt nichts davon zurück. Neue sind für euch beide nicht möglich. Deine öffentlichen Beiträge kann das Konto weiter lesen.",
   "block.blocked": "Du hast {name} blockiert.",
   "block.unblocked": "Du hast {name} entsperrt.",
   "block.listLink": "Blockierte Konten",

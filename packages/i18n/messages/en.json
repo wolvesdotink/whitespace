@@ -295,7 +295,7 @@
   "block.blocking": "Blocking…",
   "block.unblock": "Unblock",
   "block.unblocking": "Unblocking…",
-  "block.confirm": "Block @{handle}? Follows and likes between you end, and their comments under your posts are hidden. Unblocking does not bring them back. Neither of you can add new ones. Your public posts stay readable.",
+  "block.confirm": "Block @{handle}? Follows and likes between you end, and their comments under your posts are hidden. Unblocking does not bring them back. Neither of you can add new ones. They can still read your public posts.",
   "block.blocked": "You blocked {name}.",
   "block.unblocked": "You unblocked {name}.",
   "block.listLink": "Blocked accounts",
