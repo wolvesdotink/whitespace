@@ -6,14 +6,16 @@
 import { loadCrypto, readAccountRecord, type WhitespaceCrypto } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { AccessibilityInfo } from "react-native";
-import { typedMatches } from "../account/DeleteScreen";
+import { DeleteScreen, typedMatches } from "../account/DeleteScreen";
 import { ExportScreen } from "../account/ExportScreen";
 import type { ExportFile } from "../session/accountExport";
+import type { SessionState } from "../session/controller";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred, memoryApi, refused } from "../testing/memoryApi";
+import { confirmSignOut, putPhraseOff } from "../testing/phrase";
 import { ROUTES } from "../testing/routes";
 import { renderScreens } from "../testing/screens";
 import {
@@ -29,6 +31,11 @@ jest.mock("expo-localization", () => ({
   useLocales: () => mockLanguageTags.map((languageTag) => ({ languageTag })),
 }));
 
+// The welcome screen reads the operator's terms, which `legal.test.tsx` covers.
+jest.mock("../legal/useLegalText", () => ({
+  useLegalText: () => ({ state: { kind: "none" }, retry: () => {} }),
+}));
+
 let crypto: WhitespaceCrypto;
 let hubRootKey: Uint8Array;
 
@@ -38,6 +45,8 @@ beforeAll(async () => {
   hubRootKey = root.verifyingKey;
   root.dispose();
 });
+
+type SignedIn = Extract<SessionState, { status: "signed_in" }>;
 
 const en = MESSAGES.en;
 const de = MESSAGES.de;
@@ -68,8 +77,7 @@ async function accountScreen(
   await renderApp(device, hub, { tag, extras });
   const m = tag.startsWith("de") ? de : en;
   await fireEvent.press(await button(m["welcome.create"]));
-  await fireEvent.press(await screen.findByRole("checkbox", { name: m["recovery.confirm"] }));
-  await fireEvent.press(await button(m["recovery.continue"]));
+  await putPhraseOff(m);
   await heading(m["profileSetup.title"]);
   if (handle === null) {
     // Profile setup offers the account screen before there is a profile.
@@ -226,8 +234,7 @@ describe("deleting the account", () => {
     const { hub } = await accountScreen("quill");
     hub.queue("POST /identity/accounts/{account}/sign-outs", "lost");
     await fireEvent.press(await button(en["account.signOut"]));
-    const confirms = await screen.findAllByRole("button", { name: en["account.signOut"] });
-    await fireEvent.press(confirms.at(-1) as (typeof confirms)[number]);
+    await confirmSignOut(en);
     expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
     await openDeletion();
     expect(screen.queryByText(en["problem.unreachable"])).toBeNull();
@@ -289,8 +296,7 @@ describe("deleting the account", () => {
     const { hub } = await accountScreen("quill", { tag });
     hub.queue("POST /identity/accounts/{account}/sign-outs", problem(410, "account_deleted"));
     await fireEvent.press(await button(m["account.signOut"]));
-    const confirms = await screen.findAllByRole("button", { name: m["account.signOut"] });
-    await fireEvent.press(confirms.at(-1) as (typeof confirms)[number]);
+    await confirmSignOut(m);
     await heading(m["signedOut.title"]);
     expect(screen.getByText(m["signedOut.deletedBody"])).toBeOnTheScreen();
     expect(screen.queryByRole("heading", { name: m["signedOut.deletionTitle"] })).toBeNull();
@@ -300,8 +306,64 @@ describe("deleting the account", () => {
     await accountScreen("quill");
     await fireEvent.press(await button(en["account.delete"]));
     expect(screen.getByText(en["deleteAccount.exportFirst"])).toBeOnTheScreen();
+    await fireEvent.press(await button(en["deleteAccount.delete"]));
+    await fireEvent.changeText(await screen.findByTestId("delete-confirm-field"), "quill");
     await fireEvent.press(await button(en["account.export"]));
     await heading(en["exportData.title"]);
+    // The screen below keeps no question with typed words in it.
+    expect(
+      screen.queryByTestId("delete-confirm-field", { includeHiddenElements: true }),
+    ).toBeNull();
+  });
+
+  it("starts every question afresh, also when another tab confirmed the phrase", async () => {
+    const { api } = memoryApi();
+    let change: (next: Partial<SignedIn>) => void = () => {};
+    const index = () => {
+      const [state, setState] = useState<SignedIn>({
+        ...{ status: "signed_in", record: "r", account: "a", step: "done", phraseDue: true },
+        ...{ api, storageKept: null, busy: null, problem: null },
+      });
+      change = (next) => setState({ ...state, ...next });
+      return <DeleteScreen state={state} onDelete={() => {}} />;
+    };
+    await renderScreens(api, { index });
+    await fireEvent.press(await button(en["deleteAccount.delete"]));
+    await fireEvent.changeText(await screen.findByTestId("delete-confirm-field"), "delete");
+    await act(async () => change({ phraseDue: false }));
+    expect(screen.queryByTestId("confirm")).toBeNull();
+
+    await fireEvent.press(await button(en["deleteAccount.delete"]));
+    expect(screen.getByTestId("phrase")).toHaveProp("value", "");
+    await fireEvent.changeText(screen.getByTestId("phrase"), "wrong words");
+    await fireEvent.press(await button(en["deleteAccount.confirmDelete"]));
+    await act(async () => change({ problem: { kind: "phrase", fault: { kind: "wrong_count" } } }));
+    expect(screen.getByText(en["signIn.error.wrong_count"])).toBeOnTheScreen();
+    await fireEvent.press(await button(en["common.cancel"]));
+    await fireEvent.press(await button(en["deleteAccount.delete"]));
+    expect(screen.getByTestId("phrase")).toHaveProp("value", "");
+    expect(screen.queryByText(en["signIn.error.wrong_count"])).toBeNull();
+  });
+});
+
+/** The hub's answer for a profile a moderator removed. */
+const REMOVED = {
+  status: 200,
+  body: { account: "a", handle: "quill", display_name: "Quill", removed_by_case: "1d".repeat(16) },
+};
+
+describe("the question before a sign-out", () => {
+  it.each([
+    ["names the handle to sign in with", "quill", null, "account.confirm"],
+    ["warns an account without a profile", null, null, "account.confirmNoHandle"],
+    ["warns an account whose profile was removed", "quill", REMOVED, "account.confirmNoHandle"],
+    ["claims no handle it could not read", "quill", problem(503, "x"), "account.confirmUnread"],
+  ] as const)("%s", async (_, handle, answer, id) => {
+    const { hub } = await accountScreen(handle);
+    if (answer !== null) hub.queue("GET /profiles/me", answer);
+    await fireEvent.press(await button(en["account.signOut"]));
+    const said = en[id].replace("{handle}", "\u2068@quill\u2069");
+    expect(await screen.findByText(`${said} ${en["account.confirmDue"]}`)).toBeOnTheScreen();
   });
 });
 

@@ -36,6 +36,7 @@ import {
   postButton,
   secondAccount,
   signedInAccount,
+  signOutConfirm,
 } from "../support/app";
 import { expectAccessible, expectDrawn, expectNoHorizontalOverflow } from "../support/checks";
 import { holdPublications, loseAnswers, recordHubRequests } from "../support/hub";
@@ -372,11 +373,8 @@ test("a sign-out while a photo is still uploading gives the post up first, and r
     await page.getByRole("button", { name: text("account.signOut") }).click();
     await expect(page.getByText(text("account.confirmUnsent"))).toBeVisible();
     await shoot(page, "sign-out question with a post on its way");
-    await page
-      .getByTestId("confirm")
-      .getByRole("button", { name: text("account.signOut") })
-      .click();
-    await expect(page.getByTestId("signed-out")).toBeVisible({ timeout: 20_000 });
+    await (await signOutConfirm(page)).click();
+    await expect(page.getByTestId("welcome-ended")).toBeVisible({ timeout: 20_000 });
     await shoot(page, "signed out after giving the post up");
 
     // The post never got as far as a manifest or a publication, and the

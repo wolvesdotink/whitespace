@@ -20,6 +20,7 @@ import FollowingScreen from "../app/following";
 import FootprintScreen from "../app/footprint";
 import HiddenCommentsScreen from "../app/hidden-comments/[post]";
 import NotificationsScreen from "../app/inbox";
+import LegalRoute from "../app/legal-texts/[document]";
 import LikersScreen from "../app/likes/[post]";
 import NewOrganisationScreen from "../app/new-organisation";
 import NewProjectScreen from "../app/new-project";
@@ -28,9 +29,11 @@ import OrganisationPageScreen from "../app/organisation-page/[organisation]";
 import CostsScreen from "../app/platform-costs";
 import CommentsScreen from "../app/post-comments/[post]";
 import ProjectScreen from "../app/project/[project]";
+import RecoveryPhraseScreen from "../app/recovery-phrase";
 import ReportScreen from "../app/report/[post]";
 import ReportStoryScreen from "../app/report/story/[story]";
 import ReportsScreen from "../app/reports";
+import SignInScreen from "../app/sign-in-with-phrase";
 import AccountPageScreen from "../app/u/[handle]";
 import WelcomeScreen from "../app/welcome";
 import OrganisationsScreen from "../app/your-organisations";
@@ -65,11 +68,14 @@ export const ROUTES = {
   account: AccountScreen,
   footprint: FootprintScreen,
   "platform-costs": CostsScreen,
+  "legal-texts/[document]": LegalRoute,
   "export-data": ExportDataScreen,
   decisions: DecisionsScreen,
   reports: ReportsScreen,
   inbox: NotificationsScreen,
   "delete-account": DeleteAccountScreen,
+  "recovery-phrase": RecoveryPhraseScreen,
+  "sign-in-with-phrase": SignInScreen,
   welcome: WelcomeScreen,
   "+not-found": NotFoundScreen,
 };

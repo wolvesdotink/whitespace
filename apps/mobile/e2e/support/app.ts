@@ -102,11 +102,33 @@ export async function createAccount(page: Page, locale: Locale = "en"): Promise<
   });
 }
 
-/** On the recovery screen: ticks the box and goes on to the profile step's form. */
-export async function confirmRecovery(page: Page, locale: Locale = "en"): Promise<void> {
-  await page.getByRole("checkbox", { name: text("recovery.confirm", undefined, locale) }).click();
-  await page.getByRole("button", { name: text("recovery.continue", undefined, locale) }).click();
+/** The recovery phrase the screen shows, its words separated by spaces. */
+export async function shownPhrase(page: Page): Promise<string> {
+  const items = page.getByTestId("recovery-words").getByRole("listitem");
+  await expect(items, "the words did not show").toHaveCount(24);
+  const words = await items.allInnerTexts();
+  return words.map((word) => word.replace(/[^a-z]/g, "")).join(" ");
+}
+
+/**
+ * On the recovery screen: keeps the phrase as a person with a note does and
+ * goes on to the profile step's form. Returns the phrase.
+ */
+export async function confirmRecovery(page: Page, locale: Locale = "en"): Promise<string> {
+  await page.getByRole("button", { name: text("recovery.show", undefined, locale) }).click();
+  const phrase = await shownPhrase(page);
+  await page.getByRole("button", { name: text("recovery.written", undefined, locale) }).click();
+  await page.getByTestId("phrase").fill(phrase);
+  await page.getByRole("button", { name: text("recovery.finish", undefined, locale) }).click();
   await expect(page.getByTestId("profile-handle"), "the profile form did not show").toBeVisible();
+  return phrase;
+}
+
+/** On the recovery screen: goes on without the words, so this browser keeps the root key. */
+export async function putPhraseOff(page: Page): Promise<void> {
+  await page.getByRole("button", { name: text("recovery.later") }).click();
+  await page.getByRole("button", { name: text("recovery.confirmGoOn") }).click();
+  await expect(page.getByTestId("recovery"), "the recovery screen stays").toHaveCount(0);
 }
 
 /** On the profile step: fills in the handle and the name and saves. Ends on the home tab. */
@@ -203,19 +225,26 @@ export async function hubSignOut(page: Page): Promise<HubSignOut> {
   return { url: response.url(), body: response.request().postData() ?? "", status, receipt };
 }
 
+/** The button that confirms the open sign-out question, once the app knows what the question has to say. */
+export async function signOutConfirm(page: Page): Promise<Locator> {
+  const confirm = page
+    .getByTestId("confirm")
+    .getByRole("button", { name: text("account.signOut") });
+  await expect(confirm).toBeEnabled();
+  return confirm;
+}
+
 /**
  * On the account screen: signs out, confirming the question, and checks that
- * the hub took the sign-out. Ends on the signed-out screen.
+ * the hub took the sign-out. Ends on the welcome screen, as the person has
+ * the words.
  */
 export async function signOut(page: Page): Promise<HubSignOut> {
   await page.getByRole("button", { name: text("account.signOut") }).click();
   const atHub = hubSignOut(page);
-  await page
-    .getByTestId("confirm")
-    .getByRole("button", { name: text("account.signOut") })
-    .click();
+  await (await signOutConfirm(page)).click();
   const answered = await atHub;
-  await expect(page.getByTestId("signed-out")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("welcome-ended")).toBeVisible({ timeout: 20_000 });
   return answered;
 }
 

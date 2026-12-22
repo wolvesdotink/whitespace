@@ -710,7 +710,7 @@ A script that runs in the app, such as a hostile npm package, can sign and seal 
 - A conformance test that any `SavePending` store can run, for a store shared between tabs (see "One run at a time").
 - Correct the clock: read the hub's `Date` header after an `expired` problem and pass the corrected clock to `signer`.
 - Fetch the key directory once the hub serves signed answers, so the app can verify posts from others. The viewer state is ready for it; the hub tests play the directory role for now.
-- Screens for the recovery phrase: show it after an account was created and call `forgetRootKey` once it is confirmed, sign in with it, and ask for it before a deletion or blocking a device. Until then the app never calls `forgetRootKey`, so the device that created the account keeps the root key.
+- A screen that lists the account's devices and asks for the recovery phrase before it blocks one.
 - Decide when an account is established from authenticated evidence, such as a hub-signed directory answer that lists the account's root key and device key, and call `finalizeAccount` then. Today the app decides without such evidence.
 - Remove the seed copies that key derivation in `ws-crypto` leaves on the WebAssembly stack (see "Keys and what each platform protects").
 - Move the year-9999 time bound from the WebAssembly adapter and `src/nativeModule.ts` into the Rust core, so that one place checks it.

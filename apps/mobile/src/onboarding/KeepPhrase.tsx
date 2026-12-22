@@ -1,0 +1,231 @@
+import type { MessageId } from "@whitespace/i18n";
+import { Icon, List, Panel, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
+import { type ComponentRef, useEffect, useRef, useState } from "react";
+import { useIntl } from "react-intl";
+import { Platform, type TextInput, View } from "react-native";
+import { ActionScreen } from "../components/ActionScreen";
+import { type FocusTarget, focus } from "../components/focus";
+import { ProblemNotice } from "../components/ProblemNotice";
+import type { Outcome } from "../session/controller";
+import type { Problem } from "../session/problems";
+import { Confirm, useConfirmation } from "./Confirm";
+import { PhraseField } from "./PhraseField";
+
+/**
+ * The place of the first word of `typed` that is not the one of `words`,
+ * from 1, or `null` if it is the whole phrase. One word too many is wrong
+ * at its own place.
+ */
+function wrongWord(words: readonly string[], typed: string): number | null {
+  const given = typed.trim().toLowerCase().split(/\s+/);
+  for (let i = 0; i < Math.max(words.length, given.length); i++) {
+    if (given[i] !== words[i]) return i + 1;
+  }
+  return null;
+}
+
+/**
+ * Shows the recovery phrase on a press, and deletes this device's copy once
+ * the person typed all of it back from their note. A mistake in a word
+ * nobody checked would lose the account, so the check asks for every word.
+ * The words leave this component's memory when it closes.
+ */
+export function KeepPhrase({
+  read,
+  storageKept,
+  onKept,
+  onLater,
+  askLater,
+}: {
+  read: () => Promise<Outcome<readonly string[]>>;
+  /** Whether the browser agreed to keep the site's data, `null` if it did not say. */
+  storageKept: boolean | null;
+  /** Deletes this device's copy. Resolves what went wrong, or `null` once it is gone. */
+  onKept: () => Promise<Problem | null>;
+  onLater: () => void;
+  /** Whether "Not now" first says what the person risks. */
+  askLater: boolean;
+}) {
+  const intl = useIntl();
+  const say = (id: MessageId) => intl.formatMessage({ id });
+  const [words, setWords] = useState<readonly string[] | null>(null);
+  const [shown, setShown] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [wrong, setWrong] = useState<{ readonly at: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const { confirming, ask, cancel, trigger } = useConfirmation();
+  const heading = useRef<FocusTarget>(null);
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+
+  const turned = useRef(false);
+  const running = useRef(false);
+
+  // The button that was pressed is gone in the other half of the screen:
+  // focus goes to the new heading once it shows.
+  useEffect(() => {
+    if (turned.current) focus(heading.current);
+    turned.current = false;
+  });
+  useEffect(() => {
+    if (wrong !== null) field.current?.focus();
+  }, [wrong]);
+  const go = (check: boolean) => {
+    turned.current = true;
+    setChecking(check);
+    setShown(!check);
+    setProblem(null);
+    setWrong(null);
+  };
+  const show = async () => {
+    setProblem(null);
+    if (words === null) {
+      const phrase = await read();
+      if (!phrase.ok) {
+        setProblem(phrase.problem);
+        return;
+      }
+      setWords(phrase.value);
+    }
+    setShown(!shown);
+  };
+  const check = async () => {
+    if (words === null || running.current) return;
+    const at = wrongWord(words, typed);
+    setWrong(at === null ? null : { at });
+    if (at !== null) return;
+    running.current = true;
+    setBusy(true);
+    setProblem(await onKept());
+    setBusy(false);
+    running.current = false;
+  };
+
+  return (
+    <ActionScreen
+      testID="recovery"
+      actions={
+        confirming ? (
+          <Confirm
+            question={say("recovery.confirmLater")}
+            confirmLabel={say("recovery.confirmGoOn")}
+            cancelLabel={say("common.cancel")}
+            onConfirm={onLater}
+            onCancel={cancel}
+          />
+        ) : checking ? (
+          <>
+            <PillButton label={say("recovery.again")} onPress={() => go(false)} disabled={busy} />
+            <PillButton
+              variant="primary"
+              label={say("recovery.finish")}
+              onPress={() => void check()}
+              disabled={busy || typed.trim() === ""}
+            />
+          </>
+        ) : (
+          <>
+            <PillButton
+              ref={trigger}
+              label={say("recovery.later")}
+              onPress={askLater ? ask : onLater}
+            />
+            <PillButton
+              variant="primary"
+              label={say("recovery.written")}
+              onPress={() => go(true)}
+              disabled={words === null}
+            />
+          </>
+        )
+      }
+    >
+      <Panel gap="lg">
+        <Icon name="key" decorative />
+        <View ref={heading} tabIndex={-1}>
+          <Text variant="title" level={1}>
+            {say(checking ? "recovery.checkTitle" : "recovery.title")}
+          </Text>
+        </View>
+        {checking ? (
+          <>
+            <Text>{say("recovery.checkBody")}</Text>
+            <PhraseField
+              ref={field}
+              value={typed}
+              onChangeText={setTyped}
+              {...(wrong !== null && {
+                error: intl.formatMessage({ id: "recovery.checkWrong" }, { number: wrong.at }),
+              })}
+              disabled={busy}
+            />
+          </>
+        ) : (
+          <>
+            <Text>{say("recovery.body")}</Text>
+            {/* The words take the place of the points, or they would open below the fold. */}
+            {!shown && (
+              <>
+                <List
+                  items={[
+                    say("recovery.pointWhoever"),
+                    say("recovery.pointNobody"),
+                    say("recovery.pointPaper"),
+                    say("recovery.pointOnce"),
+                    ...(Platform.OS === "web" ? [say("recovery.pointEvict")] : []),
+                  ]}
+                />
+                {storageKept === false && (
+                  <Text testID="recovery-not-kept">{say("recovery.notKept")}</Text>
+                )}
+              </>
+            )}
+            <PillButton
+              label={say(shown ? "recovery.hide" : "recovery.show")}
+              expanded={shown}
+              onPress={() => void show()}
+            />
+            {shown && words !== null && <Words words={words} />}
+          </>
+        )}
+        {problem !== null && <ProblemNotice problem={problem} />}
+      </Panel>
+    </ActionScreen>
+  );
+}
+
+/** The numbered words. Nothing announces them: a screen reader reads them where the person goes. */
+function Words({ words }: { words: readonly string[] }) {
+  const theme = useTheme();
+  const intl = useIntl();
+  const list = useRef<FocusTarget>(null);
+  // The words are English in every language of the app, and a browser that
+  // translates the page would change them and send them to its service.
+  // React Native Web passes neither attribute on.
+  useEffect(() => {
+    const element = webElement(list.current);
+    element?.setAttribute("lang", "en");
+    element?.setAttribute("translate", "no");
+  }, []);
+  return (
+    <View
+      ref={list}
+      testID="recovery-words"
+      role="list"
+      style={{ flexDirection: "row", flexWrap: "wrap", rowGap: theme.space.sm }}
+    >
+      {words.map((word, i) => (
+        <View
+          // biome-ignore lint/suspicious/noArrayIndexKey: a word can be there twice; its place names it.
+          key={i}
+          role="listitem"
+          style={{ width: "50%", flexDirection: "row", gap: theme.space.sm }}
+        >
+          <Text tone="muted">{intl.formatNumber(i + 1)}</Text>
+          <Text>{word}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}

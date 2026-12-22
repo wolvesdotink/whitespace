@@ -3,6 +3,7 @@
 // address to the workers through the environment.
 
 import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { holdUntilExit } from "./harness/lock";
 import { buildsDir, outputDir, runLock, screensDir } from "./harness/paths";
 import { startStack } from "./harness/stack";
@@ -12,7 +13,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   holdUntilExit(runLock);
   rmSync(screensDir, { recursive: true, force: true });
   rmSync(buildsDir, { recursive: true, force: true });
-  const stack = await startStack();
+  const stack = await startStack({
+    hubEnv: { WS_API_LEGAL_TEXTS_DIR: join(__dirname, "support", "legal-texts") },
+  });
   Object.assign(process.env, {
     WS_E2E_APP_URL: stack.url,
     WS_E2E_HUB_URL: stack.hubUrl,
