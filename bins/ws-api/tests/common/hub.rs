@@ -109,6 +109,24 @@ pub fn settings(certificates: Vec<CertificateFile>) -> HubKeySettings {
     }
 }
 
+/// [`settings`] with the certificates of `now`, for a hub whose grant key
+/// is `grant`.
+pub fn settings_with_grant(now: u64, grant: &VerifyingKey) -> HubKeySettings {
+    let mut settings = settings(certificates(now));
+    settings.certificates.push(CertificateFile {
+        name: "grant.cert".to_owned(),
+        bytes: key_certificate(
+            grant,
+            HubKeyRole::Grant,
+            now - 60,
+            now + 30 * 86_400,
+            HubKeyState::Active,
+        ),
+    });
+    settings.grant_key = Some(grant.clone());
+    settings
+}
+
 /// A directory under the system temp directory, removed on drop.
 pub struct TempDir(PathBuf);
 
@@ -217,7 +235,7 @@ impl Viewer {
     }
 }
 
-fn unb64(value: &Value) -> Vec<u8> {
+pub fn unb64(value: &Value) -> Vec<u8> {
     URL_SAFE_NO_PAD
         .decode(
             value

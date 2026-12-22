@@ -46,7 +46,7 @@ test.each([
 test.each([
   ["staff", "crates/modules/staff/src/error.rs", staffProblemCodes],
   ["moderation", "crates/modules/moderation/src/error.rs", moderationProblemCodes],
-  ["ops", "bins/ws-ops/src/lib.rs", opsProblemCodes],
+  ["ops", "bins/ws-ops/src/problems.rs", opsProblemCodes],
   ["notifications", "crates/modules/notifications/src/error.rs", notificationProblemCodes],
   ["organisations", "crates/modules/organisations/src/error.rs", organisationProblemCodes],
   ["projects", "crates/modules/projects/src/error.rs", projectProblemCodes],
@@ -61,7 +61,7 @@ test.each([
   ["ActionCode", opsActionProblemCodes],
   ["ReadCode", opsReadProblemCodes],
 ] as const)("the codes of the operations service's %s are those of the enum", (name, codes) => {
-  const rust = codesOf("bins/ws-ops/src/lib.rs", `impl ${name}`);
+  const rust = codesOf("bins/ws-ops/src/problems.rs", `impl ${name}`);
   expect(rust.length).toBeGreaterThan(1);
   expect([...codes]).toEqual(rust);
 });

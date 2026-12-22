@@ -82,10 +82,6 @@ The plan's principle "No pull-back mechanics" limits what this module may ever h
 - **When the reporter who complained also has a report in the case the reversal decides, they get both `complaint_decided` and `report_decided`.** Each points to `GET /moderation/reports`, where the person reads both decisions, and dropping either would leave a gap in what article 20(5) or article 16(5) asks. Rejected: suppressing either, which would need the notifications handler to read the moderation module's data to match the two events.
 - **One event per report, not per case.** The moderation module's README gives the reason: an event holds the erasure of every account it names until its deliveries end.
 
-## Tests
-
-`tests/inbox.rs`, on a real database and outbox, with stand-ins for signed requests and account standings: a removal of a post or a comment notifies its author or writer once, a decided report each reporter once with their own report id, and a decided complaint each complainant once with the complaint id, also when delivered again, and nobody else; the refusals of the query; events for a deleted account and payloads that do not parse end their deliveries without a notification, and the other accounts still get theirs; 501 removals keep the newest 500, in pages, and `newer_than` answers only the newer ones; an account deletion erases the account's notifications and not another's. `bins/ws-api/tests/deletion.rs` checks the export section with the real modules, with the kinds `post_removed` and `report_decided`; `comment_removed` and `complaint_decided` go through the same code. Which decisions publish `moderation.report_decided`, `moderation.comment_removed` and `moderation.complaint_decided`, and for whom, the moderation module's tests show.
-
 ## Not here
 
 Each is a later change: push to a device; a mark for something new outside the app's account page; email; a daily digest; settings per kind; a notification of a reversal to the author, the writer and the reporters, which needs an event of the moderation module that does not exist yet; filling in the decisions made before `report_decided` existed; likes, comments, follows and messages.

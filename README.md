@@ -706,7 +706,7 @@ The tool never uses a network or a database, never replaces an existing path, an
 
 ## Storage provider
 
-The crate `crates/ws-storage` is the provider side of the storage protocol in `docs/protocol/storage.md`. It takes uploads under grants the hub signed, keeps each object as long as its leases and the upload hold say, serves the bytes by content id, and deletes them afterwards. It keeps its state in the Postgres schema `storage` and the bytes in a directory. The hosted provider is served by `ws-storage-http` in `ws-api`. The self-hostable `ws-node` binary is future work.
+The crate `crates/ws-storage` is the provider side of the storage protocol in `docs/protocol/storage.md`. It takes uploads under grants the hub signed, keeps each object as long as its leases and the upload hold say, serves the bytes by content id, and deletes them afterwards. It keeps its state in the Postgres schema `storage` and the bytes in a directory. `ws-storage-http` serves it, in `ws-api` for the hosted provider and in the self-hostable `ws-node`.
 
 Per-account holds and admission keep these invariants:
 

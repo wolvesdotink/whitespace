@@ -1,14 +1,16 @@
-// What the two decision forms of the Moderation section share: the case's
-// and a complaint's. Each sends one decision once, after a question, keeps
+// What the forms that send something final once share: a case's decision, a
+// complaint's and a cost entry. Each sends one body, after a question, keeps
 // the body as sent after a lost answer so "Try again" sends the same body,
-// and tells a decision made first by someone else from a refusal.
+// and tells what the hub holds already from a refusal.
 
 import type { ApiError, ApiFailure } from "@whitespace/api-client";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { Notice, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
 import { type ComponentRef, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { type Pressable, View } from "react-native";
+import { useDevice } from "../device/DeviceProvider";
 import { useText } from "../i18n";
+import { readsMeAgain } from "../staff/refusal";
 import type { Sent } from "./decision";
 
 /**
@@ -31,6 +33,9 @@ export interface Sending<B> {
   clear(): void;
   /** Closes the question, with `refusal` above the fields when it no longer fits the case. */
   back(refusal: AdminMessageId | null): void;
+  /** Empties the form after an answer; the form itself says where focus goes. */
+  reset(): void;
+  /** Sends one request at a time: a second call while one is out does nothing. */
   send(body: B, asked: boolean): Promise<void>;
   readonly question: RefObject<ComponentRef<typeof View> | null>;
   readonly button: RefObject<ComponentRef<typeof Pressable> | null>;
@@ -45,16 +50,19 @@ export function useSending<B, F, D>(
   meaning: (error: ApiError, body: B, signal: AbortSignal) => Sent<F> | Promise<Sent<F>>,
   on: {
     readonly done: (data: D) => void;
-    /** Someone decided first: `case_closed` or `complaint_decided`. */
+    /** The hub holds another: `case_closed`, `complaint_decided` or `entry_conflict`. */
     readonly first: () => void;
     readonly field: (field: F) => void;
   },
 ): Sending<B> {
+  const { readMe } = useDevice();
   const [stage, setStage] = useState<Stage<B>>({ kind: "editing", refusal: null });
   const question = useRef<ComponentRef<typeof View>>(null);
   const button = useRef<ComponentRef<typeof Pressable>>(null);
   // Set when the button that decides is to take focus once it shows again.
   const toButton = useRef(false);
+  // A second press can arrive before the disabled button is drawn.
+  const out = useRef(false);
   const abort = useRef(new AbortController());
   useEffect(() => () => abort.current.abort(), []);
   useEffect(() => {
@@ -64,8 +72,12 @@ export function useSending<B, F, D>(
   }, [stage]);
 
   const send = async (body: B, asked: boolean) => {
+    if (out.current) return;
+    out.current = true;
     setStage({ kind: "sending", body, asked });
-    const answer = await request(body, abort.current.signal);
+    const answer = await request(body, abort.current.signal).finally(() => {
+      out.current = false;
+    });
     if (abort.current.signal.aborted) return;
     if (answer.ok) return on.done(answer.data);
     const sent = await meaning(answer.error, body, abort.current.signal);
@@ -80,6 +92,7 @@ export function useSending<B, F, D>(
         on.field(sent.field);
         return setStage({ kind: "editing", refusal: null });
       case "refused":
+        if (readsMeAgain(sent.refusal)) void readMe();
         // A retry after a lost answer keeps the body: the first try may stand.
         // A refusal that proves the case is still open (`certain`) returns to
         // editing even on a retry, so the moderator can choose another outcome.
@@ -101,6 +114,7 @@ export function useSending<B, F, D>(
       toButton.current = true;
       setStage({ kind: "editing", refusal });
     },
+    reset: () => setStage({ kind: "editing", refusal: null }),
     send,
     question,
     button,
@@ -111,6 +125,7 @@ export function useSending<B, F, D>(
 export interface SendWords {
   readonly submit: AdminMessageId;
   readonly confirm: AdminMessageId;
+  readonly sending: AdminMessageId;
   readonly lost: AdminMessageId;
 }
 
@@ -160,7 +175,7 @@ export function SendControls<B>({
             />
             <PillButton
               variant="primary"
-              {...button(t(stage.kind === "sending" ? "decide.sending" : words.confirm))}
+              {...button(t(stage.kind === "sending" ? words.sending : words.confirm))}
               disabled={stage.kind === "sending"}
               onPress={() => void sending.send(stage.body, true)}
             />
@@ -172,7 +187,7 @@ export function SendControls<B>({
             ref={sending.button}
             variant="primary"
             {...button(
-              t(stage.kind === "sending" ? "decide.sending" : kept ? "decide.retry" : words.submit),
+              t(stage.kind === "sending" ? words.sending : kept ? "decide.retry" : words.submit),
             )}
             disabled={stage.kind === "sending"}
             onPress={() =>

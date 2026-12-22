@@ -20,9 +20,7 @@ ws-protocol.workspace = true
 
 [dev-dependencies]
 sqlx = { workspace = true, features = ["macros", "migrate"] }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
-ws-crypto.workspace = true
-ws-protocol.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 ws-storage.workspace = true
 ws-storage-http.workspace = true
 

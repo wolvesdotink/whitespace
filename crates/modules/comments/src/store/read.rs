@@ -1,0 +1,368 @@
+//! What people read: their own comments, and the pages of a post.
+
+use sqlx::{PgConnection, PgPool};
+use ws_core::{AccountStanding, HubDirectory, KeyDirectory, PublishedPosts};
+use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
+
+use super::{
+    Own, OwnRow, State, account_deleted, begin_read, comment_not_found, is_closed, own, own_of,
+};
+use crate::error::Failure;
+use crate::text;
+
+/// A published comment a viewer may verify: its envelope and record, and
+/// the keys a viewer needs directory answers for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Shown {
+    pub(crate) comment_id: ContentId,
+    pub(crate) account: AccountId,
+    pub(crate) envelope: Vec<u8>,
+    pub(crate) record: Vec<u8>,
+    pub(crate) signer_key_id: KeyId,
+    pub(crate) media_key_id: KeyId,
+    pub(crate) received_at: UnixTime,
+    pub(crate) published_at: UnixTime,
+    pub(crate) position: u64,
+}
+
+/// One page of the published comments of a post.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Page {
+    pub(crate) comments: Vec<Shown>,
+    /// The first comment after the page that the hub may serve, if the
+    /// list goes on.
+    pub(crate) following: Option<Shown>,
+    /// Whether the post's author turned comments off for the post.
+    pub(crate) closed: bool,
+}
+
+/// The comment `id` of `account` as its writer sees it, in any state but
+/// deleted and withheld.
+pub(crate) async fn read_own(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+    id: &ContentId,
+) -> Result<Own, Failure> {
+    let mut tx = begin_read(pool).await?;
+    if !standing
+        .deleted(&mut tx, std::slice::from_ref(account))
+        .await?
+        .is_empty()
+    {
+        return Err(account_deleted());
+    }
+    let found = own_of(&mut tx, account, id).await?;
+    tx.commit().await?;
+    found
+        .filter(|own| own.state != State::Withheld)
+        .ok_or_else(comment_not_found)
+}
+
+/// The withheld comment `id` of `account`, with the case whose decision
+/// withholds it, or `comment_not_found` for any other comment id.
+pub(crate) async fn read_withheld(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+    id: &ContentId,
+) -> Result<(Own, [u8; 16]), Failure> {
+    let mut tx = begin_read(pool).await?;
+    if !standing
+        .deleted(&mut tx, std::slice::from_ref(account))
+        .await?
+        .is_empty()
+    {
+        return Err(account_deleted());
+    }
+    let found = own_of(&mut tx, account, id).await?;
+    let case: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT withheld_by FROM comments.comments WHERE comment_id = $1")
+            .bind(&id.to_bytes()[..])
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten();
+    tx.commit().await?;
+    match (found, case) {
+        (Some(own), Some(case)) if own.state == State::Withheld => {
+            let case = <[u8; 16]>::try_from(case)
+                .map_err(|_| Failure::Internal("a stored case id is not 16 bytes"))?;
+            Ok((own, case))
+        }
+        _ => Err(comment_not_found()),
+    }
+}
+
+/// A place in the writer's list: the receipt time and the comment id of
+/// the last comment a page served.
+pub(crate) type MinePlace = (UnixTime, ContentId);
+
+/// One page of the comments of `account` that are not published or
+/// deleted, newest first, below `before`, with the place of the last one
+/// if the list goes on.
+pub(crate) async fn mine(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+    before: Option<MinePlace>,
+    limit: u32,
+) -> Result<(Vec<Own>, Option<MinePlace>), Failure> {
+    let mut tx = begin_read(pool).await?;
+    if !standing
+        .deleted(&mut tx, std::slice::from_ref(account))
+        .await?
+        .is_empty()
+    {
+        return Err(account_deleted());
+    }
+    let (at, id) = match before {
+        Some((at, id)) => (text::u64_to_db(at.as_secs())?, id.to_bytes().to_vec()),
+        // Above every row: no time reaches the largest bigint.
+        None => (i64::MAX, vec![0xff; 33]),
+    };
+    let rows: Vec<OwnRow> = sqlx::query_as(concat!(
+        "SELECT ",
+        own_columns!(),
+        " FROM comments.comments
+         WHERE account = $1
+           AND state IN ('waiting', 'rephrase', 'held', 'unreviewable', 'hidden')
+           AND (received_at, comment_id) < ($2, $3)
+         ORDER BY received_at DESC, comment_id DESC
+         LIMIT $4"
+    ))
+    .bind(&account.as_bytes()[..])
+    .bind(at)
+    .bind(id)
+    .bind(i64::from(limit).saturating_add(1))
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut list = Vec::with_capacity(rows.len());
+    for row in rows {
+        if let Some(view) = own(row)? {
+            list.push(view);
+        }
+    }
+    let take = usize::try_from(limit).unwrap_or(usize::MAX);
+    let next = if list.len() > take {
+        list.truncate(take);
+        list.last().map(|last| (last.received_at, last.comment_id))
+    } else {
+        None
+    };
+    Ok((list, next))
+}
+
+/// The query of one batch of a page of the comments of a post in the
+/// state `$state`, as a literal.
+macro_rules! page_query {
+    ($state:literal) => {
+        concat!(
+            "SELECT comment_id, account, envelope, record, signer_key_id, media_key_id,
+                    received_at, published_at, position
+             FROM comments.comments
+             WHERE post_id = $1 AND state = '",
+            $state,
+            "' AND position > $2
+             ORDER BY position
+             LIMIT $3"
+        )
+    };
+}
+
+/// The largest batch a page reads at once.
+const MAX_BATCH: i64 = 400;
+
+type ShownRow = (
+    Vec<u8>,
+    Vec<u8>,
+    Vec<u8>,
+    Vec<u8>,
+    Vec<u8>,
+    Vec<u8>,
+    i64,
+    i64,
+    i64,
+);
+
+fn shown(row: ShownRow) -> Result<Shown, Failure> {
+    let (comment_id, account, envelope, record, signer, media, received_at, published_at, position) =
+        row;
+    Ok(Shown {
+        comment_id: text::id_from_db(&comment_id)?,
+        account: text::account_from_db(&account)?,
+        envelope,
+        record,
+        signer_key_id: text::key_id_from_db(&signer)?,
+        media_key_id: text::key_id_from_db(&media)?,
+        received_at: UnixTime::from_secs(text::u64_from_db(received_at)?),
+        published_at: UnixTime::from_secs(text::u64_from_db(published_at)?),
+        position: text::u64_from_db(position)?,
+    })
+}
+
+/// Whether the hub may serve a comment of `account` received at
+/// `received_at`, signed by the key whose record is `standing`: the key
+/// acts for the account, and no revocation is recorded at or before the
+/// receipt time (section 12 of the comments protocol).
+pub(crate) fn may_serve(
+    standing: Option<(&AccountId, Option<UnixTime>)>,
+    account: &AccountId,
+    received_at: UnixTime,
+) -> bool {
+    standing.is_some_and(|(key_account, revoked_at)| {
+        key_account == account && revoked_at.is_none_or(|r| r > received_at)
+    })
+}
+
+/// The comments of `rows` the hub may serve, in their order: the writer
+/// is not deleted, and its signing key may serve them by [`may_serve`]
+/// and is named by no hub key certificate this process loaded.
+async fn servable(
+    conn: &mut PgConnection,
+    directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
+    standing: &dyn AccountStanding,
+    rows: Vec<Shown>,
+) -> Result<Vec<Shown>, Failure> {
+    if rows.is_empty() {
+        return Ok(rows);
+    }
+    let mut writers: Vec<AccountId> = rows.iter().map(|row| row.account).collect();
+    writers.sort_unstable();
+    writers.dedup();
+    let deleted = standing.deleted(conn, &writers).await?;
+    let mut signers: Vec<KeyId> = rows.iter().map(|row| row.signer_key_id).collect();
+    signers.sort_unstable();
+    signers.dedup();
+    let standings = directory.device_keys(conn, &signers).await?;
+    let hub_keys = hub.certified_hub_keys(&signers);
+    let standing_of = |id: &KeyId| {
+        standings
+            .iter()
+            .find(|(key, _)| key == id && !hub_keys.contains(id))
+            .map(|(_, record)| (&record.account, record.revoked_at))
+    };
+    Ok(rows
+        .into_iter()
+        .filter(|row| {
+            !deleted.contains(&row.account)
+                && may_serve(
+                    standing_of(&row.signer_key_id),
+                    &row.account,
+                    row.received_at,
+                )
+        })
+        .collect())
+}
+
+/// The collaborators of a read of published comments.
+#[derive(Clone, Copy)]
+pub(crate) struct Readers<'a> {
+    pub(crate) directory: &'a dyn KeyDirectory,
+    pub(crate) hub: &'a dyn HubDirectory,
+    pub(crate) posts: &'a dyn PublishedPosts,
+    pub(crate) standing: &'a dyn AccountStanding,
+}
+
+/// Which comments of a post a page lists.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Listed {
+    /// The published ones, for everyone.
+    Published,
+    /// The hidden ones, for the post's author, who signed the request.
+    HiddenFor(AccountId),
+}
+
+/// One page of the comments of `post_id` that `listed` names, oldest
+/// first, after the position `after`, or `None` if the hub serves no such
+/// post: it never published it, deleted it, or deleted its account. For
+/// [`Listed::HiddenFor`] also `None` when the post is another account's,
+/// and `account_deleted` when the caller is deleted.
+///
+/// A page reads on past comments it may not serve until it holds `limit`
+/// comments and the one after them, or the comments end. So an answer
+/// with a withheld comment equals the answer with that comment deleted,
+/// and a cursor never names a comment the hub did not serve.
+pub(crate) async fn page(
+    pool: &PgPool,
+    with: &Readers<'_>,
+    post_id: &ContentId,
+    listed: Listed,
+    after: u64,
+    limit: u32,
+) -> Result<Option<Page>, Failure> {
+    let Readers {
+        directory,
+        hub,
+        posts,
+        standing,
+    } = *with;
+    let mut tx = begin_read(pool).await?;
+    // The state is a literal in each query, so the planner can use the
+    // partial index of published comments.
+    let query = match listed {
+        Listed::Published => page_query!("published"),
+        Listed::HiddenFor(caller) => {
+            if !standing
+                .deleted(&mut tx, std::slice::from_ref(&caller))
+                .await?
+                .is_empty()
+            {
+                return Err(account_deleted());
+            }
+            page_query!("hidden")
+        }
+    };
+    let accounts = posts
+        .post_accounts(&mut tx, std::slice::from_ref(post_id))
+        .await?;
+    let Some((_, author)) = accounts.first() else {
+        return Ok(None);
+    };
+    if matches!(listed, Listed::HiddenFor(caller) if caller != *author) {
+        return Ok(None);
+    }
+    if !standing
+        .deleted(&mut tx, std::slice::from_ref(author))
+        .await?
+        .is_empty()
+    {
+        return Ok(None);
+    }
+    let closed = matches!(listed, Listed::Published) && is_closed(&mut tx, post_id).await?;
+    let take = usize::try_from(limit).unwrap_or(usize::MAX);
+    let mut above = text::u64_to_db(after)?;
+    let mut batch = i64::from(limit).saturating_add(1);
+    let mut kept: Vec<Shown> = Vec::with_capacity(take.saturating_add(1));
+    loop {
+        let rows: Vec<ShownRow> = sqlx::query_as(query)
+            .bind(&post_id.to_bytes()[..])
+            .bind(above)
+            .bind(batch)
+            .fetch_all(&mut *tx)
+            .await?;
+        let ended = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
+        let rows: Vec<Shown> = rows.into_iter().map(shown).collect::<Result<_, _>>()?;
+        if let Some(last) = rows.last() {
+            above = text::u64_to_db(last.position)?;
+        }
+        kept.extend(servable(&mut tx, directory, hub, standing, rows).await?);
+        if kept.len() > take || ended {
+            break;
+        }
+        batch = batch.saturating_mul(2).min(MAX_BATCH);
+    }
+    tx.commit().await?;
+    let following = if kept.len() > take {
+        kept.truncate(take.saturating_add(1));
+        kept.pop()
+    } else {
+        None
+    };
+    Ok(Some(Page {
+        comments: kept,
+        following,
+        closed,
+    }))
+}
