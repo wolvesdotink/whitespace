@@ -1,6 +1,6 @@
 import type { MessageId } from "@whitespace/i18n";
 import { IconButton, Text } from "@whitespace/ui";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Platform, View } from "react-native";
 import { handOver } from "../organisations/CopyButton";
@@ -22,36 +22,53 @@ async function share(address: string): Promise<MessageId | null> {
   return handOver(address);
 }
 
+type Content = { post: string } | { handle: string };
+
 /**
  * Shares the web address of a post or of an account's page. The first press
  * asks the hub whether everybody can open it. If not, or without an answer,
- * the button says so and only the next press shares.
+ * the button says so and only the next press shares. Nothing is shared once
+ * the button left the screen or stands for another address.
  */
-export function ShareButton(content: { post: string } | { handle: string }) {
+export function ShareButton(content: Content) {
+  const address = webAddress(
+    "post" in content ? commentsHref(content.post) : pageHref(content.handle),
+  );
+  return address === null ? null : (
+    <AddressButton key={address} address={address} content={content} />
+  );
+}
+
+function AddressButton({ address, content }: { address: string; content: Content }) {
   const intl = useIntl();
   const [said, setSaid] = useState<MessageId | null>(null);
-  const stage = useRef<"new" | "asking" | "asked">("new");
-  const post = "post" in content;
-  const address = webAddress(post ? commentsHref(content.post) : pageHref(content.handle));
-  if (address === null) return null;
+  const [stop] = useState(() => new AbortController());
+  useEffect(() => () => stop.abort(), [stop]);
+  const checked = useRef(false);
+  const busy = useRef(false);
+  const run = async (): Promise<MessageId | null> => {
+    if (!checked.current) {
+      const closed = await isClosedToVisitors(content, stop.signal);
+      if (stop.signal.aborted) return null;
+      checked.current = true;
+      if (closed !== false) return closed ? "share.closed" : "share.unchecked";
+    }
+    return share(address);
+  };
   const press = async () => {
-    if (stage.current === "asking") return;
+    if (busy.current) return;
+    busy.current = true;
     // Emptied first, or a second copy would change nothing to announce.
     setSaid(null);
-    if (stage.current === "new") {
-      stage.current = "asking";
-      const closed = await isClosedToVisitors(content);
-      stage.current = "asked";
-      if (closed !== false) return setSaid(closed ? "share.closed" : "share.unchecked");
-    }
-    setSaid(await share(address));
+    setSaid(await run());
+    busy.current = false;
   };
   return (
     <>
       <IconButton
         testID="share"
         icon="share"
-        label={intl.formatMessage({ id: post ? "share.post" : "share.page" })}
+        label={intl.formatMessage({ id: "post" in content ? "share.post" : "share.page" })}
         onPress={() => void press()}
       />
       <View aria-live="polite" style={said === null ? { position: "absolute" } : { width: "100%" }}>

@@ -2,11 +2,11 @@
 // what it says first about content that is not for everybody.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Share } from "react-native";
 import { ShareButton } from "../share/ShareButton";
 import { problem } from "../testing/fakeHub";
-import { memoryApi } from "../testing/memoryApi";
+import { deferred, memoryApi } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 let mockWebUrl: string | undefined;
@@ -61,6 +61,23 @@ it.each([
   expect(shared).not.toHaveBeenCalled();
   await press();
   await waitFor(() => expect(shared).toHaveBeenCalledWith(address));
+});
+
+it("shares nothing once the person left before the hub answered", async () => {
+  await open(200, "ok");
+  const answer = deferred<Response>();
+  let signal: AbortSignal | null | undefined;
+  globals.fetch = (_: string, init: RequestInit) => {
+    signal = init.signal;
+    return answer.promise;
+  };
+  await press();
+  await screen.unmount();
+  expect(signal?.aborted).toBe(true);
+  const headers = { "Content-Type": "application/json" };
+  await act(async () => answer.resolve(new Response("{}", { headers })));
+  await act(() => new Promise((resolve) => setImmediate(resolve)));
+  expect(shared).not.toHaveBeenCalled();
 });
 
 it("shows no button in a build that does not name the web app", async () => {

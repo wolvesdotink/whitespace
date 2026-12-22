@@ -47,13 +47,14 @@ const closed = (error: ApiError) => error.kind === "problem" && error.is("sign_i
 /** Whether people without an account get no post or page here, or null when the hub does not say. */
 export async function isClosedToVisitors(
   content: { post: string } | { handle: string },
+  signal: AbortSignal,
 ): Promise<boolean | null> {
   const hub = openHub();
   if (hub === null) return null;
   const read =
     "post" in content
-      ? await hub.get("/posts/{post_id}", { path: { post_id: content.post } })
-      : await hub.get("/profiles/{handle}", { path: { handle: content.handle } });
+      ? await hub.get("/posts/{post_id}", { path: { post_id: content.post }, signal })
+      : await hub.get("/profiles/{handle}", { path: { handle: content.handle }, signal });
   return read.ok ? false : closed(read.error) ? true : null;
 }
 
