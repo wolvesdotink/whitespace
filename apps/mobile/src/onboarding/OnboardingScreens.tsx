@@ -1,12 +1,15 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Icon, Panel, PillButton, Text } from "@whitespace/ui";
+import { Icon, Panel, PillButton, Text, TextLink } from "@whitespace/ui";
 import { useRouter } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
+import { LegalLinks } from "../legal/LegalLinks";
+import { type LegalDocument, legalHref } from "../legal/routes";
+import { type LegalState, useLegalText } from "../legal/useLegalText";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { ProfileForm } from "../profile/ProfileForm";
 import type { AccountApi, Outcome, SessionController, SessionState } from "../session/controller";
@@ -107,6 +110,11 @@ function endedMessage(ended: Ended): MessageId {
   }
 }
 
+/**
+ * The start, with the one act that makes an account. It reads the terms
+ * first and offers that act only once it holds them, or knows that this
+ * server publishes none: nobody accepts a text that could not be read.
+ */
 export function Welcome({
   busy,
   ended,
@@ -121,6 +129,9 @@ export function Welcome({
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
+  const { state: terms, retry } = useLegalText("terms");
+  const failed = terms.kind === "error";
+  const label = busy ? "welcome.creating" : failed ? "common.tryAgain" : "welcome.create";
   return (
     <ActionScreen
       testID="welcome"
@@ -131,12 +142,15 @@ export function Welcome({
             {...linkTo("/sign-in-with-phrase")}
             disabled={busy}
           />
-          <PillButton
-            variant="primary"
-            label={intl.formatMessage({ id: busy ? "welcome.creating" : "welcome.create" })}
-            onPress={onCreate}
-            disabled={busy}
-          />
+          <Agreement terms={terms} />
+          {terms.kind !== "loading" && (
+            <PillButton
+              variant="primary"
+              label={intl.formatMessage({ id: label })}
+              onPress={failed ? retry : onCreate}
+              disabled={busy}
+            />
+          )}
         </>
       }
     >
@@ -151,11 +165,47 @@ export function Welcome({
         <Text tone="muted">{intl.formatMessage({ id: "welcome.keys" })}</Text>
         {problem !== null && <ProblemNotice problem={problem} />}
       </Panel>
+      <LegalLinks />
       <View style={{ flexDirection: "row" }}>
         <PillButton label={intl.formatMessage({ id: "costs.link" })} {...linkTo(COSTS_PATH)} />
       </View>
     </ActionScreen>
   );
+}
+
+/** What creating an account means: the age, and the terms this server publishes. */
+function Agreement({ terms }: { terms: LegalState }) {
+  const intl = useIntl();
+  const linkTo = useLinkTo();
+  const linkOf = (document: LegalDocument) => (words: ReactNode[]) => (
+    <TextLink key={document} {...linkTo(legalHref(document))}>
+      {words.join("")}
+    </TextLink>
+  );
+  switch (terms.kind) {
+    case "loading":
+      return <Text aria-live="polite">{intl.formatMessage({ id: "welcome.readingTerms" })}</Text>;
+    case "error":
+      return <ProblemNotice problem={terms.problem} />;
+    case "none":
+      return <Text>{intl.formatMessage({ id: "welcome.agreeNoTerms" })}</Text>;
+    case "ready":
+      return (
+        <>
+          <Text>
+            {intl.formatMessage(
+              { id: "welcome.agree" },
+              { terms: linkOf("terms"), privacy: linkOf("privacy") },
+            )}
+          </Text>
+          {terms.text.language !== intl.locale && (
+            <Text>
+              {intl.formatMessage({ id: "welcome.termsOnlyIn" }, { language: terms.text.language })}
+            </Text>
+          )}
+        </>
+      );
+  }
 }
 
 export function Pending({

@@ -2,9 +2,9 @@
 // first page and the next one stand, and what the ledger said about itself.
 // Screens read its snapshot and call its methods; nothing else keeps a copy.
 
-import { buildHubSettings, readHubConfig } from "../session/config";
 import type { Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
+import { publicHubUrl } from "../session/publicHub";
 import { timedFetch } from "../session/transport";
 import {
   type Commission,
@@ -177,8 +177,7 @@ export function publicCosts(): CostStore {
 }
 
 function publicReader(): CostReader {
-  const origin = typeof location === "undefined" ? undefined : location.origin;
-  const hub = readHubConfig(buildHubSettings(), origin);
-  if (!hub.ok) return async () => ({ ok: false, problem: { kind: "unexpected" } });
-  return costReader(hub.config.baseUrl, timedFetch());
+  const baseUrl = publicHubUrl();
+  if (baseUrl === null) return async () => ({ ok: false, problem: { kind: "unexpected" } });
+  return costReader(baseUrl, timedFetch());
 }

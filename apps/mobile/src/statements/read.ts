@@ -10,7 +10,7 @@ import { removedContent } from "./sentences";
 
 /** The content a statement is about, as far as this device could read it. */
 export type ContentOfStatement =
-  /** Verified, not verified or not shown by this version, as `Post` says. */
+  /** Verified or not, as `Post` says. */
   | { readonly kind: "post"; readonly post: Post; readonly delisted: readonly string[] }
   /** Opened with this device's key or not, as `WithheldComment` says. */
   | { readonly kind: "comment"; readonly comment: WithheldComment }

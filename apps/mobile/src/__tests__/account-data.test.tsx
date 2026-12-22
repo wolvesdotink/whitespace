@@ -31,6 +31,11 @@ jest.mock("expo-localization", () => ({
   useLocales: () => mockLanguageTags.map((languageTag) => ({ languageTag })),
 }));
 
+// The welcome screen reads the operator's terms, which `legal.test.tsx` covers.
+jest.mock("../legal/useLegalText", () => ({
+  useLegalText: () => ({ state: { kind: "none" }, retry: () => {} }),
+}));
+
 let crypto: WhitespaceCrypto;
 let hubRootKey: Uint8Array;
 
