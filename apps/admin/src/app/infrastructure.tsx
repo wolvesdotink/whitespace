@@ -110,7 +110,6 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
       readingVolumes.current = false;
       if (answer.ok) {
         setVolumeRead({ kind: "ready", volumes: answer.data.volumes });
-        if (attempt > 0) announce("infra.vol_read_again");
         return;
       }
       const refusal = infraRefusalOf(answer.error);
