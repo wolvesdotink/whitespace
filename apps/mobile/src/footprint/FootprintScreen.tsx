@@ -29,6 +29,7 @@ export type FootprintReader = (cursor: string | null) => Promise<Outcome<Page<Us
  */
 export function FootprintScreen({ read }: { read: FootprintReader }) {
   const intl = useIntl();
+  const theme = useTheme();
   const leave = useLeave();
   const [list] = useState(() => new PagedList<UsageDay>(read));
   const snapshot = useSnapshot(list);
@@ -55,6 +56,8 @@ export function FootprintScreen({ read }: { read: FootprintReader }) {
   const loadMore = () => {
     const before = days.length;
     void list.loadMore().then(() => {
+      // A failed page keeps focus where the notice puts it.
+      if (list.getSnapshot().more.kind === "error") return;
       const after = list.getSnapshot().items;
       const target = after[before] ?? after[after.length - 1];
       if (target !== undefined) setLanding({ id: target.id });
@@ -114,17 +117,25 @@ export function FootprintScreen({ read }: { read: FootprintReader }) {
         </Panel>
       )}
       {days.length > 0 && (
-        <View role="list" testID="footprint-days">
-          {days.map((day) => (
-            <View
-              key={day.day}
-              ref={day.id === landing?.id ? focusRef : undefined}
-              tabIndex={-1}
-              testID={`footprint-day-${day.day}`}
-            >
-              <DayRow day={day} />
-            </View>
-          ))}
+        <View role="list" testID="footprint-days" style={{ gap: theme.space.md }}>
+          {days.map((day) => {
+            const texts = dayTexts(intl, day);
+            // The item is the list's own child, so a screen reader counts
+            // it, and it is what takes focus after "Show more".
+            return (
+              <View
+                key={day.day}
+                ref={day.id === landing?.id ? focusRef : undefined}
+                tabIndex={-1}
+                testID={`footprint-day-${day.day}`}
+                role="listitem"
+                accessible
+                accessibilityLabel={texts.sentence}
+              >
+                <DayRow texts={texts} />
+              </View>
+            );
+          })}
         </View>
       )}
       {moreState.kind === "idle" && (
@@ -159,24 +170,32 @@ function Explain({ intl }: { intl: IntlShape }) {
   );
 }
 
-function DayRow({ day }: { day: UsageDay }) {
-  const intl = useIntl();
-  const theme = useTheme();
+type DayTexts = {
+  readonly dayLabel: string;
+  readonly stored: string;
+  readonly served: string;
+  /** The whole day in one sentence, for a screen reader. */
+  readonly sentence: string;
+};
+
+function dayTexts(intl: IntlShape, day: UsageDay): DayTexts {
   const stored = sizeText(intl, averageBytes(day.storedByteSeconds));
   const served = sizeText(intl, day.servedBytes);
   const calDay = dayOf(day.day);
   const dayLabel = calDay !== null ? formatDay(intl, calDay) : day.day;
   const sentence = intl.formatMessage({ id: "footprint.day" }, { day: dayLabel, stored, served });
+  return { dayLabel, stored, served, sentence };
+}
+
+function DayRow({ texts }: { texts: DayTexts }) {
+  const intl = useIntl();
+  const theme = useTheme();
   return (
     <Panel gap="sm">
-      <View accessible accessibilityLabel={sentence} role="listitem">
-        <Text variant="label">{dayLabel}</Text>
-        <View
-          style={{ flexDirection: "row", justifyContent: "space-between", gap: theme.space.md }}
-        >
-          <Text>{intl.formatMessage({ id: "footprint.stored" }, { size: stored })}</Text>
-          <Text>{intl.formatMessage({ id: "footprint.served" }, { size: served })}</Text>
-        </View>
+      <Text variant="label">{texts.dayLabel}</Text>
+      <View style={{ flexDirection: "row", justifyContent: "space-between", gap: theme.space.md }}>
+        <Text>{intl.formatMessage({ id: "footprint.stored" }, { size: texts.stored })}</Text>
+        <Text>{intl.formatMessage({ id: "footprint.served" }, { size: texts.served })}</Text>
       </View>
     </Panel>
   );

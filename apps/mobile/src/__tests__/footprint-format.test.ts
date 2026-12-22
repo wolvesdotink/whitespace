@@ -60,11 +60,10 @@ describe("formatBytes", () => {
     if (result.unit === "bytes") expect(result.count).toBe(bytes);
   });
 
-  it("handles an amount beyond 2^53 without losing a whole unit", () => {
-    const bytes = 9_007_199_254_740_993n;
+  it("handles a whole part beyond 2^53 without losing a unit", () => {
+    const bytes = 9_007_199_254_740_993_000_000_000n;
     const result = formatBytes("en", bytes);
-    expect(result.formatted).not.toBeNull();
-    expect(plain(result.formatted ?? "")).toBe("9,007,199.2 GB");
+    expect(plain(result.formatted ?? "")).toBe("9,007,199,254,740,993.0 GB");
   });
 });
 
@@ -115,8 +114,14 @@ describe("parseUsagePage", () => {
     ["a JSON number for served_bytes", { ...good, served_bytes: 100 as never }],
     ["a null stored_byte_seconds", { ...good, stored_byte_seconds: null as never }],
     ["a non-string day", { ...good, day: 20261215 as never }],
+    ["a day entry that is null", null as never],
   ])("refuses %s", (_, bad) => {
     const result = parseUsagePage({ days: [bad], next_before: null }, null);
+    expect(result).toMatchObject({ ok: false, problem: { kind: "footprint_unreadable" } });
+  });
+
+  it("refuses a body that is null", () => {
+    const result = parseUsagePage(null as never, null);
     expect(result).toMatchObject({ ok: false, problem: { kind: "footprint_unreadable" } });
   });
 

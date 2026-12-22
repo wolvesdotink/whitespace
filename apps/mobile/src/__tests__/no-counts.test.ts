@@ -179,6 +179,10 @@ const OWNER_SLOTS = new Set([
   "removeFollower",
   "readLikers",
   "readUsage",
+  "stored_byte_seconds",
+  "storedByteSeconds",
+  "served_bytes",
+  "servedBytes",
 ]);
 
 /**
@@ -422,11 +426,6 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     file: "apps/mobile/src/app/footprint.tsx",
     name: "readUsage",
     reason: "The footprint route calls the signed read of the owner's usage.",
-  },
-  {
-    file: "apps/mobile/src/testing/memoryApi.ts",
-    name: "readUsage",
-    reason: "The test double serves the owner's usage for footprint tests.",
   },
   {
     file: "apps/mobile/src/footprint/format.ts",

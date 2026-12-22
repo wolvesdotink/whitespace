@@ -32,7 +32,7 @@ export type UsagePage = {
  * and `next_before` must be the last day of the page.
  */
 export function parseUsagePage(wire: Wire, before: string | null): Outcome<UsagePage> {
-  if (!Array.isArray(wire.days)) {
+  if (typeof wire !== "object" || wire === null || !Array.isArray(wire.days)) {
     return { ok: false, problem: { kind: "footprint_unreadable" } };
   }
   const next =
@@ -66,6 +66,7 @@ export function parseUsagePage(wire: Wire, before: string | null): Outcome<Usage
 }
 
 function parseDay(wire: WireDay): UsageDay | null {
+  if (typeof wire !== "object" || wire === null) return null;
   if (typeof wire.day !== "string" || dayOf(wire.day) === null) return null;
   if (typeof wire.stored_byte_seconds !== "string" || !AMOUNT.test(wire.stored_byte_seconds))
     return null;

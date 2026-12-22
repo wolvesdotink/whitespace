@@ -79,14 +79,18 @@ describe("the footprint screen", () => {
   it("shows the days with the sum's exact range and numbers", async () => {
     await renderFootprint(() => usagePage([DECEMBER_15, DECEMBER_10]));
     const day15 = await screen.findByTestId("footprint-day-2026-12-15");
+    // The item is the list's own child and names the whole day.
+    expect(day15.props["role"]).toBe("listitem");
+    expect(day15.props["accessibilityLabel"]).toMatch(/December 15, 2026: 1\.0.GB/);
     expect(within(day15).getByText(/1\.0.GB/)).toBeTruthy();
     expect(within(day15).getByText(/52\.4.MB/)).toBeTruthy();
     const day10 = screen.getByTestId("footprint-day-2026-12-10");
     expect(within(day10).getByText(/500\.0.MB/)).toBeTruthy();
     const summary = screen.getByTestId("footprint-summary");
     expect(within(summary).getByText(/December 10, 2026 to December 15, 2026/)).toBeTruthy();
-    expect(within(summary).getByText(/Average storage:/)).toBeTruthy();
-    expect(within(summary).getByText(/Total served:/)).toBeTruthy();
+    // 1.5 GB-days over the six calendar days from the 10th to the 15th.
+    expect(within(summary).getByText(/Average storage: 250\.0.MB/)).toBeTruthy();
+    expect(within(summary).getByText(/Total served: 62\.4.MB/)).toBeTruthy();
   });
 
   it("shows a single-date heading when only one day is loaded", async () => {
@@ -130,16 +134,17 @@ describe("the footprint screen", () => {
     const summary = screen.getByTestId("footprint-summary");
     expect(within(summary).getByText(/December 15, 2026/)).toBeTruthy();
     expect(within(summary).queryByText(/December 10/)).toBeNull();
+    expect(within(summary).getByText(/Average storage: 1\.0.GB/)).toBeTruthy();
+    expect(within(summary).getByText(/Total served: 52\.4.MB/)).toBeTruthy();
     const more = screen.getByText(en["footprint.more"]);
     await act(async () => {
       fireEvent.press(more);
     });
     await screen.findByTestId("footprint-day-2026-12-10");
-    expect(
-      within(screen.getByTestId("footprint-summary")).getByText(
-        /December 10, 2026 to December 15, 2026/,
-      ),
-    ).toBeTruthy();
+    const after = within(screen.getByTestId("footprint-summary"));
+    expect(after.getByText(/December 10, 2026 to December 15, 2026/)).toBeTruthy();
+    expect(after.getByText(/Average storage: 250\.0.MB/)).toBeTruthy();
+    expect(after.getByText(/Total served: 62\.4.MB/)).toBeTruthy();
   });
 
   it("wraps day rows in a list", async () => {
