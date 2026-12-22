@@ -437,7 +437,7 @@ mod tests {
     fn a_label_the_code_does_not_know_is_refused() {
         for (label, verdicts, reasons) in [
             ("unknown verdict", r#"["delete"]"#, "[]"),
-            ("unknown reason", r#"["hold"]"#, r#"["rude"]"#),
+            ("unknown reason", r#"["hold"]"#, r#"["threat","rude"]"#),
             ("no reason on hold", r#"["pass", "hold"]"#, "[]"),
             ("a reason on pass", r#"["pass"]"#, r#"["threat"]"#),
             ("no verdict", "[]", "[]"),
