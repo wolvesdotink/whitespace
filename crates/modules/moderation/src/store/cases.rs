@@ -1,12 +1,12 @@
-//! What staff read: the queue, a case, and the comment, the story or the
-//! profile a case names; and which stories the cases still need.
+//! What staff read: the queue, a case, and the post, the comment, the story
+//! or the profile a case names; and which stories the cases still need.
 
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
-    AccountStanding, CommentStanding, HeldComment, HeldProfile, HeldStory, LookupError,
-    ProfileWords, PublishedComments, PublishedProfiles, PublishedStories, StaffAction, StaffCaller,
-    StaffLog, StaffLogEntry, StaffResource,
+    AccountStanding, CommentStanding, HeldComment, HeldPost, HeldProfile, HeldStory, LookupError,
+    ManifestRecords, ProfileWords, PublishedComments, PublishedPosts, PublishedProfiles,
+    PublishedStories, StaffAction, StaffCaller, StaffLog, StaffLogEntry, StaffResource,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -190,6 +190,42 @@ async fn commit_read(
     };
     log.append(&mut tx, caller, entry).await?;
     Ok(tx.commit().await?)
+}
+
+/// The post the case `case_id` names, with its author, as the posts module
+/// holds it now with its manifest from `manifests`, each `None` when it is
+/// gone. The post of a deleted account is gone. Writes the entry `case_read`
+/// as [`read_case_comment`] does. Refuses an unknown case with
+/// `case_not_found` and a case of other content with `post_not_found`, also
+/// one of a comment, whose post is not what it is about, and then writes
+/// nothing.
+pub(crate) async fn read_case_post(
+    pool: &PgPool,
+    log: &dyn StaffLog,
+    (posts, manifests): (&dyn PublishedPosts, &dyn ManifestRecords),
+    standing: &dyn AccountStanding,
+    caller: StaffCaller,
+    case_id: [u8; 16],
+) -> Result<(Option<AccountId>, Option<HeldPost>), Failure> {
+    let mut tx = begin(pool).await?;
+    let (content, _) = case_content(&mut tx, case_id).await?;
+    let post_id = match content.named {
+        Named::Post(post_id) => post_id,
+        Named::Comment { .. } | Named::Story(_) | Named::Profile(_) => {
+            return Err(Failure::refuse(
+                Code::PostNotFound,
+                "The case is about no post.",
+            ));
+        }
+    };
+    let held = match content.author {
+        Some(author) if standing.deleted(&mut tx, &[author]).await?.is_empty() => {
+            posts.held_post(&mut tx, &post_id, manifests).await?
+        }
+        Some(_) | None => None,
+    };
+    commit_read(tx, log, caller, case_id).await?;
+    Ok((content.author, held))
 }
 
 /// The comment the case `case_id` names, with its writer, as the comments
