@@ -223,6 +223,7 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
             Ruling::Removed(Basis::Illegal {
                 law,
                 delist_media: body.delist_media,
+                suspend_until: body.suspend_until,
             })
         }
         (Outcome::Removed, Some(Ground::Illegal), _, None) => {
@@ -253,6 +254,12 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
             "Only a removal of illegal content delists its media.",
         ));
     }
+    if body.suspend_until != ruling.suspends_until() {
+        return Err(Failure::invalid_decision(
+            "/suspend_until",
+            "Only a removal of illegal content suspends its author.",
+        ));
+    }
     Ok(store::Decision {
         ruling,
         explanation: body.explanation,
@@ -269,6 +276,7 @@ pub(super) fn parse_removal(body: NewRemoval) -> Result<store::Decision, Failure
         rule: body.rule,
         explanation: body.explanation,
         delist_media: body.delist_media,
+        suspend_until: None,
     };
     parse_decision(decision).map_err(|failure| match failure {
         Failure::Refused {

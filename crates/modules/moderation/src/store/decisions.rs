@@ -3,12 +3,12 @@
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
-    AccountStanding, CommentRemoved, MediaDelisting, PostRemoved, ProfileRemoved,
-    PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories, ReportDecided,
-    StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource, Standing,
-    StoryRemoved,
+    AccountStanding, AccountSuspended, AccountSuspension, CommentRemoved, MediaDelisting,
+    PostRemoved, ProfileRemoved, PublishedComments, PublishedPosts, PublishedProfiles,
+    PublishedStories, ReportDecided, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
+    StaffResource, Standing, StoryRemoved,
 };
-use ws_protocol::{AccountId, ContentId};
+use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::{Content, Named, Written, author, begin, case_content, id16, started_by};
 use crate::error::{Code, Failure};
@@ -24,6 +24,8 @@ pub(crate) enum Basis {
         law: String,
         /// Whether every object of the post's manifest is delisted.
         delist_media: bool,
+        /// Until when the content's author is suspended too, if they are.
+        suspend_until: Option<i64>,
     },
     /// The ground `guideline`, with the rule the content breaks.
     Guideline(Category),
@@ -70,6 +72,17 @@ impl Ruling {
         )
     }
 
+    /// Until when the decision suspends the author, if it does.
+    pub(crate) fn suspends_until(&self) -> Option<i64> {
+        match self {
+            Self::Removed(Basis::Illegal { suspend_until, .. }) => *suspend_until,
+            Self::Removed(Basis::Guideline(_))
+            | Self::NoAction
+            | Self::AppealUpheld
+            | Self::AppealRejected => None,
+        }
+    }
+
     /// Whether this is an appeal outcome.
     pub(crate) fn is_appeal(&self) -> bool {
         matches!(self, Self::AppealUpheld | Self::AppealRejected)
@@ -105,7 +118,7 @@ pub(super) async fn decision_of(
 ) -> Result<Option<Decided>, Failure> {
     let row = sqlx::query(
         "SELECT outcome, ground, law, rule, explanation, started_by, automated, reach, ends_at,
-                staff, decided_at, delist_media, withheld
+                staff, decided_at, delist_media, withheld, suspended_until
          FROM moderation.decisions WHERE case_id = $1",
     )
     .bind(&case_id[..])
@@ -130,7 +143,11 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
     let ruling = match (Outcome::parse(row.try_get("outcome")?), ground, law, rule) {
         (Some(Outcome::NoAction), None, None, None) => Ruling::NoAction,
         (Some(Outcome::Removed), Some(Ground::Illegal), Some(law), None) => {
-            Ruling::Removed(Basis::Illegal { law, delist_media })
+            Ruling::Removed(Basis::Illegal {
+                law,
+                delist_media,
+                suspend_until: row.try_get("suspended_until")?,
+            })
         }
         _ if delist_media => return Err(inconsistent()),
         (Some(Outcome::Removed), Some(Ground::Guideline), None, Some(rule)) => {
@@ -156,8 +173,8 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
 }
 
 /// The modules through which a decision withholds content, delists
-/// media and publishes a comment on an upheld appeal, in the decision's
-/// transaction.
+/// media, suspends an author and publishes a comment on an upheld appeal,
+/// in the decision's transaction.
 pub(crate) struct Restrictions<'a> {
     pub(crate) posts: &'a dyn PublishedPosts,
     pub(crate) comments: &'a dyn PublishedComments,
@@ -165,6 +182,7 @@ pub(crate) struct Restrictions<'a> {
     pub(crate) profiles: &'a dyn PublishedProfiles,
     pub(crate) delisting: &'a dyn MediaDelisting,
     pub(crate) standing: &'a dyn AccountStanding,
+    pub(crate) suspension: &'a dyn AccountSuspension,
     pub(crate) directory: &'a dyn ws_core::KeyDirectory,
 }
 
@@ -225,7 +243,9 @@ impl Restrictions<'_> {
 /// or [`ProfileRemoved`] for a removal that withheld the content, and
 /// [`ReportDecided`] for each report that still names its reporter, and
 /// appends the entry `case_decide` to the staff log, and `media_delist` after
-/// it for such a removal that delists media, on one transaction. A removal of
+/// it for such a removal that delists media, on one transaction. A removal
+/// that suspends does so on the same transaction, see [`suspend_author`], with
+/// the entry `account_suspend`, whether or not it withheld anything. A removal of
 /// content that is gone, of a story that ended or of a profile that says other
 /// words by now stands as the case's decision and withholds and lists nothing.
 /// A comment and a profile have no media, so `delist_media` on their cases is
@@ -286,11 +306,77 @@ pub(crate) async fn decide(
     }
     let decided_at =
         record_decision(&mut tx, caller, case_id, &content, decision, withheld).await?;
-    log_decision(&mut tx, log, caller, case_id, delisted).await?;
+    let until = decision.ruling.suspends_until();
+    if let Some(until) = until {
+        suspend_author(&mut tx, with, case_id, until).await?;
+    }
+    log_decision(&mut tx, log, caller, case_id, delisted, until.is_some()).await?;
     tx.commit().await?;
     Ok(Written::New(decided_now(
         decision, withheld, started_by, caller, decided_at,
     )))
+}
+
+/// The shortest and the longest suspension, in seconds. One shorter than a
+/// day can end before its account read why. The longest is the 184 days in
+/// which a decision can be contested: one that outlasts them would be a
+/// closed account by another name, which is a decision of its own.
+const SUSPENSION_SECS: std::ops::RangeInclusive<u64> = 86_400..=184 * 86_400;
+
+/// Suspends the author of the case `case_id` until `until` and publishes
+/// [`AccountSuspended`], after everything else the decision locks but the
+/// staff log. Refuses an end outside [`SUSPENSION_SECS`] from the hub clock
+/// and an author whose account is gone, and with `no_prior_warning` an
+/// author without an earlier removal of illegal content that stands and was
+/// decided before this case opened. That removal's statement of reasons was
+/// the warning: reports that lay in the queue with it are none.
+async fn suspend_author(
+    tx: &mut Transaction<'static, Postgres>,
+    with: &Restrictions<'_>,
+    case_id: [u8; 16],
+    until: i64,
+) -> Result<(), Failure> {
+    let refused = |detail| Failure::invalid_decision("/suspend_until", detail);
+    let now = with.directory.peek_hub_clock(tx).await?;
+    let ends_at = UnixTime::from_secs(u64::try_from(until).unwrap_or(0));
+    if !SUSPENSION_SECS.contains(&ends_at.as_secs().saturating_sub(now.as_secs())) {
+        return Err(refused("A suspension ends 1 to 184 days from now."));
+    }
+    // The author as the row names them, which the decision locked.
+    let (stored, warned): (Option<Vec<u8>>, bool) = sqlx::query_as(
+        "SELECT c.author, EXISTS (
+             SELECT FROM moderation.cases w JOIN moderation.decisions d USING (case_id)
+             WHERE w.author = c.author AND w.case_id <> c.case_id
+               AND d.withheld AND d.ground = 'illegal' AND d.decided_at <= c.opened_at
+               AND NOT EXISTS (SELECT FROM moderation.complaints k
+                               WHERE k.case_id = d.case_id AND k.outcome = 'reversed'))
+         FROM moderation.cases c WHERE c.case_id = $1",
+    )
+    .bind(&case_id[..])
+    .fetch_one(&mut **tx)
+    .await?;
+    let gone = "The author's account is gone: there is nothing to suspend.";
+    let account = author(stored)?.ok_or(refused(gone))?;
+    if !warned {
+        return Err(Failure::refuse(
+            Code::NoPriorWarning,
+            "No earlier removal of illegal content that stands warned this author before the \
+             case opened. Remove the content without a suspension: that is the warning.",
+        ));
+    }
+    let suspension = with.suspension;
+    if !suspension.suspend(tx, &account, case_id, ends_at).await? {
+        return Err(refused(gone));
+    }
+    let event = AccountSuspended {
+        case_id: hex(&case_id),
+        account: hex(account.as_bytes()),
+    };
+    ws_core::publish(tx, &event)
+        .await
+        .map_err(|_| Failure::Internal("publishing an event failed"))?;
+    with.directory.hub_clock_at_least(tx, now).await?;
+    Ok(())
 }
 
 /// Locks the row of `case_id`. Answers its decision if `caller` made the
@@ -439,9 +525,9 @@ pub(super) async fn record_decision(
     let decided_at: i64 = sqlx::query_scalar(
         "INSERT INTO moderation.decisions
              (case_id, outcome, ground, law, rule, explanation, started_by, automated, reach,
-              staff, decided_at, delist_media, withheld)
+              staff, decided_at, delist_media, withheld, suspended_until)
          VALUES ($1, $2, $3, $4, $5, $6, $7, false, $8, $9,
-                 floor(extract(epoch FROM now()))::bigint, $10, $11)
+                 floor(extract(epoch FROM now()))::bigint, $10, $11, $12)
          RETURNING decided_at",
     )
     .bind(&case_id[..])
@@ -455,6 +541,7 @@ pub(super) async fn record_decision(
     .bind(&caller.staff().as_bytes()[..])
     .bind(decision.ruling.delists_media())
     .bind(withheld)
+    .bind(decision.ruling.suspends_until())
     .fetch_one(&mut **tx)
     .await?;
     // The author as the locked row names them: an account deletion may have
@@ -536,20 +623,23 @@ async fn tell_reporters(
 }
 
 /// Appends the entry `case_decide` of the case `case_id` to the staff
-/// log, and `media_delist` after it when `delisted`: an entry of its own,
-/// so an auditor can count the delistings, which cannot be undone.
+/// log, and after it `media_delist` when `delisted` and `account_suspend`
+/// when `suspended`: entries of their own, so an auditor can count the
+/// delistings, which cannot be undone, and the suspensions.
 pub(super) async fn log_decision(
     tx: &mut Transaction<'static, Postgres>,
     log: &dyn StaffLog,
     caller: StaffCaller,
     case_id: [u8; 16],
     delisted: bool,
+    suspended: bool,
 ) -> Result<(), Failure> {
-    let actions: &[StaffAction] = match delisted {
-        true => &[StaffAction::CaseDecide, StaffAction::MediaDelist],
-        false => &[StaffAction::CaseDecide],
-    };
-    for &action in actions {
+    let actions = [
+        (true, StaffAction::CaseDecide),
+        (delisted, StaffAction::MediaDelist),
+        (suspended, StaffAction::AccountSuspend),
+    ];
+    for (_, action) in actions.into_iter().filter(|(taken, _)| *taken) {
         let entry = StaffLogEntry {
             action,
             resource: StaffResource::Case(case_id),

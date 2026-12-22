@@ -1384,9 +1384,15 @@ export interface paths {
          *     one with another handle. A removal of content its author or the account
          *     deletion removed before, of a story that ended, or of a profile that says
          *     other words than the case is about still decides the case, and answers
-         *     `withheld` false: nothing is withheld or delisted. Each decision writes an entry `case_decide` to the
-         *     staff log, and one that delists the media of content it withheld a second
-         *     entry, `media_delist`. The same moderator sending the same decision again
+         *     `withheld` false: nothing is withheld or delisted.
+         *
+         *     A removal of illegal content with `suspend_until` also suspends the
+         *     content's author until then: the hub refuses what would publish, follow or
+         *     upload, while the account reads, exports, contests and deletes as before.
+         *     What the author published stays. The suspension ends by itself, or at once
+         *     when their complaint reverses the decision. Each decision writes an entry
+         *     `case_decide` to the staff log, one that delists the media of content it
+         *     withheld also `media_delist`, and one that suspends `account_suspend`. The same moderator sending the same decision again
          *     gets the first, unchanged; any other decision of a closed case is refused.
          */
         post: operations["decide_case"];
@@ -1577,7 +1583,8 @@ export interface paths {
          * The statements of reasons about the caller's own content.
          * @description Each decision of a moderator that restricts content the caller wrote,
          *     newest first: today a removal that withheld a post, a comment, a story or
-         *     the caller's profile, the statements about each kind but posts in a list of
+         *     the caller's profile, or that suspended the caller until
+         *     `suspended_until`, the statements about each kind but posts in a list of
          *     their own. A statement about a profile gives the words it removed. A
          *     statement says which content, what was decided, how far it reaches
          *     and until when, when, what started the case and that a person decided, the
@@ -1609,7 +1616,8 @@ export interface paths {
          * @description Newest first, 50 a page: what was done to the caller or decided about
          *     them, each a pointer to where they read it. The kinds are
          *     `post_removed`, `report_decided`, `comment_removed`,
-         *     `complaint_decided`, `story_removed` and `profile_removed`. Pass `cursor`
+         *     `complaint_decided`, `story_removed`, `profile_removed` and
+         *     `account_suspended`. Pass `cursor`
          *     from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the
          *     newer ones. The hub keeps no record of what the caller read, and
          *     reading writes nothing.
@@ -3127,6 +3135,11 @@ export interface components {
             case_id: string;
             /** @enum {string} */
             kind: "profile_removed";
+        } | {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @enum {string} */
+            kind: "account_suspended";
         };
         /** @description The result of accepting an invitation. */
         AcceptView: {
@@ -3970,6 +3983,13 @@ export interface components {
             /** @description What started the case. */
             started_by: components["schemas"]["StartedBy"];
             /**
+             * Format: int64
+             * @description Until when the decision suspends the content's author, in seconds
+             *     since the Unix epoch. Absent for a decision that suspends nobody.
+             *     Once a complaint reversed the decision, the suspension is over.
+             */
+            suspended_until?: number | null;
+            /**
              * @description Whether the decision withheld the content: true for a removal of
              *     content the hub still held, false for no action, for a removal of
              *     content its author or the account deletion had removed before, for
@@ -4770,6 +4790,15 @@ export interface components {
             /** @description What the moderator decides. */
             outcome: components["schemas"]["Outcome"];
             rule?: components["schemas"]["ReportCategory"] | null;
+            /**
+             * Format: int64
+             * @description For the ground `illegal` only: also suspend the content's author
+             *     until this time, in seconds since the Unix epoch, 1 to 184 days from
+             *     now. Only an author with an earlier removal of illegal content that
+             *     stands and was decided before this case opened can be suspended.
+             *     Absent or null means no suspension.
+             */
+            suspend_until?: number | null;
         };
         /** @description The body of `POST /costs/entries`. */
         NewEntries: {
@@ -5154,8 +5183,8 @@ export interface components {
             website?: string | null;
         };
         /**
-         * @description What a moderator decided. Suspending and closing accounts are later
-         *     changes, which add outcomes.
+         * @description What a moderator decided of the content. Suspending the author is a
+         *     part of a removal. Closing accounts is a later change.
          * @enum {string}
          */
         Outcome: "no_action" | "removed" | "appeal_upheld" | "appeal_rejected";
@@ -5487,6 +5516,13 @@ export interface components {
              * @default about:blank
              */
             type: string;
+            /**
+             * Format: int64
+             * @description When the suspension ends, in seconds since the Unix epoch. An
+             *     extension member, set with the code `account_suspended`.
+             * @example 1767225600
+             */
+            until?: number | null;
         };
         /**
          * @description A profile, as the caller wants it to be.
@@ -6077,7 +6113,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "complaint_decide" | "server_reboot" | "costs_enter";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "complaint_decide" | "server_reboot" | "costs_enter";
         /**
          * @description What started a case.
          * @enum {string}
@@ -6151,6 +6187,13 @@ export interface components {
              *     platform's own check.
              */
             started_by: components["schemas"]["StartedBy"];
+            /**
+             * Format: int64
+             * @description Until when the decision suspends the content's author, in seconds
+             *     since the Unix epoch. Absent for a decision that suspends nobody.
+             *     Once a complaint reversed the decision, the suspension is over.
+             */
+            suspended_until?: number | null;
         };
         /** @description What a person states before they can receive money. */
         StatementInput: {
@@ -10638,7 +10681,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. */
+            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided before this case opened; the case stays open. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10647,7 +10690,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -15266,7 +15309,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `follow`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `block`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -15332,7 +15375,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `follow`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `block`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

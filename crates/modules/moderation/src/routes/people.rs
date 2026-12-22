@@ -120,6 +120,7 @@ pub(super) async fn post_appeal(
 fn statement_view(statement: store::Statement) -> Statement {
     let decided = statement.decided;
     let (outcome, ground, law, rule) = decided.decision.ruling.columns();
+    let suspended_until = decided.decision.ruling.suspends_until();
     Statement {
         case_id: hex(&statement.case_id),
         content: content_ref(&statement.content),
@@ -127,6 +128,7 @@ fn statement_view(statement: store::Statement) -> Statement {
         outcome,
         reach: decided.reach,
         ends_at: decided.ends_at,
+        suspended_until,
         decided_at: decided.decided_at,
         started_by: decided.started_by,
         automated: decided.automated,
@@ -144,7 +146,8 @@ fn statement_view(statement: store::Statement) -> Statement {
 ///
 /// Each decision of a moderator that restricts content the caller wrote,
 /// newest first: today a removal that withheld a post, a comment, a story or
-/// the caller's profile, the statements about each kind but posts in a list of
+/// the caller's profile, or that suspended the caller until
+/// `suspended_until`, the statements about each kind but posts in a list of
 /// their own. A statement about a profile gives the words it removed. A
 /// statement says which content, what was decided, how far it reaches
 /// and until when, when, what started the case and that a person decided, the

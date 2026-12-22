@@ -482,6 +482,13 @@ pub struct NewDecision {
     /// cannot undo it. Absent means false.
     #[serde(default)]
     pub delist_media: bool,
+    /// For the ground `illegal` only: also suspend the content's author
+    /// until this time, in seconds since the Unix epoch, 1 to 184 days from
+    /// now. Only an author with an earlier removal of illegal content that
+    /// stands and was decided before this case opened can be suspended.
+    /// Absent or null means no suspension.
+    #[serde(default)]
+    pub suspend_until: Option<i64>,
 }
 
 /// A decision as the hub holds it: what the moderator gave, and what the
@@ -516,6 +523,11 @@ pub struct DecisionView {
     /// When the decision's effect ends, in seconds since the Unix epoch,
     /// or null for no end.
     pub ends_at: Option<i64>,
+    /// Until when the decision suspends the content's author, in seconds
+    /// since the Unix epoch. Absent for a decision that suspends nobody.
+    /// Once a complaint reversed the decision, the suspension is over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspended_until: Option<i64>,
     /// The staff id of the moderator who decided, 32 lowercase hex digits.
     pub staff: String,
     /// When the hub recorded the decision, in seconds since the Unix
@@ -544,6 +556,11 @@ pub struct Statement {
     /// When the decision's effect ends, in seconds since the Unix epoch,
     /// or null for no end.
     pub ends_at: Option<i64>,
+    /// Until when the decision suspends the content's author, in seconds
+    /// since the Unix epoch. Absent for a decision that suspends nobody.
+    /// Once a complaint reversed the decision, the suspension is over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspended_until: Option<i64>,
     /// When the hub recorded the decision, in seconds since the Unix
     /// epoch.
     pub decided_at: i64,
