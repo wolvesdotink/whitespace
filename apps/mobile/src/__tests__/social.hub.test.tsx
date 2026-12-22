@@ -154,8 +154,10 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
 
   // Open the author's page and follow again, to show that the block ends it.
   await fireEvent.press(await button("Explore, tab, 2 of 5"));
-  await fireEvent.changeText(screen.getByLabelText(en["find.label"]), "@poster.one");
-  await fireEvent.press(screen.getByRole("button", { name: en["find.open"] }));
+  await fireEvent.changeText(screen.getByLabelText(en["search.label"]), "@poster.one");
+  await fireEvent.press(screen.getByRole("button", { name: en["search.go"] }));
+  expect(await screen.findByTestId("search-results")).toBeOnTheScreen();
+  await fireEvent.press(within(screen.getByTestId("search-results")).getByText("@poster.one"));
   expect(await heading("Poster One")).toBeOnTheScreen();
   await fireEvent.press(await button(en["follow.follow"]));
   expect(await text(`You follow ${inSentence("Poster One")}.`)).toBeOnTheScreen();
