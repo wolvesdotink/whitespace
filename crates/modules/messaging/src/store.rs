@@ -289,8 +289,9 @@ fn check(
 /// key id and the package: a regular one, which is consumed, or else the
 /// last-resort one, which stays.
 ///
-/// A block, a target that is not active and a target without packages take
-/// the same statements to the same empty answer.
+/// A block, a target that is not active or whose account a decision closed
+/// and a target without packages take the same statements to the same empty
+/// answer.
 pub async fn fetch(
     state: &AppState,
     caller: AccountId,
@@ -303,7 +304,8 @@ pub async fn fetch(
     let (mut tx, standings) = begin(state, &[caller, target]).await?;
     let blocked = blocks.blocked_between(&mut tx, &caller, &target).await?;
     let mut devices = active_devices(&mut tx, directory(state)?, &target).await?;
-    if blocked || standings.last() != Some(&Standing::Active) {
+    let hidden = standing(state)?.hidden(&mut tx, &[target]).await?;
+    if blocked || !hidden.is_empty() || standings.last() != Some(&Standing::Active) {
         devices.clear();
     }
     let mut packages: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(concat!(

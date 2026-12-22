@@ -222,6 +222,12 @@ pub enum StaffAction {
     /// A moderator's decision of a moderation case suspended the author of
     /// the removed content for a time.
     AccountSuspend,
+    /// A moderator's decision of a moderation case closed the account of
+    /// the removed content's author, after an earlier suspension.
+    AccountClose,
+    /// The same without an earlier suspension: the moderator said that the
+    /// content is so grave that no warning is due.
+    AccountCloseGrave,
     /// A moderator's decision of a moderation case withheld the reported
     /// handle, and with it the profile.
     HandleRemove,
@@ -257,6 +263,8 @@ impl StaffAction {
         StaffAction::CaseDecide,
         StaffAction::MediaDelist,
         StaffAction::AccountSuspend,
+        StaffAction::AccountClose,
+        StaffAction::AccountCloseGrave,
         StaffAction::HandleRemove,
         StaffAction::DisplayNameRemove,
         StaffAction::BioRemove,
@@ -278,6 +286,8 @@ impl StaffAction {
             StaffAction::CaseDecide => "case_decide",
             StaffAction::MediaDelist => "media_delist",
             StaffAction::AccountSuspend => "account_suspend",
+            StaffAction::AccountClose => "account_close",
+            StaffAction::AccountCloseGrave => "account_close_grave",
             StaffAction::HandleRemove => "handle_remove",
             StaffAction::DisplayNameRemove => "display_name_remove",
             StaffAction::BioRemove => "bio_remove",
@@ -334,6 +344,8 @@ impl StaffAction {
             | StaffAction::CaseDecide
             | StaffAction::MediaDelist
             | StaffAction::AccountSuspend
+            | StaffAction::AccountClose
+            | StaffAction::AccountCloseGrave
             | StaffAction::HandleRemove
             | StaffAction::DisplayNameRemove
             | StaffAction::BioRemove

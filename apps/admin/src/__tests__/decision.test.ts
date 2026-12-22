@@ -29,6 +29,7 @@ import {
   type Party,
   type Reversal,
   reversalOf,
+  sanctionOf,
 } from "../moderation/complaint";
 import {
   bodyOf,
@@ -73,7 +74,8 @@ const t: Format = (id, values) => intl.formatMessage({ id }, values);
 const why = "The post calls for violence.";
 const draft = (fields: Partial<Draft>): Draft => ({ ...EMPTY_DRAFT, explanation: why, ...fields });
 const illegal = { outcome: "removed", ground: "illegal", law: "Section 130" } as const;
-const suspends = { suspend: true, days: "9" };
+const suspends = { sanction: "suspend", days: "9" } as const;
+const closes = { sanction: "close", closing: "grave" } as const;
 
 /** 1 January 2026, 00:00 UTC, when the forms of these tests are decided. */
 const NOW = 1767225600;
@@ -120,8 +122,19 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
     aComment,
   ],
   [
+    "a story's removal against the law that closes the author's account",
+    draft({ ...illegal, ...closes, days: "9" }),
+    { ok: true, body: { ...illegal, close_account: "grave", explanation: why } },
+    aStory("ended", "text"),
+  ],
+  [
+    "a closing chosen without what it rests on",
+    draft({ ...illegal, sanction: "close", days: "9" }),
+    { ok: false, fields: ["close_account"] },
+  ],
+  [
     "a suspension chosen without its days",
-    draft({ ...illegal, suspend: true }),
+    draft({ ...illegal, sanction: "suspend" }),
     { ok: false, fields: ["suspend_until"] },
   ],
   [
@@ -299,6 +312,12 @@ test.each<[string, NewDecision, string, Kind?]>([
     "comment",
   ],
   [
+    "a removal from a profile that closes its owner's account, of which nothing stays public",
+    { ...illegal, fields: ["bio"], close_account: "after_suspension", explanation: why },
+    "Decide: remove the chosen parts of the profile as against the law. To remove: Bio. Also close the account of the profile's owner for good, after an earlier suspension. This does not end by itself. Nobody sees the person's profile, posts, comments and stories any more. They can still sign in, read the decision, complain, export their data and delete the account, and nothing else.",
+    "profile",
+  ],
+  [
     "a profile's removal against the guideline",
     {
       outcome: "removed",
@@ -352,8 +371,22 @@ test.each<[string, ApiError, Sent<Field>]>([
     problem(409, "no_prior_warning"),
     { kind: "refused", refusal: "decide.no_prior_warning", certain: true },
   ],
+  [
+    "no_prior_suspension, which proves the case is still open",
+    problem(409, "no_prior_suspension"),
+    { kind: "refused", refusal: "decide.no_prior_suspension", certain: true },
+  ],
   ...(
-    ["explanation", "fields", "ground", "law", "rule", "delist_media", "suspend_until"] as const
+    [
+      "explanation",
+      "fields",
+      "ground",
+      "law",
+      "rule",
+      "delist_media",
+      "suspend_until",
+      "close_account",
+    ] as const
   ).map((field): [string, ApiError, Sent<Field>] => [
     `invalid_decision at /${field}`,
     problem(422, "invalid_decision", `/${field}`),
@@ -652,7 +685,9 @@ test.each([[true], [false]])(
       { kind: "story", shown: { kind: "gone" }, seen: 0 },
       offered,
     );
-    expect(hint?.includes("no statement, unless you also suspend them.")).toBe(offered);
+    expect(
+      hint?.includes("no statement, unless you also suspend them or close their account."),
+    ).toBe(offered);
   },
 );
 
@@ -752,6 +787,42 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
       "With this decision the hub had suspended the account of the story's author until Thursday, January 1, 2026, 12:00 AM. The reversal ended that suspension.",
     ],
     "story",
+  ],
+  [
+    "a removal from a profile that closed its owner's account",
+    decision({
+      outcome: "removed",
+      withheld: true,
+      fields: ["bio"],
+      withheld_fields: ["bio"],
+      account_closed: "grave",
+    }),
+    false,
+    [
+      "The decision hides from everyone but the profile's owner: Bio.",
+      "With this decision the hub closed the account of the profile's owner, because the moderator held the content to be so grave that no warning was due. It stays closed unless a complaint reverses this decision.",
+    ],
+    "profile",
+  ],
+  [
+    "a removal of a post that closed its author's account after a suspension",
+    decision({ outcome: "removed", withheld: true, account_closed: "after_suspension" }),
+    false,
+    [
+      "The decision withholds the post: the hub no longer serves it.",
+      "With this decision the hub closed the account of the post's author, after an earlier suspension. It stays closed unless a complaint reverses this decision.",
+    ],
+    "post",
+  ],
+  [
+    "a removal of a comment that closed its writer's account, reversed by a complaint",
+    decision({ outcome: "removed", withheld: true, account_closed: "after_suspension" }),
+    true,
+    [
+      "A complaint reversed this decision: it no longer applies, and the comment is back as it stood before the removal, if it still exists.",
+      "With this decision the hub had closed the account of the comment's writer. The reversal opened it again, unless another decision closed or suspended it too.",
+    ],
+    "comment",
   ],
   [
     "a removal of a profile that says other words, which suspended its owner",
@@ -1141,19 +1212,22 @@ test.each<[string, NewComplaintDecision, Party, Reversal, boolean, string, Kind?
 ])(
   "the question before %s says what happens",
   (_, body, party, reversal, first, expected, kind = "post") => {
-    expect(complaintQuestionOf(t, body, party, reversal, first, kind, false)).toBe(expected);
+    expect(complaintQuestionOf(t, body, party, reversal, first, kind, null)).toBe(expected);
   },
 );
 
-test.each<[ComplaintOutcome, boolean]>([
-  ["reversed", true],
-  ["upheld", false],
+test.each<[ComplaintOutcome, Partial<Decision>, boolean, string]>([
+  ["reversed", { suspended_until: NOW }, true, "ends the suspension of the comment's writer"],
+  ["upheld", { suspended_until: NOW }, false, "the suspension"],
+  ["reversed", { account_closed: "grave" }, true, "opens the account of the comment's writer"],
+  ["upheld", { account_closed: "grave" }, false, "the account"],
 ])(
-  "the question before %s for a suspended writer names the suspension's end: %s",
-  (outcome, ends) => {
+  "the question before %s of a decision with %j says what a reversal ends: %s",
+  (outcome, did, says, words) => {
     const body = { outcome, reasons: why };
-    const question = complaintQuestionOf(t, body, "author", "lift", false, "comment", true);
-    expect(question.includes("ends the suspension of the comment's writer")).toBe(ends);
+    const sanction = sanctionOf(decision({ outcome: "removed", withheld: true, ...did }));
+    const question = complaintQuestionOf(t, body, "author", "lift", false, "comment", sanction);
+    expect(question.includes(words)).toBe(says);
   },
 );
 
