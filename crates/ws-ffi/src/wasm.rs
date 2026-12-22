@@ -31,8 +31,8 @@ use wasm_bindgen::prelude::*;
 use zeroize::Zeroize;
 
 use self::results::{
-    SignedComment, SignedManifest, SignedPost, SignedStatement, SignedStory, VerifiedComment,
-    VerifiedPost, VerifiedStory,
+    CleanFile, CleanVideo, SignedComment, SignedManifest, SignedPost, SignedStatement, SignedStory,
+    VerifiedComment, VerifiedPost, VerifiedStory,
 };
 use crate::{ClientError, ErrorCode};
 
@@ -150,12 +150,12 @@ fn byte_count(value: f64) -> JsResult<u64> {
     }
 }
 
-/// A byte count for JavaScript. Object sizes are at most 4 GiB, far below
-/// 2^53, so the conversion is exact.
+/// A byte count or a duration for JavaScript. Object sizes and durations in
+/// seconds are at most 2^32, so also in milliseconds the conversion is exact.
 fn byte_number(value: u64) -> f64 {
     #[expect(
         clippy::cast_precision_loss,
-        reason = "object sizes are at most 2^32, exact in a double"
+        reason = "at most 2^32 thousands, exact in a double"
     )]
     let converted = value as f64;
     converted
@@ -286,6 +286,76 @@ impl ObjectCheck {
     pub fn finish(&self) -> JsResult<()> {
         wrap(self.0.finish())
     }
+}
+
+#[wasm_bindgen(typescript_custom_section)]
+const COPY_HOST: &str = "
+/** The two files of a clean copy. A method that throws has failed. */
+export interface CopyHost {
+  readonly sourceLength: number;
+  readSource(offset: number, length: number): Uint8Array;
+  /** `piece` is a view into the memory of the module, valid during the call. */
+  writeCopy(piece: Uint8Array): void;
+}
+";
+
+#[wasm_bindgen]
+extern "C" {
+    /// The host of a clean copy in JavaScript.
+    #[wasm_bindgen(typescript_type = "CopyHost")]
+    pub type CopyHost;
+
+    #[wasm_bindgen(method, getter, js_name = sourceLength)]
+    fn source_length(this: &CopyHost) -> f64;
+
+    #[wasm_bindgen(method, catch, js_name = readSource)]
+    fn read_source(this: &CopyHost, offset: f64, length: u32) -> Result<Uint8Array, JsValue>;
+
+    #[wasm_bindgen(method, catch, js_name = writeCopy)]
+    fn write_copy(this: &CopyHost, piece: &[u8]) -> Result<(), JsValue>;
+}
+
+struct Host {
+    files: CopyHost,
+    source_len: u64,
+}
+
+impl Host {
+    fn new(files: CopyHost) -> JsResult<Self> {
+        let source_len = byte_count(files.source_length())?;
+        Ok(Self { files, source_len })
+    }
+}
+
+impl crate::CopyHost for Host {
+    fn source_len(&self) -> u64 {
+        self.source_len
+    }
+
+    fn read_source(&self, offset: u64, length: u32) -> Option<Vec<u8>> {
+        let bytes = self.files.read_source(byte_number(offset), length);
+        bytes.ok().map(|bytes| bytes.to_vec())
+    }
+
+    fn write_copy(&self, piece: &[u8]) -> bool {
+        self.files.write_copy(piece).is_ok()
+    }
+}
+
+/// Writes the clean copy of the video in `files`.
+#[wasm_bindgen(js_name = cleanVideo)]
+pub fn clean_video(files: CopyHost, max_duration_secs: u32) -> JsResult<CleanVideo> {
+    let made = crate::clean_video(&Host::new(files)?, max_duration_secs);
+    made.map(CleanVideo)
+        .map_err(|refusal| JsError::new(refusal.as_str()))
+}
+
+/// Writes the clean copy of the sound in `files`.
+#[wasm_bindgen(js_name = cleanSound)]
+pub fn clean_sound(files: CopyHost) -> JsResult<CleanFile> {
+    let made = crate::clean_sound(&Host::new(files)?);
+    made.map(CleanFile)
+        .map_err(|refusal| JsError::new(refusal.as_str()))
 }
 
 /// Every error code, so the TypeScript side can check its list.

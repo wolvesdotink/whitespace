@@ -272,6 +272,20 @@ export const operationTable = {
       }
     }
   },
+  "/media/scans/{media_type}/{content_id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/messaging/groups": {
     "post": {
       "signed": true,
@@ -558,6 +572,28 @@ export const operationTable = {
       "signed": true,
       "success": {
         "204": "none"
+      }
+    }
+  },
+  "/payments/onboarding": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/payments/onboarding/link": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
       }
     }
   },

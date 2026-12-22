@@ -533,3 +533,59 @@ impl VerifiedStory {
             .unwrap_or_default()
     }
 }
+
+/// A clean copy.
+#[wasm_bindgen]
+pub struct CleanFile(pub(super) crate::CleanFile);
+
+#[wasm_bindgen]
+impl CleanFile {
+    /// The content id of the copy in hex.
+    #[wasm_bindgen(getter, js_name = contentIdText)]
+    pub fn content_id_text(&self) -> String {
+        self.0.content_id_text.clone()
+    }
+
+    /// Its size in bytes.
+    #[wasm_bindgen(getter)]
+    pub fn size(&self) -> f64 {
+        byte_number(self.0.size)
+    }
+
+    /// How long it plays, in milliseconds.
+    #[wasm_bindgen(getter, js_name = durationMillis)]
+    pub fn duration_millis(&self) -> f64 {
+        byte_number(self.0.duration_millis)
+    }
+}
+
+/// The clean copy of a video.
+#[wasm_bindgen]
+pub struct CleanVideo(pub(super) crate::CleanVideo);
+
+#[wasm_bindgen]
+impl CleanVideo {
+    /// The file.
+    #[wasm_bindgen(getter)]
+    pub fn file(&self) -> CleanFile {
+        CleanFile(self.0.file.clone())
+    }
+
+    /// The width of the picture after its rotation.
+    #[wasm_bindgen(getter)]
+    pub fn width(&self) -> u32 {
+        self.0.width
+    }
+
+    /// The height of the picture after its rotation.
+    #[wasm_bindgen(getter)]
+    pub fn height(&self) -> u32 {
+        self.0.height
+    }
+
+    /// Whether it has sound.
+    #[wasm_bindgen(getter, js_name = hasSound)]
+    pub fn has_sound(&self) -> bool {
+        self.0.has_sound
+    }
+}

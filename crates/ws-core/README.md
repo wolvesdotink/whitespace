@@ -23,16 +23,16 @@ A module that needs another module's records takes a trait from this crate, impl
 | `CommentReviewer` | The reviewer binary or service |
 | `HubRecordSigner`, `DerivationSigner` | The hub binary (holds the media key) |
 | `PaymentProvider` | No provider yet: only the test double |
-| `CommissionRate` | `FixedRate`, until the costs module computes the rate |
-| `PaymentCosts` | The payments module, once it exists |
+| `CommissionRate` | The costs module (`StoredRate`) |
+| `PaymentCosts` | The payments module (`LedgerTotals`) |
 
 ## Payment traits
 
-Three traits for money, from steps 1 to 3 of `docs/decisions/0006-money.md`. The payments module uses `CommissionRate` and `PaymentProvider`, which no hub has yet.
+Three traits for money, from steps 1 to 3 of `docs/decisions/0006-money.md`. The payments module uses `CommissionRate` and `PaymentProvider`. No hub has a provider yet.
 
 ### PaymentProvider
 
-What the hub asks of the payment provider: connected accounts with their onboarding link, Checkout sessions, charges, transfers and their reversals, refunds, disputes, payouts, balances, and the verification of webhooks. Reversals and refunds are always of the whole amount.
+What the hub asks of the payment provider: connected accounts with their onboarding link, how to find one again whose answer got lost, Checkout sessions, charges, transfers and their reversals, refunds, disputes, payouts, balances, and the verification of webhooks. Reversals and refunds are always of the whole amount.
 
 Provider object ids are newtypes per kind (`ChargeId`, `TransferId`, ...), so a charge id cannot be passed where a transfer id belongs. A `ProviderError` tells a caller what it must tell apart: `Transient` (the call may have taken effect), `Refused` (it did not), `IdempotencyConflict` (the key was used for another call) and `NotFound`. Its strings are for the hub's logs only and are never shown to a person.
 
@@ -54,15 +54,17 @@ What the trait says about Stripe follows these pages of docs.stripe.com, read on
 
 ### CommissionRate
 
-The current commission rate in basis points (hundredths of a percent), as a `BasisPoints` that cannot exceed 10 000. `FixedRate` holds one rate and reads nothing. The first quarters will use it at 1 000 basis points, the plan's ceiling of 10 percent.
+The current commission rate in basis points (hundredths of a percent), as a `BasisPoints` that cannot exceed 10 000. The costs module sets it once a quarter. `FixedRate` holds one rate, for tests only.
 
 `BasisPoints::split` splits an amount into the commission, `floor(amount * rate / 10 000)`, and the rest. The two always sum to the amount.
 
 ### PaymentCosts
 
-What the costs module reads from the payments module for a range of months: commission earned, support to the platform, commissionable volume and the costs the platform bore, one row per month and currency. The amounts are signed, because a refund counts in the month it happens and can outweigh that month's payments.
+What the costs module reads from the payments module for a period: the volume with the commission on it, the support to the platform, and what the platform bore. The amounts are signed, because a refund counts on the day it is entered and can outweigh the payments of the period.
 
-A hub without a payments module has no implementation of the trait. The costs module will learn that from an accessor of `AppState` that answers `None`, as `AppState::comment_reviewer` does on a hub without a reviewer, and leaves the fields out. A month without a payment event, in contrast, has no row in the answer.
+A total is `None` when a reader could work out from it what one person gave or got. A caller that publishes a total never asks for it again over a period that overlaps.
+
+The hub passes the implementation to `ws_costs::settle_payments`, and calls that only if it has a payment provider.
 
 ### The test double
 
@@ -96,6 +98,7 @@ It is simpler than a provider in three ways. Settling a charge makes its money a
 | States the hub does not know | A variant with the provider's word for a dispute and a balance transaction. An unknown refund or payout status counts as on its way and is read again | Guessing the nearest state: a transfer could leave during a dispute nobody understood |
 | Payouts of the platform and of connected accounts | One set of calls with a `BalanceOwner` | A second set of calls for connected accounts, with the same rules written twice |
 | The double's keys | Forgotten after 24 hours of the test's clock, as the provider's are, so a test fails when a caller repeats an old call without listing first | Keys that hold forever: simpler, and kinder than a provider |
-| `PaymentCosts` without a payments module | No implementation at all | A stand-in that answers an empty list: the cost page could not tell it from months without payments and would show zero |
-| `MonthlyCosts` amounts | Signed minor units with one currency for the row | `Money`, which cannot fall below zero and would let one row mix currencies |
+| `PaymentCosts` on a hub without payments | The hub does not ask | A stand-in that answers zero: nobody could tell it from a month without payments |
+| Who holds back a total that names one person | The implementer of `PaymentCosts`, which knows the parts | The caller, which would need to learn how many people stand behind each total |
+| `PaymentTotals` amounts | Signed minor units in the currency the caller names | `Money`, which cannot fall below zero |
 | BasisPoints cap | 10 000 (100%). The plan's ceiling is 1 000 (10%), but the type covers the full range so a future change to the ceiling does not change the type | 1 000: a rate above 10% is refused at construction, which couples the type to the plan's ceiling |

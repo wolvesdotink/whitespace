@@ -7,6 +7,7 @@
 //! or the signature header block up to its signature) and verifies the
 //! signature with the reference verifier.
 
+mod clean;
 mod stories;
 
 use serde_json::Value;

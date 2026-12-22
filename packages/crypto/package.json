@@ -8,6 +8,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./clean-copy": "./src/cleanCopy.ts",
     "./image-header": "./src/imageHeader.ts",
     "./image-ratio": "./src/imageRatio.ts",
     "./web-decoder": "./src/webDecoder.ts",
@@ -18,7 +19,7 @@
   },
   "scripts": {
     "build:wasm": "scripts/build-wasm.sh",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.worker.json",
     "test": "jest",
     "test:hub": "jest --config jest.hub.config.cjs"
   },

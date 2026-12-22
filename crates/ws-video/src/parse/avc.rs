@@ -38,8 +38,18 @@ pub(crate) fn read_stsd(body: &[u8], noted: &mut Noted) -> Result<Format, Refusa
     let mut format = read_avcc(avcc, size)?;
     if let Some(pasp) = pasp {
         let mut c = Cursor(pasp);
-        format.spacing = Some([c.u32()?, c.u32()?]);
+        let (across, down) = (c.u32()?, c.u32()?);
         c.finish()?;
+        // Players ignore a shape without a side.
+        let shown = u64::from(format.width).saturating_mul(across.into());
+        if let Some(shown) = shown.checked_div(down.into())
+            && across > 0
+        {
+            if !(1..=0xFFFF).contains(&shown) {
+                return Err(Refusal::Malformed("pixels of an impossible shape"));
+            }
+            format.spacing = Some([across, down]);
+        }
     }
     format.colour = colr.map(read_colr).transpose()?;
     Ok(format)

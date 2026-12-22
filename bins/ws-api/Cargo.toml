@@ -30,6 +30,7 @@ ws-crypto.workspace = true
 ws-directory.workspace = true
 ws-identity.workspace = true
 ws-media.workspace = true
+ws-payments.workspace = true
 ws-posts.workspace = true
 ws-profiles.workspace = true
 ws-protocol.workspace = true

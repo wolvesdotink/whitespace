@@ -1,6 +1,6 @@
-// One case: its reports, its decision, the post, comment or story it names,
-// and the complaints against the decision. Every string
-// of the hub's answers is other people's words and, for an illegal report,
+// One case: its reports, its decision, the post, comment, story or profile
+// it names, and the complaints against the decision. Every string of the
+// hub's answers is other people's words and, for an illegal report,
 // a name and an email address: this screen shows them as plain text and
 // keeps them in its own state only, which goes with the screen.
 
@@ -24,9 +24,11 @@ import {
   Quoted,
   ReportedComment,
   ReportedPost,
+  ReportedProfile,
   ReportedStory,
   useComment,
   usePost,
+  useProfile,
   useStory,
 } from "../../moderation/content";
 import { DecisionForm } from "../../moderation/DecisionForm";
@@ -252,6 +254,7 @@ function CaseBody({
   const decision = view.decision ?? null;
   const comment = useComment(client, hub, kind === "comment" ? view : null, reversed);
   const story = useStory(client, hub, kind === "story" ? view : null, reversed);
+  const profile = useProfile(client, hub, kind === "profile" ? view : null, reversed);
   // A case shows the images of a post or of a story, never of both.
   const pictured = kind === "story" ? story.shown : post;
   const delisted = useMemo(() => delistedOf(pictured, decision), [pictured, decision]);
@@ -267,6 +270,8 @@ function CaseBody({
         return { kind, shown: comment.shown };
       case "story":
         return { kind, shown: story.shown, seen };
+      case "profile":
+        return { kind, shown: profile.shown };
     }
   })();
   return (
@@ -324,6 +329,7 @@ function CaseBody({
         </>
       )}
       {kind === "story" && <ReportedStory view={view} story={story} frames={frames} />}
+      {kind === "profile" && <ReportedProfile view={view} profile={profile} />}
       {view.complaints.length > 0 && (
         <Text variant="title" level={2}>
           {t("case.complaints")}

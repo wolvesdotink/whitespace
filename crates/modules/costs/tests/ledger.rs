@@ -5,17 +5,12 @@
 
 mod common;
 
-use std::time::{Duration, Instant};
-
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_costs::{Closing, TakeInError};
 
-use common::{Site, TestStanding, account, day};
-
-/// Upper bound for any wait. Tests that pass never wait this long.
-const WAIT_LIMIT: Duration = Duration::from_secs(30);
+use common::{Site, TestStanding, WAIT_LIMIT, account, day, until_statements_wait};
 
 /// 2029-12-03T00:00:00Z.
 const DEC_3: u64 = 1_890_950_400;
@@ -146,7 +141,7 @@ async fn a_take_in_waits_for_one_in_progress_and_finds_its_entries(pool: PgPool)
                 .await
         }
     });
-    until_a_statement_waits(&site.pool).await;
+    until_statements_wait(&site.pool, 1).await;
     other.commit().await.unwrap_or_else(|err| panic!("{err}"));
     let result = waiting.await.unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(taken(result), (0, 1));
@@ -523,7 +518,7 @@ async fn a_take_in_that_waits_across_midnight_lands_on_the_next_day(pool: PgPool
                 .await
         }
     });
-    until_a_statement_waits(&site.pool).await;
+    until_statements_wait(&site.pool, 1).await;
     site.set_ledger_day(day("2030-02-02")).await;
     other.rollback().await.unwrap_or_else(|err| panic!("{err}"));
     let result = taking.await.unwrap_or_else(|err| panic!("{err}"));
@@ -875,25 +870,6 @@ async fn a_category_that_sums_to_less_than_zero_fails_the_read(pool: PgPool) {
     assert!(!reply.body.to_string().contains("broken"), "{}", reply.body);
 }
 
-/// Waits until a statement of this test's database waits for a lock.
-async fn until_a_statement_waits(pool: &PgPool) {
-    let deadline = Instant::now() + WAIT_LIMIT;
-    loop {
-        let blocked: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid \
-             WHERE a.datname = current_database() AND NOT l.granted",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-        if blocked > 0 {
-            return;
-        }
-        assert!(Instant::now() < deadline, "no statement waited");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-}
-
 /// A take-in that holds the ledger's lock does not hold up the public
 /// read: here the take-in waits, under its lock, for the test's own
 /// uncommitted currency, and a read answers meanwhile.
@@ -916,7 +892,7 @@ async fn a_read_answers_while_a_take_in_holds_its_lock(pool: PgPool) {
                 .await
         }
     });
-    until_a_statement_waits(&site.pool).await;
+    until_statements_wait(&site.pool, 1).await;
     let read = tokio::time::timeout(WAIT_LIMIT, site.months("")).await;
     let reply = read.unwrap_or_else(|_| panic!("the read waited for the take-in"));
     assert_eq!(reply.assert_status(StatusCode::OK)["months"], json!([]));

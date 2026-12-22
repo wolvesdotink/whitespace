@@ -254,6 +254,21 @@ fn what_a_player_needs_is_in_the_copy_as_it_was() {
     }
 }
 
+/// Players show such pixels as squares, so a copy says nothing of them.
+#[test]
+fn pixels_without_a_side_are_squares() {
+    let copy = |shape: [u32; 2]| {
+        clean(
+            &edited(&fixture("good.mp4"), |f| f.at("pasp").data = words(&shape)),
+            |_| (),
+        )
+    };
+    assert!(copy([1, 1]).windows(4).any(|name| name == b"pasp"));
+    for shape in [[0, 1], [1, 0]] {
+        assert!(!copy(shape).windows(4).any(|name| name == b"pasp"));
+    }
+}
+
 /// Adds to one field.
 fn add(file: &mut Node, path: &str, at: usize, by: u32) {
     let old = word(&file.at(path).data, at);

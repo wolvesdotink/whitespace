@@ -22,12 +22,16 @@
 //!   uploaded.
 //! - [`ExportRequest`]: the key pair of one account export, which opens
 //!   the hub's sealed answer once.
+//! - [`clean_video`] and [`clean_sound`]: the clean copy of a file the host
+//!   holds, which is what a device uploads.
 //! - [`content_id`], [`content_id_text`] and [`post_id_text`].
 //!
 //! The binding interface uses byte slices, strings, integers, options,
 //! booleans, collections, handles and plain records. Errors are a [`ClientError`] that carries one [`ErrorCode`] out
-//! of a closed set and nothing else. There is no async code, no I/O and no
-//! global state: the caller passes the time and stores the bytes. The only
+//! of a closed set and nothing else, but for a clean copy, which has a set of
+//! its own, [`CopyRefusal`]. There is no async code, no I/O and no
+//! global state: the caller passes the time and stores the bytes, and holds
+//! the files of a clean copy as a [`CopyHost`]. The only
 //! outside resource is the platform's secure random source, which
 //! `ws-crypto` reads (on WebAssembly through Web Crypto, see the
 //! `ws-crypto` docs).
@@ -61,6 +65,7 @@
 //! the records own their fields, and the error carries one flat enum,
 //! which is what UniFFI asks for.
 
+mod clean;
 mod encoding;
 mod error;
 mod export;
@@ -73,6 +78,7 @@ mod viewer;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod wasm;
 
+pub use clean::{CleanFile, CleanVideo, CopyHost, CopyRefusal, clean_sound, clean_video};
 pub use error::{ClientError, ErrorCode, Result};
 pub use export::ExportRequest;
 pub use media::{

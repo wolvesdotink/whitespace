@@ -1,6 +1,116 @@
 /* @ts-self-types="./ws_ffi.d.ts" */
 
 /**
+ * A clean copy.
+ */
+export class CleanFile {
+    static __wrap(ptr) {
+        const obj = Object.create(CleanFile.prototype);
+        obj.__wbg_ptr = ptr;
+        CleanFileFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        CleanFileFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_cleanfile_free(ptr, 0);
+    }
+    /**
+     * The content id of the copy in hex.
+     * @returns {string}
+     */
+    get contentIdText() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.cleanfile_contentIdText(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * How long it plays, in milliseconds.
+     * @returns {number}
+     */
+    get durationMillis() {
+        const ret = wasm.cleanfile_durationMillis(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * Its size in bytes.
+     * @returns {number}
+     */
+    get size() {
+        const ret = wasm.cleanfile_size(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) CleanFile.prototype[Symbol.dispose] = CleanFile.prototype.free;
+
+/**
+ * The clean copy of a video.
+ */
+export class CleanVideo {
+    static __wrap(ptr) {
+        const obj = Object.create(CleanVideo.prototype);
+        obj.__wbg_ptr = ptr;
+        CleanVideoFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        CleanVideoFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_cleanvideo_free(ptr, 0);
+    }
+    /**
+     * The file.
+     * @returns {CleanFile}
+     */
+    get file() {
+        const ret = wasm.cleanvideo_file(this.__wbg_ptr);
+        return CleanFile.__wrap(ret);
+    }
+    /**
+     * Whether it has sound.
+     * @returns {boolean}
+     */
+    get hasSound() {
+        const ret = wasm.cleanvideo_hasSound(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * The height of the picture after its rotation.
+     * @returns {number}
+     */
+    get height() {
+        const ret = wasm.cleanvideo_height(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * The width of the picture after its rotation.
+     * @returns {number}
+     */
+    get width() {
+        const ret = wasm.cleanvideo_width(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+}
+if (Symbol.dispose) CleanVideo.prototype[Symbol.dispose] = CleanVideo.prototype.free;
+
+/**
  * Why a draft cannot be published.
  */
 export class DraftFault {
@@ -2422,6 +2532,33 @@ export function checkPostDraft(draft) {
 }
 
 /**
+ * Writes the clean copy of the sound in `files`.
+ * @param {CopyHost} files
+ * @returns {CleanFile}
+ */
+export function cleanSound(files) {
+    const ret = wasm.cleanSound(files);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return CleanFile.__wrap(ret[0]);
+}
+
+/**
+ * Writes the clean copy of the video in `files`.
+ * @param {CopyHost} files
+ * @param {number} max_duration_secs
+ * @returns {CleanVideo}
+ */
+export function cleanVideo(files, max_duration_secs) {
+    const ret = wasm.cleanVideo(files, max_duration_secs);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return CleanVideo.__wrap(ret[0]);
+}
+
+/**
  * The content id of `data`, 33 bytes.
  * @param {Uint8Array | number[]} data
  * @returns {Uint8Array}
@@ -2583,6 +2720,17 @@ function __wbg_get_imports() {
         __wbg_prototypesetcall_13162965d1fe7aa3: function(arg0, arg1, arg2) {
             Uint8Array.prototype.set.call(getArrayU8FromWasm0(arg0, arg1), arg2);
         },
+        __wbg_readSource_f8c1c06ce5348b19: function() { return handleError(function (arg0, arg1, arg2) {
+            const ret = arg0.readSource(arg1, arg2 >>> 0);
+            return ret;
+        }, arguments); },
+        __wbg_sourceLength_6978c31453ddc54a: function(arg0) {
+            const ret = arg0.sourceLength;
+            return ret;
+        },
+        __wbg_writeCopy_664c4827cf11e48c: function() { return handleError(function (arg0, arg1, arg2) {
+            arg0.writeCopy(getArrayU8FromWasm0(arg1, arg2));
+        }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
             // Cast intrinsic for `Ref(String) -> Externref`.
             const ret = getStringFromWasm0(arg0, arg1);
@@ -2603,6 +2751,12 @@ function __wbg_get_imports() {
     };
 }
 
+const CleanFileFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_cleanfile_free(ptr, 1));
+const CleanVideoFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_cleanvideo_free(ptr, 1));
 const DraftFaultFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_draftfault_free(ptr, 1));

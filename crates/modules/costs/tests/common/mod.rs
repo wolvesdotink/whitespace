@@ -14,6 +14,7 @@
 #![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -28,6 +29,9 @@ use ws_core::{
 };
 use ws_costs::{Costs, ManualClock};
 use ws_protocol::{AccountId, KeyId};
+
+/// Upper bound for any wait. Tests that pass never wait this long.
+pub const WAIT_LIMIT: Duration = Duration::from_secs(30);
 
 /// An account id from a seed byte.
 pub fn account(seed: u8) -> AccountId {
@@ -519,5 +523,24 @@ impl ws_core::AccountStanding for TestStanding {
                 .map(AccountId::from_bytes)
                 .collect())
         })
+    }
+}
+
+/// Waits until `count` statements of this test's database wait for a lock.
+pub async fn until_statements_wait(pool: &PgPool, count: i64) {
+    let deadline = Instant::now() + WAIT_LIMIT;
+    loop {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid \
+             WHERE a.datname = current_database() AND NOT l.granted",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        if blocked >= count {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{blocked} of {count} waited");
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
