@@ -1,9 +1,48 @@
 //! An MP4 as a tree of boxes, so a test can edit one box and write the file
 //! again with the sizes and the chunk offsets corrected.
 
+#![allow(dead_code, reason = "no test binary uses every helper")]
+
+use ws_video::{POST_MAX_DURATION_SECS, Refusal, VideoDesc, VideoInput, clean_copy};
+
 pub fn fixture(name: &str) -> Vec<u8> {
     let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
     std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// The clean copy of a file, and what `clean_copy` says of it.
+pub fn copied(input: &(impl VideoInput + ?Sized)) -> Result<(Vec<u8>, VideoDesc), Refusal> {
+    let mut copy = Vec::new();
+    clean_copy(input, POST_MAX_DURATION_SECS, &mut copy).map(|desc| (copy, desc))
+}
+
+/// The clean copy of the file `data` after `edit`.
+pub fn clean(data: &[u8], edit: impl FnOnce(&mut Node)) -> Vec<u8> {
+    copied(&edited(data, edit)).unwrap().0
+}
+
+/// The bytes of each sample of the track `trak`, found through its tables.
+pub fn samples(data: &[u8], trak: &str) -> Vec<Vec<u8>> {
+    let mut file = Node::file(data);
+    let mut table = |kind: &str| -> Vec<u32> {
+        let table = &file.at(&format!("{trak}/{kind}")).data;
+        (4..table.len())
+            .step_by(4)
+            .map(|at| word(table, at))
+            .collect()
+    };
+    let (runs, offsets) = (table("stsc"), table("stco"));
+    let mut sizes = table("stsz").into_iter().skip(2);
+    let mut samples = Vec::new();
+    for (number, offset) in (1..).zip(&offsets[1..]) {
+        let run = runs[1..].chunks(3).rfind(|run| run[0] <= number).unwrap();
+        let mut at = *offset as usize;
+        for size in sizes.by_ref().take(run[1] as usize) {
+            samples.push(data[at..at + size as usize].to_vec());
+            at += size as usize;
+        }
+    }
+    samples
 }
 
 /// A box: the fields before its children (all of a leaf), then the children.

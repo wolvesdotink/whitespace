@@ -4,9 +4,16 @@ use super::boxes::{Cursor, Noted, only_entry, walk};
 use crate::AudioInfo;
 use crate::error::Refusal;
 
+/// How a player decodes the audio track.
+pub(crate) struct Sound {
+    pub info: AudioInfo,
+    /// The AudioSpecificConfig, of which [`read_config`] judges every bit.
+    pub config: Vec<u8>,
+}
+
 /// Reads the audio `stsd`. The parameters come from the AudioSpecificConfig,
 /// which players decode by, and `mp4a` may state no others.
-pub(crate) fn read_stsd(body: &[u8], noted: &mut Noted) -> Result<AudioInfo, Refusal> {
+pub(crate) fn read_stsd(body: &[u8], noted: &mut Noted) -> Result<Sound, Refusal> {
     let (kind, entry) = only_entry(body)?;
     if kind != *b"mp4a" {
         return Err(Refusal::UnsupportedAudio("not mp4a"));
@@ -34,7 +41,8 @@ pub(crate) fn read_stsd(body: &[u8], noted: &mut Noted) -> Result<AudioInfo, Ref
         }
         _ => return Err(Refusal::Malformed("not exactly one of esds and wave")),
     };
-    let audio = read_esds(esds)?;
+    let config = read_esds(esds)?;
+    let audio = read_config(config)?;
     // The 16 bits of `mp4a` cannot hold 88,200 and 96,000 Hz.
     let fits = audio.sample_rate <= u16::MAX.into();
     if fits && sample_rate != 0 && sample_rate != audio.sample_rate
@@ -44,13 +52,17 @@ pub(crate) fn read_stsd(body: &[u8], noted: &mut Noted) -> Result<AudioInfo, Ref
             "mp4a disagrees with the AudioSpecificConfig",
         ));
     }
-    Ok(audio)
+    Ok(Sound {
+        info: audio,
+        config: config.to_vec(),
+    })
 }
 
 /// Reads `esds`: one ES descriptor without dependence, URL or clock
 /// reference, that holds a decoder config with one AudioSpecificConfig and
-/// the predefined sync layer config, and nothing else at any level.
-fn read_esds(body: &[u8]) -> Result<AudioInfo, Refusal> {
+/// the predefined sync layer config, and nothing else at any level. Returns
+/// the AudioSpecificConfig.
+fn read_esds(body: &[u8]) -> Result<&[u8], Refusal> {
     let mut c = Cursor(body);
     c.version(0)?;
     let mut stream = descriptor(&mut c, 3)?;
@@ -70,7 +82,7 @@ fn read_esds(body: &[u8]) -> Result<AudioInfo, Refusal> {
     decoder.bytes(12)?; // stream type, buffer size, bitrates
     let config = descriptor(&mut decoder, 5)?;
     decoder.finish()?;
-    read_config(config.0)
+    Ok(config.0)
 }
 
 /// The body of the next descriptor, which must have this tag. Its length is

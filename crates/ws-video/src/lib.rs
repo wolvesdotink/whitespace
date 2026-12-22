@@ -1,23 +1,29 @@
-//! Reads untrusted MP4 and QuickTime files for the Whitespace hub.
+//! Reads untrusted MP4 and QuickTime files for the Whitespace hub, and writes
+//! the clean copy a device uploads.
 //!
 //! The crate answers either a description of the file or a refusal with a
-//! code. It writes no file, decodes no frame and nothing calls it yet.
+//! code. It decodes no frame and nothing calls it yet.
 //!
-//! # Two entry points
+//! # Three entry points
 //!
 //! [`describe`] reads the box tree and returns a [`VideoDesc`] that includes
 //! the box types outside the allowlist. The client core uses it to understand
-//! a phone's recording before it writes the clean copy.
+//! a phone's recording.
+//!
+//! [`clean_copy`] writes a new MP4 from the boxes and fields the parser
+//! knows. The client core uploads that file and no other.
 //!
 //! [`inspect`] is [`describe`] and then the rules for a file that is stored
-//! and served as it is: nothing outside the allowlist, no byte of `mdat`
-//! outside the samples, durations that agree, and the limits. The hub uses it.
+//! and served as it is: it is a clean copy, byte by byte up to its samples,
+//! its durations agree, and it is within the limits. The hub uses it.
 //!
 //! # Bound on bytes read
 //!
 //! The parser reads through [`VideoInput`]: the header of each box of the
 //! file, at most 256 of them, and one `moov` of at most [`MAX_MOOV_BYTES`].
-//! It never reads `mdat`. The README says why 4 MiB is enough.
+//! `inspect` reads up to the samples a second time. Only `clean_copy` reads
+//! `mdat`, through a buffer of fixed size. The README says why 4 MiB is
+//! enough.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -42,7 +48,9 @@
 )]
 #![forbid(unsafe_code)]
 
+mod copy;
 mod error;
+mod moov;
 mod parse;
 
 pub use error::{Limit, Refusal};
@@ -155,8 +163,8 @@ pub struct ColourDesc {
     pub transfer: u16,
     /// Matrix coefficients code.
     pub matrix: u16,
-    /// Full range flag (from `nclx` only).
-    pub full_range: bool,
+    /// Full range flag; `None` for `nclc`, which has none.
+    pub full_range: Option<bool>,
 }
 
 /// Audio parameters from the AAC-LC track.
@@ -226,6 +234,41 @@ pub fn describe(input: &(impl VideoInput + ?Sized)) -> Result<VideoDesc, Refusal
     Ok(parse::parse_file(input)?.desc)
 }
 
+/// Write a new MP4 from the boxes, the fields and the samples of `input` that
+/// the parser knows, and nothing else; the README lists what that is. What an
+/// edit list cuts away is not in it.
+///
+/// [`inspect`] with the same limit accepts the copy and gives the description
+/// this returns. A file whose copy it would refuse is refused before the first
+/// byte is written. The same input gives the same bytes, and the copy of a
+/// copy is that copy.
+///
+/// After an error of reading or writing, `out` may hold a part of the copy:
+/// throw it away.
+pub fn clean_copy(
+    input: &(impl VideoInput + ?Sized),
+    max_duration_secs: u32,
+    out: &mut (impl std::io::Write + ?Sized),
+) -> Result<VideoDesc, Refusal> {
+    let parsed = parse::parse_file(input)?;
+    one_of_each(&parsed.desc)?;
+    let plan = copy::plan(parsed.movie)?;
+    let desc = inspect(&plan, max_duration_secs)?;
+    plan.write(input, out)?;
+    Ok(desc)
+}
+
+/// Refuses a file with more tracks of a kind than a copy can hold.
+fn one_of_each(desc: &VideoDesc) -> Result<(), Refusal> {
+    if desc.extra_video_tracks > 0 {
+        return Err(Refusal::MultipleVideoTracks);
+    }
+    if desc.extra_audio_tracks > 0 {
+        return Err(Refusal::MultipleAudioTracks);
+    }
+    Ok(())
+}
+
 /// Read the box tree and refuse the file unless it can be stored and served
 /// as it is: see the crate's documentation. The hub uses this.
 ///
@@ -244,12 +287,7 @@ pub fn inspect(
     let parsed = parse::parse_file(input)?;
     let desc = parsed.desc;
 
-    if desc.extra_video_tracks > 0 {
-        return Err(Refusal::MultipleVideoTracks);
-    }
-    if desc.extra_audio_tracks > 0 {
-        return Err(Refusal::MultipleAudioTracks);
-    }
+    one_of_each(&desc)?;
     if desc.disallowed_tracks > 0 {
         return Err(Refusal::DisallowedTrack);
     }
@@ -260,7 +298,6 @@ pub fn inspect(
     if desc.colour.is_some_and(|c| matches!(c.transfer, 16 | 18)) {
         return Err(Refusal::UnsupportedProfile("high dynamic range"));
     }
-    parse::check_cover(parsed.chunks, &parsed.mdat)?;
 
     let long = desc.display_width.max(desc.display_height);
     let short = desc.display_width.min(desc.display_height);
@@ -281,6 +318,9 @@ pub fn inspect(
     }
     if desc.largest_sync_gap_bytes > MAX_SYNC_GAP_BYTES {
         return Err(Refusal::OverLimit(Limit::SyncGap));
+    }
+    if !copy::plan(parsed.movie)?.is(input, parsed.payload_start)? {
+        return Err(Refusal::NotACleanCopy);
     }
     Ok(desc)
 }

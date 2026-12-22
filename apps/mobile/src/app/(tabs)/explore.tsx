@@ -1,10 +1,10 @@
 import { AccountNeeded } from "../../components/AccountNeeded";
 import { ExploreScreen } from "../../explore/ExploreScreen";
-import { useSession } from "../../session/SessionProvider";
+import { useAccountApi } from "../../session/SessionProvider";
 
 /** Explore: search for people and a sample of recent posts. */
 export default function ExploreTab() {
-  const { state } = useSession();
-  if (state.status === "signed_in") return <ExploreScreen api={state.api} />;
-  return <AccountNeeded icon="compass" />;
+  const api = useAccountApi();
+  if (api === null) return <AccountNeeded icon="compass" />;
+  return <ExploreScreen key={api.account} api={api} />;
 }

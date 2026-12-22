@@ -6,7 +6,7 @@ mod common;
 use axum::http::StatusCode;
 use common::{
     MODERATOR, Site, account, decide_complaint, delisting, export, guideline, hex, illegal,
-    lock_waiters, own_list, possible, post, removal, statements,
+    lock_waiters, of_comment, own_list, possible, post, removal, statements,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -404,6 +404,42 @@ async fn the_export_holds_own_reports_and_a_deletion_keeps_them_without_the_acco
     assert_eq!(case["reports"].as_array().map(Vec::len), Some(2));
     assert_eq!(case["reports"][0]["contact"]["email"], "rowan@example.org");
     assert_eq!(case["complaints"][0]["explanation"], "It is not satire.");
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_export_holds_own_appeals_with_their_decisions(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let posted = post("a photo");
+    let (writer, other) = (account(20), account(21));
+    site.publish(posted, account(1)).await;
+    let mut records = Vec::new();
+    for (seed, rejected) in [("rejected", true), ("open", false)] {
+        let comment = site.comment(seed, posted, writer).await;
+        let (_, appeal) = site.appeal(writer, &comment).await;
+        let mut data = json!({
+            "case_id": appeal["case_id"], "received_at": appeal["received_at"],
+            "comment_id": comment.to_text(), "post_id": posted.to_text(),
+            "outcome": null, "explanation": null, "decided_at": null});
+        if rejected {
+            let body = json!({"outcome": "appeal_rejected", "explanation": "It is a threat."});
+            let case_id = appeal["case_id"].as_str().unwrap_or_default();
+            let (_, decision) = site.decide(case_id, "staff moderate", &body).await;
+            data["outcome"] = json!("appeal_rejected");
+            data["explanation"] = json!("It is a threat.");
+            data["decided_at"] = decision["decided_at"].clone();
+            assert!(data["decided_at"].is_i64(), "{decision}");
+        }
+        records.push(json!({"kind": "appeal", "data": data}));
+    }
+    // Neither another person's appeal nor a report's case is in it.
+    let theirs = site.comment("theirs", posted, other).await;
+    site.appeal(other, &theirs).await;
+    let reported = site.comment("reported", posted, writer).await;
+    site.report(other, &of_comment(guideline(posted), reported))
+        .await;
+
+    records.sort_by_key(|record| record["data"]["case_id"].to_string());
+    assert_eq!(export(&site, writer).await, records);
 }
 
 /// Deletes `account` as the hub does, and runs what the deletion published.
