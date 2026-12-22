@@ -143,7 +143,9 @@ fn stale_member_rejects_new_epoch_message() {
 
 // --- Certified leaf tests ---
 
+use openmls::prelude::{tls_codec::Deserialize as _, *};
 use support::{CertifiedClient, lookup_for};
+use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_mls::{verify_all_leaves, verify_staged_commit_leaves};
 use ws_protocol::AccountId;
 use ws_protocol::UnixTime;
@@ -176,360 +178,332 @@ fn certified_group_passes_leaf_verification() {
     ensure_post_quantum(bob.group()).expect("post-quantum");
 }
 
-/// Refusal cases: each is built the cheapest way and refused with its error.
+/// A key package whose leaf signs with `signer`, carries `credential` and,
+/// if given, `extensions`.
+fn leaf_package(
+    signer: &ws_mls::DeviceSigner,
+    credential: Credential,
+    extensions: Option<&Extensions<LeafNode>>,
+) -> KeyPackage {
+    let provider = ws_mls::provider().expect("provider");
+    let capabilities = Capabilities::new(
+        None,
+        Some(&[CIPHERSUITE]),
+        Some(&[ws_mls::CERTIFICATE_EXTENSION_TYPE]),
+        None,
+        Some(&[CredentialType::Basic, CredentialType::X509]),
+    );
+    let mut builder = KeyPackage::builder().leaf_node_capabilities(capabilities);
+    if let Some(extensions) = extensions {
+        builder = builder.leaf_node_extensions(extensions.clone());
+    }
+    let credential = CredentialWithKey {
+        credential,
+        signature_key: signer.public_key(),
+    };
+    builder
+        .build(CIPHERSUITE, &provider, signer, credential)
+        .expect("key package")
+        .key_package()
+        .clone()
+}
+
+fn basic(identity: &[u8]) -> Credential {
+    BasicCredential::new(identity.to_vec()).into()
+}
+
+/// Each leaf a verifier must refuse, with the directory's true answer for
+/// the device key that signed its certificate.
 #[test]
 fn leaf_verification_refusals() {
-    use openmls::prelude::*;
-    use ws_crypto::{SignatureAlgorithm, SigningKey};
+    let device = |_: ()| SigningKey::generate(SignatureAlgorithm::MlDsa65).expect("random source");
+    let (bob, eve) = (test_account(2), test_account(99));
+    let (bob_device, eve_device) = (device(()), device(()));
+    let identity = |device: &SigningKey, account| {
+        ws_mls::new_mls_identity(device, account, NOW).expect("identity")
+    };
+    let bob_id = identity(&bob_device, bob);
+    let bob_other = identity(&bob_device, bob);
+    let eve_id = identity(&eve_device, eve);
+    // Bob's device certifies a key for Eve's account.
+    let misnamed = identity(&bob_device, eve);
+    let revoked = KeyStatus::RevokedAt(UnixTime::from_secs(1_699_999_000));
+    let bob_name = bob.as_bytes();
 
-    let alice_account = test_account(1);
-    let bob_account = test_account(2);
-    let mut alice = CertifiedClient::new(alice_account);
+    type Refused = fn(&ws_mls::Error) -> bool;
+    // The leaf, then what the directory says of the certificate's signer.
+    let cases: [(
+        &str,
+        KeyPackage,
+        &SigningKey,
+        AccountId,
+        KeyStatus,
+        Option<Refused>,
+    ); 8] = [
+        (
+            "Bob's own certified leaf",
+            leaf_package(
+                &bob_id.signer,
+                basic(bob_name),
+                Some(&bob_id.leaf_extensions),
+            ),
+            &bob_device,
+            bob,
+            KeyStatus::Active,
+            None,
+        ),
+        (
+            "a credential that is not basic",
+            leaf_package(
+                &bob_id.signer,
+                Credential::new(CredentialType::X509, bob_name.to_vec()),
+                Some(&bob_id.leaf_extensions),
+            ),
+            &bob_device,
+            bob,
+            KeyStatus::Active,
+            Some(|e| matches!(e, ws_mls::Error::NotBasicCredential(_))),
+        ),
+        (
+            "an identity of 15 bytes",
+            leaf_package(
+                &bob_id.signer,
+                basic(&[0; 15]),
+                Some(&bob_id.leaf_extensions),
+            ),
+            &bob_device,
+            bob,
+            KeyStatus::Active,
+            Some(|e| matches!(e, ws_mls::Error::BadIdentityLength(_))),
+        ),
+        (
+            "no certificate extension",
+            leaf_package(&bob_id.signer, basic(bob_name), None),
+            &bob_device,
+            bob,
+            KeyStatus::Active,
+            Some(|e| matches!(e, ws_mls::Error::MissingCertificateExtension(_))),
+        ),
+        (
+            "Eve's device certifies Eve's key, and the credential names Bob",
+            leaf_package(
+                &eve_id.signer,
+                basic(bob_name),
+                Some(&eve_id.leaf_extensions),
+            ),
+            &eve_device,
+            eve,
+            KeyStatus::Active,
+            Some(|e| {
+                matches!(
+                    e,
+                    ws_mls::Error::CertificateInvalid(_, ws_protocol::Error::WrongSigner)
+                )
+            }),
+        ),
+        (
+            "Bob's device certifies a key for Eve's account, and the credential names Bob",
+            leaf_package(
+                &misnamed.signer,
+                basic(bob_name),
+                Some(&misnamed.leaf_extensions),
+            ),
+            &bob_device,
+            bob,
+            KeyStatus::Active,
+            Some(|e| {
+                matches!(
+                    e,
+                    ws_mls::Error::CertificateInvalid(_, ws_protocol::Error::WrongAccount)
+                )
+            }),
+        ),
+        (
+            "a certificate for another MLS key than the leaf signs with",
+            leaf_package(
+                &bob_other.signer,
+                basic(bob_name),
+                Some(&bob_id.leaf_extensions),
+            ),
+            &bob_device,
+            bob,
+            KeyStatus::Active,
+            Some(|e| matches!(e, ws_mls::Error::CertificateKeyMismatch(_))),
+        ),
+        (
+            "a revoked device key",
+            leaf_package(
+                &bob_id.signer,
+                basic(bob_name),
+                Some(&bob_id.leaf_extensions),
+            ),
+            &bob_device,
+            bob,
+            revoked,
+            Some(|e| {
+                matches!(
+                    e,
+                    ws_mls::Error::CertificateInvalid(_, ws_protocol::Error::WrongSigner)
+                )
+            }),
+        ),
+    ];
+    for (what, package, signer_device, signer_account, status, refused) in cases {
+        let result = ws_mls::verify_leaf(
+            package.leaf_node(),
+            0,
+            signer_device.verifying_key(),
+            &signer_account,
+            status,
+            NOW,
+        );
+        match (result, refused) {
+            (Ok(()), None) => {}
+            (Err(e), Some(expected)) => assert!(expected(&e), "{what}: wrong refusal: {e}"),
+            (result, _) => panic!("{what}: {result:?}"),
+        }
+    }
+
+    // A member whose capabilities lack 0xF001 is refused by the guard.
+    let plain = ws_mls::DeviceSigner::new(
+        SigningKey::generate(SignatureAlgorithm::MlDsa87).expect("random source"),
+    )
+    .expect("signer");
+    let provider = ws_mls::provider().expect("provider");
+    let without_capability = KeyPackage::builder()
+        .leaf_node_capabilities(Capabilities::new(
+            None,
+            Some(&[CIPHERSUITE]),
+            None,
+            None,
+            Some(&[CredentialType::Basic]),
+        ))
+        .build(
+            CIPHERSUITE,
+            &provider,
+            &plain,
+            plain.credential(bob_name.to_vec()),
+        )
+        .expect("key package")
+        .key_package()
+        .clone();
+    let mut alice = CertifiedClient::new(test_account(1));
     alice.create_group();
+    alice.add(&[without_capability]);
+    let err = ensure_post_quantum(alice.group()).expect_err("should fail");
+    assert!(
+        matches!(err, ws_mls::Error::NotPostQuantum(ref why) if why.contains("0xF001")),
+        "expected NotPostQuantum with 0xF001, got: {err}"
+    );
+}
 
-    // 1. No certificate extension: a client with capabilities but no
-    //    leaf extension.
-    {
-        let bob = CertifiedClient::new(bob_account);
-        let key_package_no_ext = KeyPackage::builder()
-            .leaf_node_capabilities(ws_mls::capabilities())
-            .build(
-                CIPHERSUITE,
-                &bob.provider,
-                &bob.identity.signer,
-                bob.identity.credential.clone(),
-            )
-            .expect("key package")
-            .key_package()
-            .clone();
-
-        let mut a = CertifiedClient::new(alice_account);
-        a.create_group();
-        a.add(&[key_package_no_ext]);
-        let clients: Vec<&CertifiedClient> = vec![&a, &bob];
-        let lk = lookup_for(&clients);
-        let err = verify_all_leaves(a.group(), &lk, NOW).expect_err("should fail");
-        assert!(
-            matches!(err, ws_mls::Error::MissingCertificateExtension(_)),
-            "expected MissingCertificateExtension, got: {err}"
-        );
-    }
-
-    // 2. Certificate for another account than the credential names.
-    {
-        let wrong_account = test_account(99);
-        let device_key = SigningKey::generate(SignatureAlgorithm::MlDsa65).expect("random source");
-        let wrong_identity =
-            ws_mls::new_mls_identity(&device_key, wrong_account, NOW).expect("identity");
-        let correct_cred = wrong_identity
-            .signer
-            .credential(bob_account.as_bytes().to_vec());
-
-        let bob_provider = ws_mls::provider().expect("provider");
-        let key_package = KeyPackage::builder()
-            .leaf_node_capabilities(ws_mls::capabilities())
-            .leaf_node_extensions(wrong_identity.leaf_extensions.clone())
-            .build(
-                CIPHERSUITE,
-                &bob_provider,
-                &wrong_identity.signer,
-                correct_cred,
-            )
-            .expect("key package")
-            .key_package()
-            .clone();
-
-        let mut a = CertifiedClient::new(alice_account);
-        a.create_group();
-        a.add(&[key_package]);
-
-        let alice_dk = a.device_key.verifying_key();
-        let bob_dk = device_key.verifying_key();
-        let lk = |key_id: &ws_protocol::KeyId| {
-            let a_id = ws_protocol::KeyId::of(alice_dk);
-            let b_id = ws_protocol::KeyId::of(bob_dk);
-            if *key_id == a_id {
-                Some(ws_mls::DeviceKeyAnswer {
-                    key: alice_dk,
-                    account: alice_account,
-                    status: KeyStatus::Active,
-                })
-            } else if *key_id == b_id {
-                Some(ws_mls::DeviceKeyAnswer {
-                    key: bob_dk,
-                    account: bob_account,
-                    status: KeyStatus::Active,
-                })
-            } else {
-                None
-            }
-        };
-        let err = verify_all_leaves(a.group(), &lk, NOW).expect_err("should fail");
-        assert!(
-            matches!(err, ws_mls::Error::CertificateInvalid(_, _)),
-            "expected CertificateInvalid (wrong account), got: {err}"
-        );
-    }
-
-    // 3. Certificate for another MLS key than the leaf signs with.
-    {
-        let device_key = SigningKey::generate(SignatureAlgorithm::MlDsa65).expect("random source");
-        let id1 = ws_mls::new_mls_identity(&device_key, bob_account, NOW).expect("identity");
-        let id2 = ws_mls::new_mls_identity(&device_key, bob_account, NOW).expect("identity");
-
-        let bob_provider = ws_mls::provider().expect("provider");
-        let key_package = KeyPackage::builder()
-            .leaf_node_capabilities(ws_mls::capabilities())
-            .leaf_node_extensions(id1.leaf_extensions.clone())
-            .build(
-                CIPHERSUITE,
-                &bob_provider,
-                &id2.signer,
-                id2.credential.clone(),
-            )
-            .expect("key package")
-            .key_package()
-            .clone();
-
-        let mut a = CertifiedClient::new(alice_account);
-        a.create_group();
-        a.add(&[key_package]);
-
-        let alice_dk = a.device_key.verifying_key();
-        let bob_dk = device_key.verifying_key();
-        let lk = |key_id: &ws_protocol::KeyId| {
-            let a_id = ws_protocol::KeyId::of(alice_dk);
-            let b_id = ws_protocol::KeyId::of(bob_dk);
-            if *key_id == a_id {
-                Some(ws_mls::DeviceKeyAnswer {
-                    key: alice_dk,
-                    account: alice_account,
-                    status: KeyStatus::Active,
-                })
-            } else if *key_id == b_id {
-                Some(ws_mls::DeviceKeyAnswer {
-                    key: bob_dk,
-                    account: bob_account,
-                    status: KeyStatus::Active,
-                })
-            } else {
-                None
-            }
-        };
-        let err = verify_all_leaves(a.group(), &lk, NOW).expect_err("should fail");
-        assert!(
-            matches!(err, ws_mls::Error::CertificateKeyMismatch(_)),
-            "expected CertificateKeyMismatch, got: {err}"
-        );
-    }
-
-    // 4. Device key revoked.
-    {
-        let mut a = CertifiedClient::new(alice_account);
-        let bob = CertifiedClient::new(bob_account);
-        a.create_group();
-        a.add(&[bob.key_package()]);
-
-        let alice_dk = a.device_key.verifying_key();
-        let bob_dk = bob.device_key.verifying_key();
-        let revoked = KeyStatus::RevokedAt(UnixTime::from_secs(1_699_999_000));
-        let lk = |key_id: &ws_protocol::KeyId| {
-            let a_id = ws_protocol::KeyId::of(alice_dk);
-            let b_id = ws_protocol::KeyId::of(bob_dk);
-            if *key_id == a_id {
-                Some(ws_mls::DeviceKeyAnswer {
-                    key: alice_dk,
-                    account: alice_account,
-                    status: KeyStatus::Active,
-                })
-            } else if *key_id == b_id {
-                Some(ws_mls::DeviceKeyAnswer {
-                    key: bob_dk,
-                    account: bob_account,
-                    status: revoked,
-                })
-            } else {
-                None
-            }
-        };
-        let err = verify_all_leaves(a.group(), &lk, NOW).expect_err("should fail");
-        assert!(
-            matches!(err, ws_mls::Error::CertificateInvalid(_, _)),
-            "expected CertificateInvalid (revoked), got: {err}"
-        );
-    }
-
-    // 5. Identity of 15 bytes.
-    {
-        let device_key = SigningKey::generate(SignatureAlgorithm::MlDsa65).expect("random source");
-        let id = ws_mls::new_mls_identity(&device_key, bob_account, NOW).expect("identity");
-        let short_cred = id.signer.credential(vec![0u8; 15]);
-
-        let bob_provider = ws_mls::provider().expect("provider");
-        let key_package = KeyPackage::builder()
-            .leaf_node_capabilities(ws_mls::capabilities())
-            .leaf_node_extensions(id.leaf_extensions.clone())
-            .build(CIPHERSUITE, &bob_provider, &id.signer, short_cred)
-            .expect("key package")
-            .key_package()
-            .clone();
-
-        let mut a = CertifiedClient::new(alice_account);
-        a.create_group();
-        a.add(&[key_package]);
-
-        let alice_dk = a.device_key.verifying_key();
-        let bob_dk = device_key.verifying_key();
-        let lk = |key_id: &ws_protocol::KeyId| {
-            let a_id = ws_protocol::KeyId::of(alice_dk);
-            let b_id = ws_protocol::KeyId::of(bob_dk);
-            if *key_id == a_id {
-                Some(ws_mls::DeviceKeyAnswer {
-                    key: alice_dk,
-                    account: alice_account,
-                    status: KeyStatus::Active,
-                })
-            } else if *key_id == b_id {
-                Some(ws_mls::DeviceKeyAnswer {
-                    key: bob_dk,
-                    account: bob_account,
-                    status: KeyStatus::Active,
-                })
-            } else {
-                None
-            }
-        };
-        let err = verify_all_leaves(a.group(), &lk, NOW).expect_err("should fail");
-        assert!(
-            matches!(err, ws_mls::Error::BadIdentityLength(_)),
-            "expected BadIdentityLength, got: {err}"
-        );
-    }
-
-    // 6. Capabilities lack 0xF001 (through ensure_post_quantum).
-    {
-        let bob_key = SigningKey::generate(SignatureAlgorithm::MlDsa87).expect("random source");
-        let bob_signer = ws_mls::DeviceSigner::new(bob_key).expect("signer");
-        let bob_cred = bob_signer.credential(bob_account.as_bytes().to_vec());
-        let bob_provider = ws_mls::provider().expect("provider");
-        let key_package = KeyPackage::builder()
-            .leaf_node_capabilities(Capabilities::new(
-                None,
-                Some(&[CIPHERSUITE]),
-                None,
-                None,
-                Some(&[CredentialType::Basic]),
-            ))
-            .build(CIPHERSUITE, &bob_provider, &bob_signer, bob_cred)
-            .expect("key package")
-            .key_package()
-            .clone();
-
-        let mut a = CertifiedClient::new(alice_account);
-        a.create_group();
-        a.add(&[key_package]);
-
-        let err = ensure_post_quantum(a.group()).expect_err("should fail");
-        assert!(
-            matches!(err, ws_mls::Error::NotPostQuantum(ref why) if why.contains("0xF001")),
-            "expected NotPostQuantum with 0xF001, got: {err}"
-        );
+/// What `client` holds after it processed `commit` and before it merges.
+fn stage(client: &mut CertifiedClient, commit: &[u8]) -> StagedCommit {
+    let protocol = MlsMessageIn::tls_deserialize_exact(commit)
+        .expect("commit encoding")
+        .try_into_protocol_message()
+        .expect("protocol message");
+    let processed = client
+        .group
+        .as_mut()
+        .expect("in a group")
+        .process_message(&client.provider, protocol)
+        .expect("process message");
+    match processed.into_content() {
+        ProcessedMessageContent::StagedCommitMessage(staged) => *staged,
+        _ => panic!("expected a staged commit"),
     }
 }
 
-/// An added third member and an update are checked before the merge.
+/// Every way a leaf enters or changes is checked before the merge: an
+/// added member, and the leaf in the committer's own update path.
 #[test]
 fn staged_commit_leaf_verification() {
-    use openmls::prelude::tls_codec::Deserialize as _;
-
-    let alice_account = test_account(1);
-    let bob_account = test_account(2);
-    let carol_account = test_account(3);
-
-    let mut alice = CertifiedClient::new(alice_account);
-    let mut bob = CertifiedClient::new(bob_account);
-    let carol = CertifiedClient::new(carol_account);
-
+    let mut alice = CertifiedClient::new(test_account(1));
+    let mut bob = CertifiedClient::new(test_account(2));
+    let carol = CertifiedClient::new(test_account(3));
     alice.create_group();
     let (_commit, welcome) = alice.add(&[bob.key_package()]);
     bob.join(&welcome);
 
-    // Alice adds Carol: the commit is not yet merged on Bob's side.
-    let (commit_bytes, _welcome) = alice.add(&[carol.key_package()]);
+    // Bob's check of a staged commit of Alice's, with the true directory.
+    let check = |alice: &CertifiedClient, bob: &CertifiedClient, staged: &StagedCommit| {
+        let clients = [alice, bob, &carol];
+        verify_staged_commit_leaves(staged, &lookup_for(&clients), NOW)
+    };
+    let merge = |bob: &mut CertifiedClient, staged: StagedCommit| {
+        let provider = &bob.provider;
+        bob.group
+            .as_mut()
+            .expect("in a group")
+            .merge_staged_commit(provider, staged)
+            .expect("merge");
+    };
 
-    let message = openmls::prelude::MlsMessageIn::tls_deserialize_exact(&commit_bytes)
-        .expect("commit encoding");
-    let protocol = message
-        .try_into_protocol_message()
-        .expect("protocol message");
-    let processed = bob
-        .group
-        .as_mut()
-        .expect("in a group")
-        .process_message(&bob.provider, protocol)
-        .expect("process message");
+    // A certified member is added.
+    let (commit, _welcome) = alice.add(&[carol.key_package()]);
+    let staged = stage(&mut bob, &commit);
+    check(&alice, &bob, &staged).expect("a certified add passes");
+    merge(&mut bob, staged);
 
-    match processed.into_content() {
-        openmls::prelude::ProcessedMessageContent::StagedCommitMessage(staged) => {
-            // Verify before merge. The lookup borrows the clients, so it
-            // must be dropped before the mutable borrow for merge.
-            {
-                let clients: Vec<&CertifiedClient> = vec![&alice, &bob, &carol];
-                let lk = lookup_for(&clients);
-                verify_staged_commit_leaves(&staged, &lk, NOW).expect("staged commit leaves pass");
-            }
-            bob.group
-                .as_mut()
-                .expect("in a group")
-                .merge_staged_commit(&bob.provider, *staged)
-                .expect("merge");
-        }
-        _ => panic!("expected staged commit"),
-    }
+    // Alice updates her own leaf in the commit's path and keeps her key.
+    let commit = {
+        let (provider, signer) = (&alice.provider, &alice.identity.signer);
+        let group = alice.group.as_mut().expect("in a group");
+        let bundle = group
+            .self_update(provider, signer, LeafNodeParameters::builder().build())
+            .expect("self update");
+        group.merge_pending_commit(provider).expect("merge update");
+        support::serialize(&bundle.into_commit())
+    };
+    let staged = stage(&mut bob, &commit);
+    assert!(staged.update_path_leaf_node().is_some());
+    check(&alice, &bob, &staged).expect("a path with the certified key passes");
+    merge(&mut bob, staged);
 
-    // A bad add in a staged commit is refused: Carol adds a member
-    // without the certificate extension.
-    let dave_account = test_account(4);
-    let dave_key =
-        ws_crypto::SigningKey::generate(ws_crypto::SignatureAlgorithm::MlDsa87).expect("key");
-    let dave_signer = ws_mls::DeviceSigner::new(dave_key).expect("signer");
-    let dave_cred = dave_signer.credential(dave_account.as_bytes().to_vec());
-    let dave_provider = ws_mls::provider().expect("provider");
-    let dave_kp = openmls::prelude::KeyPackage::builder()
-        .leaf_node_capabilities(ws_mls::capabilities())
-        .build(CIPHERSUITE, &dave_provider, &dave_signer, dave_cred)
-        .expect("key package")
-        .key_package()
-        .clone();
+    // Alice rotates to a key no device certified. She keeps her own group
+    // at the old epoch, so the next commit still fits Bob's.
+    let rogue = ws_mls::DeviceSigner::new(
+        SigningKey::generate(SignatureAlgorithm::MlDsa87).expect("random source"),
+    )
+    .expect("signer");
+    let commit = {
+        let (provider, signer) = (&alice.provider, &alice.identity.signer);
+        let group = alice.group.as_mut().expect("in a group");
+        let bundle = group
+            .self_update_with_new_signer(
+                provider,
+                signer,
+                NewSignerBundle {
+                    signer: &rogue,
+                    credential_with_key: rogue.credential(alice.account.as_bytes().to_vec()),
+                },
+                LeafNodeParameters::builder().build(),
+            )
+            .expect("self update with a new signer");
+        group
+            .clear_pending_commit(provider.storage())
+            .expect("clear");
+        support::serialize(&bundle.into_commit())
+    };
+    let staged = stage(&mut bob, &commit);
+    let err = check(&alice, &bob, &staged).expect_err("an uncertified key in the path");
+    assert!(
+        matches!(err, ws_mls::Error::CertificateKeyMismatch(_)),
+        "wrong refusal: {err}"
+    );
 
-    let mut carol = CertifiedClient::new(carol_account);
-    carol.create_group();
-    let (_commit, welcome_bytes) = carol.add(&[bob.key_package()]);
-    bob.join(&welcome_bytes);
-    let (commit_bytes, _welcome) = carol.add(&[dave_kp]);
-
-    let message = openmls::prelude::MlsMessageIn::tls_deserialize_exact(&commit_bytes)
-        .expect("commit encoding");
-    let protocol = message
-        .try_into_protocol_message()
-        .expect("protocol message");
-    let processed = bob
-        .group
-        .as_mut()
-        .expect("in a group")
-        .process_message(&bob.provider, protocol)
-        .expect("process message");
-    match processed.into_content() {
-        openmls::prelude::ProcessedMessageContent::StagedCommitMessage(staged) => {
-            let clients: Vec<&CertifiedClient> = vec![&carol, &bob];
-            let lk = lookup_for(&clients);
-            let err =
-                verify_staged_commit_leaves(&staged, &lk, NOW).expect_err("bad add should fail");
-            assert!(
-                matches!(err, ws_mls::Error::MissingCertificateExtension(_)),
-                "expected MissingCertificateExtension, got: {err}"
-            );
-        }
-        _ => panic!("expected staged commit"),
-    }
+    // Alice adds a member whose leaf carries no certificate.
+    let dave = ws_mls::DeviceSigner::new(
+        SigningKey::generate(SignatureAlgorithm::MlDsa87).expect("random source"),
+    )
+    .expect("signer");
+    let uncertified = leaf_package(&dave, basic(test_account(4).as_bytes()), None);
+    let (commit, _welcome) = alice.add(&[uncertified]);
+    let staged = stage(&mut bob, &commit);
+    let err = check(&alice, &bob, &staged).expect_err("an uncertified add");
+    assert!(
+        matches!(err, ws_mls::Error::MissingCertificateExtension(_)),
+        "wrong refusal: {err}"
+    );
 }

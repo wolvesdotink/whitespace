@@ -77,7 +77,8 @@
 
 use openmls::prelude::{
     BasicCredential, Capabilities, Ciphersuite, CredentialType, CredentialWithKey, ExtensionType,
-    LeafNode, MlsGroup, SignaturePublicKey, SignatureScheme, StagedCommit, UnknownExtension,
+    LeafNode, MlsGroup, Sender, SignaturePublicKey, SignatureScheme, StagedCommit,
+    UnknownExtension,
 };
 use openmls_traits::{
     signatures::{Signer, SignerError},
@@ -162,10 +163,6 @@ pub enum Error {
     /// The leaf does not carry the MLS key certificate extension.
     #[error("leaf {0}: missing certificate extension 0xF001")]
     MissingCertificateExtension(u32),
-
-    /// The account in the certificate differs from the credential identity.
-    #[error("leaf {0}: certificate account differs from credential")]
-    CertificateAccountMismatch(u32),
 
     /// The MLS key in the certificate differs from the leaf signature key.
     #[error("leaf {0}: certificate MLS key differs from leaf key")]
@@ -279,8 +276,9 @@ pub struct MlsIdentity {
 ///
 /// # Errors
 ///
-/// [`Error::WrongSignatureAlgorithm`] if `device_key` is not ML-DSA-65,
-/// or any error from certificate signing.
+/// [`Error::CertificateInvalid`] with the protocol's error if the
+/// certificate cannot be made or signed, for example
+/// `UnsupportedAlgorithm` when `device_key` is not ML-DSA-65.
 pub fn new_mls_identity(
     device_key: &SigningKey,
     account: AccountId,
@@ -325,24 +323,27 @@ pub struct DeviceKeyAnswer<'a> {
 
 /// Checks one leaf against the seven steps of messaging section 5.3.
 ///
-/// The checks, in order:
+/// The checks, in the order this function runs them:
 ///
 /// 1. The credential is basic.
-/// 2. The identity is 16 bytes.
-/// 3. The leaf carries extension `0xF001`.
-/// 4. The certificate's account matches the credential identity.
-/// 5. The certificate's MLS key matches the leaf's signature key.
-/// 6. The signer is a device key of that account, not revoked.
-/// 7. The certificate verifies (messaging section 5.2).
+/// 2. The identity is 16 bytes: the account the leaf claims.
+/// 3. The leaf carries extension `0xF001`, and it parses as a signed
+///    certificate.
+/// 6. The signer is a device key of the claimed account: `device_account`
+///    is that account, and the key is not revoked.
+/// 7. The certificate verifies under `device_key` (messaging section 5.2).
+/// 4. The certificate names the claimed account.
+/// 5. The certificate's MLS key is the leaf's signature key.
 ///
-/// Steps 4, 6 and 7 are inside `messaging_key::verify`. This function
-/// adds steps 1, 2, 3 and 5.
+/// Steps 4, 7 and the revocation half of step 6 are inside
+/// `messaging_key::verify`.
 ///
 /// `device_key` is the verifying key of the device that signed the
-/// certificate, `account` the account it acts for, `status` whether the
-/// directory says the key is revoked, and `now` the verifier's current
-/// time. The caller looks the device up in the directory; this crate
-/// reads no directory and no clock.
+/// certificate, `device_account` the account the directory says that
+/// device key acts for, `status` whether the directory says the key is
+/// revoked, and `now` the verifier's current time. The caller looks the
+/// device up in the directory; this crate reads no directory and no
+/// clock.
 ///
 /// # Errors
 ///
@@ -351,44 +352,81 @@ pub fn verify_leaf(
     leaf: &LeafNode,
     leaf_index: u32,
     device_key: &VerifyingKey,
-    account: &AccountId,
+    device_account: &AccountId,
     status: KeyStatus,
     now: UnixTime,
 ) -> Result<(), Error> {
-    // Step 1: basic credential.
-    if leaf.credential().credential_type() != CredentialType::Basic {
-        return Err(Error::NotBasicCredential(leaf_index));
+    let claim = LeafClaim::read(leaf, leaf_index)?;
+    claim.check(leaf, leaf_index, device_key, device_account, status, now)
+}
+
+/// What a leaf claims before the directory is asked: the account in its
+/// credential and the certificate in its extension (steps 1 to 3).
+struct LeafClaim {
+    account: AccountId,
+    certificate: SignedMlsKeyCertificate,
+}
+
+impl LeafClaim {
+    fn read(leaf: &LeafNode, leaf_index: u32) -> Result<Self, Error> {
+        // Step 1: basic credential.
+        if leaf.credential().credential_type() != CredentialType::Basic {
+            return Err(Error::NotBasicCredential(leaf_index));
+        }
+
+        // Step 2: the identity is the 16 bytes of an account id.
+        let identity = <[u8; 16]>::try_from(leaf.credential().serialized_content())
+            .map_err(|_| Error::BadIdentityLength(leaf_index))?;
+
+        // Step 3: the leaf carries extension 0xF001.
+        let extension = leaf
+            .extensions()
+            .unknown(CERTIFICATE_EXTENSION_TYPE_ID)
+            .ok_or(Error::MissingCertificateExtension(leaf_index))?;
+        let certificate = Signed::from_bytes(&extension.0)
+            .map_err(|e| Error::CertificateInvalid(leaf_index, e))?;
+
+        Ok(Self {
+            account: AccountId::from_bytes(identity),
+            certificate,
+        })
     }
 
-    // Step 2: identity is 16 bytes.
-    let identity = leaf.credential().serialized_content();
-    if identity.len() != 16 {
-        return Err(Error::BadIdentityLength(leaf_index));
+    /// Steps 4 to 7, with the directory's answer for the certificate's
+    /// signer.
+    fn check(
+        &self,
+        leaf: &LeafNode,
+        leaf_index: u32,
+        device_key: &VerifyingKey,
+        device_account: &AccountId,
+        status: KeyStatus,
+        now: UnixTime,
+    ) -> Result<(), Error> {
+        // Step 6: the signer is a device of the account the credential
+        // names. Without this a device of one account could certify a key
+        // under another account's name.
+        if *device_account != self.account {
+            return Err(Error::CertificateInvalid(
+                leaf_index,
+                ws_protocol::Error::WrongSigner,
+            ));
+        }
+
+        // Steps 7, 4 and the rest of 6: the signature, the account the
+        // certificate names, its time and the device key's standing.
+        let verified = self
+            .certificate
+            .verify(device_key, &self.account, status, now)
+            .map_err(|e| Error::CertificateInvalid(leaf_index, e))?;
+
+        // Step 5: the certified MLS key is the key this leaf signs with.
+        let certified = untagged(verified.contents().mls_key().as_bytes());
+        if certified != leaf.signature_key().as_slice() {
+            return Err(Error::CertificateKeyMismatch(leaf_index));
+        }
+        Ok(())
     }
-
-    // Step 3: the leaf carries extension 0xF001.
-    let cert_ext = leaf
-        .extensions()
-        .unknown(CERTIFICATE_EXTENSION_TYPE_ID)
-        .ok_or(Error::MissingCertificateExtension(leaf_index))?;
-
-    // Parse the certificate envelope.
-    let signed: SignedMlsKeyCertificate =
-        Signed::from_bytes(&cert_ext.0).map_err(|e| Error::CertificateInvalid(leaf_index, e))?;
-
-    // Steps 4, 6, 7: verify calls messaging_key::verify, which checks
-    // account match, not_yet_valid, and device key status.
-    let verified = signed
-        .verify(device_key, account, status, now)
-        .map_err(|e| Error::CertificateInvalid(leaf_index, e))?;
-
-    // Step 5: the MLS key in the certificate matches the leaf signature key.
-    let cert_mls_key = untagged(verified.contents().mls_key().as_bytes());
-    if cert_mls_key != leaf.signature_key().as_slice() {
-        return Err(Error::CertificateKeyMismatch(leaf_index));
-    }
-
-    Ok(())
 }
 
 /// Checks every leaf in a group (messaging section 5.3).
@@ -415,8 +453,10 @@ pub fn verify_all_leaves<'a>(
     Ok(())
 }
 
-/// Checks the leaves a staged commit adds or updates, before the merge
-/// (messaging section 5.3).
+/// Checks every leaf a staged commit brings into the group, before the
+/// merge (messaging section 5.3): the leaves of its Add proposals, of its
+/// Update proposals, and the leaf in the committer's own update path,
+/// which is also how an external commit enters.
 ///
 /// Call this after `MlsGroup::process_message` returns a staged commit
 /// and before `merge_staged_commit`. If this fails, do not merge: the
@@ -424,8 +464,9 @@ pub fn verify_all_leaves<'a>(
 ///
 /// # Errors
 ///
-/// The first bad leaf, with its leaf index (0 as a placeholder for add
-/// proposals, whose leaf index is not yet assigned).
+/// The first bad leaf. The index is the sender's leaf for an Update
+/// proposal and 0 for an added leaf and for the path's leaf, whose place
+/// in the tree the staged commit does not give.
 pub fn verify_staged_commit_leaves<'a>(
     commit: &StagedCommit,
     lookup: &dyn Fn(&ws_protocol::KeyId) -> Option<DeviceKeyAnswer<'a>>,
@@ -436,37 +477,32 @@ pub fn verify_staged_commit_leaves<'a>(
         verify_leaf_with_lookup(leaf, 0, lookup, now)?;
     }
     for update in commit.update_proposals() {
-        let leaf = update.update_proposal().leaf_node();
+        let index = match update.sender() {
+            Sender::Member(index) => index.u32(),
+            _ => 0,
+        };
+        verify_leaf_with_lookup(update.update_proposal().leaf_node(), index, lookup, now)?;
+    }
+    if let Some(leaf) = commit.update_path_leaf_node() {
         verify_leaf_with_lookup(leaf, 0, lookup, now)?;
     }
     Ok(())
 }
 
-/// Shared logic: extract the signer from the certificate, look up the
-/// device key, and verify the leaf.
+/// Reads the leaf's claim, asks `lookup` for the certificate's signer and
+/// checks the claim against the answer.
 fn verify_leaf_with_lookup<'a>(
     leaf: &LeafNode,
     leaf_index: u32,
     lookup: &dyn Fn(&ws_protocol::KeyId) -> Option<DeviceKeyAnswer<'a>>,
     now: UnixTime,
 ) -> Result<(), Error> {
-    // Parse enough of the certificate to get the signer key id, then
-    // look up the device key.
-    let cert_ext = leaf
-        .extensions()
-        .unknown(CERTIFICATE_EXTENSION_TYPE_ID)
-        .ok_or(Error::MissingCertificateExtension(leaf_index))?;
-
-    let signed: SignedMlsKeyCertificate =
-        Signed::from_bytes(&cert_ext.0).map_err(|e| Error::CertificateInvalid(leaf_index, e))?;
-
-    let signer_id = signed.signer_key_id();
-    let answer = lookup(&signer_id).ok_or(Error::CertificateInvalid(
+    let claim = LeafClaim::read(leaf, leaf_index)?;
+    let answer = lookup(&claim.certificate.signer_key_id()).ok_or(Error::CertificateInvalid(
         leaf_index,
         ws_protocol::Error::WrongSigner,
     ))?;
-
-    verify_leaf(
+    claim.check(
         leaf,
         leaf_index,
         answer.key,
