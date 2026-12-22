@@ -35,6 +35,7 @@ export type CaseCommentRead =
       readonly ok: true;
       readonly state: components["schemas"]["CaseCommentState"];
       readonly comment: PublishedComment | null;
+      readonly reason: string | null;
     }
   | { readonly ok: false; readonly error: ApiError };
 
@@ -195,9 +196,10 @@ export class StaffClient {
       ...withSignal(signal),
     });
     if (!answer.ok) return { ok: false, error: answer.error };
-    const { state, comment, record, published_at: publishedAt } = answer.data;
+    const { state, comment, record, published_at: publishedAt, reason } = answer.data;
+    const reasonCode = reason ?? null;
     if (state === "gone" || comment == null || record == null || publishedAt == null) {
-      return { ok: true, state, comment: null };
+      return { ok: true, state, comment: null, reason: reasonCode };
     }
     const checked = await verifyComments({
       client: options.directory,
@@ -210,7 +212,7 @@ export class StaffClient {
     if (!checked.ok) return checked;
     const [verified = null] = checked.comments;
     const own = verified?.comment.accountText === options.writer;
-    return { ok: true, state, comment: own ? verified : null };
+    return { ok: true, state, comment: own ? verified : null, reason: reasonCode };
   }
 
   /**

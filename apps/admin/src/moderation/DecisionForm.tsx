@@ -9,13 +9,13 @@ import { View } from "react-native";
 import { useText } from "../i18n";
 import {
   bodyOf,
+  caseOutcomesFor,
   commentUnseenOf,
   type Draft,
   EMPTY_DRAFT,
   FIELD_ERRORS,
   type Field,
   GROUNDS,
-  OUTCOMES,
   questionOf,
   RULES,
   sentOf,
@@ -28,6 +28,7 @@ export function DecisionForm({
   client,
   caseId,
   kind,
+  startedBy,
   post,
   seen,
   comment,
@@ -38,6 +39,8 @@ export function DecisionForm({
   caseId: string;
   /** What the case names. */
   kind: Kind;
+  /** What started the case: `report` or `appeal`. */
+  startedBy: string;
   /** The read of the reported post, `null` while it runs or for a case that names no post. */
   post: PostRead | null;
   /** How many of the post's images showed in this visit of the case. */
@@ -70,6 +73,7 @@ export function DecisionForm({
     sending.ask(checked.body);
   };
 
+  const outcomes = caseOutcomesFor(startedBy);
   const locked = sending.stage.kind !== "editing";
   const errorOf = (field: Field) =>
     errors.includes(field) ? t(FIELD_ERRORS[field], { kind }) : undefined;
@@ -89,7 +93,7 @@ export function DecisionForm({
         <View style={{ gap: theme.space.lg }}>
           <Choice
             label={t("decide.outcome")}
-            options={OUTCOMES.map((value) => ({
+            options={outcomes.map((value) => ({
               value,
               label: t(`decide.outcome_${value}`, { kind }),
             }))}

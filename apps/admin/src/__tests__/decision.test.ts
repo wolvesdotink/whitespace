@@ -30,6 +30,7 @@ import {
 } from "../moderation/complaint";
 import {
   bodyOf,
+  caseOutcomesFor,
   commentUnseenOf,
   type Draft,
   EMPTY_DRAFT,
@@ -92,6 +93,18 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Kind?]>([
     },
   ],
   [
+    "appeal upheld, with whatever a removal would take left over",
+    draft({ outcome: "appeal_upheld", ground: "illegal", law: "x", rule: "hate", delist: true }),
+    { ok: true, body: { outcome: "appeal_upheld", explanation: why } },
+    "comment",
+  ],
+  [
+    "appeal rejected",
+    draft({ outcome: "appeal_rejected" }),
+    { ok: true, body: { outcome: "appeal_rejected", explanation: why } },
+    "comment",
+  ],
+  [
     "nothing chosen and nothing typed",
     EMPTY_DRAFT,
     { ok: false, fields: ["outcome", "explanation"] },
@@ -151,6 +164,18 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Kind?]>([
 });
 
 test.each<[string, NewDecision, string, Kind?]>([
+  [
+    "appeal upheld",
+    { outcome: "appeal_upheld", explanation: why },
+    "Decide: the reviewer was wrong. The comment is published now, and the writer is told.",
+    "comment",
+  ],
+  [
+    "appeal rejected",
+    { outcome: "appeal_rejected", explanation: why },
+    "Decide: the reviewer's verdict stands. The comment stays as it is, and the writer is told.",
+    "comment",
+  ],
   ["no action", { outcome: "no_action", explanation: why }, "Decide: no action. The post stays."],
   [
     "no action on a comment",
@@ -205,6 +230,11 @@ test.each<[string, ApiError, Sent<Field>]>([
   ],
   ["own timeout, a 503 problem without a code", problem(503, null), { kind: "lost" }],
   ["case_closed", problem(409, "case_closed"), { kind: "first" }],
+  [
+    "cannot_publish",
+    problem(409, "cannot_publish"),
+    { kind: "refused", refusal: "decide.cannot_publish" },
+  ],
   ...(["explanation", "ground", "law", "rule", "delist_media"] as const).map(
     (field): [string, ApiError, Sent<Field>] => [
       `invalid_decision at /${field}`,
@@ -290,31 +320,43 @@ const unreadComment = "You decide without having read the comment";
 test.each<[string, CaseCommentRead, string, string | null]>([
   [
     "published",
-    { ok: true, state: "published", comment: verified },
+    { ok: true, state: "published", comment: verified, reason: null },
     "When this page read it, the comment was published: everyone sees it under the post.",
     null,
   ],
   [
     "hidden by the post's author",
-    { ok: true, state: "hidden", comment: verified },
+    { ok: true, state: "hidden", comment: verified, reason: null },
     "When this page read it, the post's author had hidden the comment: the post's list does not show it.",
     null,
   ],
   [
     "withheld by a removal",
-    { ok: true, state: "withheld", comment: verified },
+    { ok: true, state: "withheld", comment: verified, reason: null },
     "When this page read it, a removal withheld the comment: the hub serves it to its writer alone, and to staff through its case.",
     null,
   ],
   [
+    "held by the reviewer",
+    { ok: true, state: "held", comment: verified, reason: "personal_attack" },
+    "The reviewer held this comment: it was not published.",
+    null,
+  ],
+  [
+    "sent back by the reviewer",
+    { ok: true, state: "rephrase", comment: verified, reason: "mockery" },
+    "The reviewer sent this comment back: the writer may send a rephrasing in its place.",
+    null,
+  ],
+  [
     "gone",
-    { ok: true, state: "gone", comment: null },
+    { ok: true, state: "gone", comment: null, reason: null },
     "The hub holds no text of this comment any more: its writer deleted it, or it went with its post or an account.",
     `${unreadComment}: the hub holds no text of it any more.`,
   ],
   [
     "withheld, in an answer that does not verify",
-    { ok: true, state: "withheld", comment: null },
+    { ok: true, state: "withheld", comment: null, reason: null },
     "The comment the hub sent does not verify as this writer's comment, so it is not shown.",
     `${unreadComment}: what the hub sent did not verify.`,
   ],
@@ -327,6 +369,14 @@ test.each<[string, CaseCommentRead, string, string | null]>([
 ])("a comment %s shows as such", (_, read, page, form) => {
   const shown = commentShown(read);
   expect([t(...commentSentence(shown)), commentUnseenOf(t, shown)]).toEqual([page, form]);
+});
+
+test.each<[string, string, readonly string[]]>([
+  ["a report case", "report", ["no_action", "removed"]],
+  ["an appeal case", "appeal", ["appeal_upheld", "appeal_rejected"]],
+  ["an unknown started_by", "future", ["no_action", "removed"]],
+])("the outcomes offered for %s", (_, startedBy, expected) => {
+  expect(caseOutcomesFor(startedBy)).toEqual(expected);
 });
 
 const delists = draft({ ...illegal, delist: true });
