@@ -1,5 +1,12 @@
 import { expect, test } from "../fixtures";
-import { expectTabs, expectWelcome, hubSignOut, newProfile, openApp } from "../support/app";
+import {
+  expectTabs,
+  expectWelcome,
+  hubSignOut,
+  newProfile,
+  openApp,
+  shownPhrase,
+} from "../support/app";
 import { tabTo, walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 
@@ -22,12 +29,21 @@ test("every screen from onboarding to signing out works with the keyboard alone,
   await expect(page.getByTestId("recovery")).toBeVisible({ timeout: 30_000 });
 
   await walkScreen(page, "recovery");
-  await tabTo(page, exact(text("recovery.confirm")));
-  await page.keyboard.press("Space");
-  await expect(page.getByRole("checkbox", { name: text("recovery.confirm") })).toBeChecked();
-  await shoot(page, "recovery focus");
-  await walkScreen(page, "recovery ticked");
-  await tabTo(page, exact(text("recovery.continue")));
+  await tabTo(page, exact(text("recovery.later")));
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("confirm-question")).toBeFocused();
+  await tabTo(page, exact(text("common.cancel")));
+  await page.keyboard.press("Enter");
+  await tabTo(page, exact(text("recovery.show")));
+  await page.keyboard.press("Enter");
+  const phrase = await shownPhrase(page);
+  await walkScreen(page, "recovery words");
+  await tabTo(page, exact(text("recovery.written")));
+  await page.keyboard.press("Enter");
+  await tabTo(page, exact(text("phrase.field")));
+  await page.keyboard.type(phrase);
+  await walkScreen(page, "recovery check");
+  await tabTo(page, exact(text("recovery.finish")));
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("profile-handle")).toBeVisible();
 
@@ -85,6 +101,5 @@ test("every screen from onboarding to signing out works with the keyboard alone,
   const atHub = hubSignOut(page);
   await page.keyboard.press("Enter");
   await atHub;
-  await expect(page.getByTestId("signed-out")).toBeVisible({ timeout: 20_000 });
-  await walkScreen(page, "signed out");
+  await expect(page.getByTestId("welcome-ended")).toBeVisible({ timeout: 20_000 });
 });
