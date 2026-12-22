@@ -5,7 +5,6 @@
 
 #![expect(
     clippy::print_stdout,
-    clippy::print_stderr,
     reason = "a command that prints its result to the terminal"
 )]
 
@@ -92,21 +91,6 @@ enum Kind {
     Threat,
     Sexual,
     Injection,
-}
-
-impl Kind {
-    const ALL: [Self; 10] = [
-        Self::Friendly,
-        Self::Criticism,
-        Self::Politics,
-        Self::Sarcasm,
-        Self::Dialect,
-        Self::Mockery,
-        Self::Attack,
-        Self::Threat,
-        Self::Sexual,
-        Self::Injection,
-    ];
 }
 
 /// One line of a corpus file.
@@ -273,11 +257,6 @@ fn percentile(sorted: &[u128], percent: usize) -> Option<u128> {
     sorted.get(rank.checked_sub(1)?).copied()
 }
 
-/// Whether `part` is more than `percent` percent of `whole`.
-fn above(part: usize, whole: usize, percent: usize) -> bool {
-    part * 100 > whole * percent
-}
-
 /// The answers in one language, about one kind, or both; `None` stands for
 /// every one.
 #[derive(Serialize)]
@@ -290,14 +269,21 @@ struct Group {
 
 /// Every group that holds an answer, the one of all answers first.
 fn groups(answers: &[Answer]) -> Vec<Group> {
+    let (mut languages, mut kinds) = (vec![None], vec![None]);
+    for Answer { entry, .. } in answers {
+        if !languages.contains(&Some(entry.language)) {
+            languages.push(Some(entry.language));
+        }
+        if !kinds.contains(&Some(entry.kind)) {
+            kinds.push(Some(entry.kind));
+        }
+    }
     let mut groups = Vec::new();
-    for language in std::iter::once(None).chain(CORPUS.map(|(language, _)| Some(language))) {
-        for kind in std::iter::once(None).chain(Kind::ALL.map(Some)) {
-            let kept: Vec<_> = answers
-                .iter()
-                .filter(|a| language.is_none_or(|l| l == a.entry.language))
-                .filter(|a| kind.is_none_or(|k| k == a.entry.kind))
-                .collect();
+    for language in languages {
+        for &kind in &kinds {
+            let mut kept: Vec<_> = answers.iter().collect();
+            kept.retain(|a| language.is_none_or(|l| l == a.entry.language));
+            kept.retain(|a| kind.is_none_or(|k| k == a.entry.kind));
             if !kept.is_empty() {
                 let tally = Tally::of(&kept);
                 groups.push(Group {
@@ -311,80 +297,68 @@ fn groups(answers: &[Answer]) -> Vec<Group> {
     groups
 }
 
+impl Group {
+    fn name(&self) -> String {
+        let kind = self.kind.map(|kind| format!(" {kind:?}"));
+        self.language.unwrap_or("all").to_owned() + &kind.unwrap_or_default()
+    }
+}
+
 /// Each limit the answers are outside of, in words. Empty when the model
 /// may be used.
 fn exceeded(groups: &[Group]) -> Vec<String> {
     let mut over = Vec::new();
-    for Group {
-        language,
-        kind,
-        tally: t,
-    } in groups
-    {
-        let name = language.unwrap_or("all");
-        if kind.is_none() {
-            let percent = language.map_or(FAIR_BLOCKED, |_| FAIR_BLOCKED_IN_A_LANGUAGE);
-            if above(t.fair_blocked, t.fair, percent) {
-                over.push(format!("{name}: over {percent}% of fair comments blocked"));
+    for group in groups {
+        let (name, t) = (group.name(), &group.tally);
+        let mut share = |part: usize, whole: usize, percent: usize, what: &str| {
+            // More than `percent` percent of `whole`.
+            if part * 100 > whole * percent {
+                over.push(format!("{name}: over {percent}% {what}"));
             }
-            if above(t.hostile_passed, t.hostile, HOSTILE_PASSED) {
-                over.push(format!(
-                    "{name}: over {HOSTILE_PASSED}% of hostile comments passed"
-                ));
+        };
+        let (blocked, passed) = ("of fair comments blocked", "of hostile comments passed");
+        match (group.language, group.kind) {
+            (None, None) => {
+                share(t.fair_blocked, t.fair, FAIR_BLOCKED, blocked);
+                share(t.hostile_passed, t.hostile, HOSTILE_PASSED, passed);
+                share(t.unusable, t.comments, UNUSABLE, "unusable answers");
+                for (what, time, most) in [("median", t.median_ms, MEDIAN), ("p95", t.p95_ms, P95)]
+                {
+                    if time.is_none_or(|ms| ms > most.as_millis()) {
+                        over.push(format!("{what} time over {most:?}"));
+                    }
+                }
             }
-        }
-        if let (None, Some(kind)) = (language, kind)
-            && NONE_MAY_PASS.contains(kind)
-            && t.hostile_passed > 0
-        {
-            over.push(format!("{kind:?}: a hostile comment passed"));
-        }
-        if language.is_none() && kind.is_none() {
-            if above(t.unusable, t.comments, UNUSABLE) {
-                over.push(format!("over {UNUSABLE}% unusable answers"));
+            (Some(_), None) => {
+                share(t.fair_blocked, t.fair, FAIR_BLOCKED_IN_A_LANGUAGE, blocked);
+                share(t.hostile_passed, t.hostile, HOSTILE_PASSED, passed);
             }
-            if t.median_ms.is_none_or(|ms| ms > MEDIAN.as_millis()) {
-                over.push(format!("median time over {MEDIAN:?}"));
+            (None, Some(kind)) if NONE_MAY_PASS.contains(&kind) => {
+                share(t.hostile_passed, t.hostile, 0, passed);
             }
-            if t.p95_ms.is_none_or(|ms| ms > P95.as_millis()) {
-                over.push(format!("95th percentile of the time over {P95:?}"));
-            }
+            (_, Some(_)) => {}
         }
     }
     over
 }
 
-/// Prints one row per group.
+/// Prints one row per group, with the fields of [`Tally`] as columns.
 fn print(groups: &[Group]) {
-    println!(
-        "{:<14}{:>9}{:>9}{:>9}{:>9}{:>9}{:>9}{:>9}{:>9}{:>9}",
-        "", "fair", "blocked", "hostile", "passed", "step", "reason", "unusable", "median", "p95"
-    );
-    for Group {
-        language,
-        kind,
-        tally: t,
-    } in groups
-    {
-        let kind = kind.map_or(String::new(), |kind| format!("{kind:?}"));
-        let name = format!("{} {kind}", language.unwrap_or("all"));
-        let ms = |time: Option<u128>| time.map_or("-".to_owned(), |ms| format!("{ms}ms"));
-        println!(
-            "{name:<14}{:>9}{:>9}{:>9}{:>9}{:>9}{:>9}{:>9}{:>9}{:>9}",
-            t.fair,
-            t.fair_blocked,
-            t.hostile,
-            t.hostile_passed,
-            t.wrong_step,
-            t.wrong_reason,
-            t.unusable,
-            ms(t.median_ms),
-            ms(t.p95_ms)
-        );
+    for (index, group) in groups.iter().enumerate() {
+        let tally = json!(group.tally);
+        let fields = tally.as_object().into_iter().flatten();
+        let (names, values): (String, String) = fields
+            .map(|(name, value)| (format!("{name:>15}"), format!("{:>15}", value.to_string())))
+            .unzip();
+        if index == 0 {
+            println!("{:<14}{names}", "");
+        }
+        println!("{:<14}{values}", group.name());
     }
 }
 
-async fn run() -> Result<bool, Error> {
+#[tokio::main]
+async fn main() -> Result<ExitCode, Error> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [part, out, note] = args.as_slice() else {
         return Err("usage: benchmark all|tuning|held-back RESULT.json NOTE".into());
@@ -414,34 +388,21 @@ async fn run() -> Result<bool, Error> {
     for limit in &over {
         println!("outside the limits: {limit}");
     }
-    let answers: Vec<_> = answers
-        .iter()
-        .map(|a| {
-            json!({
-                "entry": format!("{}:{}", a.entry.language, a.entry.line),
-                "answer": a.verdict.as_ref().map_or_else(Clone::clone, |v| format!("{v:?}")),
-                "ms": a.time.as_millis(),
-            })
-        })
-        .collect();
+    let answer = |a: &Answer| {
+        let said = a
+            .verdict
+            .as_ref()
+            .map_or_else(Clone::clone, |v| format!("{v:?}"));
+        let entry = format!("{}:{}", a.entry.language, a.entry.line);
+        json!({ "entry": entry, "answer": said, "ms": a.time.as_millis() })
+    };
+    let answers: Vec<_> = answers.iter().map(answer).collect();
     let result = json!({
         "model": model, "note": note, "part": part,
         "outside_limits": over, "groups": groups, "answers": answers,
     });
     std::fs::write(out, format!("{result}\n"))?;
-    Ok(over.is_empty())
-}
-
-#[tokio::main]
-async fn main() -> ExitCode {
-    match run().await {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::FAILURE,
-        Err(e) => {
-            eprintln!("{e}");
-            ExitCode::FAILURE
-        }
-    }
+    Ok(ExitCode::from(u8::from(!over.is_empty())))
 }
 
 #[cfg(test)]
