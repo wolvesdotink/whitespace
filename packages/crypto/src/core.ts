@@ -254,7 +254,7 @@ export interface VerifiedStory {
   /** From the hub's signed record, as is `publishedAt`. */
   readonly receivedAt: UnixSeconds;
   readonly publishedAt: UnixSeconds;
-  /** `publishedAt` plus 86400 seconds. */
+  /** `publishedAt` plus 86400 seconds, or sooner for an image whose manifest expires before that. */
   readonly expiresAt: UnixSeconds;
   readonly language: string | null;
   readonly paidPartnership: boolean;

@@ -32,8 +32,9 @@
 //! # Time
 //!
 //! A story ends at E, its publication time P plus 86400 seconds. Every
-//! read compares E with a reading of the hub clock and serves only stories
-//! before it, so serving never depends on [`remove_ended`] having run.
+//! read compares E, and the expiry time of an image story's manifest, with
+//! a reading of the hub clock and serves only stories before both, so
+//! serving never depends on [`remove_ended`] having run.
 
 use std::collections::{HashMap, HashSet};
 
@@ -691,13 +692,18 @@ async fn unended(
 /// the same holds for the manifest's signing key at its receipt time,
 /// and the hub still holds the manifest's envelope. The deletion of an
 /// account removes its keys in its transaction, so from its commit no
-/// story of the account passes, also before the erasure has run.
+/// story of the account passes, also before the erasure has run. An
+/// image story passes only while its manifest is live at `now`: the hub
+/// serves no manifest from the expiry time its creator signed (section
+/// 17.2 of `docs/protocol/storage.md`), which can come before the story's
+/// end.
 async fn servable(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     manifest_records: &dyn ManifestRecords,
     stories: Vec<Live>,
+    now: UnixTime,
 ) -> Result<Vec<Live>, Failure> {
     // Collect manifest ids for the stories that have them.
     let mut manifest_ids: Vec<ContentId> = stories.iter().filter_map(|s| s.manifest_id).collect();
@@ -737,11 +743,10 @@ async fn servable(
             let Some(ref envelope) = receipt.envelope else {
                 continue;
             };
-            if !may_serve(
-                standing(&receipt.signer).map(|r| (&r.account, r.revoked_at)),
-                &receipt.account,
-                receipt.received_at,
-            ) {
+            let live = standing(&receipt.signer).is_some_and(|key| {
+                key.account == receipt.account && receipt.is_live(key.revoked_at, now)
+            });
+            if !live {
                 continue;
             }
             story.manifest_receipt =
@@ -771,7 +776,7 @@ pub(crate) async fn live(
     let mut tx = begin_snapshot(pool).await?;
     let now = directory.peek_hub_clock(&mut tx).await?;
     let stories = unended(&mut tx, &[account], now, MAX_LIVE_STORIES).await?;
-    let stories = servable(&mut tx, directory, hub, manifest_records, stories).await?;
+    let stories = servable(&mut tx, directory, hub, manifest_records, stories, now).await?;
     let ids: Vec<Vec<u8>> = stories
         .iter()
         .map(|s| s.story_id.to_bytes().to_vec())
@@ -895,7 +900,15 @@ pub(crate) async fn following(
     let follows = graph.following(&mut tx, reader).await?;
     let now = directory.peek_hub_clock(&mut tx).await?;
     let newest = unended(&mut tx, &follows, now, 1).await?;
-    let mut found = servable(&mut tx, directory, hub, manifest_records, newest.clone()).await?;
+    let mut found = servable(
+        &mut tx,
+        directory,
+        hub,
+        manifest_records,
+        newest.clone(),
+        now,
+    )
+    .await?;
     let mut shown: HashSet<AccountId> = found.iter().map(|s| s.account).collect();
     // An account whose newest story is withheld may have an older one that
     // [`live`] serves: read those accounts as it reads them.
@@ -906,7 +919,7 @@ pub(crate) async fn following(
         .collect();
     if !withheld.is_empty() {
         let older = unended(&mut tx, &withheld, now, MAX_LIVE_STORIES).await?;
-        for story in servable(&mut tx, directory, hub, manifest_records, older).await? {
+        for story in servable(&mut tx, directory, hub, manifest_records, older, now).await? {
             if shown.insert(story.account) {
                 found.push(story);
             }

@@ -114,6 +114,11 @@ async fn live(s: &Setup, d: &Device) -> Value {
     r.json()
 }
 
+async fn follow(s: &Setup, reader: &Device, account: &Device) {
+    let path = format!("/social/following/{}", hex(account.account.as_bytes()));
+    assert!(s.call(reader, "PUT", &path).await.status.is_success());
+}
+
 /// Uploads `photos`, registers a manifest at `at` with the given
 /// `expiry`, or without expiry when `expiry` is `None`.
 async fn mfst_opts(
@@ -260,13 +265,7 @@ async fn an_image_story_is_published_and_served_with_its_manifest(pool: PgPool) 
     assert_eq!(put(&s, &quill, &env).await.status, StatusCode::OK);
 
     // The image story appears in GET /stories/following.
-    s.send(s.signed(
-        &reader,
-        "PUT",
-        &format!("/social/following/{}", hex(quill.account.as_bytes())),
-        "",
-    ))
-    .await;
+    follow(&s, &reader, &quill).await;
     let fw = s.call(&reader, "GET", "/stories/following").await;
     assert_eq!(fw.status, StatusCode::OK);
     assert_eq!(fw.json()["accounts"][0]["newest_story_id"], sid(&env));
@@ -430,14 +429,26 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
         "story_deleted"
     );
 
-    // Live story whose manifest expired at retry time -> 200.
-    let (rid, rpid) = mfst_opts(&s, &q, &[&png(22090, 11)], ut(p), Some(ut(p + 100))).await;
-    let re = sign(&q, p, icontent(rid, rpid));
+    // A manifest that expires before the story's day is over ends the
+    // story for both reads at its expiry time. A retry still gets the
+    // record.
+    follow(&s, &other, &q).await;
+    set(p + 1);
+    let (rid, rpid) = mfst_opts(&s, &q, &[&png(22090, 11)], ut(p + 1), Some(ut(p + 100))).await;
+    let re = sign(&q, p + 1, icontent(rid, rpid));
     assert_eq!(put(&s, &q, &re).await.status, StatusCode::CREATED);
-    set(p + 200);
-    assert_eq!(
-        put(&s, &q, &re).await.status,
-        StatusCode::OK,
-        "retry after manifest expired"
-    );
+    for (at, shown) in [(p + 99, true), (p + 100, false)] {
+        set(at);
+        let page = live(&s, &q).await;
+        let ids: Vec<&Value> = page["stories"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|story| &story["story_id"])
+            .collect();
+        assert_eq!(ids.contains(&&json!(sid(&re))), shown, "at P + {}", at - p);
+        let row = s.call(&other, "GET", "/stories/following").await.json();
+        assert_eq!(&row["accounts"][0]["newest_story_id"], ids[0]);
+    }
+    assert_eq!(put(&s, &q, &re).await.status, StatusCode::OK);
 }
