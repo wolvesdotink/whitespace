@@ -8,8 +8,8 @@ use ws_protocol::comment::Comment;
 use ws_protocol::identity::{
     Audience, DEVICE_KEY_ALGORITHM, HttpRequest, RequestSignature, SignOut, SignedDeviceCertificate,
 };
-use ws_protocol::post::{DirectoryAnswers, KeyStatus, LanguageTag, TextBlock};
 use ws_protocol::post::ImageBlock;
+use ws_protocol::post::{DirectoryAnswers, KeyStatus, LanguageTag, TextBlock};
 use ws_protocol::story::{Story, StoryContent};
 use ws_protocol::{AccountId, ContentId, KeyId, Manifest, ProviderId, UnixTime, VerifiedManifest};
 

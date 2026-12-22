@@ -158,7 +158,8 @@ These are the choices of the first version. The project owner may change any of 
 ## Not here yet
 
 - Publishing the manifest and the story in one request: the app sends `PUT /media/manifests/{id}` first. The hub verifies the manifest against the signed request and runs the publish gate, then accepts the story.
+- Uploading the image, registering its manifest and publishing an image story from `packages/crypto`: the app sends `PUT /media/manifests/{id}` first. The client core signs and verifies both text and image stories (`crates/ws-ffi`, `packages/crypto`).
 - The app's camera, photo picker and viewer for image stories (`apps/mobile/README.md`).
 - Video stories: the video block (type 3) in a later version of the protocol.
 - The seen state on the phone and the ring of the app's story row (`apps/mobile/README.md`); likes of a story, the view count, the archive, highlights and collaboration records with the paid-partnership check (section 10 step 5).
-- Stories of organisations and projects. The client core signs and verifies text stories (`crates/ws-ffi`, `packages/crypto`), and the app writes, shows and deletes text stories (`apps/mobile/README.md`).
+- Stories of organisations and projects, and the app writes, shows and deletes stories (`apps/mobile/README.md`).

@@ -14,7 +14,9 @@ use ws_protocol::{
 
 use crate::encoding::{self, hex};
 use crate::error::{ErrorCode, Result};
-use crate::{BlockKind, PostBlock, VerifiedComment, VerifiedPost, VerifiedStory, VerifiedStoryContent};
+use crate::{
+    BlockKind, PostBlock, VerifiedComment, VerifiedPost, VerifiedStory, VerifiedStoryContent,
+};
 
 /// The key directory state of one viewer of one hub: the hub key
 /// certificates it learned, the root keys it pinned, the device
@@ -435,7 +437,6 @@ impl ViewerState {
     /// [`UnsupportedBlock`](ErrorCode::UnsupportedBlock) for a story with
     /// a block this version cannot show, and the envelope and signature
     /// errors of the record, the story and the manifest.
-    #[expect(clippy::too_many_arguments, reason = "the inputs of stories section 9")]
     pub fn verify_story(
         &self,
         record: &[u8],
@@ -467,7 +468,10 @@ impl ViewerState {
             StoryContent::Image { image, .. } => {
                 let entry = manifest.and_then(|m| m.object(&image.original()));
                 VerifiedStoryContent::Image {
-                    manifest_id_text: contents.manifest().map(|id| id.to_text()).unwrap_or_default(),
+                    manifest_id_text: contents
+                        .manifest()
+                        .map(|id| id.to_text())
+                        .unwrap_or_default(),
                     image_original: image.original().to_text(),
                     aspect_ratio: image.aspect_ratio().code(),
                     alt_text: image.alt_text().map(str::to_owned),

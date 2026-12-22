@@ -694,8 +694,10 @@ fn an_image_story_signs_and_verifies_through_the_client_core() {
         .unwrap();
     assert_eq!(story.story_id_text, crate::content_id_text(&story.envelope));
     // Verify through the reference verifier with a publication record.
-    let hub_media_key =
-        ws_crypto::SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &seed(&v, "hub-media"));
+    let hub_media_key = ws_crypto::SigningKey::from_random_seed(
+        SignatureAlgorithm::MlDsa65,
+        &seed(&v, "hub-media"),
+    );
     let account_id = AccountId::from_bytes(account.try_into().unwrap());
     let pub_time = UnixTime::from_secs(created_at);
     let manifest_id = ws_protocol::ContentId::from_bytes(&manifest.manifest_id).unwrap();
@@ -723,10 +725,7 @@ fn an_image_story_signs_and_verifies_through_the_client_core() {
     )
     .unwrap();
     assert!(published.manifest().is_some());
-    assert_eq!(
-        published.expires_at(),
-        pub_time.saturating_add(86_400)
-    );
+    assert_eq!(published.expires_at(), pub_time.saturating_add(86_400));
 }
 
 #[test]
@@ -755,9 +754,7 @@ fn image_story_signing_refuses_wrong_drafts() {
         .sign_story_manifest(&draft, &provider, created_at)
         .unwrap();
     // A manifest without an expiry time (from sign_manifest, not sign_story_manifest).
-    let lasting_manifest = device
-        .sign_manifest(&draft, &provider, created_at)
-        .unwrap();
+    let lasting_manifest = device.sign_manifest(&draft, &provider, created_at).unwrap();
     assert_eq!(
         code(device.sign_image_story(&draft, &lasting_manifest.envelope, None, false, created_at)),
         ErrorCode::LastingManifest

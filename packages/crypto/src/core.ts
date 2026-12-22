@@ -985,9 +985,7 @@ export class Session {
     const language = options.language === undefined ? undefined : wellFormed(options.language);
     const paid = options.paidPartnership ?? false;
     const made = moduleDraft(this.#module, draft);
-    return signedStory(
-      call(() => this.#session.signImageStory(made, bytes, language, paid, time)),
-    );
+    return signedStory(call(() => this.#session.signImageStory(made, bytes, language, paid, time)));
   }
 
   /**

@@ -547,7 +547,11 @@ impl Session {
         provider: &[u8],
         created_at: f64,
     ) -> JsResult<SignedManifest> {
-        wrap(self.0.sign_story_manifest(&draft.0, provider, time(created_at)?)).map(SignedManifest)
+        wrap(
+            self.0
+                .sign_story_manifest(&draft.0, provider, time(created_at)?),
+        )
+        .map(SignedManifest)
     }
 
     /// Signs an image story that names the manifest and its original.
@@ -1296,7 +1300,9 @@ impl VerifiedStory {
     pub fn manifest_id_text(&self) -> Option<String> {
         match &self.story.content {
             crate::VerifiedStoryContent::Text { .. } => None,
-            crate::VerifiedStoryContent::Image { manifest_id_text, .. } => Some(manifest_id_text.clone()),
+            crate::VerifiedStoryContent::Image {
+                manifest_id_text, ..
+            } => Some(manifest_id_text.clone()),
         }
     }
 
@@ -1305,7 +1311,9 @@ impl VerifiedStory {
     pub fn image_original(&self) -> Option<String> {
         match &self.story.content {
             crate::VerifiedStoryContent::Text { .. } => None,
-            crate::VerifiedStoryContent::Image { image_original, .. } => Some(image_original.clone()),
+            crate::VerifiedStoryContent::Image { image_original, .. } => {
+                Some(image_original.clone())
+            }
         }
     }
 
@@ -1341,7 +1349,9 @@ impl VerifiedStory {
     pub fn image_media_type(&self) -> Option<u16> {
         match &self.story.content {
             crate::VerifiedStoryContent::Text { .. } => None,
-            crate::VerifiedStoryContent::Image { image_media_type, .. } => Some(*image_media_type),
+            crate::VerifiedStoryContent::Image {
+                image_media_type, ..
+            } => Some(*image_media_type),
         }
     }
 
@@ -1350,7 +1360,9 @@ impl VerifiedStory {
     pub fn image_locations(&self) -> Vec<String> {
         match &self.story.content {
             crate::VerifiedStoryContent::Text { .. } => Vec::new(),
-            crate::VerifiedStoryContent::Image { image_locations, .. } => image_locations.clone(),
+            crate::VerifiedStoryContent::Image {
+                image_locations, ..
+            } => image_locations.clone(),
         }
     }
 }
