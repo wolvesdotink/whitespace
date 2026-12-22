@@ -1,0 +1,92 @@
+# Ends TLS for the hub and the two web apps, each on an origin of its own.
+# The host names come from /etc/whitespace/site.env.
+{
+	# Only port 443 is open: no redirect from port 80, no HTTP/3.
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+	}
+	# No access log. Caddy logs a request it could not pass on, with the
+	# visitor's address: the request is left out.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request delete
+			}
+		}
+	}
+}
+
+(issuer-acme) {
+	issuer acme {
+		disable_http_challenge
+	}
+}
+# For the proof in deploy/prove, which reaches no certificate authority.
+(issuer-internal) {
+	issuer internal
+}
+
+(site) {
+	tls {
+		import issuer-{$TLS_ISSUER:acme}
+		# ML-KEM first; the others for clients without it.
+		curves x25519mlkem768 x25519 secp256r1
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+	}
+}
+
+(web) {
+	import site
+	root * /opt/whitespace/current/{args[0]}
+	header {
+		Referrer-Policy no-referrer
+		Cross-Origin-Opener-Policy same-origin
+		Cache-Control no-cache
+	}
+	encode zstd gzip
+	# A bundle's name carries its hash. One of an earlier release is gone and
+	# gets 404, not the page.
+	@bundle {
+		path /_expo/static/*
+		file
+	}
+	header @bundle Cache-Control "public, max-age=31536000, immutable"
+	@page not path /_expo/*
+	handle @page {
+		try_files {path} /index.html
+		file_server
+	}
+	handle {
+		file_server
+	}
+}
+
+{$HUB_HOST} {
+	import site
+	# For this machine alone, see "Rate limits" in the README.
+	@probes path /healthz /readyz
+	respond @probes 404
+	# Caddy drops an X-Forwarded-For the client sent and writes the address
+	# it saw: one hop, as WS_API_TRUSTED_PROXY_HOPS=1 says.
+	reverse_proxy 127.0.0.1:8080 {
+		# A restart of the hub is a wait, not an error.
+		lb_try_duration 20s
+	}
+}
+
+{$APP_HOST} {
+	import web app
+	# connect-src: photos come from any storage node a person connects.
+	header Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+}
+
+{$ADMIN_HOST} {
+	import web admin
+	# The page carries its own policy; a page cannot state this part.
+	header Content-Security-Policy "frame-ancestors 'none'"
+}
