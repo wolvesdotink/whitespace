@@ -13,12 +13,14 @@
 //! - [`DeviceRevocation`]: the root key revokes one device key of the
 //!   account.
 //! - [`SignOut`]: a device key revokes itself.
+//! - [`RootKeyChange`]: the old and the new root key state that the new one
+//!   takes over the account, and which devices go on.
 //! - [`AccountDeletion`]: the root key asks one hub to delete the account.
 //! - [`ExportHeader`]: the hub directory key states which sealed export it
 //!   sends to which device, for which request.
 //! - [`RequestSignature`]: a device key signs one API request.
 //!
-//! The first six travel in the signed envelope that the storage
+//! All but the last travel in the signed envelope that the storage
 //! structures use, with their own structure types and signing contexts. As
 //! there, parsing gives a [`Signed`](crate::Signed) value whose contents
 //! cannot be read, and only `verify` gives a [`Verified`](crate::Verified)
@@ -115,6 +117,7 @@ mod export;
 mod messaging_key;
 mod request;
 mod revocation;
+mod root_key_change;
 
 pub use certificate::{
     DEVICE_CERTIFICATE_VERSION, DEVICE_KEY_ALGORITHM, DeviceCertificate, ROOT_KEY_ALGORITHM,
@@ -141,4 +144,8 @@ pub use request::{
 pub use revocation::{
     DEVICE_REVOCATION_VERSION, DeviceRevocation, SIGN_OUT_VERSION, SignOut, SignedDeviceRevocation,
     SignedSignOut, VerifiedDeviceRevocation, VerifiedSignOut,
+};
+pub use root_key_change::{
+    DeviceState, ROOT_KEY_ACCEPTANCE_CONTEXT, ROOT_KEY_CHANGE_VERSION, RootKeyChange,
+    RootKeyChangeFields, SignedRootKeyChange, VerifiedRootKeyChange,
 };

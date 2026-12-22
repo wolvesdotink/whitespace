@@ -33,7 +33,9 @@ crates/       Rust library crates
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
   ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints and previews
   ws-video    Reads untrusted MP4 and QuickTime files for the hub and the client core, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
-  ws-fetch    HTTPS between a hub and its storage nodes: the guarded fetcher for a node's address, the hub's check of a node, and a node's client for its hub
+  ws-fetch    HTTPS to addresses that strangers name: the guarded fetcher, the hub's check of a storage node, a node's client for its hub, the push to a browser's push service, and the clients for Apple's and Google's
+  ws-web-push Wakes a browser through its maker's push service
+  ws-phone-push Wakes the phone app through the push services of Apple and Google
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
@@ -46,7 +48,7 @@ crates/       Rust library crates
     staff     The people who run the platform: their staff keys, roles and permissions, and the check of staff requests
     stories   Text stories: publishing, an account's live stories until each ends, the followed accounts with one, deleting
     moderation Reports of posts, comments, stories and profiles, the cases moderators work on and their decisions
-    notifications Each account's list of what was done to it or decided about it
+    notifications Each account's list of what was done to it or decided about it, and the push that wakes its devices
     messaging MLS key packages, the commits and messages of encrypted groups, the queue of each device
     payments  The record of money: payments, an append-only ledger and the intents to transfer, setting up to receive money, the webhook of the payment provider, and the transfer worker
 api/          OpenAPI documents of the hub and of ws-ops, generated from the code
@@ -139,9 +141,13 @@ pnpm --filter @whitespace/mobile web
 On iOS and Android the app runs as an Expo development build, not in Expo Go, because it will load native Rust bindings. Build and start it from `apps/mobile`:
 
 ```sh
-npx expo run:ios      # needs macOS and Xcode
-npx expo run:android  # needs the Android SDK
+scripts/build-native.sh ios      # the client core, after each change of its Rust code
+npx expo run:ios                 # needs macOS and Xcode
+scripts/build-native.sh android  # needs ANDROID_NDK_HOME
+npx expo run:android             # needs the Android SDK
 ```
+
+`build-native.sh` needs the Rust targets of the platform: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android`.
 
 These commands generate `ios/` and `android/` in `apps/mobile`. Both folders are ignored by git, because `expo prebuild` recreates them from `app.json`.
 
@@ -155,7 +161,7 @@ To see the exported web build in a real browser against a real hub, run the brow
 
 ### Run the app against a hub on your machine
 
-Accounts work in the web build only for now. The app needs the hub's address and its root key, both read when Metro bundles. Start the hub as in "Run the API and the worker" below. The dev server forwards the hub's routes to it, so the page calls its own origin. From the repository root:
+The app needs the hub's address and its root key, both read when Metro bundles. Start the hub as in "Run the API and the worker" below. For the web, the dev server forwards the hub's routes to it, so the page calls its own origin. From the repository root:
 
 ```sh
 export WS_HUB_PROXY=http://127.0.0.1:8080
@@ -164,9 +170,11 @@ export EXPO_PUBLIC_HUB_ROOT_KEY=$(openssl base64 -A -in .hub/root/root.public)
 pnpm --filter @whitespace/mobile web
 ```
 
-`EXPO_PUBLIC_HUB_URL=/` means the page's own origin, and `WS_HUB_PROXY` names the hub the dev server forwards to. The dev server forwards every route of `api/openapi.json`, and only requests from this machine that name `localhost`, `127.0.0.1` or `[::1]` in their `Host` header: a request from the network gets 403, so `expo start` on the network does not open the local hub to it, and neither does a page of another site whose name resolves to this machine. A hub over `http:` is accepted only on `localhost`, `127.0.0.1` or `[::1]`, so a phone on the network cannot use a local hub this way. If `EXPO_PUBLIC_HUB_URL` names a path, such as `https://example.org/hub`, every request is signed with that path, and the hub must see the same path: a reverse proxy in front of it must not strip or add a prefix. Restart Metro with `--clear` after you change an `EXPO_PUBLIC_` variable, since Metro caches the bundle. Without these variables the home, explore, create and profile tabs say that the build is not connected to Whitespace, and on iOS and Android that accounts are not in this build yet. To try following, open the app in a second browser profile or a private window: each profile holds its own account. The app README, [apps/mobile/README.md](apps/mobile/README.md), says where the web build keeps the keys and what protects them.
+`EXPO_PUBLIC_HUB_URL=/` means the page's own origin, and `WS_HUB_PROXY` names the hub the dev server forwards to. The dev server forwards every route of `api/openapi.json`, and only requests from this machine that name `localhost`, `127.0.0.1` or `[::1]` in their `Host` header: a request from the network gets 403, so `expo start` on the network does not open the local hub to it, and neither does a page of another site whose name resolves to this machine. A hub over `http:` is accepted only on `localhost`, `127.0.0.1` or `[::1]`, so a phone on the network cannot use a local hub this way. If `EXPO_PUBLIC_HUB_URL` names a path, such as `https://example.org/hub`, every request is signed with that path, and the hub must see the same path: a reverse proxy in front of it must not strip or add a prefix. Restart Metro with `--clear` after you change an `EXPO_PUBLIC_` variable, since Metro caches the bundle. Without these variables the home, explore, create and profile tabs say that the build is not connected to Whitespace. To try following, open the app in a second browser profile or a private window: each profile holds its own account. The app README, [apps/mobile/README.md](apps/mobile/README.md), says where the web build keeps the keys and what protects them.
 
 A web build can also call a hub on another origin, such as the app at `http://localhost:8081` and a hub at `http://127.0.0.1:8080`: the hub answers every origin with `Access-Control-Allow-Origin: *` and answers preflights, as "Cross-origin requests" below describes. Set `EXPO_PUBLIC_HUB_URL` to the hub's address and leave `WS_HUB_PROXY` unset. Nothing has to be configured on the hub for it. The browser suite runs the exported app this way in `apps/mobile/e2e/specs/cross-origin.e2e.ts`.
+
+On iOS and Android set `EXPO_PUBLIC_HUB_URL=http://localhost:8080` and leave `WS_HUB_PROXY` unset. The iOS simulator shares the network of the Mac. For the Android emulator or a phone on a cable, `adb reverse tcp:8080 tcp:8080` forwards the port, so the hub is on `localhost` there too. The app accepts `http:` on no other host, and Android refuses it in a release build.
 
 ## Design system
 
@@ -286,6 +294,14 @@ Both processes read their settings from environment variables:
 | `WS_API_RATE_LIMIT_MAX_KEYS` | `100000` | ws-api | Most keys each of the two rate limit tables (clients, accounts) holds, 1000 to 10000000, split over up to 32 shards as "A full table" below says. A key is one class for one client address, IPv6 prefix or account, or one encrypted group an account sends to |
 | `WS_API_RATE_LIMIT_<CLASS>` | see "Rate limits" | ws-api | The budgets of one rate limit class, with the class name in upper case, such as `WS_API_RATE_LIMIT_PROFILE_WRITE=client=6000/60,account=10/600`. Each budget is `<requests>/<seconds>`, requests 1 to 1000000 and seconds 1 to 86400, or `off`. A budget the value leaves out keeps its default, and a plain `off` turns both off. An `account=` budget for a class whose routes never spend one stops the start |
 | `WS_STAFF_FIRST_OWNER_KEY` | unset | ws-api | The staff key of the first owner: the encoded ML-DSA-65 verifying key in base64url without padding, as an account's device key is encoded. Public. At start the hub enrols it as an owner while it has no staff member, and changes nothing once any exists. On every start while its key is a staff key, also once revoked, it logs that key's staff id, which the owner signs with. See [the staff module](crates/modules/staff/README.md) |
+| `WS_WEB_PUSH_KEY` | unset: no web push | both | Secret private key of the ES256 key pair that browsers' push services know the hub by: 64 lowercase hex digits, such as `openssl rand -hex 32` prints. The same value in both processes: `ws-api` gives browsers its public half, `ws-worker` signs with it. Without it, the hub says so once at its start and refuses a browser that registers. A new key ends the push of every browser until its app opens again. Never shown in messages or logs. See [`ws-web-push`](crates/ws-web-push/README.md) |
+| `WS_WEB_PUSH_CONTACT` | required with `WS_WEB_PUSH_KEY` | both | Where a push service reaches the operator about the hub's pushes: a `mailto:` or `https://` address. Each push shows it to the service |
+| `WS_APPLE_PUSH_KEY` | unset: no push to iPhones | both | Secret: the `.p8` key file from Apple in base64 on one line, as `base64 -w0` prints it. With it, the next three are required, and the same values in both processes. A part of these settings, or one that does not parse, stops the start with a message that names the setting. Without any, the hub refuses an iPhone that registers; each process logs at its start which devices it can wake. Never shown in messages or logs. [`ws-phone-push`](crates/ws-phone-push/README.md) says step by step where to get each value |
+| `WS_APPLE_PUSH_KEY_ID` | required with `WS_APPLE_PUSH_KEY` | both | The id of that key, 10 characters |
+| `WS_APPLE_PUSH_TEAM_ID` | required with `WS_APPLE_PUSH_KEY` | both | The id of the Apple developer team, 10 characters |
+| `WS_APPLE_PUSH_TOPIC` | required with `WS_APPLE_PUSH_KEY` | both | The bundle id of the app, such as `org.example.app` |
+| `WS_APPLE_PUSH_ENVIRONMENT` | `production` | both | `production` for an app from the App Store or TestFlight, `sandbox` for one that Xcode installed |
+| `WS_GOOGLE_PUSH_SERVICE_ACCOUNT` | unset: no push to Android phones | both | Secret: the JSON key file of a Google service account in base64 on one line, as `base64 -w0` prints it. The same value in both processes. One that does not parse stops the start with a message that names the setting. Without it, the hub refuses an Android phone that registers. Never shown in messages or logs. [`ws-phone-push`](crates/ws-phone-push/README.md) says step by step where to get it |
 | `WS_REVIEWER_URL` | unset: comments wait | ws-worker | Base URL of the comment reviewer's model server, such as `http://127.0.0.1:8000`, without `/v1`. The worker asks it at `/v1/chat/completions`, the chat completions API that vLLM, llama.cpp's server and Ollama serve (see `crates/ws-reviewer-http`). Plain `http` only. The worker sends the comment text and the token unencrypted: keep the model server on the same host or a private network, or end TLS in a proxy on the worker's host. Without it, the worker hands no reviewer in and comments wait |
 | `WS_REVIEWER_MODEL` | required with `WS_REVIEWER_URL` | ws-worker | The model's name, as the server knows it |
 | `WS_REVIEWER_TOKEN` | unset | ws-worker | Optional bearer token the model server asks for. Never shown in messages or logs |
@@ -356,7 +372,8 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `handle_lookup` | `GET /profiles/{handle}`, `GET /profiles/{handle}/account`, `GET /profiles/by-account/{account}` | 3000/60 | | 50 a second per address serves the users of a carrier address opening profiles, and slows one address that walks the handle space. It cannot stop probing spread across many addresses |
 | `profile_search` | `GET /profiles/search` | 600/60 | | A search runs three statements and a common word sorts every match, so it costs more than a single handle lookup. 10 a second per address is enough for a person searching and stops one address from sorting the table faster |
 | `profile_write` | `PUT` and `DELETE /profiles/me` | 6000/60 | 10/600 | A 409 tells whether a handle is taken or held, so writes are probes. 10 tries per account, then one a minute, is enough to pick a handle. Many accounts can still probe together |
-| `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /identity/readers`, `GET /identity/reading-pass`, `GET /media/manifests/{manifest_id}`, `GET /media/nodes`, `GET /media/scans/{media_type}/{content_id}`, `GET /costs/usage`, `GET /comments/{comment_id}`, `GET /comments/withheld/{comment_id}`, `GET /comments/mine`, `GET /comments/by-post/{post_id}/hidden`, `GET /moderation/statements`, `GET /moderation/reports`, `GET /posts/withheld/{post_id}`, `GET /notifications/mine`, `GET /organisations/{id}`, `GET /organisations`, `GET /organisations/{id}/invitations`, `GET /organisations/{id}/members`, `GET /organisations/invitations`, `GET /projects/{id}`, `GET /projects`, `GET /projects/{id}/members`, `GET /projects/{id}/invitations`, `GET /projects/invitations`, `GET /messaging/key-packages`, `GET /payments/onboarding`, `GET /payments/support/{id}` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
+| `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /identity/readers`, `GET /identity/reading-pass`, `GET /media/manifests/{manifest_id}`, `GET /media/nodes`, `GET /media/scans/{media_type}/{content_id}`, `GET /costs/usage`, `GET /comments/{comment_id}`, `GET /comments/withheld/{comment_id}`, `GET /comments/mine`, `GET /comments/by-post/{post_id}/hidden`, `GET /moderation/statements`, `GET /moderation/reports`, `GET /posts/withheld/{post_id}`, `GET /notifications/mine`, `GET /notifications/push`, `GET /organisations/{id}`, `GET /organisations`, `GET /organisations/{id}/invitations`, `GET /organisations/{id}/members`, `GET /organisations/invitations`, `GET /projects/{id}`, `GET /projects`, `GET /projects/{id}/members`, `GET /projects/{id}/invitations`, `GET /projects/invitations`, `GET /messaging/key-packages`, `GET /payments/onboarding`, `GET /payments/support/{id}` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
+| `push_target` | `PUT` and `DELETE /notifications/push` | 6000/60 | 20/3600 | A device registers when its app opens for the first time and when its address changes. 20 an hour covers several devices and retries |
 | `follow` | `PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}` | 6000/60 | 60/600 | Follows change the graph and publish events inside the hub. 60, then one every 10 seconds, covers following friends after sign-up and stops follow spam from one account |
 | `block` | `PUT` and `DELETE /social/blocks/{account}`, `PUT /identity/readers` | 6000/60 | 60/600 | A block or a change of who may read an account costs what a follow costs. A class of its own because a suspended account may do both and not follow |
 | `like` | `PUT` and `DELETE /social/post-likes/{post_id}` | 6000/60 | 120/600 | A like writes two rows and sends no event. 120, then one every 5 seconds, covers liking while scrolling a feed, whose pages come at most one a second, and bounds the rows one account adds |
@@ -670,8 +687,11 @@ The notifications module in `crates/modules/notifications` keeps, for each accou
 | Route | Signed | Does |
 |---|---|---|
 | `GET /notifications/mine` | yes | The caller's notifications, newest first, in pages, or only those newer than the newest the device has shown |
+| `GET /notifications/push` | yes | What the hub can wake, and whether it wakes the device that signed |
+| `PUT /notifications/push` | yes | Register where the hub wakes the device that signed |
+| `DELETE /notifications/push` | yes | Turn that off |
 
-A notification holds no content of its own, only what it points to. The hub keeps the newest 500 of an account, keeps no record of what a person has read, and sends nothing to a device. `crates/modules/notifications/README.md` lists each decision and why.
+A notification holds no content of its own, only what it points to. The hub keeps the newest 500 of an account, and keeps no record of what a person has read. When a device is added to an account, the hub wakes the account's other devices by a push that carries nothing, so its owner can notice a sign-in that was not theirs, and it wakes a revoked device a last time. `crates/modules/notifications/README.md` lists each decision and why.
 
 ## Organisations
 

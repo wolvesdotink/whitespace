@@ -559,7 +559,8 @@ impl Signed<Story> {
     ///
     /// # Errors
     ///
-    /// [`Error::WrongStructureType`] and the payload errors of section 7.
+    /// [`Error::WrongStructureType`], [`Error::UnsupportedAlgorithm`] and
+    /// the payload errors of section 7.
     pub fn unverified_manifest(&self) -> Result<Option<ContentId>, Error> {
         Ok(envelope::read_unverified(self)?.manifest())
     }

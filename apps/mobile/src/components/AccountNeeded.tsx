@@ -7,7 +7,6 @@ import { BottomBar } from "./BottomBar";
 import { NotBuiltScreen } from "./NotBuiltScreen";
 
 const UNAVAILABLE = {
-  native_binding: { titleId: "unavailable.nativeTitle", bodyId: "unavailable.nativeBody" },
   no_webassembly: { titleId: "unavailable.wasmTitle", bodyId: "unavailable.wasmBody" },
   core_failed: { titleId: "unavailable.coreTitle", bodyId: "unavailable.coreBody" },
   core_slow: { titleId: "unavailable.coreSlowTitle", bodyId: "unavailable.coreSlowBody" },

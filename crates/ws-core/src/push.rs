@@ -1,0 +1,84 @@
+//! Waking a device: the interface a push service implements, so that the
+//! notifications module can wake a device without knowing which service
+//! reaches it, and the binaries can hand it one per kind.
+
+use std::any::Any;
+use std::future::Future;
+use std::pin::Pin;
+
+/// The kind of a push service, which says what an address of it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PushKind {
+    /// A browser's push service (RFC 8030). The address is the `https`
+    /// endpoint the browser gave the page.
+    Web,
+    /// Apple's push service, for the app on an iPhone. The address is the
+    /// device token in lowercase hex.
+    Apple,
+    /// Firebase Cloud Messaging, for the app on an Android phone. The
+    /// address is the Firebase installation id.
+    Google,
+}
+
+impl PushKind {
+    /// Every kind.
+    pub const ALL: [Self; 3] = [Self::Web, Self::Apple, Self::Google];
+
+    /// The stable name the hub stores.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Web => "web",
+            Self::Apple => "apple",
+            Self::Google => "google",
+        }
+    }
+
+    /// The kind with the name `code`, or `None`.
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.code() == code)
+    }
+}
+
+/// What a push service said of a wake-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wake {
+    /// It took the wake-up and delivers it when it can.
+    Taken,
+    /// The address reaches no device any more, and never will.
+    Gone,
+}
+
+/// A wake-up the push service did not take. The detail is for the log, so
+/// it names neither the address nor anything the service wrote. The caller
+/// tries again later.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the push failed: {0}")]
+pub struct PushError(pub String);
+
+/// The future [`PushProvider::wake`] returns.
+pub type WakeFuture<'a> = Pin<Box<dyn Future<Output = Result<Wake, PushError>> + Send + 'a>>;
+
+/// Sends wake-ups through the push services of one [`PushKind`].
+///
+/// A wake-up carries nothing, so [`wake`](Self::wake) takes only the
+/// address: no caller can hand it a name, a time or a reason. The
+/// notifications module calls it outside any request and transaction,
+/// bounds its time by dropping the future, and may call it again for a
+/// wake-up the service took. A binary without a provider for a kind leaves
+/// it out of the state, and the hub refuses registrations of that kind.
+pub trait PushProvider: Any + Send + Sync + 'static {
+    /// The kind of the addresses it takes.
+    fn kind(&self) -> PushKind;
+
+    /// The public key a client must name to its push service to get an
+    /// address this provider can use, if the kind has one: for
+    /// [`PushKind::Web`] the application server key of RFC 8292, in
+    /// base64url.
+    fn public_key(&self) -> Option<&str>;
+
+    /// Whether the hub may send to `address`, which a client chose.
+    fn accepts(&self, address: &str) -> bool;
+
+    /// Wakes the device at `address`.
+    fn wake<'a>(&'a self, address: &'a str) -> WakeFuture<'a>;
+}

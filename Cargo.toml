@@ -49,6 +49,8 @@ icu_properties = { version = "2.4.0", default-features = false, features = ["com
 # ws-imaging decodes WebP and encodes its previews with it. Pure Rust,
 # no unsafe code. See docs/decisions/0003-image-library.md.
 image-webp = { version = "0.2.5", default-features = false }
+# Kotlin calls one function of ws-native through it.
+jni = { version = "0.22.5", default-features = false }
 # The WebAssembly adapter of ws-ffi. Already in the tree through
 # getrandom's wasm_js backend.
 js-sys = "0.3.107"
@@ -96,6 +98,9 @@ tracing-subscriber = { version = "0.3.23", default-features = false }
 # Display names and bios: NFC normalisation and grapheme clusters.
 unicode-normalization = { version = "0.1.25", default-features = false, features = ["std"] }
 unicode-segmentation = "1.14.0"
+# The native binding of ws-ffi. The minor version must be the one of
+# uniffi-bindgen-react-native in packages/crypto.
+uniffi = { version = "=0.31.0", default-features = false }
 utoipa = "6.0.0"
 utoipa-axum = "0.3.0"
 uuid = { version = "1.29.3", features = ["serde", "v7"] }
@@ -127,11 +132,13 @@ ws-messaging = { path = "crates/modules/messaging" }
 ws-payments = { path = "crates/modules/payments" }
 ws-organisations = { path = "crates/modules/organisations" }
 ws-projects = { path = "crates/modules/projects" }
+ws-phone-push = { path = "crates/ws-phone-push" }
 ws-process = { path = "crates/ws-process" }
 ws-protocol = { path = "crates/ws-protocol" }
 ws-reviewer-http = { path = "crates/ws-reviewer-http" }
 ws-storage = { path = "crates/ws-storage" }
 ws-storage-http = { path = "crates/ws-storage-http" }
+ws-web-push = { path = "crates/ws-web-push" }
 zeroize = "1.9.2"
 
 # Optimise dependencies in dev and test builds; our own crates stay

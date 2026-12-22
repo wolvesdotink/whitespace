@@ -33,8 +33,10 @@
 //!   message.
 //! - [`erase_account`] and [`AccountDeleted`]: account deletion through
 //!   the outbox. Every module removes its data about a deleted account in
-//!   a handler. [`DeviceRevoked`] tells the messaging module that a device
-//!   key was revoked. [`PostDeleted`] tells the modules that keep records about
+//!   a handler. [`DeviceRevoked`] tells the messaging and notifications
+//!   modules that a device key was revoked, [`AccountKeysChanged`] the
+//!   notifications module that the other devices of an account should look.
+//!   [`PostDeleted`] tells the modules that keep records about
 //!   a post that its account deleted it, [`PostRemoved`] tells the
 //!   media module that a moderator withheld a post, [`CommentRemoved`]
 //!   and [`ProfileRemoved`] tell the notifications module that a moderator
@@ -49,6 +51,8 @@
 //!   named after it and migrates it independently of the others.
 //! - [`CommentReviewer`]: how the comments module asks a reviewer about
 //!   the manner of a comment, which the binaries hand it.
+//! - [`PushProvider`]: how the notifications module wakes a device through
+//!   a push service.
 //! - [`PaymentProvider`]: the payment provider behind which Stripe
 //!   Connect or another provider stands.
 //! - [`CommissionRate`]: the current commission rate in basis points, from
@@ -157,6 +161,7 @@ mod payment;
 pub mod payment_double;
 mod posts;
 mod problem;
+mod push;
 mod reading;
 mod record_signer;
 mod records;
@@ -200,6 +205,7 @@ pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use page::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, page_query};
 pub use posts::PostDeleted;
 pub use problem::{PROBLEM_JSON, Problem};
+pub use push::{PushError, PushKind, PushProvider, Wake, WakeFuture};
 pub use reading::{
     READING_PASS_HEADER, READING_PASS_REFUSED, READING_PASS_SECURITY_SCHEME, Reader, ReadingAccess,
     ReadingPass, SIGN_IN_REQUIRED, sign_in_required,
@@ -216,7 +222,7 @@ pub use records::{
 };
 pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
-pub use revocation::DeviceRevoked;
+pub use revocation::{AccountKeysChanged, DeviceRevoked};
 pub use staff::{
     Permission, Requirement, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
     StaffLogFuture, StaffRequest, StaffRequestVerifier, StaffResource, StaffVerifyFuture, require,

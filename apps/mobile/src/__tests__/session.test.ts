@@ -54,9 +54,9 @@ function signedIn(state: SessionState) {
 
 describe("start", () => {
   it("reports a build that cannot hold an account", async () => {
-    const controller = new SessionController({ kind: "unavailable", reason: "native_binding" });
+    const controller = new SessionController({ kind: "unavailable", reason: "no_hub" });
     await controller.start();
-    expect(controller.getState()).toEqual({ status: "unavailable", reason: "native_binding" });
+    expect(controller.getState()).toEqual({ status: "unavailable", reason: "no_hub" });
   });
 
   it("reports a client core that did not load, and loads it on a retry", async () => {
@@ -238,6 +238,9 @@ describe("start", () => {
   it("starts with no account on an empty device", async () => {
     const { device, hub } = setup();
     const controller = await start(device, hub);
+    // Neither is a handle, and each would lead the request to another path.
+    for (const handle of ["@..", "Me"])
+      expect(await controller.signIn(handle, "")).toEqual({ kind: "sign_in", why: "no_account" });
     expect(controller.getState()).toEqual({ status: "none", busy: false, problem: null });
     expect(hub.requests).toEqual([]);
   });
@@ -256,32 +259,42 @@ describe("creating an account", () => {
     expect((await readAccountRecord(device.store))?.state).toBe("finalized");
     expect(hub.created.has(state.account)).toBe(true);
 
-    controller.confirmRecovery();
+    controller.putPhraseOff();
     expect(signedIn(controller.getState()).step).toBe("profile");
     const saved = await state.api.saveProfile({ handle: "Quill.Fern", display_name: "Quill" });
     expect(saved).toMatchObject({ ok: true, value: { handle: "quill.fern" } });
     controller.finishOnboarding();
     expect(signedIn(controller.getState()).step).toBe("done");
-    // The step outlives the controller.
+    // The next start asks for the phrase again, and the step outlives it.
     const again = await start(device, hub);
-    expect(signedIn(again.getState()).step).toBe("done");
+    expect(signedIn(again.getState())).toMatchObject({ step: "recovery", phraseDue: true });
+    const phrase = await again.readPhrase();
+    if (!phrase.ok) throw new Error("no phrase");
+    const { api } = signedIn(again.getState());
+    expect(await again.forgetPhrase()).toBeNull();
+    // The same session goes on: a post being written is not lost.
+    expect(signedIn(again.getState())).toMatchObject({ step: "done", phraseDue: false });
+    expect(signedIn(again.getState()).api).toBe(api);
+    expect((await again.readPhrase()).ok).toBe(false);
+    expect(signedIn((await start(device, hub)).getState()).step).toBe("done");
   });
 
-  it("starts onboarding again at the recovery screen when the step was lost", async () => {
+  it("goes through the profile step again when the step was lost", async () => {
     const { device, hub } = setup();
     const first = await start(device, hub);
     await first.create();
-    first.confirmRecovery();
+    first.putPhraseOff();
     first.finishOnboarding();
     const account = signedIn(first.getState()).account;
     first.dispose();
     // The site's local storage was cleared, IndexedDB was not. A missing
-    // step does not read as "done": the recovery screen comes again, and
-    // the profile step ends on its own if the profile exists.
+    // step does not read as "done" while the device has the phrase: the
+    // profile step comes again, and ends on its own if the profile exists.
     const cleared = { ...device, progress: memoryProgress() };
     const again = await start(cleared, hub);
-    expect(signedIn(again.getState()).step).toBe("recovery");
-    expect(cleared.progress.get(account)).toBe("recovery");
+    again.putPhraseOff();
+    expect(signedIn(again.getState()).step).toBe("profile");
+    expect(cleared.progress.get(account)).toBe("profile");
   });
 
   it("ignores a second tap while a creation runs", async () => {
@@ -323,6 +336,7 @@ describe("creating an account", () => {
       record: (await readAccountRecord(device.store))?.id,
       revision: 1,
       attempts: 1,
+      signIn: false,
       busy: false,
       problem: { kind: "unreachable" },
     });
@@ -608,7 +622,7 @@ describe("signing out", () => {
     const { device, hub } = setup();
     const controller = await start(device, hub);
     await controller.create();
-    controller.confirmRecovery();
+    controller.putPhraseOff();
     controller.finishOnboarding();
     return { device, hub, controller, state: signedIn(controller.getState()) };
   }
@@ -647,7 +661,7 @@ describe("signing out", () => {
     if (record === null) throw new Error("no record");
     await forgetRootKey(crypto, device.store, record);
     await controller.signOut();
-    expect(controller.getState()).toEqual({ status: "none", busy: false, problem: null });
+    expect(controller.getState()).toMatchObject({ status: "none", ended: "signed_out" });
     expect(await device.store.get("account")).toBeNull();
     expect(await device.store.get("viewer-state")).toBeNull();
     expect(device.progress.get(state.account)).toBeNull();

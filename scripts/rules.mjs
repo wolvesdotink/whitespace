@@ -78,9 +78,9 @@ const EM_DASH = new RegExp(
   "g",
 );
 
-/** No em dashes anywhere, in any spelling. */
+/** No em dashes anywhere, in any spelling, but in what a tool wrote. */
 export function emDash(path, text) {
-  if (QUOTED.test(path)) return [];
+  if (QUOTED.test(path) || GENERATED.test(path)) return [];
   return scanLines(
     "em-dash",
     path,
@@ -862,6 +862,8 @@ export const HOSTILE_CRATES = [
   "bins/ws-conformance",
   "bins/ws-node",
   "crates/ws-fetch",
+  "crates/ws-web-push",
+  "crates/ws-phone-push",
 ];
 
 /** The block every hostile crate's lib.rs carries, verbatim. */

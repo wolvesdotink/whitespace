@@ -2,7 +2,13 @@
 // sign-out ended on this device alone. It holds no secret and nothing about
 // what the person viewed: only the account id and one step or one reason.
 
-export type OnboardingStep = "recovery" | "profile" | "done";
+import type { KeyValue } from "../stories/opened";
+
+/**
+ * The recovery phrase has no step here: the account record says whether
+ * this device still has it, and the session asks for as long as it does.
+ */
+export type OnboardingStep = "profile" | "done";
 
 /**
  * Why this device signed out without a sign-out the hub recorded. After a
@@ -17,6 +23,9 @@ export type GoneReason =
   | "unknown_account"
   | "deletion_accepted"
   | "deletion_unknown";
+
+/** How the session of an account this device just left ended: by a sign-out, or as the hub answered. */
+export type Ended = "signed_out" | GoneReason;
 
 export interface ProgressStore {
   /** The step for `account`, or `null` if none is stored for it. */
@@ -38,7 +47,7 @@ type Entry =
   | { readonly account: string; readonly step: OnboardingStep }
   | { readonly account: string; readonly gone: GoneReason };
 
-const STEPS: readonly OnboardingStep[] = ["recovery", "profile", "done"];
+const STEPS: readonly OnboardingStep[] = ["profile", "done"];
 const REASONS: readonly GoneReason[] = [
   "account_deleted",
   "unknown_account",
@@ -51,7 +60,8 @@ function isStep(value: unknown): value is OnboardingStep {
   return STEPS.some((step) => step === value);
 }
 
-function isReason(value: unknown): value is GoneReason {
+/** Whether `value` is a reason, as another tab or the storage names it. */
+export function isReason(value: unknown): value is GoneReason {
   return REASONS.some((reason) => reason === value);
 }
 
@@ -82,13 +92,14 @@ export function memoryProgress(): ProgressStore {
 }
 
 /**
- * Keeps the step in the browser's local storage. If the storage cannot be
+ * Keeps the step in the browser's local storage, or the store of the phone
+ * builds with the same methods. If the storage cannot be
  * read or written, onboarding still works for this page and starts from the
  * account's own state after a reload. A reason that could not be written
  * is lost on a reload, and the signed-out screen falls back to its ordinary
  * text, which is written to stay true for a deleted account.
  */
-export function localStorageProgress(storage: Storage): ProgressStore {
+export function localStorageProgress(storage: KeyValue): ProgressStore {
   const fallback = memoryProgress();
   // After a refused write the storage still holds the entry before it, so
   // the memory copy is the newer one for the rest of the page.

@@ -1760,6 +1760,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notifications/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the hub wakes the caller's device.
+         * @description Says which kinds of push target the hub takes, the key a browser needs
+         *     to subscribe, and whether the device that signed has a target. A target
+         *     ends when its push service says so, so an app asks when it opens.
+         */
+        get: operations["read_push"];
+        /**
+         * Register where the hub wakes the caller's device.
+         * @description For the device that signed, and no other. It replaces the target the
+         *     device had, and takes the address from any other device that had it. It
+         *     ends when the device removes it, signs out or is revoked, when the
+         *     account is deleted, and when the push service says that it reaches
+         *     nobody.
+         */
+        put: operations["register_push"];
+        post?: never;
+        /**
+         * Remove the target of the caller's device, so that the hub wakes it no
+         *     more.
+         * @description Answers 204 also when the device has none.
+         */
+        delete: operations["remove_push"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organisations": {
         parameters: {
             query?: never;
@@ -5184,6 +5219,35 @@ export interface components {
             post: string;
         };
         /**
+         * @description Where the push service of the caller's device reaches it. `kind` names
+         *     the service.
+         */
+        NewPushTarget: {
+            /**
+             * @description The `endpoint` of the browser's push subscription, made with the
+             *     `application_server_key` of this hub.
+             */
+            endpoint: string;
+            /** @enum {string} */
+            kind: "web";
+        } | {
+            /** @enum {string} */
+            kind: "apple";
+            /**
+             * @description The device token that Apple gave the app, its bytes in lowercase
+             *     hex.
+             */
+            token: string;
+        } | {
+            /**
+             * @description The Firebase installation id that Firebase Cloud Messaging
+             *     registered the app with. A registration token is refused.
+             */
+            installation_id: string;
+            /** @enum {string} */
+            kind: "google";
+        };
+        /**
          * @description The removal a reversal of a reporter's complaint against no action
          *     makes: what a decision of a case gives for `removed`.
          */
@@ -6121,6 +6185,21 @@ export interface components {
              *     original record.
              */
             publication: string;
+        };
+        /** @description What the hub can wake, and whether it wakes the caller's device. */
+        PushSettings: {
+            /**
+             * @description The key a browser needs for its subscription, in base64url without
+             *     padding, or null when the hub does not take `web`.
+             */
+            application_server_key?: string | null;
+            /** @description The kinds of target the hub takes, `web`, `apple` and `google`, or none. */
+            kinds: string[];
+            /**
+             * @description The kind of the target of the device that signed, or null without
+             *     one.
+             */
+            registered?: string | null;
         };
         /** @description One entry of the calling device's queue. */
         QueueEntry: {
@@ -12128,6 +12207,165 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_push: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the hub takes and what this device has. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushSettings"];
+                };
+            };
+            /** @description `malformed`: the request has a query. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    register_push: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPushTarget"];
+            };
+        };
+        responses: {
+            /** @description The hub wakes this device there. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the body is not a push target, or the request has a query. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `revoked`: the device was signed out meanwhile. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `push_kind_unavailable`: the hub sends no push of this kind. `push_address_refused`: the address is not one of a push service the hub sends to. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_push: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description This device has no target. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the request has a query. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

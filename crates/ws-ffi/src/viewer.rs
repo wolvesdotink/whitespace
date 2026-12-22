@@ -50,6 +50,7 @@ use crate::{
 /// remove pins. The checksum at their end detects corruption, not a
 /// deliberate change. Never restore them from the network or from a
 /// backup another party could have changed.
+#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
 pub struct ViewerState {
     hub: KeyId,
     inner: Mutex<Inner>,
@@ -69,6 +70,7 @@ impl Inner {
     }
 }
 
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 impl ViewerState {
     /// A new state for the hub whose root key is `hub_root_key`: no hub
     /// working keys, no pins, no evidence, and a floor of 0.
@@ -78,6 +80,7 @@ impl ViewerState {
     /// [`InvalidInput`](ErrorCode::InvalidInput) for a key that does not
     /// decode, and [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm)
     /// for one that is not ML-DSA-87.
+    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
     pub fn new(hub_root_key: &[u8]) -> Result<Self> {
         let root = encoding::hub_root_key(hub_root_key)?;
         Ok(Self::from_parts(
@@ -90,7 +93,10 @@ impl ViewerState {
             },
         ))
     }
+}
 
+// Not for bindings: UniFFI exports every method of a block it is on.
+impl ViewerState {
     fn from_parts(root: &VerifyingKey, inner: Inner) -> Self {
         Self {
             hub: KeyId::of(root),
@@ -103,7 +109,10 @@ impl ViewerState {
         // a poisoned lock still holds a consistent value.
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
 
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl ViewerState {
     /// Loads a state from the bytes that
     /// [`export_for_device_storage`](Self::export_for_device_storage)
     /// returned, for the hub whose root key is `hub_root_key`.
@@ -122,6 +131,7 @@ impl ViewerState {
     /// [`WrongHub`](ErrorCode::WrongHub) if they belong to another hub, and
     /// the error of the first certificate, pin or piece of evidence that
     /// does not load. On an error nothing is loaded.
+    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
     pub fn restore(hub_root_key: &[u8], stored: &[u8], system_time: u64) -> Result<Self> {
         let root = encoding::hub_root_key(hub_root_key)?;
         let parsed = Stored::parse(stored)?;
@@ -220,7 +230,7 @@ impl ViewerState {
         let statement = SignedRootKeyStatement::from_bytes(envelope)?;
         let mut inner = self.lock();
         let now = inner.now(system_time);
-        let verified = inner.state.pin(&account, &statement, now)?;
+        let verified = inner.state.pin(&account, &statement, &[], now)?;
         let key = verified.contents().root_key().as_bytes().to_vec();
         if !inner.pins.iter().any(|(a, _)| *a == account) {
             inner.pins.push((account, key));
@@ -245,7 +255,7 @@ impl ViewerState {
         let account = encoding::account(account)?;
         let key = encoding::verifying_key(root_key, ws_protocol::identity::ROOT_KEY_ALGORITHM)?;
         let mut inner = self.lock();
-        inner.state.pins_mut().insert(account, &key)?;
+        inner.state.insert_pin(account, &key)?;
         if !inner.pins.iter().any(|(a, _)| *a == account) {
             inner.pins.push((account, key.as_bytes().to_vec()));
         }

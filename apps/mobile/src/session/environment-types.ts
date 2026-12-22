@@ -1,6 +1,6 @@
 // What the session layer needs from the platform. The web build passes the
-// WebAssembly client core; a native binding will pass its own module with
-// the same interface, and nothing above this layer changes.
+// WebAssembly client core and the phone builds the native one, behind the
+// same interface.
 
 import type { FetchFunction } from "@whitespace/api-client";
 import type * as Core from "@whitespace/crypto";
@@ -11,13 +11,14 @@ import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
 import type { DeviceOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import type { HubConfig } from "./config";
-import type { ProgressStore } from "./progress";
+import type { Ended, ProgressStore } from "./progress";
 
 /** The functions of `@whitespace/crypto` the session layer calls. */
 export type CryptoCore = Pick<
   typeof Core,
   | "loadCrypto"
   | "createAccount"
+  | "signInWithPhrase"
   | "resumeAccount"
   | "finalizeAccount"
   | "discardPendingAccount"
@@ -27,6 +28,8 @@ export type CryptoCore = Pick<
   | "loadSession"
   | "loadRootKey"
   | "loadRootPublicKey"
+  | "forgetRootKey"
+  | "openRootKey"
   | "loadViewerState"
   | "saveViewerState"
   | "unixSecondsFromMillis"
@@ -58,8 +61,6 @@ export type CryptoCore = Pick<
 
 /** Why this build cannot hold an account. */
 export type Unavailable =
-  /** iOS and Android: the native binding of the client core does not exist yet. */
-  | "native_binding"
   /** The engine has no WebAssembly at all. */
   | "no_webassembly"
   /**
@@ -83,10 +84,10 @@ export type Unavailable =
  * holds in memory, so each one reads the record again on a message.
  */
 export interface SessionChannel {
-  /** Says that this tab wrote the record. */
-  post(): void;
+  /** Says that this tab wrote the record, and how the account left if the record is gone. */
+  post(ended?: Ended): void;
   /** Calls `onChange` when another tab wrote it. Returns a function that stops listening. */
-  listen(onChange: () => void): () => void;
+  listen(onChange: (ended?: Ended) => void): () => void;
 }
 
 export type SessionEnvironment =

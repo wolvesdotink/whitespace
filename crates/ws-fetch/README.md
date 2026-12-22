@@ -2,7 +2,9 @@
 
 HTTPS for a hub and its storage nodes: the guarded fetcher for an address a stranger named, the check of a node before the hub connects it, and `HubClient`, a node's client for its hub.
 
-The hub fetches from an address a stranger chose; this crate makes one request under the rules of [decision 0005](../../docs/decisions/0005-connect-a-node.md), "Fetcher rules for the hub", and gives the caller the status, the media type and a body no longer than the caller allowed, or a refusal. The organisations module checks an organisation's website with it. The media module checks nodes with it, and will fetch objects from a connected node and deliver leases with it.
+The hub fetches from an address a stranger chose; this crate makes one request under the rules of [decision 0005](../../docs/decisions/0005-connect-a-node.md), "Fetcher rules for the hub", and gives the caller the status, the media type and a body no longer than the caller allowed, or a refusal. The organisations module checks an organisation's website with it. The media module checks nodes with it, and will fetch objects from a connected node and deliver leases with it. `ws-web-push` sends wake-ups with it.
+
+`Http2Client` and `HubClient` are no part of the guarded fetcher: `ws-phone-push` calls Apple's push service with the first and Google's with the second, whose hosts its code names.
 
 ## Use
 
@@ -12,14 +14,16 @@ The hub fetches from an address a stranger chose; this crate makes one request u
 
 `Trial` signs the grant and the lease of that check. `ws-conformance` uses it too, with an HTTP client of its own.
 
-`HubClient` is for the other direction. A node's operator names the hub, so none of the address rules below apply: it takes `https` with any host and port, and plain `http` only to a loopback address. It sends `GET` alone and shares the fetcher's TLS, answer and time rules (3, 5 and 6). Its base must never come from a request.
+`HubClient` is for the other direction. A node's operator names the hub, so none of the address rules below apply: it takes `https` with any host and port, and plain `http` only to a loopback address. `post` serves a host that the hub's own code names, such as Google's. Each request has a connection of its own, and it shares the fetcher's TLS, answer and time rules (3, 5 and 6). Its base must never come from a request.
+
+`Http2Client` sends `POST` requests over HTTP/2 to one service. It takes a base as `HubClient` does, opens one connection at the first request, keeps it and opens another after a failure. The answer and time rules (5 and 6) hold for it, but it offers TLS 1.2 beside 1.3. Its base must never come from a request either.
 
 ## Rules
 
 1. **Address** (`src/address.rs`). The syntax is `ws_protocol::check_base_url`. On top of it: `https`, a DNS name and never an IP literal, port 443 or none stated, not `localhost` or a name under it.
 2. **Range** (`src/ranges.rs`). Every address the name resolves to must be global unicast, and there are at most 32. For IPv6 everything outside `2000::/3` is refused, which covers the forms that embed an IPv4 address. The name is resolved as an absolute one, so the hub's own search domains do not apply.
 3. **Connection** (`src/request.rs`). A new one per request, to an address that was checked, on port 443, with TLS 1.3 against the system's roots. The addresses are tried in order; each gets an equal share of the connect time that is left, so one that never answers does not keep the next from being tried.
-4. **Request**. `GET` without a body, or `POST` with at most a lease batch. Of the caller's headers only `Content-Type` and `Whitespace-Grant` are taken. The path follows the syntax of a base URL's path.
+4. **Request**. `GET` without a body, or `POST` with at most a lease batch. Of the caller's headers only `Content-Type` and `Whitespace-Grant` are taken. The path follows the syntax of a base URL's path. `Fetcher::push` is the one other form: a `POST` without a body to a push service, with the path and query as the service gave them and the caller's headers. Every other rule holds for it too.
 5. **Answer**. A redirect is returned, not followed. An answer with a content or transfer coding other than `identity` and `chunked` is refused, and so is one over the caller's cap, before its body if it declares its length; that refusal carries the status, because an error page is often larger than the file asked for. The head is at most 16 KiB and 64 headers.
 6. **Times**. 10 seconds to resolve, connect and shake hands; 10 for the head, after the time the request body takes at 1 Mbit/s; 30 without a received byte; and the caller's total deadline over all of it.
 7. **Slots** (`src/slots.rs`). A bound in total and one per DNS name. A request waits up to 5 seconds for a slot. The bound per account is the caller's.
@@ -30,9 +34,12 @@ The hub fetches from an address a stranger chose; this crate makes one request u
 
 | Chosen | Rejected, and why |
 |---|---|
+| `Fetcher::push` beside `fetch`, for the endpoints of push services | A query and an empty path segment in `FetchRequest`, which no request to a node needs |
 | One connection per request | A pool: it adds state whose timing a stranger can observe |
 | The address and path syntax of `ws-protocol` | A second copy here: two copies of a security rule drift |
 | `HubClient` as a type of its own, which takes no `CheckedAddress` | A switch on `Fetcher` that turns the address rules off: one wrong caller would send the hub to a stranger's address unchecked. An HTTPS client in `ws-storage-http`: a second copy of the TLS and answer rules |
+| TLS 1.2 beside 1.3 for `Http2Client` alone, for the owner to confirm | 1.3 alone, as everywhere else: Apple promises "TLS 1.2 or later", and if its service had no 1.3, no iPhone would be woken |
+| HTTP/2 with hyper's own feature, which brings the crates `h2` and `fnv` | HTTP/1.1: Apple does not speak it. An HTTP/2 library beside hyper: a second stack |
 | `check_node` and `ws-conformance` share what they sign and how they read a lease answer (`Trial`), not the requests | A trait for the transport, which the suite would fill with plain HTTP: it opens the hub's check to a client without the address rules |
 | `check_node` sends nothing but `GET /provider` before the answer names the provider | All steps at once, which is faster, but posts a grant and a body to a host that never agreed |
 | No way to allow loopback in the fetcher: tests replace the network inside the crate | A feature or a flag for tests: features unify across the workspace, so a release could carry it |

@@ -30,6 +30,18 @@ on:
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
+      # ws-native and the crates it is built from (`cargo tree -p ws-native
+      # --target all`), so a change of the hub alone starts no build.
+      - crates/ws-native/**
+      - crates/ws-ffi/**
+      - crates/ws-crypto/**
+      - crates/ws-protocol/**
+      - crates/ws-video/**
+      - "!crates/*/tests/**"
+      - "!crates/**/*.md"
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
       - .github/workflows/ios.yml
   push:
     branches: [main]
@@ -45,6 +57,18 @@ on:
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
+      # ws-native and the crates it is built from (`cargo tree -p ws-native
+      # --target all`), so a change of the hub alone starts no build.
+      - crates/ws-native/**
+      - crates/ws-ffi/**
+      - crates/ws-crypto/**
+      - crates/ws-protocol/**
+      - crates/ws-video/**
+      - "!crates/*/tests/**"
+      - "!crates/**/*.md"
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
       - .github/workflows/ios.yml
 
 permissions:
@@ -52,7 +76,9 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main goes on: a cancelled one saves no cache, and every pull
+  # request then builds cold. Of the runs that wait, GitHub keeps the newest.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ios:
@@ -104,6 +130,17 @@ jobs:
           pod --version
           node --version
       - run: pnpm install --frozen-lockfile
+      # crates/ws-native, for the one target the build below takes. The
+      # toolchain is the one rust-toolchain.toml pins.
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the native client core
+        run: apps/mobile/scripts/build-native.sh ios
+        env:
+          IOS_TARGETS: aarch64-apple-ios-sim
       # The ios folder is not committed. Prebuild creates it from app.json:
       # the project and the scheme are named after the app's name,
       # "Whitespace". --no-install skips pod install, which the step after
