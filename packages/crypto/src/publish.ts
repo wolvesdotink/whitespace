@@ -46,7 +46,7 @@ const MAX_ROUNDS = 3;
 const MAX_ALTERED = 3;
 
 /** The wait, in seconds, when an answer asks for one and names none. */
-export const DEFAULT_WAIT = 5;
+const DEFAULT_WAIT = 5;
 
 /** The longest wait this module passes on from a `Retry-After`. */
 const MAX_WAIT = 300;
@@ -113,6 +113,12 @@ export const POST_SETTLED_SECS = LAST_COMMIT_SECS + HUB_REQUEST_TIMEOUT_SECS;
  * 341 + 300 = 641.
  */
 export const LATE_REQUEST_SECS = LAST_COMMIT_SECS + MAX_SKEW;
+
+/** The hosted provider a grant names. */
+export interface GrantProvider {
+  readonly id: string;
+  readonly baseUrl: string;
+}
 
 /** One image of a pending post: the original described, and how the post shows it. */
 export interface PendingImage {
@@ -206,7 +212,7 @@ export interface PendingPost {
   readonly blocks: readonly PendingBlock[];
   readonly language: string | null;
   /** The hosted provider the grants name, once the first grant arrived. */
-  readonly provider: { readonly id: string; readonly baseUrl: string } | null;
+  readonly provider: GrantProvider | null;
   /** By content id, one per original. */
   readonly uploads: Readonly<Record<string, UploadState>>;
   /** The signed manifest, once signed. */
@@ -388,18 +394,21 @@ export type RetryReason =
   | "in_flight";
 
 /** A refusal that needs the person or the app to change something. */
-export interface Refusal {
+export interface Refusal<C extends string = UploadRefusalCode | PostProblemCode> {
   /**
    * The hub's or the provider's code: the media and posts codes of
    * `@whitespace/api-client`, the provider codes of storage HTTP binding
    * section 9, or a code of this module (`LocalCode`).
    */
-  readonly code: MediaProblemCode | PostProblemCode | ProviderCode | LocalCode;
+  readonly code: C;
   /** The content ids at fault, from the problem's `objects` or the upload. */
   readonly objects: readonly string[];
   /** The block at fault, counted from 0, for a post refusal. */
   readonly block: number | null;
 }
+
+/** The codes that refuse a grant, an upload or a registration. */
+export type UploadRefusalCode = MediaProblemCode | ProviderCode | LocalCode;
 
 /** The codes of storage HTTP binding section 9 that end an upload with a refusal. */
 export type ProviderCode = "delisted" | "account_not_served" | "too_large" | "unknown_media_type";
@@ -431,6 +440,12 @@ export type LocalCode =
   | "device_not_accepted"
   | "device_clock"
   | "unexpected";
+
+/** Why a step ended the run of a post or of a story, see `PublishResult`. */
+export type Halt<C extends string = Refusal["code"]> =
+  | { readonly kind: "retry"; readonly reason: RetryReason; readonly after: number | null }
+  | { readonly kind: "refused"; readonly refusal: Refusal<C> }
+  | { readonly kind: "aborted" };
 
 export type PublishResult =
   /** The hub published the post. `publication` is the record it signed. */
@@ -574,13 +589,6 @@ class Stop {
   }
 }
 
-/** A result that carries the value, without it: `Run.stop` adds it. */
-type Outcome = PublishResult extends infer R
-  ? R extends { readonly pending: PendingPost }
-    ? Omit<R, "pending">
-    : never
-  : never;
-
 /**
  * What an answer to `PUT /posts/{post_id}` proves about every copy of the
  * post sent so far:
@@ -720,7 +728,7 @@ function hubTime(headers: Headers): number | null {
 }
 
 /** Seconds from `Retry-After`, bounded, or `DEFAULT_WAIT`. */
-export function retryAfter(headers: Headers | null): number {
+function retryAfter(headers: Headers | null): number {
   const value = headers?.get("retry-after");
   const seconds =
     value !== null && value !== undefined && /^\d+$/.test(value) ? Number(value) : NaN;
@@ -728,7 +736,7 @@ export function retryAfter(headers: Headers | null): number {
 }
 
 /** A provider's problem code, read from at most 4 KiB of the body (binding section 8.6). */
-export async function providerCode(response: Response): Promise<string | null> {
+async function providerCode(response: Response): Promise<string | null> {
   try {
     const reader = response.body?.getReader();
     if (reader === undefined) return null;
@@ -752,7 +760,7 @@ export async function providerCode(response: Response): Promise<string | null> {
   }
 }
 
-export function concat(chunks: readonly Uint8Array[], length: number): Uint8Array {
+function concat(chunks: readonly Uint8Array[], length: number): Uint8Array {
   const out = new Uint8Array(length);
   let at = 0;
   for (const chunk of chunks) {
@@ -760,326 +768,6 @@ export function concat(chunks: readonly Uint8Array[], length: number): Uint8Arra
     at += chunk.length;
   }
   return out;
-}
-
-/** The result of uploading one original to the provider. */
-export type UploadOriginalResult =
-  | { readonly kind: "held"; readonly grantsUsed: number }
-  | { readonly kind: "retry"; readonly reason: RetryReason; readonly after: number | null }
-  | {
-      readonly kind: "refused";
-      readonly code: ProviderCode | LocalCode | MediaProblemCode;
-      readonly objects: readonly string[];
-    }
-  | { readonly kind: "aborted" };
-
-class UploadExit {
-  readonly result: UploadOriginalResult;
-  constructor(result: UploadOriginalResult) {
-    this.result = result;
-  }
-}
-
-/**
- * Brings one original to `held` at the hosted provider, or says why not.
- * Both the post road and the story road call this, so it is the one place
- * that asks for a grant, sends bytes and decides what each answer means.
- */
-export async function uploadOneOriginal(o: {
-  readonly crypto: WhitespaceCrypto;
-  readonly client: ApiClient;
-  readonly fetch: FetchFunction;
-  readonly clock: Clock;
-  readonly contentId: string;
-  readonly size: number;
-  readonly mediaType: string;
-  readonly bytes: () => Promise<Uint8Array | Blob>;
-  readonly state: UploadState;
-  readonly provider: { readonly id: string; readonly baseUrl: string } | null;
-  readonly grantsUsed?: number;
-  readonly onState: (state: UploadState) => Promise<void>;
-  readonly onProvider: (provider: {
-    readonly id: string;
-    readonly baseUrl: string;
-  }) => Promise<void>;
-  readonly signal?: AbortSignal;
-  readonly onProgress?: () => void;
-}): Promise<UploadOriginalResult> {
-  const { crypto, client, clock, contentId, size, signal } = o;
-  let grantCount = o.grantsUsed ?? 0;
-  let baseUrl = o.provider?.baseUrl ?? "";
-
-  if (o.state.step === "held") return { kind: "held", grantsUsed: grantCount };
-
-  let grant: { token: string; id: string; expiresAt: number } | null = null;
-  let sent = false;
-  let altered: number;
-  let rounds = 0;
-  let thisCall = false;
-
-  if (o.state.step === "granted") {
-    grant = {
-      token: o.state.grant,
-      id: o.state.grantId,
-      expiresAt: o.state.expiresAt,
-    };
-    sent = o.state.sent;
-    rounds = o.state.rounds;
-    altered = o.state.altered;
-  } else {
-    altered = o.state.altered;
-  }
-
-  const retryWith = (reason: RetryReason, after: number | null = null): UploadOriginalResult => ({
-    kind: "retry",
-    reason,
-    after,
-  });
-
-  const refuse = (
-    code: ProviderCode | LocalCode | MediaProblemCode,
-    objects: readonly string[] = [],
-  ): UploadOriginalResult => ({
-    kind: "refused",
-    code,
-    objects: Object.freeze([...objects]),
-  });
-
-  const classifyHub = (error: ApiError): UploadOriginalResult => {
-    switch (error.kind) {
-      case "network":
-        return error.aborted ? { kind: "aborted" } : retryWith("network");
-      case "problem": {
-        const data = error.read();
-        if (error.is("rate_limited")) return retryWith("rate_limited", retryAfter(data.headers));
-        if (
-          error.status >= 500 ||
-          error.is("unavailable") ||
-          error.is("busy") ||
-          error.is("hub_key_unusable")
-        ) {
-          return retryWith("unavailable", retryAfter(data.headers));
-        }
-        if (error.is("wrong_signer") && (error.status === 401 || error.status === 403)) {
-          return refuse("device_not_accepted");
-        }
-        if (
-          (error.status === 401 && (error.is("expired") || error.is("not_yet_valid"))) ||
-          (error.status === 422 && error.is("not_yet_valid"))
-        ) {
-          return refuse("device_clock");
-        }
-        return refuse(knownCode(error, mediaProblemCodes) ?? "unexpected", data.objects ?? []);
-      }
-      case "response":
-        return error.status >= 500 ? retryWith("unavailable", DEFAULT_WAIT) : refuse("unexpected");
-      default:
-        return refuse("unexpected");
-    }
-  };
-
-  const pFetch = async (url: string, init: RequestInit): Promise<Response | null> => {
-    if (signal?.aborted) throw new UploadExit({ kind: "aborted" });
-    try {
-      return await o.fetch(url, {
-        ...providerRequest,
-        ...init,
-        ...(signal !== undefined && { signal }),
-      });
-    } catch {
-      if (signal?.aborted) throw new UploadExit({ kind: "aborted" });
-      return null;
-    }
-  };
-
-  const holds = async (): Promise<boolean | null> => {
-    const r = await pFetch(`${baseUrl}/v1/objects/${contentId}`, {
-      method: "HEAD",
-    });
-    if (r === null) return null;
-    if (r.status === 200) return true;
-    if (r.status === 404) return false;
-    if (r.status === 429) throw new UploadExit(retryWith("rate_limited", retryAfter(r.headers)));
-    if (r.status === 503) throw new UploadExit(retryWith("unavailable", retryAfter(r.headers)));
-    return null;
-  };
-
-  const readBytes = async (): Promise<Uint8Array<ArrayBuffer>> => {
-    const given = await o.bytes();
-    const bytes: Uint8Array<ArrayBuffer> =
-      given instanceof Uint8Array
-        ? new Uint8Array(given)
-        : new Uint8Array(await given.arrayBuffer());
-    if (bytes.length !== size || crypto.contentIdText(bytes) !== contentId) {
-      throw new UploadExit(refuse("bytes_changed", [contentId]));
-    }
-    return bytes;
-  };
-
-  try {
-    for (;;) {
-      if (signal?.aborted === true) return { kind: "aborted" };
-
-      if (grant === null) {
-        grantCount += 1;
-        if (grantCount > 2) return refuse("unexpected", [contentId]);
-        const code = crypto.mediaTypeCode(o.mediaType);
-        if (code === null) return refuse("unknown_media_type", [contentId]);
-        const answer = await client.post("/media/grants", {
-          body: {
-            content_id: contentId,
-            size,
-            media_type: code,
-            role: ORIGINAL,
-          },
-          ...(signal !== undefined && { signal }),
-        });
-        if (!answer.ok) return classifyHub(answer.error);
-        const data = answer.data;
-        if (!isSafeAddress(data.base_url)) return refuse("unsafe_address");
-        baseUrl = data.base_url;
-        await o.onProvider(Object.freeze({ id: data.provider_id, baseUrl: data.base_url }));
-        if (data.expires_at <= clock()) return refuse("device_clock", [contentId]);
-        grant = {
-          token: data.grant,
-          id: data.grant_id,
-          expiresAt: data.expires_at,
-        };
-        thisCall = true;
-        sent = false;
-        rounds = 0;
-        await o.onState({
-          step: "granted",
-          grant: data.grant,
-          grantId: data.grant_id,
-          expiresAt: data.expires_at,
-          sent: false,
-          rounds: 0,
-          altered,
-        });
-        continue;
-      }
-
-      if (grant.expiresAt <= clock()) {
-        if (thisCall) return refuse("device_clock", [contentId]);
-        await o.onState({ step: "needs_grant", altered });
-        grant = null;
-        continue;
-      }
-
-      if (sent) {
-        const held = await holds();
-        if (held === true) {
-          await o.onState({ step: "held" });
-          return { kind: "held", grantsUsed: grantCount };
-        }
-        if (held === null) return retryWith("network");
-      }
-
-      const bytes = await readBytes();
-      if (!sent) {
-        sent = true;
-        await o.onState({
-          step: "granted",
-          grant: grant.token,
-          grantId: grant.id,
-          expiresAt: grant.expiresAt,
-          sent: true,
-          rounds,
-          altered,
-        });
-      }
-      o.onProgress?.();
-      const response = await pFetch(`${baseUrl}/v1/uploads`, {
-        method: "POST",
-        headers: {
-          "Whitespace-Grant": grant.token,
-          "Content-Type": "application/octet-stream",
-        },
-        body: bytes,
-      });
-
-      if (response === null) {
-        const held = await holds();
-        if (held === true) {
-          await o.onState({ step: "held" });
-          return { kind: "held", grantsUsed: grantCount };
-        }
-        return retryWith("network");
-      }
-
-      if (response.status === 204) {
-        await o.onState({ step: "held" });
-        o.onProgress?.();
-        return { kind: "held", grantsUsed: grantCount };
-      }
-
-      const pCode = await providerCode(response);
-      switch (pCode) {
-        case "grant_in_use": {
-          const held = await holds();
-          if (held === true) {
-            await o.onState({ step: "held" });
-            return { kind: "held", grantsUsed: grantCount };
-          }
-          if (held === null) return retryWith("network");
-          rounds += 1;
-          if (rounds >= MAX_ROUNDS) {
-            await o.onState({ step: "needs_grant", altered });
-            grant = null;
-            continue;
-          }
-          await o.onState({
-            step: "granted",
-            grant: grant.token,
-            grantId: grant.id,
-            expiresAt: grant.expiresAt,
-            sent: true,
-            rounds,
-            altered,
-          });
-          return retryWith("upload_running", DEFAULT_WAIT);
-        }
-        case "rate_limited":
-        case "unavailable": {
-          const left = Math.max(1, grant.expiresAt - clock());
-          const wait = Math.min(retryAfter(response.headers), left);
-          return retryWith(pCode === "rate_limited" ? "rate_limited" : "unavailable", wait);
-        }
-        case "reservation_lost":
-        case "provider_failure":
-        case "request_timeout":
-          return retryWith("unavailable", DEFAULT_WAIT);
-        case "size_mismatch":
-        case "hash_mismatch": {
-          altered += 1;
-          if (altered >= MAX_ALTERED) return refuse("bytes_altered", [contentId]);
-          await o.onState({
-            step: "granted",
-            grant: grant.token,
-            grantId: grant.id,
-            expiresAt: grant.expiresAt,
-            sent: true,
-            rounds,
-            altered,
-          });
-          return retryWith("unexpected");
-        }
-        case "delisted":
-        case "account_not_served":
-        case "too_large":
-        case "unknown_media_type":
-          return refuse(pCode, [contentId]);
-        default:
-          if (response.status >= 500) return retryWith("unavailable", retryAfter(response.headers));
-          await o.onState({ step: "needs_grant", altered });
-          grant = null;
-      }
-    }
-  } catch (error: unknown) {
-    if (error instanceof UploadExit) return error.result;
-    throw error;
-  }
 }
 
 /**
@@ -1104,7 +792,7 @@ async function stamp(
 }
 
 /** Whether an answer came from the hub's handler or before it: no copy of that request is left. */
-export function answered(error: ApiError): boolean {
+function answered(error: ApiError): boolean {
   return error instanceof ApiProblem && error.status < 500;
 }
 
@@ -1127,6 +815,31 @@ function neverRegisters(error: ApiProblem): boolean {
     code === "media_type_not_supported" ||
     (code?.startsWith("image_") ?? false)
   );
+}
+
+/** Sends the registration of a signed manifest. A repeat gets the first receipt. */
+export function registerManifest(
+  client: ApiClient,
+  manifest: { readonly id: string; readonly envelope: string },
+  signal: AbortSignal | undefined,
+) {
+  return client.put("/media/manifests/{manifest_id}", {
+    path: { manifest_id: manifest.id },
+    body: { manifest: manifest.envelope },
+    ...(signal !== undefined && { signal }),
+  });
+}
+
+/**
+ * The originals to upload again under new grants before the same manifest
+ * is registered again, because the provider lost them or never got them:
+ * empty for every other refusal of a registration.
+ */
+export function lostOriginals(error: ApiError): readonly string[] {
+  return error instanceof ApiProblem &&
+    (error.is("objects_missing") || error.is("size_mismatch") || error.is("hash_mismatch"))
+    ? (error.read().objects ?? [])
+    : [];
 }
 
 /** What giving up one manifest came to. */
@@ -1181,11 +894,7 @@ async function giveUp(options: GiveUpOptions, given: PendingManifest): Promise<G
     const stamped = await stamp(clock, (sentAt) => store({ ...manifest, sentAt }));
     if (stamped === "taken") return { kind: "superseded" };
     if (stamped === "slow") return { kind: "slow" };
-    const answer = await client.put("/media/manifests/{manifest_id}", {
-      path: { manifest_id: manifest.id },
-      body: { manifest: manifest.envelope },
-      ...(signal !== undefined && { signal }),
-    });
+    const answer = await registerManifest(client, manifest, signal);
     if (answer.ok) {
       if (!(await store({ ...manifest, registered: true, sentAt: null }))) {
         return { kind: "superseded" };
@@ -1231,20 +940,281 @@ function replaced(
   );
 }
 
+/** The halt that asks to run again, not before `after` seconds if that is set. */
+function retry(reason: RetryReason, after: number | null = null): Halt<never> {
+  return { kind: "retry", reason, after };
+}
+
+function refused<C extends string>(
+  code: C,
+  objects: readonly string[] = [],
+  block: number | null = null,
+): Halt<C> {
+  return { kind: "refused", refusal: { code, objects: Object.freeze([...objects]), block } };
+}
+
+/**
+ * What a hub call that failed with `error` means for a run. `codes` are the
+ * codes of the called route's module beside those of the media module.
+ */
+export function hubHalt<C extends string>(
+  error: ApiError,
+  codes: readonly C[],
+): Halt<C | MediaProblemCode | LocalCode> {
+  switch (error.kind) {
+    case "network":
+      return error.aborted ? { kind: "aborted" } : retry("network");
+    case "problem": {
+      const data = error.read();
+      if (error.is("rate_limited")) return retry("rate_limited", retryAfter(data.headers));
+      if (
+        error.status >= 500 ||
+        error.is("unavailable") ||
+        error.is("busy") ||
+        error.is("hub_key_unusable")
+      ) {
+        return retry("unavailable", retryAfter(data.headers));
+      }
+      // The request's key (401) or the key that signed the manifest or
+      // the post (403): both are this device's.
+      if (error.is("wrong_signer") && (error.status === 401 || error.status === 403)) {
+        return refused("device_not_accepted");
+      }
+      // A request time (401) or a signed created at (422) outside the
+      // hub's window of 300 seconds.
+      if (
+        (error.status === 401 && (error.is("expired") || error.is("not_yet_valid"))) ||
+        (error.status === 422 && error.is("not_yet_valid"))
+      ) {
+        return refused("device_clock");
+      }
+      const code = knownCode(error, mediaProblemCodes) ?? knownCode(error, codes) ?? "unexpected";
+      return refused(code, data.objects ?? [], data.block);
+    }
+    case "response":
+      if (error.status >= 500) return retry("unavailable", DEFAULT_WAIT);
+      return refused("unexpected");
+    case "redirect":
+    case "signature":
+    case "request":
+      return refused("unexpected");
+  }
+}
+
+/**
+ * One original to upload. The caller owns `state` and `provider` and keeps
+ * each new value; a callback that throws ends the run with its error.
+ */
+export interface OriginalUploadOptions
+  extends Pick<PublishOptions, "crypto" | "client" | "fetch" | "clock" | "bytes" | "signal"> {
+  /** The content id, 66 lowercase hex digits. */
+  readonly contentId: string;
+  readonly size: number;
+  readonly mediaType: string;
+  readonly state: () => UploadState;
+  /** Called before every request that the new state describes. */
+  readonly setState: (state: UploadState) => Promise<void>;
+  readonly provider: () => GrantProvider | null;
+  /** Called with the provider of each new grant, before `setState`. */
+  readonly setProvider: (provider: GrantProvider) => Promise<void>;
+  readonly onProgress?: () => void;
+}
+
+/**
+ * The upload of one original within one run, for a post and for a story:
+ * the one place that asks for a grant, sends bytes to the provider and
+ * decides what each answer means. Keep it for the whole run: it bounds the
+ * grants the run asks for.
+ */
+export class OriginalUpload {
+  readonly #o: OriginalUploadOptions;
+  readonly #fetch: FetchFunction;
+  /** The grants the hub gave this run. */
+  #grants = 0;
+
+  constructor(options: OriginalUploadOptions) {
+    this.#o = options;
+    this.#fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  }
+
+  /** Brings the original to `held`, which answers null, or says why not. */
+  async run(): Promise<Halt<UploadRefusalCode> | null> {
+    const id = this.#o.contentId;
+    for (;;) {
+      if (this.#o.signal?.aborted === true) return { kind: "aborted" };
+      const state = this.#o.state();
+      if (state.step === "held") return null;
+      let halt: Halt<UploadRefusalCode> | null = null;
+      if (state.step === "needs_grant") {
+        halt = await this.#grant(state.altered);
+      } else if (state.expiresAt > this.#o.clock()) {
+        halt = await this.#send(state);
+      } else if (this.#grants > 0) {
+        // The grant's expiry is by the hub clock. A grant this run just got
+        // that looks expired means the device clock runs ahead of the hub's
+        // by more than the grant's lifetime: a new grant would look the same.
+        return refused("device_clock", [id]);
+      } else {
+        // The provider refuses an upload under an expired grant; a new one
+        // costs one round trip to the hub (binding section 5.5).
+        await this.#o.setState({ step: "needs_grant", altered: state.altered });
+      }
+      if (halt !== null) return halt;
+    }
+  }
+
+  async #grant(altered: number): Promise<Halt<UploadRefusalCode> | null> {
+    const { contentId: id, size, mediaType, signal } = this.#o;
+    // One grant per original and run, and one more to replace a grant that
+    // the provider refused or that expired (binding section 5.5, step 4).
+    if (this.#grants === 2) return refused("unexpected", [id]);
+    const code = this.#o.crypto.mediaTypeCode(mediaType);
+    if (code === null) return refused("unknown_media_type", [id]);
+    const answer = await this.#o.client.post("/media/grants", {
+      body: { content_id: id, size, media_type: code, role: ORIGINAL },
+      ...(signal !== undefined && { signal }),
+    });
+    if (!answer.ok) return hubHalt(answer.error, mediaProblemCodes);
+    this.#grants += 1;
+    const grant = answer.data;
+    if (!isSafeAddress(grant.base_url)) return refused("unsafe_address");
+    await this.#o.setProvider(Object.freeze({ id: grant.provider_id, baseUrl: grant.base_url }));
+    await this.#o.setState({
+      step: "granted",
+      grant: grant.grant,
+      grantId: grant.grant_id,
+      expiresAt: grant.expires_at,
+      sent: false,
+      rounds: 0,
+      altered,
+    });
+    return null;
+  }
+
+  /** A provider request. A rejected `fetch` is `retry`, `network`, or `aborted` by the signal. */
+  async #provider(path: string, init: RequestInit): Promise<Response | Halt<never>> {
+    const signal = this.#o.signal;
+    if (signal?.aborted === true) return { kind: "aborted" };
+    try {
+      return await this.#fetch(`${this.#o.provider()?.baseUrl ?? ""}${path}`, {
+        ...providerRequest,
+        ...init,
+        ...(signal !== undefined && { signal }),
+      });
+    } catch {
+      return this.#o.signal?.aborted === true ? { kind: "aborted" } : retry("network");
+    }
+  }
+
+  /**
+   * Asks whether the provider serves the object, and stores `held` if it
+   * does: `held`, `missing`, or the halt for no usable answer. A wait it
+   * asks for (429, 503) ends the run with its `Retry-After`, as for every
+   * other request.
+   */
+  async #ask(): Promise<"held" | "missing" | Halt<never>> {
+    const response = await this.#provider(`/v1/objects/${this.#o.contentId}`, { method: "HEAD" });
+    if ("kind" in response) return response;
+    if (response.status === 200) {
+      await this.#o.setState({ step: "held" });
+      return "held";
+    }
+    if (response.status === 404) return "missing";
+    if (response.status === 429) return retry("rate_limited", retryAfter(response.headers));
+    if (response.status === 503) return retry("unavailable", retryAfter(response.headers));
+    return retry("network");
+  }
+
+  /** One upload attempt under `state`, by binding sections 5.4 and 5.5: null to go on from the new state. */
+  async #send(
+    state: Extract<UploadState, { step: "granted" }>,
+  ): Promise<Halt<UploadRefusalCode> | null> {
+    const { contentId: id, size, onProgress } = this.#o;
+    if (state.sent) {
+      // An earlier attempt may have completed: ask before sending again.
+      const asked = await this.#ask();
+      if (asked !== "missing") return asked === "held" ? null : asked;
+    }
+    // A copy of the original's bytes, checked against the draft.
+    const given = await this.#o.bytes(id);
+    const bytes = new Uint8Array(given instanceof Uint8Array ? given : await given.arrayBuffer());
+    if (bytes.length !== size || this.#o.crypto.contentIdText(bytes) !== id) {
+      return refused("bytes_changed", [id]);
+    }
+    if (!state.sent) await this.#o.setState({ ...state, sent: true });
+    onProgress?.();
+    const response = await this.#provider("/v1/uploads", {
+      method: "POST",
+      headers: { "Whitespace-Grant": state.grant, "Content-Type": "application/octet-stream" },
+      body: bytes,
+    });
+    if ("kind" in response) {
+      if (response.kind === "aborted") return response;
+      // No answer. The provider may have stored the bytes: ask it.
+      const asked = await this.#ask();
+      if (asked === "held") return null;
+      return asked === "missing" ? retry("network") : asked;
+    }
+    if (response.status === 204) {
+      await this.#o.setState({ step: "held" });
+      onProgress?.();
+      return null;
+    }
+    const code = await providerCode(response);
+    switch (code) {
+      case "grant_in_use": {
+        const asked = await this.#ask();
+        if (asked !== "missing") return asked === "held" ? null : asked;
+        const rounds = state.rounds + 1;
+        if (rounds >= MAX_ROUNDS) break;
+        await this.#o.setState({ ...state, sent: true, rounds });
+        return retry("upload_running", DEFAULT_WAIT);
+      }
+      case "rate_limited":
+      case "unavailable": {
+        // Binding section 10: a wait past the grant's expiry is disregarded.
+        const left = Math.max(1, state.expiresAt - this.#o.clock());
+        return retry(code, Math.min(retryAfter(response.headers), left));
+      }
+      case "reservation_lost":
+      case "provider_failure":
+      case "request_timeout":
+        return retry("unavailable", DEFAULT_WAIT);
+      case "size_mismatch":
+      case "hash_mismatch": {
+        // The bytes matched the content id here, so the way changed them.
+        const altered = state.altered + 1;
+        if (altered >= MAX_ALTERED) return refused("bytes_altered", [id]);
+        await this.#o.setState({ ...state, sent: true, altered });
+        return retry("unexpected");
+      }
+      case "delisted":
+      case "account_not_served":
+      case "too_large":
+      case "unknown_media_type":
+        return refused(code, [id]);
+      default:
+        // Expired, refused or unknown grants: binding section 5.5, step 4,
+        // asks the hub for a new grant, which `#grant` bounds.
+        if (response.status >= 500) return retry("unavailable", retryAfter(response.headers));
+    }
+    await this.#o.setState({ step: "needs_grant", altered: state.altered });
+    return null;
+  }
+}
+
 /** A run of `publishPost`, with the value it advances. */
 class Run {
   pending: PendingPost;
   readonly #o: PublishOptions;
-  readonly #fetch: FetchFunction;
   /** Registration refusals that reset uploads in this run, to stop a loop. */
   #resets = 0;
-  /** Grants used per content id across upload calls in this run. */
-  readonly #grants = new Map<string, number>();
+  /** This run's upload of each original, by content id. */
+  readonly #uploads = new Map<string, OriginalUpload>();
 
   constructor(options: PublishOptions) {
     this.#o = options;
     this.pending = options.pending;
-    this.#fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
   }
 
   /**
@@ -1267,8 +1237,8 @@ class Run {
     });
   }
 
-  stop(result: Outcome): never {
-    throw new Stop({ ...result, pending: this.pending });
+  stop(halt: Halt): never {
+    throw new Stop({ ...halt, pending: this.pending });
   }
 
   checkAbort(): void {
@@ -1279,60 +1249,13 @@ class Run {
     this.stop({ kind: "retry", reason, after });
   }
 
-  refuse(
-    code: Refusal["code"],
-    objects: readonly string[] = [],
-    block: number | null = null,
-  ): never {
-    this.stop({ kind: "refused", refusal: { code, objects: Object.freeze([...objects]), block } });
+  refuse(code: Refusal["code"], objects: readonly string[] = []): never {
+    this.stop(refused(code, objects));
   }
 
   /** The stop for a hub call that failed with `error`. */
   failed(error: ApiError): never {
-    switch (error.kind) {
-      case "network":
-        if (error.aborted) this.stop({ kind: "aborted" });
-        this.retry("network");
-        break;
-      case "problem": {
-        const data = error.read();
-        if (error.is("rate_limited")) this.retry("rate_limited", retryAfter(data.headers));
-        if (
-          error.status >= 500 ||
-          error.is("unavailable") ||
-          error.is("busy") ||
-          error.is("hub_key_unusable")
-        ) {
-          this.retry("unavailable", retryAfter(data.headers));
-        }
-        // The request's key (401) or the key that signed the manifest or
-        // the post (403): both are this device's.
-        if (error.is("wrong_signer") && (error.status === 401 || error.status === 403)) {
-          this.refuse("device_not_accepted");
-        }
-        // A request time (401) or a signed created at (422) outside the
-        // hub's window of 300 seconds.
-        if (
-          (error.status === 401 && (error.is("expired") || error.is("not_yet_valid"))) ||
-          (error.status === 422 && error.is("not_yet_valid"))
-        ) {
-          this.refuse("device_clock");
-        }
-        const code =
-          knownCode(error, mediaProblemCodes) ?? knownCode(error, postProblemCodes) ?? "unexpected";
-        this.refuse(code, data.objects ?? [], data.block);
-        break;
-      }
-      case "response":
-        if (error.status >= 500) this.retry("unavailable", DEFAULT_WAIT);
-        this.refuse("unexpected");
-        break;
-      case "redirect":
-      case "signature":
-      case "request":
-        this.refuse("unexpected");
-    }
-    return this.refuse("unexpected");
+    this.stop(hubHalt(error, postProblemCodes));
   }
 
   progress(stage: PublishProgress["stage"]): void {
@@ -1404,58 +1327,34 @@ class Run {
     }
   }
 
-  /** Brings one original to `held` through `uploadOneOriginal`. */
+  /** Brings one original to `held`. */
   async upload(image: PendingImage): Promise<void> {
-    const id = image.contentId;
-    const state = this.pending.uploads[id] ?? {
-      step: "needs_grant" as const,
-      altered: 0,
-    };
-    if (state.step === "held") return;
-    const result = await uploadOneOriginal({
-      crypto: this.#o.crypto,
-      client: this.#o.client,
-      fetch: this.#fetch,
-      clock: this.#o.clock,
-      contentId: id,
-      size: image.size,
-      mediaType: image.mediaType,
-      bytes: () => this.#o.bytes(id),
-      state,
-      provider: this.pending.provider,
-      grantsUsed: this.#grants.get(id) ?? 0,
-      onState: (next) => this.setUpload(id, next),
-      onProvider: async (provider) => {
-        const current = this.pending.provider;
-        if (
-          current === null ||
-          current.id !== provider.id ||
-          current.baseUrl !== provider.baseUrl
-        ) {
-          const moved = current !== null && current.id !== provider.id;
-          await this.set({
-            provider: Object.freeze(provider),
-            ...(moved && {
-              manifest: null,
-              retired: retire(this.pending),
-            }),
-          });
-        }
-      },
-      ...(this.#o.signal !== undefined && { signal: this.#o.signal }),
-      onProgress: () => this.progress("uploading"),
-    });
-    switch (result.kind) {
-      case "held":
-        this.#grants.set(id, result.grantsUsed);
-        return;
-      case "retry":
-        return this.retry(result.reason, result.after);
-      case "refused":
-        return this.refuse(result.code, result.objects);
-      case "aborted":
-        return this.stop({ kind: "aborted" });
-    }
+    const { contentId, size, mediaType } = image;
+    const upload =
+      this.#uploads.get(contentId) ??
+      new OriginalUpload({
+        ...this.#o,
+        contentId,
+        size,
+        mediaType,
+        state: () => this.pending.uploads[contentId] ?? { step: "needs_grant", altered: 0 },
+        setState: (state) => this.setUpload(contentId, state),
+        provider: () => this.pending.provider,
+        setProvider: (provider) => this.setProvider(provider),
+        onProgress: () => this.progress("uploading"),
+      });
+    this.#uploads.set(contentId, upload);
+    const halt = await upload.run();
+    if (halt !== null) this.stop(halt);
+  }
+
+  async setProvider(provider: GrantProvider): Promise<void> {
+    const before = this.pending.provider;
+    if (before?.id === provider.id && before.baseUrl === provider.baseUrl) return;
+    // A manifest names the provider of its grants. If the hub moved to
+    // another provider, a manifest signed for the old one is given up.
+    const moved = before !== null && before.id !== provider.id;
+    await this.set({ provider, ...(moved && { manifest: null, retired: retire(this.pending) }) });
   }
 
   /** Signs the manifest once and registers it until the hub accepted it. */
@@ -1484,11 +1383,7 @@ class Run {
       }
       this.progress("registering");
       await this.sending((sentAt) => ({ manifest: Object.freeze({ ...manifest, sentAt }) }));
-      const answer = await this.#o.client.put("/media/manifests/{manifest_id}", {
-        path: { manifest_id: manifest.id },
-        body: { manifest: manifest.envelope },
-        ...(this.#o.signal !== undefined && { signal: this.#o.signal }),
-      });
+      const answer = await registerManifest(this.#o.client, manifest, this.#o.signal);
       if (answer.ok) {
         await this.set({
           manifest: Object.freeze({ ...manifest, registered: true, sentAt: null }),
@@ -1498,36 +1393,28 @@ class Run {
       const error = answer.error;
       // This copy is settled: only an earlier one may still arrive.
       if (answered(error)) await this.set({ manifest: manifest });
-      if (error instanceof ApiProblem) {
-        const objects = error.read().objects ?? [];
-        if (
-          (error.is("objects_missing") || error.is("size_mismatch") || error.is("hash_mismatch")) &&
-          objects.length > 0 &&
-          this.#resets === 0
-        ) {
-          // The provider lost them or never got them: upload them again
-          // under new grants, then register the same manifest.
-          this.#resets += 1;
-          const uploads = { ...this.pending.uploads };
-          for (const id of objects) {
-            const state = uploads[id];
-            if (state !== undefined) {
-              uploads[id] = {
-                step: "needs_grant",
-                altered: state.step === "held" ? 0 : state.altered,
-              };
-            }
+      const lost = lostOriginals(error);
+      if (lost.length > 0 && this.#resets === 0) {
+        this.#resets += 1;
+        const uploads = { ...this.pending.uploads };
+        for (const id of lost) {
+          const state = uploads[id];
+          if (state !== undefined) {
+            uploads[id] = {
+              step: "needs_grant",
+              altered: state.step === "held" ? 0 : state.altered,
+            };
           }
-          await this.set({ uploads: Object.freeze(uploads) });
-          for (const image of images(this.pending.blocks)) await this.upload(image);
-          continue;
         }
-        if (error.is("manifest_deleted")) {
-          // Only the account deletes its manifests: the draft was
-          // abandoned. Nothing new is signed for it.
-          await this.set({ abandoned: true });
-          throw new Stop({ kind: "abandoned" });
-        }
+        await this.set({ uploads: Object.freeze(uploads) });
+        for (const image of images(this.pending.blocks)) await this.upload(image);
+        continue;
+      }
+      if (error instanceof ApiProblem && error.is("manifest_deleted")) {
+        // Only the account deletes its manifests: the draft was
+        // abandoned. Nothing new is signed for it.
+        await this.set({ abandoned: true });
+        throw new Stop({ kind: "abandoned" });
       }
       this.failed(error);
     }

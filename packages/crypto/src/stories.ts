@@ -9,9 +9,7 @@ import {
   type ApiError,
   ApiProblem,
   type FetchFunction,
-  knownCode,
   type MediaProblemCode,
-  mediaProblemCodes,
   type StoryProblemCode,
   storyProblemCodes,
 } from "@whitespace/api-client";
@@ -29,14 +27,12 @@ import { checkedHints, type HubHints } from "./download.ts";
 import { CryptoError } from "./errors.ts";
 import { headerSize, withinScanLimit } from "./imageHeader.ts";
 import {
-  DEFAULT_WAIT,
+  hubHalt,
   type LocalCode,
+  OriginalUpload,
   type ProviderCode,
   type RetryReason,
-  retryAfter,
-  type UploadOriginalResult,
   type UploadState,
-  uploadOneOriginal,
 } from "./publish.ts";
 
 /** A verified story with the hub's metadata for its media. */
@@ -327,9 +323,7 @@ export interface ImageStoryOptions {
  * `AbortSignal` ends the road between steps.
  */
 export async function publishImageStory(options: ImageStoryOptions): Promise<ImageStoryResult> {
-  const { crypto, session, client, clock, image, signal } = options;
-  const fetchImpl: FetchFunction =
-    options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const { session, client, clock, image, signal } = options;
   const contentIdHex = toHex(image.contentId);
 
   // The state: either restored from a resumable, or fresh.
@@ -364,41 +358,10 @@ export async function publishImageStory(options: ImageStoryOptions): Promise<Ima
 
   // Classify a hub error by the same rule as the post road.
   const hubFailed = (error: ApiError): ImageStoryResult => {
-    switch (error.kind) {
-      case "network":
-        return error.aborted ? { kind: "aborted", resumable: state } : retry("network");
-      case "problem": {
-        const data = error.read();
-        if (error.is("rate_limited")) return retry("rate_limited", retryAfter(data.headers));
-        if (
-          error.status >= 500 ||
-          error.is("unavailable") ||
-          error.is("busy") ||
-          error.is("hub_key_unusable")
-        ) {
-          return retry("unavailable", retryAfter(data.headers));
-        }
-        if (error.is("wrong_signer") && (error.status === 401 || error.status === 403)) {
-          return refuse("device_not_accepted");
-        }
-        if (
-          (error.status === 401 && (error.is("expired") || error.is("not_yet_valid"))) ||
-          (error.status === 422 && error.is("not_yet_valid"))
-        ) {
-          return refuse("device_clock");
-        }
-        const code =
-          knownCode(error, mediaProblemCodes) ??
-          knownCode(error, storyProblemCodes) ??
-          "unexpected";
-        return refuse(code, data.objects ?? []);
-      }
-      case "response":
-        if (error.status >= 500) return retry("unavailable", DEFAULT_WAIT);
-        return refuse("unexpected");
-      default:
-        return refuse("unexpected");
-    }
+    const halt = hubHalt(error, storyProblemCodes);
+    if (halt.kind === "retry") return retry(halt.reason, halt.after);
+    if (halt.kind === "refused") return refuse(halt.refusal.code, halt.refusal.objects);
+    return { kind: "aborted", resumable: state };
   };
 
   // --- Pre-checks before any request ---
@@ -433,41 +396,24 @@ export async function publishImageStory(options: ImageStoryOptions): Promise<Ima
     if (!state.held) {
       const abort = checkAbort();
       if (abort !== null) return abort;
-      const uploadState: UploadState = { step: "needs_grant", altered: 0 };
-      const uploadResult: UploadOriginalResult = await uploadOneOriginal({
-        crypto,
-        client,
-        fetch: fetchImpl,
-        clock,
+      let upload: UploadState = { step: "needs_grant", altered: 0 };
+      const halt = await new OriginalUpload({
+        ...options,
         contentId: contentIdHex,
         size: image.size,
         mediaType: image.mediaType,
         bytes: readBytes,
-        state: uploadState,
-        provider: state.provider,
-        ...(signal !== undefined && { signal }),
-        onState: async (s) => {
-          if (s.step === "held") update({ held: true });
+        state: () => upload,
+        setState: async (next) => {
+          upload = next;
+          update({ held: next.step === "held" });
         },
-        onProvider: async (provider) => {
-          update({
-            provider: Object.freeze({
-              id: provider.id,
-              baseUrl: provider.baseUrl,
-            }),
-          });
-        },
-      });
-      switch (uploadResult.kind) {
-        case "held":
-          break;
-        case "retry":
-          return retry(uploadResult.reason, uploadResult.after);
-        case "refused":
-          return refuse(uploadResult.code, uploadResult.objects);
-        case "aborted":
-          return { kind: "aborted", resumable: state };
-      }
+        provider: () => state.provider,
+        setProvider: async (provider) => update({ provider }),
+      }).run();
+      if (halt?.kind === "retry") return retry(halt.reason, halt.after);
+      if (halt?.kind === "refused") return refuse(halt.refusal.code, halt.refusal.objects);
+      if (halt?.kind === "aborted") return { kind: "aborted", resumable: state };
     }
 
     // Registration, signing and publishing, tried once more on `expired`.
