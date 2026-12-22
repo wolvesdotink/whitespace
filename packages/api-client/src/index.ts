@@ -7,6 +7,7 @@ export {
   type OpsClient,
 } from "./client.ts";
 export {
+  ACCOUNT_SUSPENDED,
   type ApiError,
   ApiNetworkError,
   ApiProblem,

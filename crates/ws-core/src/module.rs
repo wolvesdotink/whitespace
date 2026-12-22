@@ -17,8 +17,8 @@ use crate::name::{validate_handler_name, validate_module_name, validate_topic};
 use crate::reading::ReadingAccess;
 use crate::record_signer::{DerivationSigner, HubRecordSigner};
 use crate::records::{
-    AccountStanding, BlockCheck, FollowGraph, HubDirectory, KeyDirectory, KeyRecords,
-    ManifestRecords, ManifestUsers, MediaDelisting, PublishedComments, PublishedPosts,
+    AccountStanding, AccountSuspension, BlockCheck, FollowGraph, HubDirectory, KeyDirectory,
+    KeyRecords, ManifestRecords, ManifestUsers, MediaDelisting, PublishedComments, PublishedPosts,
     PublishedProfiles, PublishedStories, StoryCases,
 };
 use crate::review::CommentReviewer;
@@ -48,6 +48,7 @@ pub struct AppState {
     block_check: Option<Arc<dyn BlockCheck>>,
     account_standing: Option<Arc<dyn AccountStanding>>,
     reading_access: Option<Arc<dyn ReadingAccess>>,
+    account_suspension: Option<Arc<dyn AccountSuspension>>,
     account_exports: Arc<[Arc<dyn AccountExport>]>,
     export_signer: Option<Arc<dyn ExportHeaderSigner>>,
     record_signer: Option<Arc<dyn HubRecordSigner>>,
@@ -81,6 +82,7 @@ impl AppState {
             block_check: None,
             account_standing: None,
             reading_access: None,
+            account_suspension: None,
             account_exports: Arc::new([]),
             export_signer: None,
             record_signer: None,
@@ -152,6 +154,12 @@ impl AppState {
     /// route that takes a [`Reader`](crate::Reader) answers 500.
     pub fn with_reading_access(mut self, access: impl ReadingAccess) -> Self {
         self.reading_access = Some(Arc::new(access));
+        self
+    }
+
+    /// Sets what suspends accounts.
+    pub fn with_account_suspension(mut self, suspension: impl AccountSuspension) -> Self {
+        self.account_suspension = Some(Arc::new(suspension));
         self
     }
 
@@ -308,6 +316,11 @@ impl AppState {
         self.reading_access.clone()
     }
 
+    /// What suspends accounts, if set.
+    pub fn account_suspension(&self) -> Option<&dyn AccountSuspension> {
+        self.account_suspension.as_deref()
+    }
+
     /// The sections of the account export, in bundle order.
     pub fn account_exports(&self) -> &[Arc<dyn AccountExport>] {
         &self.account_exports
@@ -404,6 +417,7 @@ impl fmt::Debug for AppState {
             .field("block_check", &self.block_check.is_some())
             .field("account_standing", &self.account_standing.is_some())
             .field("reading_access", &self.reading_access.is_some())
+            .field("account_suspension", &self.account_suspension.is_some())
             .field("account_exports", &self.account_exports.len())
             .field("manifest_records", &self.manifest_records.is_some())
             .field("manifest_users", &self.manifest_users.is_some())

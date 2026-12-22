@@ -356,6 +356,7 @@
   "log.action.case_read": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat den Fall {resource} geöffnet.",
   "log.action.case_decide": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat den Fall {resource} entschieden.",
   "log.action.media_delist": "Eine Entscheidung {actor, select, none {des Hubs} other {von Mitglied {actor}}} hat die Medien des Falls {resource} delistet.",
+  "log.action.account_suspend": "Eine Entscheidung {actor, select, none {des Hubs} other {von Mitglied {actor}}} hat das Konto hinter dem Inhalt des Falls {resource} gesperrt.",
   "log.action.complaint_decide": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat eine Beschwerde zum Fall {resource} entschieden.",
   "log.action.server_reboot": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat den Neustart des Servers mit der hexadezimalen Id {resource} angefordert.",
   "log.action.costs_enter": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat Kosteneinträge in das Kassenbuch eingetragen.",

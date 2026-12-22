@@ -297,7 +297,10 @@ impl Modify for SecuritySchemes {
                  defines: base64url without padding of the signature block. The signature \
                  covers the method, the path, the canonical query, the BLAKE3 hash of the body, \
                  the account, the key id, the time, a nonce and the hub's audience. A refused \
-                 signature gets 401 with a problem whose code says why.",
+                 signature gets 401 with a problem whose code says why. While a moderator's \
+                 suspension of the account runs, a request that publishes, follows, \
+                 uploads or otherwise reaches other people gets 403 `account_suspended` with \
+                 its end in `until`.",
             ))),
         );
         components.add_security_scheme(
@@ -410,6 +413,7 @@ pub fn state(
         .with_key_records(IdentityDirectory::new())
         .with_account_standing(IdentityDirectory::new())
         .with_reading_access(IdentityDirectory::new())
+        .with_account_suspension(IdentityDirectory::new())
         .with_follow_graph(SocialGraph::new())
         .with_block_check(SocialBlockCheck::new())
         .with_account_exports(registry.account_exports())

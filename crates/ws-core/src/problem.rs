@@ -1,9 +1,12 @@
 //! The one error response shape of the HTTP API: RFC 9457 problem details.
 
+use std::num::NonZeroU32;
+
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use ws_protocol::UnixTime;
 
 /// The media type of a [`Problem`] body.
 pub const PROBLEM_JSON: &str = "application/problem+json";
@@ -84,6 +87,13 @@ pub struct Problem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Vec<String>>)]
     objects: Option<Box<Objects>>,
+    /// When the suspension ends, in seconds since the Unix epoch. An
+    /// extension member, set with the code `account_suspended`.
+    // 32 bits reach the year 2106, and with the niche of `NonZeroU32` a
+    // problem stays as small as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<u64>, example = 1_767_225_600)]
+    until: Option<NonZeroU32>,
 }
 
 /// The `objects` member, boxed in [`Problem`] so that a problem stays small
@@ -105,6 +115,7 @@ impl Problem {
             pointer: None,
             block: None,
             objects: None,
+            until: None,
         }
     }
 
@@ -155,6 +166,14 @@ impl Problem {
     /// their text form.
     pub fn with_objects(mut self, objects: Vec<String>) -> Self {
         self.objects = Some(Box::new(Objects(objects)));
+        self
+    }
+
+    /// Sets when the suspension ends. A time after the year 2106 is left out.
+    pub fn with_until(mut self, until: UnixTime) -> Self {
+        self.until = u32::try_from(until.as_secs())
+            .ok()
+            .and_then(NonZeroU32::new);
         self
     }
 

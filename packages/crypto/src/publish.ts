@@ -9,6 +9,7 @@
 // The README ("The state machine") names every state and answer.
 
 import {
+  ACCOUNT_SUSPENDED,
   type ApiClient,
   type ApiError,
   ApiProblem,
@@ -431,6 +432,7 @@ export type ProviderCode = "delisted" | "account_not_served" | "too_large" | "un
  *   request or a signed time outside its window (`expired`,
  *   `not_yet_valid`), or a grant the hub gave in this run had expired by the
  *   device clock already.
+ * - `account_suspended`: a moderator suspended the account for a time.
  * - `unexpected`: an answer no rule of the binding or the API gives.
  */
 export type LocalCode =
@@ -439,6 +441,7 @@ export type LocalCode =
   | "unsafe_address"
   | "device_not_accepted"
   | "device_clock"
+  | typeof ACCOUNT_SUSPENDED
   | "unexpected";
 
 /** Why a step ended the run of a post or of a story, see `PublishResult`. */
@@ -988,6 +991,7 @@ export function hubHalt<C extends string>(
       ) {
         return refused("device_clock");
       }
+      if (error.is(ACCOUNT_SUSPENDED)) return refused(ACCOUNT_SUSPENDED);
       const code = knownCode(error, mediaProblemCodes) ?? knownCode(error, codes) ?? "unexpected";
       return refused(code, data.objects ?? [], data.block);
     }
