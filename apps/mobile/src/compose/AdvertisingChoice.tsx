@@ -1,4 +1,4 @@
-import { Checkbox, Text, useTheme } from "@whitespace/ui";
+import { Checkbox } from "@whitespace/ui";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import type { FocusTarget } from "../components/focus";
@@ -24,21 +24,18 @@ export function AdvertisingChoice({
   blockRef?: (view: FocusTarget | null) => void;
 }) {
   const intl = useIntl();
-  const theme = useTheme();
   return (
-    <View ref={blockRef} style={{ gap: theme.space.sm }}>
+    <View ref={blockRef}>
       <Checkbox
         label={intl.formatMessage({ id: `${words}.advertising` })}
         checked={checked}
         onChange={onChange}
         disabled={!editable}
-      />
-      <Text variant="caption" tone="muted">
-        {intl.formatMessage(
+        hint={intl.formatMessage(
           { id: `${words}.advertisingWhy` },
           { label: intl.formatMessage({ id: "advertising.label" }) },
         )}
-      </Text>
+      />
     </View>
   );
 }
