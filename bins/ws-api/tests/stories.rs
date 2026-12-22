@@ -12,16 +12,14 @@ use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::devices::{Device, Setup, hex, now, request};
-use common::hub::{Viewer, certificates, list, settings};
-use common::{Reply, get};
-use serde_json::{Value, json};
+use common::hub::{certificates, settings};
+use common::stories::{DAY, follow, id, ids, live, put, signed, verified};
+use serde_json::json;
 use sqlx::PgPool;
 use ws_identity::ManualClock;
 use ws_protocol::post::{AspectRatio, ImageBlock, TextBlock};
 use ws_protocol::story::{Story, StoryContent};
 use ws_protocol::{ContentId, UnixTime};
-
-const DAY: u64 = 86_400;
 
 async fn start(pool: PgPool) -> (Setup, Arc<ManualClock>) {
     // check-allow(test-clock): the hub's certificates start from a time the tests then set by hand.
@@ -33,41 +31,9 @@ async fn start(pool: PgPool) -> (Setup, Arc<ManualClock>) {
     (setup, clock)
 }
 
-fn signed(device: &Device, created_at: u64, content: StoryContent) -> Vec<u8> {
-    Story::new(device.account, UnixTime::from_secs(created_at), content)
-        .and_then(|story| story.sign(&device.key))
-        .unwrap_or_else(|err| panic!("{err}"))
-        .as_bytes()
-        .to_vec()
-}
-
 fn text(device: &Device, created_at: u64, text: &str) -> Vec<u8> {
     let block = TextBlock::new(text).unwrap_or_else(|err| panic!("{err}"));
     signed(device, created_at, StoryContent::Text(block))
-}
-
-fn id(envelope: &[u8]) -> String {
-    ContentId::of(envelope).to_text()
-}
-
-async fn put(setup: &Setup, device: &Device, envelope: &[u8]) -> Reply {
-    let body = json!({ "story": URL_SAFE_NO_PAD.encode(envelope) }).to_string();
-    let path = format!("/stories/{}", id(envelope));
-    setup.send(setup.signed(device, "PUT", &path, &body)).await
-}
-
-async fn live(setup: &Setup, device: &Device) -> Value {
-    let path = format!("/stories/by-account/{}", hex(device.account.as_bytes()));
-    let reply = setup.send(get(&path)).await;
-    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
-    assert_eq!(reply.header("cache-control"), "no-store");
-    reply.json()
-}
-
-async fn follow(setup: &Setup, reader: &Device, method: &str, account: &Device) {
-    let path = format!("/social/following/{}", hex(account.account.as_bytes()));
-    let reply = setup.call(reader, method, &path).await;
-    assert!(reply.status.is_success(), "{:?}", reply.body);
 }
 
 /// The `(account, newest_story_id)` pairs of `reader`'s row, in order.
@@ -114,43 +80,10 @@ async fn row_agrees(setup: &Setup, reader: &Device, followed: &[&Device]) -> Vec
     row
 }
 
-fn ids(page: &Value) -> Vec<String> {
-    page["stories"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|story| story["story_id"].as_str().unwrap_or_default().to_owned())
-        .collect()
-}
-
 async fn remove_ended(setup: &Setup) -> u64 {
     ws_stories::remove_ended_now(&setup.state)
         .await
         .unwrap_or_else(|why| panic!("{why}"))
-}
-
-fn unb64(value: &Value) -> Vec<u8> {
-    URL_SAFE_NO_PAD
-        .decode(value.as_str().unwrap_or_default())
-        .unwrap_or_else(|err| panic!("{err}"))
-}
-
-/// A viewer that learned the hub keys and pinned `device`'s root key.
-async fn viewer(setup: &Setup, device: &Device) -> Viewer {
-    let mut viewer = Viewer::of_test_root();
-    let hub_keys = setup.send(get("/directory/hub-keys")).await;
-    viewer
-        .learn(&hub_keys.json(), setup.now())
-        .unwrap_or_else(|err| panic!("{err}"));
-    let path = format!(
-        "/directory/accounts/{}/root-key",
-        hex(device.account.as_bytes())
-    );
-    let statement = setup.send(get(&path)).await;
-    viewer
-        .pin(&device.account, &statement.json(), setup.now())
-        .unwrap_or_else(|err| panic!("{err}"));
-    viewer
 }
 
 #[sqlx::test(migrations = false)]
@@ -189,27 +122,7 @@ async fn a_story_is_served_until_its_end_and_never_published_again(pool: PgPool)
     members.sort_unstable();
     assert_eq!(members, ["directory", "rule", "stories"]);
     assert_eq!(page["rule"], "newest_first");
-    let mut viewer = viewer(&setup, &quill).await;
-    for certificate in list(&page["directory"]["hub_key_certificates"]) {
-        viewer
-            .state
-            .keyring_mut()
-            .add(&certificate, setup.now())
-            .unwrap_or_else(|err| panic!("{err}"));
-    }
-    let standings = list(&page["directory"]["key_standings"]);
-    let shown = viewer
-        .state
-        .verify_published_story(
-            &unb64(&page["stories"][1]["publication"]),
-            &unb64(&page["stories"][1]["story"]),
-            None,
-            standings.iter().map(Vec::as_slice),
-            None,
-            Some(&quill.account),
-            setup.now(),
-        )
-        .unwrap_or_else(|err| panic!("the served story does not verify: {err}"));
+    let shown = verified(&setup, &quill, &page, 1).await;
     assert_eq!(shown.id().to_text(), id(&first));
     assert_eq!(shown.expires_at().as_secs(), first_at + DAY);
 

@@ -16,7 +16,6 @@ use ws_api::config::HostedConfig;
 use ws_api::config::Limits;
 use ws_api::hosted::Hosted;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::directory::{HubKeyRole, HubKeyState};
 use ws_protocol::identity::{
     Audience, DeviceCertificate, DeviceRevocation, HttpRequest, RequestSignature,
 };
@@ -202,22 +201,13 @@ impl Setup {
         // hub clock before it serves, then hosted storage starts with the
         // grant key the directory certified.
         let audience = Audience::of(super::hub::root().verifying_key());
-        let mut settings = super::hub::settings(super::hub::certificates(now().as_secs()));
-        if let Some((config, _)) = &hosted {
-            let key = config.grant_key.verifying_key();
-            let at = now().as_secs();
-            settings.certificates.push(ws_directory::CertificateFile {
-                name: "grant.cert".to_owned(),
-                bytes: super::hub::key_certificate(
-                    key,
-                    HubKeyRole::Grant,
-                    at - 60,
-                    at + 30 * 86_400,
-                    HubKeyState::Active,
-                ),
-            });
-            settings.grant_key = Some(key.clone());
-        }
+        let at = now().as_secs();
+        let settings = match &hosted {
+            Some((config, _)) => {
+                super::hub::settings_with_grant(at, config.grant_key.verifying_key())
+            }
+            None => super::hub::settings(super::hub::certificates(at)),
+        };
         let clock = ws_identity::IdentityDirectory::new();
         let (hosted, manual) = match provider_clock {
             Some(provider_clock) => (None, hosted.map(|h| (h, provider_clock))),
@@ -313,9 +303,7 @@ impl Setup {
             .with_manifest_records(ws_media::MediaRecords)
             .with_manifest_users(ws_stories::ChainedManifestUsers::new(
                 ws_posts::PostsManifests,
-                ws_stories::StoriesManifests::new(ws_identity::IdentityDirectory::with_clock(
-                    clock.clone(),
-                )),
+                ws_identity::IdentityDirectory::with_clock(clock.clone()),
             ))
             .with_published_posts(ws_posts::PostsRecords)
             .with_published_comments(ws_comments::CommentRecords)
@@ -340,71 +328,42 @@ impl Setup {
     }
 
     /// As [`start_manual`](Self::start_manual), with hosted storage on
-    /// `sclock`, its media module in the state and its router mounted.
+    /// `provider_clock`, its media module in the state and its router
+    /// mounted.
     pub async fn start_manual_hosted(
         pool: PgPool,
         clock: Arc<ManualClock>,
         settings: HubKeySettings,
         config: &HostedConfig,
-        sclock: ws_storage::ManualClock,
+        provider_clock: ws_storage::ManualClock,
     ) -> Result<(Self, Hosted), ws_api::RunError> {
-        let registry = manual_registry(&clock);
-        registry.migrate(&pool).await?;
-        let audience = Audience::of(super::hub::root().verifying_key());
-        let idir = ws_identity::IdentityDirectory::with_clock(clock.clone());
-        let (media_key, directory) = ws_api::load_hub_keys(&pool, &idir, settings).await?;
-        let esigner = directory.export_signer();
-        let pp = sqlx::postgres::PgPoolOptions::new()
+        let mut keys = None;
+        let keep_keys = |directory: SignedDirectory| {
+            keys = Some(directory.keys().clone());
+            directory
+        };
+        let records = ws_identity::IdentityDirectory::with_clock(clock.clone());
+        let mut setup =
+            Self::start_manual_with(pool.clone(), clock.clone(), settings, keep_keys, records)
+                .await?;
+        let keys = keys.unwrap_or_else(|| panic!("the start wrapped no directory"));
+        let provider_pool = sqlx::postgres::PgPoolOptions::new()
             .max_connections(2)
             .connect_with((*pool.connect_options()).clone())
             .await?;
-        let hosted = ws_api::hosted::claim(config, pp)
+        let hosted = ws_api::hosted::claim(config, provider_pool)
             .await?
             .first_step_pause(std::time::Duration::from_millis(10))
-            .start_with_clock(config, directory.keys(), sclock)
+            .start_with_clock(config, &keys, provider_clock)
             .await?;
         metering_started(&pool).await;
-        let id = |c: &Arc<ManualClock>| ws_identity::IdentityDirectory::with_clock(c.clone());
-        let state = ws_api::with_hosted_media(
-            ws_core::AppState::new(pool)
-                .with_request_verifier(ws_identity::IdentityVerifier::with_clock(
-                    audience,
-                    clock.clone(),
-                ))
-                .with_key_directory(id(&clock))
-                .with_key_records(id(&clock))
-                .with_account_standing(id(&clock))
-                .with_follow_graph(ws_social::SocialGraph::new())
-                .with_account_exports(registry.account_exports())
-                .with_hub_directory(directory)
-                .with_export_signer(esigner)
-                .with_manifest_records(ws_media::MediaRecords)
-                .with_manifest_users(ws_stories::ChainedManifestUsers::new(
-                    ws_posts::PostsManifests,
-                    ws_stories::StoriesManifests::new(id(&clock)),
-                ))
-                .with_published_posts(ws_posts::PostsRecords)
-                .with_published_comments(ws_comments::CommentRecords)
-                .with_media_delisting(ws_media::Delister(ws_posts::PostsManifests))
-                .with_record_signer(media_key.clone()),
-            hosted.media.clone(),
-        );
+        setup.state = ws_api::with_hosted_media(setup.state, hosted.media.clone());
         let limits = Limits {
             rate: ws_api::config::RateLimits::off(),
-            ..Default::default()
+            ..Limits::default()
         };
-        let app = ws_api::mount_storage(
-            ws_api::app(&registry, state.clone(), limits)?,
-            hosted.router.clone(),
-        );
-        let setup = Self {
-            app,
-            audience,
-            hub_root: Arc::new(super::hub::root()),
-            media_key,
-            state,
-            clock: Some(clock),
-        };
+        let app = ws_api::app(&manual_registry(&clock), setup.state.clone(), limits)?;
+        setup.app = ws_api::mount_storage(app, hosted.router.clone());
         Ok((setup, hosted))
     }
 

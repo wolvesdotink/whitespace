@@ -598,7 +598,7 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
             ws_ffi::VerifiedStoryContent::Text { text } => {
                 assert_eq!(text.as_str(), fields["content"]["text"], "{name}");
             }
-            ws_ffi::VerifiedStoryContent::Image {
+            ws_ffi::VerifiedStoryContent::Image(ws_ffi::StoryImage {
                 manifest_id_text,
                 image_original,
                 aspect_ratio,
@@ -606,7 +606,7 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
                 image_size,
                 image_media_type,
                 image_locations,
-            } => {
+            }) => {
                 assert_eq!(
                     image_original.as_str(),
                     fields["content"]["original"],

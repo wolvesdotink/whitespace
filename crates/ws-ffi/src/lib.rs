@@ -195,22 +195,26 @@ pub enum VerifiedStoryContent {
         text: String,
     },
     /// One image in the 9:16 frame.
-    Image {
-        /// The manifest id, 66 lowercase hex digits.
-        manifest_id_text: String,
-        /// The content id of the original, 66 hex digits.
-        image_original: String,
-        /// The aspect ratio code (4 for 9:16).
-        aspect_ratio: u8,
-        /// The alt text, if the creator set one.
-        alt_text: Option<String>,
-        /// The original's size in bytes, from the verified manifest.
-        image_size: u64,
-        /// The media type code of the original, from the verified manifest.
-        image_media_type: u16,
-        /// The provider ids, 64 hex digits each, that hold the original.
-        image_locations: Vec<String>,
-    },
+    Image(StoryImage),
+}
+
+/// The image of a verified story.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoryImage {
+    /// The manifest id, 66 lowercase hex digits.
+    pub manifest_id_text: String,
+    /// The content id of the original, 66 hex digits.
+    pub image_original: String,
+    /// The aspect ratio code (4 for 9:16).
+    pub aspect_ratio: u8,
+    /// The alt text, if the creator set one.
+    pub alt_text: Option<String>,
+    /// The original's size in bytes, from the verified manifest.
+    pub image_size: u64,
+    /// The media type code of the original, from the verified manifest.
+    pub image_media_type: u16,
+    /// The provider ids, 64 hex digits each, that hold the original.
+    pub image_locations: Vec<String>,
 }
 
 /// A comment that passed its checks, with what a client shows of it: every
