@@ -61,20 +61,9 @@ pub fn comment_reviewer(vars: &Vars<'_>) -> Result<Option<HttpReviewer>, ConfigE
 ///
 /// If it is not a number of days within the limits of [`ContactRetention`].
 pub fn contact_retention(vars: &Vars<'_>) -> Result<ContactRetention, ConfigError> {
-    let Some(days) = vars.get(REPORTER_CONTACT_DAYS) else {
-        return Ok(ContactRetention::default());
-    };
-    days.parse()
-        .ok()
-        .and_then(ContactRetention::from_days)
-        .ok_or_else(|| ConfigError {
-            var: REPORTER_CONTACT_DAYS,
-            reason: format!(
-                "is not a number of days from {} to {}",
-                ContactRetention::MIN_DAYS,
-                ContactRetention::MAX_DAYS
-            ),
-        })
+    let limits = ContactRetention::MIN_DAYS..=ContactRetention::MAX_DAYS;
+    let days = vars.integer(REPORTER_CONTACT_DAYS, ContactRetention::MIN_DAYS, limits)?;
+    Ok(ContactRetention::from_days(days).unwrap_or_default())
 }
 
 /// The senders of pushes this hub has settings for, each on its own. The

@@ -494,6 +494,11 @@ impl Module for Moderation {
                 "reports without an account",
                 include_str!("../migrations/0015_open_reports.sql"),
             ),
+            Migration::new(
+                20,
+                "find reports with contact data",
+                include_str!("../migrations/0020_reports_with_contact.sql"),
+            ),
         ]
     }
 

@@ -4,11 +4,13 @@ mod common;
 
 use axum::http::StatusCode;
 use common::{
-    MODERATOR, Site, account, decide_complaint, guideline, hex, illegal, post, removal, unhex,
+    MODERATOR, Site, account, decide_complaint, guideline, hex, illegal, post, removal,
+    reversal_removing, send_complaint_decision, unhex,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_moderation::{ContactRetention, clear_contacts_now};
+use ws_protocol::AccountId;
 
 #[sqlx::test(migrations = false)]
 async fn reports_of_a_post_gather_in_one_open_case_and_a_reporter_converges(pool: PgPool) {
@@ -484,4 +486,45 @@ async fn a_reporters_contact_data_goes_once_nobody_can_contest_the_decision(pool
     let mut cleared = before.clone();
     cleared["contact"] = Value::Null;
     assert_eq!(read().await, cleared);
+}
+
+/// A reporter's complaint can bring a removal in a case of its own, which
+/// rests on that reporter's notice. The author's complaint against it holds
+/// the contact data too.
+#[sqlx::test(migrations = false)]
+async fn a_complaint_against_a_reversals_removal_keeps_the_contact_data(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (author, reporter, reported) = (account(1), account(10), post("reported"));
+    site.publish(reported, author).await;
+    let (_, report) = site.report(reporter, &illegal(reported)).await;
+    let case_id = site.first_case().await;
+    let fine = json!({"outcome": "no_action", "explanation": "Satire."});
+    site.decide(&case_id, "staff moderate", &fine).await;
+    let complain = async |by: AccountId, body: Value| {
+        let (_, complaint) = site.complain(by, &body).await;
+        complaint["complaint_id"].as_str().map(str::to_owned)
+    };
+    let body = json!({"report_id": report["report_id"], "explanation": "Too little."});
+    let first = complain(reporter, body).await.unwrap_or_default();
+    let (_, reversed) =
+        send_complaint_decision(&site, &first, "staff second", &reversal_removing()).await;
+    let body = json!({"case_id": reversed["removal_case_id"], "explanation": "It is satire."});
+    let second = complain(author, body).await.unwrap_or_default();
+    let long_ago = async || {
+        for table in ["decisions", "complaints"] {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE moderation.{table} SET decided_at = 0 WHERE decided_at IS NOT NULL"
+            )))
+            .execute(&site.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        }
+    };
+
+    long_ago().await;
+    assert_eq!(clear_contacts_now(&site.state).await, Ok(0), "it is open");
+    decide_complaint(&site, &second, "staff moderate", "upheld", "It stands.").await;
+    assert_eq!(clear_contacts_now(&site.state).await, Ok(0), "just decided");
+    long_ago().await;
+    assert_eq!(clear_contacts_now(&site.state).await, Ok(1));
 }

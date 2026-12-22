@@ -188,7 +188,7 @@ No route tells anyone but staff with `moderate` that a post or a comment was rep
 
 ## Reporters' contact data
 
-Every hour the task `clear_contacts` sets the name and email address of a report to null once `WS_REPORTER_CONTACT_DAYS` have passed since the last decision about it: the decision of its case, or of a complaint against that decision. An open case or an open complaint holds them. A complaint against the removal that a reversal made is about that removal's own case and holds nothing back. The rest of the report stays, and staff read it with `contact` null.
+Every hour the task `clear_contacts` sets the name and email address of a report to null once `WS_REPORTER_CONTACT_DAYS` have passed since the last decision about it: the decision of its case, of a complaint against that decision, or of a complaint against the removal that such a complaint brought. An open case or an open complaint of these holds them. A complaint of somebody without an account reaches the operator outside the hub and holds nothing. The rest of the report stays, and staff read it with `contact` null.
 
 ## Account export and deletion
 
