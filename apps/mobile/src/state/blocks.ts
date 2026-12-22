@@ -30,6 +30,10 @@ export class BlockStore {
   readonly #watchers = new Map<string, number>();
   readonly #listeners = new Set<() => void>();
   readonly #changes = new Set<(account: string, on: boolean) => void>();
+  /** The accounts whose change is out, watched or not. */
+  readonly #busy = new Set<string>();
+  /** Per account, how many changes the hub took: a read that began before one must not undo it. */
+  readonly #taken = new Map<string, number>();
 
   constructor(api: AccountApi) {
     this.#api = api;
@@ -73,46 +77,53 @@ export class BlockStore {
   }
 
   async #read(account: string): Promise<void> {
+    const taken = this.#taken.get(account) ?? 0;
     this.#set(account, LOADING);
     const answer = await this.#api.readBlock(account);
+    // A change the hub took meanwhile set the entry: this answer may be older.
+    if ((this.#taken.get(account) ?? 0) !== taken) return;
     if (!this.#watchers.has(account)) return this.#forget(account);
     this.#set(
       account,
       answer.ok
-        ? { kind: "ready", on: answer.value, busy: false, problem: null }
+        ? { kind: "ready", on: answer.value, busy: this.#busy.has(account), problem: null }
         : { kind: "error", problem: answer.problem },
     );
   }
 
+  /**
+   * Blocks `account` or lifts the block, for a watched account or one no
+   * page watches, whatever its read says so far. Refused while a change
+   * of the same account runs.
+   */
   async change(
     account: string,
     on: boolean,
   ): Promise<{ ok: true } | { ok: false; problem: Problem }> {
-    const current = this.#entries.get(account);
-    if (current !== undefined) {
-      if (current.kind !== "ready" || current.busy)
-        return { ok: false, problem: { kind: "refused" } };
-      this.#set(account, { ...current, busy: true, problem: null });
-    }
+    if (this.#busy.has(account)) return { ok: false, problem: { kind: "refused" } };
+    this.#busy.add(account);
+    const before = this.#entries.get(account);
+    if (before?.kind === "ready") this.#set(account, { ...before, busy: true, problem: null });
     const answer = await this.#api.setBlock(account, on);
+    this.#busy.delete(account);
     if (answer.ok) {
-      if (current !== undefined) {
+      this.#taken.set(account, (this.#taken.get(account) ?? 0) + 1);
+      // The page may have opened or closed while the change was out.
+      if (this.#watchers.has(account)) {
         this.#set(account, { kind: "ready", on, busy: false, problem: null });
+      } else {
+        this.#forget(account);
       }
       for (const listener of this.#changes) listener(account, on);
-      if (current !== undefined && !this.#watchers.has(account)) this.#forget(account);
       return { ok: true };
     }
-    if (current !== undefined) {
-      this.#set(account, { ...current, busy: false, problem: answer.problem });
-      if (!this.#watchers.has(account)) this.#forget(account);
-    }
+    const now = this.#entries.get(account);
+    if (now?.kind === "ready") this.#set(account, { ...now, busy: false, problem: answer.problem });
+    if (!this.#watchers.has(account)) this.#forget(account);
     return { ok: false, problem: answer.problem };
   }
 
   #forget(account: string): void {
-    const current = this.#entries.get(account);
-    if (current?.kind === "ready" && current.busy) return;
     if (this.#entries.delete(account)) {
       for (const listener of this.#listeners) listener();
     }

@@ -124,6 +124,8 @@ export class FollowStore {
     const current = this.#entries.get(account);
     if (current !== undefined) {
       this.#set(account, { kind: "ready", on: false, busy: false, problem: null });
+      // A change that was out kept the entry of a closed page; its answer is dropped now.
+      if (!this.#watchers.has(account)) this.#forget(account);
     }
     for (const listener of this.#changes) listener(account, false);
   }

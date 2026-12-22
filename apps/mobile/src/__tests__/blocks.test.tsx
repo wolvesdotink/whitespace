@@ -188,15 +188,22 @@ describe("the blocked accounts list", () => {
     expect(buttons).toHaveLength(2);
   });
 
-  it("unblocks from the list and the row leaves", async () => {
+  it("unblocks from the list: the row leaves, and an open page of the account learns it", async () => {
     const memory = memoryApi(blockedWorld());
     await openList(memory);
     await screen.findByText(LONG_NAME);
+    // What a page of the account, open behind the list, watches.
+    const { blockStore } = storesFor(memory.api);
+    const unwatch = blockStore.watch(B);
+    await act(async () => {});
+    expect(blockStore.get(B)).toMatchObject({ kind: "ready", on: true });
     const buttons = screen.getAllByRole("button", { name: en["block.unblock"] });
     await fireEvent.press(buttons[0] as never);
     expect(screen.queryByText(LONG_NAME)).toBeNull();
     expect(screen.getByText(RTL_NAME)).toBeOnTheScreen();
     expect(memory.world.blocked).toEqual([C]);
+    expect(blockStore.get(B)).toMatchObject({ kind: "ready", on: false });
+    unwatch();
   });
 
   it("pages through the list", async () => {
@@ -253,7 +260,7 @@ describe("the blocked accounts list", () => {
 
 describe("a block drops the account from the followers and following lists", () => {
   it("the followers list drops the blocked account", async () => {
-    const memory = memoryApi({ ...world(), followers: [C], following: [C] });
+    const memory = memoryApi({ ...world(), followers: [C] });
     const { blockStore } = storesFor(memory.api);
     await renderScreens(
       memory.api,
@@ -278,17 +285,78 @@ describe("the follow store after a block", () => {
     expect(changes).toEqual([[C, false]]);
   });
 
-  it("ended() drops a follow that resolves after the block", async () => {
+  it("ended() drops a read and a change that were out, and keeps nothing of a closed page", async () => {
     const memory = memoryApi(world());
     const { followStore } = storesFor(memory.api);
-    const d = deferred<{ ok: true; value: boolean }>();
-    memory.queue("readFollow", d.promise);
+    const changes: [string, boolean][] = [];
+    followStore.onChange((account, on) => changes.push([account, on]));
+    const settle = async () => {
+      // Enough microtask hops for the store's awaits to run.
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    };
+    const read = deferred<{ ok: true; value: boolean }>();
+    memory.queue("readFollow", read.promise);
     const unwatch = followStore.watch(C);
     followStore.ended(C);
-    d.resolve({ ok: true, value: true });
-    // Enough microtask hops for the async readFollow chain to settle.
-    for (let i = 0; i < 5; i++) await Promise.resolve();
+    read.resolve({ ok: true, value: true });
+    await settle();
     expect(followStore.get(C)).toMatchObject({ kind: "ready", on: false });
+
+    // A follow that was out when the block came.
+    const follow = deferred<{ ok: true; value: null }>();
+    memory.queue("setFollow", follow.promise);
+    void followStore.change(C, true);
+    followStore.ended(C);
+    follow.resolve({ ok: true, value: null });
+    await settle();
+    expect(followStore.get(C)).toMatchObject({ kind: "ready", on: false, busy: false });
+    expect(changes).not.toContainEqual([C, true]);
+
+    // The same after the page closed: the next page reads the hub again.
+    const late = deferred<{ ok: true; value: null }>();
+    memory.queue("setFollow", late.promise);
+    void followStore.change(C, true);
+    unwatch();
+    followStore.ended(C);
+    late.resolve({ ok: true, value: null });
+    await settle();
+    const again = followStore.watch(C);
+    expect(followStore.get(C)).toEqual({ kind: "loading" });
+    again();
+  });
+});
+
+describe("the block store", () => {
+  it("takes one change at a time for an account no page watches, and a page opened meanwhile ends with what the hub took", async () => {
+    const memory = memoryApi({ ...world(), blocked: [C] });
+    const { blockStore } = storesFor(memory.api);
+    const sent = deferred<{ ok: true; value: null }>();
+    memory.queue("setBlock", sent.promise);
+    const first = blockStore.change(C, false);
+    expect(await blockStore.change(C, false)).toEqual({
+      ok: false,
+      problem: { kind: "refused" },
+    });
+    // A page of the account opens while the change is out; its read is older than the change.
+    const read = deferred<{ ok: true; value: boolean }>();
+    memory.queue("readBlock", read.promise);
+    const unwatch = blockStore.watch(C);
+    sent.resolve({ ok: true, value: null });
+    expect(await first).toEqual({ ok: true });
+    read.resolve({ ok: true, value: true });
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(blockStore.get(C)).toEqual({ kind: "ready", on: false, busy: false, problem: null });
+    unwatch();
+  });
+
+  it("takes a change while the account's read is still out", async () => {
+    const memory = memoryApi(world());
+    const { blockStore } = storesFor(memory.api);
+    memory.queue("readBlock", deferred<{ ok: true; value: boolean }>().promise);
+    const unwatch = blockStore.watch(C);
+    expect(await blockStore.change(C, true)).toEqual({ ok: true });
+    expect(memory.world.blocked).toContain(C);
+    expect(blockStore.get(C)).toMatchObject({ kind: "ready", on: true });
     unwatch();
   });
 });

@@ -112,8 +112,8 @@ The app never polls and never reads again on a timer. The one timer that sends i
 | `GET /social/following/{account}` | An account page opens; "Try again" on the follow control |
 | `PUT` / `DELETE /social/following/{account}` | Follow and Unfollow. Ignored while one runs |
 | `GET /social/blocks/{account}` | An account page opens; "Try again" on the block control. Signed |
-| `PUT` / `DELETE /social/blocks/{account}` | Block (after the question) and Unblock. Ignored while one runs. Signed |
-| `GET /social/blocks` | The blocked accounts list opens, its refresh, its next page. Signed |
+| `PUT` / `DELETE /social/blocks/{account}` | Block (after the question) and Unblock, on the page and in the blocked accounts list. Ignored while one for the same account runs. Signed |
+| `GET /social/blocks` | The blocked accounts list opens, its refresh, its next page; also when it shows again after a block on a page opened from it. Signed |
 | `GET /social/followers`, `GET /social/following` | The list opens, its refresh, its next page; the list of followed accounts also when it shows again after a follow on a page opened from it. An unfollow takes the account out without a request |
 | `DELETE /social/followers/{account}` | Remove, after the question |
 | `GET /social/post-likes` | With `post_ids`, when a screen shows verified posts of other accounts that no other screen shows: the feed's first page and each next one, an account page's. Up to 50 ids a request; a post another screen shows already is not asked again. "Try again" on a control whose read failed asks again for every post whose read failed. Signed |
