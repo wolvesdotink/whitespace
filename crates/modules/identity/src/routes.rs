@@ -29,6 +29,7 @@ use crate::store::{
     self, AccountKeys, Creation, Deletion, Device, NewDevice, NewRevocationRecord, Revocation,
     RevocationKind,
 };
+use crate::terms::{self, TermsAcceptance};
 use crate::text;
 use crate::verifier::{IdentityVerifier, parse_signature};
 
@@ -122,6 +123,10 @@ pub struct NewAccount {
     /// The device certificate envelope, signed by the root key given in
     /// the reservation, in base64url without padding.
     pub certificate: String,
+    /// What the person agreed to. Required by a hub that publishes terms,
+    /// and left out for one that publishes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms: Option<TermsAcceptance>,
 }
 
 /// A device certificate for an existing account.
@@ -576,6 +581,11 @@ async fn find_account(
 /// account or revoked. Then it records the account, its root key and the
 /// certificate in one transaction, and closes the reservation.
 ///
+/// A hub that publishes terms creates an account only for a person who
+/// accepted a text of them that it serves now, and records that text, the
+/// age and this signed request with the account. Its refusal is final: it
+/// closes the reservation, so no copy of the request creates the account.
+///
 /// Signed by the device key that the certificate certifies, with the
 /// reserved account id in the signature, as section 10.8 of the identity
 /// protocol says. The certificate proves that the caller holds the root
@@ -584,9 +594,9 @@ async fn find_account(
 ///
 /// A retry signs again with a new nonce and sends the same certificate. If
 /// the account was created with exactly that certificate, the hub accepts
-/// the request like any other request of the device key and answers 200.
-/// Both answers acknowledge the creation and name nothing the request did
-/// not carry. The account's keys come from
+/// the request like any other request of the device key and answers 200,
+/// also when the terms changed since. Both answers acknowledge the creation
+/// and name nothing the request did not carry. The account's keys come from
 /// `GET /identity/accounts/{account}/keys`.
 #[utoipa::path(
     post,
@@ -638,7 +648,8 @@ async fn find_account(
             description = "`key_in_use`: the device key is certified for another account. \
                            `revoked`: the device key was revoked. `account_exists`: the account \
                            was created with another certificate, or the root key has another \
-                           account.",
+                           account. `terms_not_current`: the request accepts no text of the \
+                           terms that the hub serves now, and the reservation is closed.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -665,6 +676,7 @@ async fn create(
 ) -> Result<(StatusCode, Json<AccountCreated>), Failure> {
     let verifier = IdentityVerifier::of(state)?;
     let signature = parse_signature(&signable.unverified())?;
+    terms::check_keepable(signable)?;
     let request: NewAccount = json(signable.body())?;
     let account = account_id(&request.account)?;
     let certificate = envelope(&request.certificate, "certificate")?;
@@ -699,6 +711,7 @@ async fn create(
             &account,
             &root_bytes,
             &device,
+            terms::check(state, request.terms.as_ref(), signable),
             &enrolment,
             verifier.env(),
         )

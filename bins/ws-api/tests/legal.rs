@@ -34,7 +34,13 @@ async fn anyone_reads_a_text_in_their_language_or_in_the_only_one_there_is() {
     ] {
         let reply = send(&app, get(&format!("/legal/{asked}"))).await;
         assert_eq!(reply.status, StatusCode::OK, "{asked}");
-        assert_eq!(reply.header("cache-control"), "public, max-age=300");
+        // A person who agrees to the terms agrees to the ones of now.
+        let cache = if asked.starts_with("terms") {
+            "no-cache"
+        } else {
+            "public, max-age=300"
+        };
+        assert_eq!(reply.header("cache-control"), cache, "{asked}");
         let text = reply.json();
         assert_eq!(text["language"], language, "{asked}");
         assert_eq!(text["applies_from"], "2027-01-01", "{asked}");

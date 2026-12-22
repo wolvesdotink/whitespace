@@ -4,6 +4,9 @@ import type { Href } from "expo-router";
 
 export type LegalDocument = components["schemas"]["LegalDocument"];
 
+/** How old a person must be to have an account. The sentence they agree to and the request that makes the account both take it from here. */
+export const MINIMUM_AGE = 16;
+
 /** The operator's texts with their titles, in the order the links stand. */
 export const LEGAL_DOCUMENTS = [
   ["legal-notice", "legal.notice"],

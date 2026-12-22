@@ -203,6 +203,26 @@ export function postIdText(envelope: Uint8Array): string /*throws*/ {
     }
 
 /**
+ * The SHA-256 of `data` as text: 64 lowercase hex digits, as the hub names
+ * a text of its terms.
+ */
+export function sha256Text(data: Uint8Array): string {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_func_sha256_text(
+        FfiConverterUint8Array.lower(data, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
  * What went wrong, as one code out of a closed set.
  *
  * The codes of the protocol documents keep their names: a code that
@@ -4228,6 +4248,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_func_post_id_text() !== 27817) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_post_id_text");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_func_sha256_text() !== 48539) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_sha256_text");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_exportrequest_generate() !== 35434) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_exportrequest_generate");
