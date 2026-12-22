@@ -93,7 +93,8 @@ function SignedInDevice({
   // The answer to an earlier question must not stand under this one.
   const reading = useRef(0);
   const profile = answer?.ok === true ? answer.value : null;
-  const handle = (profile?.removed_by_case ?? null) === null ? profile?.handle : undefined;
+  const hidden = profile?.removed_fields.some(({ field }) => field === "handle");
+  const handle = hidden ? undefined : profile?.handle;
   const again: MessageId =
     answer === null
       ? "account.confirmReading"

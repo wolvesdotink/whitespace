@@ -41,6 +41,7 @@ function profile(overrides: Partial<OwnProfile> = {}): OwnProfile {
     bio: null,
     created_at: 1_800_000_000,
     updated_at: 1_800_000_000,
+    removed_fields: [],
     held_handles: [],
     next_handle_change_at: null,
     ...overrides,
@@ -163,16 +164,18 @@ describe("the header", () => {
     expect(screen.getByTestId("profile-header")).not.toHaveTextContent(/null|undefined/);
   });
 
-  it.each([
-    ["1d".repeat(16), true],
-    [null, false],
-  ])("says whether a decision removed the profile, for the case %s", async (removed, said) => {
-    const { api } = fakeApi({
-      profile: [{ ok: true, value: profile({ removed_by_case: removed }) }],
-    });
+  it("names each part a decision removed and leads to changing it", async () => {
+    const case_id = "1d".repeat(16);
+    const removed_fields: OwnProfile["removed_fields"] = [
+      { field: "display_name", case_id },
+      { field: "bio", case_id },
+    ];
+    const { api } = fakeApi({ profile: [{ ok: true, value: profile({ removed_fields }) }] });
     await renderProfile(api);
-    await screen.findByRole("heading", { name: "Quill" });
-    expect(screen.queryAllByText(en["ownProfile.removed"])).toHaveLength(said ? 1 : 0);
+    expect(await screen.findByText(/^Whitespace removed your name/)).toBeOnTheScreen();
+    expect(screen.getByText(/^Whitespace removed your bio/)).toBeOnTheScreen();
+    expect(screen.queryByText(/^Whitespace removed your handle/)).toBeNull();
+    expect(screen.getByRole("link", { name: en["ownProfile.removedAction"] })).toBeOnTheScreen();
   });
 
   it("shows the owner's numbers with a note that only the owner sees them", async () => {
