@@ -69,6 +69,8 @@
 //!   pages by keyset. [`begin_read_as`], [`begin_write_as`] and
 //!   [`begin_write_on`]: the transactions of a caller whose account the hub
 //!   may have deleted.
+//! - [`Reader`] and [`ReadingAccess`]: who may read what an account
+//!   published, from the identity module.
 //! - [`text`]: validation and normalisation of names and descriptions,
 //!   shared by the modules that accept user-written text.
 //! - [`Event`], [`publish`] and [`Dispatcher`]: a transactional outbox.
@@ -163,6 +165,7 @@ pub mod payment_double;
 mod posts;
 mod problem;
 mod push;
+mod reading;
 mod record_signer;
 mod records;
 mod request;
@@ -206,6 +209,10 @@ pub use page::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, pag
 pub use posts::PostDeleted;
 pub use problem::{PROBLEM_JSON, Problem};
 pub use push::{PushError, PushKind, PushProvider, Wake, WakeFuture};
+pub use reading::{
+    READING_PASS_HEADER, READING_PASS_REFUSED, READING_PASS_SECURITY_SCHEME, Reader, ReadingAccess,
+    ReadingPass, SIGN_IN_REQUIRED, sign_in_required,
+};
 pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{
     AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY, BlockCheck,
@@ -245,6 +252,8 @@ pub use payment::{
     PaymentProvider, Payout, PayoutStatus, ProviderFuture, Refund, RefundStatus, SettledCharge,
     Transfer, TransferReversal, VerifiedWebhook, WebhookEvent,
 };
+#[cfg(any(test, feature = "testing"))]
+pub use reading::ReadableByAll;
 
 /// Re-exported so modules can name the cancellation type that
 /// [`Dispatcher::run`] takes without adding the dependency themselves.

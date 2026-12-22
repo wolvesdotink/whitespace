@@ -262,9 +262,10 @@ impl From<Failure> for RoundError {
         Self(match failure {
             Failure::Database(err) => ws_core::loggable_database_error(&err).to_string(),
             Failure::Internal(what) => what.to_owned(),
-            Failure::HubKeyUnusable(_) | Failure::Busy | Failure::Refused { .. } => {
-                "a review met a refusal it cannot meet".to_owned()
-            }
+            Failure::HubKeyUnusable(_)
+            | Failure::Busy
+            | Failure::SignInRequired
+            | Failure::Refused { .. } => "a review met a refusal it cannot meet".to_owned(),
         })
     }
 }

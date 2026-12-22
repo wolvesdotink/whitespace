@@ -63,6 +63,11 @@ describe("following", () => {
   });
 });
 
+it("says that an account shows what it publishes only to people who are signed in", async () => {
+  const found = await refusal(401, "sign_in_required");
+  expect(sentence(found)).toBe(MESSAGES.en["problem.signInRequired"]);
+});
+
 it("says until when the account is suspended, on a screen that knows nothing of it", async () => {
   const found = await refusal(403, "account_suspended", "signed", undefined, 1_767_225_600);
   expect(messageOf(found)).toEqual({

@@ -226,6 +226,7 @@ async fn a_suspended_account_publishes_nothing_and_keeps_its_reads_and_its_right
     for (method, path, status) in [
         ("GET", "/posts/feed".to_owned(), 200),
         ("GET", format!("/posts/{kept}"), 200),
+        ("GET", "/identity/reading-pass".to_owned(), 200),
         ("PUT", format!("/social/blocks/{reporter}"), 201),
         ("DELETE", format!("/social/following/{reporter}"), 204),
         ("POST", "/moderation/reports".to_owned(), 400),
@@ -233,6 +234,10 @@ async fn a_suspended_account_publishes_nothing_and_keeps_its_reads_and_its_right
         let reply = site.setup.call(&site.author, method, &path).await;
         assert_eq!(reply.status, status, "{method} {path}: {:?}", reply.body);
     }
+    let closed = json!({"readers": "signed_in"});
+    let path = "/identity/readers";
+    let set = site.send(&site.author, "PUT", path, &closed).await;
+    assert_eq!((set.status, set.json()), (StatusCode::OK, closed));
 
     // Told why and until when, in the list, the statement and the log.
     let state = ws_app::handler_state(pool.clone());

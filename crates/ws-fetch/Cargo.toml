@@ -10,25 +10,27 @@ publish.workspace = true
 
 [dependencies]
 # The same HTTP and TLS stack as ws-hetzner, in the same versions: one
-# HTTPS connection per request, closed after it.
+# HTTPS connection per request, closed after it. `http2` and `tls12` are for
+# `Http2Client` alone: Apple's push service speaks only HTTP/2, and promises
+# no more than TLS 1.2.
 bytes = "1.12.2"
 http-body-util = "0.1.5"
-hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
+hyper = { version = "1.13.1", default-features = false, features = ["client", "http1", "http2"] }
 hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
-rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
 # The problem code of a node's refusal.
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
-tokio-rustls = { version = "0.26.6", default-features = false }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["tls12"] }
 ws-crypto.workspace = true
 # Address syntax of directory section 9.3: one owner for the rules.
 ws-protocol.workspace = true
 
 [dev-dependencies]
-# The fake node of the check.
-hyper = { version = "1.13.1", default-features = false, features = ["server"] }
+# The fake node of the check, and the HTTP/2 service.
+hyper = { version = "1.13.1", default-features = false, features = ["http2", "server"] }
 # A certificate for the test's own HTTPS hub.
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util", "time"] }
