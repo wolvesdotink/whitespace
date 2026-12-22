@@ -50,7 +50,7 @@ describe("the block control on another account's page", () => {
     const memory = memoryApi({ ...world(), blocked: [C] });
     await openPage(memory, "/u/noa");
     await unblockButton();
-    expect(followButton()).toBeNull();
+    expect(screen.queryByTestId("follow-control")).toBeNull();
   });
 
   it("asks before blocking, and cancelling keeps the state", async () => {
