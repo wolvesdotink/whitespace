@@ -8,7 +8,7 @@
 
 pub use ws_process::config::*;
 
-use ws_core::AppState;
+use ws_core::{AppState, MAX_REVIEWS_AT_ONCE};
 pub use ws_moderation::ContactRetention;
 use ws_phone_push::{ApplePush, GooglePush};
 use ws_reviewer_http::{HttpReviewer, InvalidSetting};
@@ -18,19 +18,22 @@ use zeroize::Zeroizing;
 const REVIEWER_URL: &str = "WS_REVIEWER_URL";
 const REVIEWER_MODEL: &str = "WS_REVIEWER_MODEL";
 const REVIEWER_TOKEN: &str = "WS_REVIEWER_TOKEN";
+const REVIEWER_CONCURRENCY: &str = "WS_REVIEWER_CONCURRENCY";
 const REPORTER_CONTACT_DAYS: &str = "WS_REPORTER_CONTACT_DAYS";
 const WEB_PUSH_KEY: &str = "WS_WEB_PUSH_KEY";
 const WEB_PUSH_CONTACT: &str = "WS_WEB_PUSH_CONTACT";
 
 /// The comment reviewer that `WS_REVIEWER_URL`, `WS_REVIEWER_MODEL` and
-/// `WS_REVIEWER_TOKEN` name, or `None` without `WS_REVIEWER_URL`, so that
-/// comments wait. The other two are read only with it.
+/// `WS_REVIEWER_TOKEN` name, asked for `WS_REVIEWER_CONCURRENCY` reviews
+/// at once, or `None` without `WS_REVIEWER_URL`, so that comments wait. The
+/// others are read only with it.
 ///
 /// # Errors
 ///
 /// If the URL is not a plain `http` URL with a host, the model is not
-/// set, or the token cannot go in a header. No error quotes the URL, which
-/// may hold a password, or the token.
+/// set, the token cannot go in a header, or the concurrency is not 1 to
+/// [`MAX_REVIEWS_AT_ONCE`]. No error quotes the URL, which may hold a
+/// password, or the token.
 pub fn comment_reviewer(vars: &Vars<'_>) -> Result<Option<HttpReviewer>, ConfigError> {
     let Some(base) = vars.get(REVIEWER_URL) else {
         return Ok(None);
@@ -40,8 +43,13 @@ pub fn comment_reviewer(vars: &Vars<'_>) -> Result<Option<HttpReviewer>, ConfigE
         reason: "is not set, and the reviewer needs it".to_owned(),
     })?;
     let token = vars.get(REVIEWER_TOKEN);
+    let at_once = vars.integer(
+        REVIEWER_CONCURRENCY,
+        MAX_REVIEWS_AT_ONCE,
+        1..=MAX_REVIEWS_AT_ONCE,
+    )?;
     HttpReviewer::new(&base, &model, token.as_deref())
-        .map(Some)
+        .map(|reviewer| Some(reviewer.with_at_once(at_once)))
         .map_err(|err| {
             let var = match err {
                 InvalidSetting::Base => REVIEWER_URL,
@@ -153,6 +161,7 @@ fn web_push(vars: &Vars<'_>) -> Result<Option<WebPush>, ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ws_core::CommentReviewer as _;
 
     fn vars(pairs: &[(&str, &str)]) -> Vars<'static> {
         let map: std::collections::HashMap<String, String> = pairs
@@ -201,7 +210,21 @@ mod tests {
                 vec![(REVIEWER_URL, url), (REVIEWER_TOKEN, bad_token)],
                 REVIEWER_TOKEN,
             ),
+            (
+                vec![(REVIEWER_URL, url), (REVIEWER_CONCURRENCY, "0")],
+                REVIEWER_CONCURRENCY,
+            ),
+            (
+                vec![(REVIEWER_URL, url), (REVIEWER_CONCURRENCY, "11")],
+                REVIEWER_CONCURRENCY,
+            ),
         ];
+        for (at_once, expected) in [(None, 10), (Some("1"), 1), (Some("10"), 10)] {
+            let mut pairs = vec![(REVIEWER_URL, url), (REVIEWER_MODEL, "m")];
+            pairs.extend(at_once.map(|n| (REVIEWER_CONCURRENCY, n)));
+            let read = reviewer(&pairs).unwrap().unwrap();
+            assert_eq!(read.at_once(), expected, "{at_once:?}");
+        }
         for (mut pairs, var) in cases {
             if var != REVIEWER_MODEL {
                 pairs.push((REVIEWER_MODEL, "m"));
@@ -276,6 +299,7 @@ mod tests {
             Some(
                 match name {
                     REVIEWER_URL => "http://127.0.0.1:8000",
+                    REVIEWER_CONCURRENCY => "1",
                     REPORTER_CONTACT_DAYS => "365",
                     _ => "x",
                 }

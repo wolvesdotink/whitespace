@@ -18,11 +18,11 @@
 //!
 //! # A round
 //!
-//! 1. Claim up to [`ROUND_SIZE`] due comments in one short statement
-//!    ([`store::claim`]). It reads only the first [`CANDIDATES`] due
-//!    comments in the order they became due, takes each account's first
-//!    among them before any account's second, and skips rows another loop
-//!    is claiming.
+//! 1. Claim up to [`ROUND_SIZE`] due comments, fewer for a reviewer that
+//!    takes fewer at once, in one short statement ([`store::claim`]). It
+//!    reads only the first [`CANDIDATES`] due comments in the order they
+//!    became due, takes each account's first among them before any
+//!    account's second, and skips rows another loop is claiming.
 //! 2. Ask the reviewer about all of them at once, each bounded by the
 //!    timeout ([`REVIEW_TIMEOUT`]). No transaction, row lock or
 //!    connection is held while the reviewer answers. A reviewer that
@@ -105,17 +105,26 @@ use std::time::Duration;
 
 use tokio::task::JoinSet;
 use tracing::{info, warn};
-use ws_core::{AppState, CancellationToken, ReviewInput, Task, TaskExit, Verdict};
+use ws_core::{
+    AppState, CancellationToken, CommentReviewer, MAX_REVIEWS_AT_ONCE, ReviewInput, Task, TaskExit,
+    Verdict,
+};
 use ws_protocol::UnixTime;
 use ws_protocol::comment::SignedComment;
 
 use crate::error::Failure;
 use crate::store::{self, Applied, Due, Failed, MAX_REVIEW_DELAY};
 
-/// How many comments one round claims, and so how many reviews one worker
-/// runs at once. A setting of the worker would replace this constant when
-/// a reviewer needs another bound.
-pub(crate) const ROUND_SIZE: i64 = 10;
+/// How many comments one round claims at most, and so how many reviews one
+/// worker runs at once. A reviewer that takes fewer at once
+/// ([`CommentReviewer::at_once`]) gets rounds of that size, see
+/// [`round_size`]: its claims then never wait for a turn and run out.
+pub(crate) const ROUND_SIZE: i64 = MAX_REVIEWS_AT_ONCE as i64;
+
+/// How many comments one round claims for `reviewer`: 1 to [`ROUND_SIZE`].
+fn round_size(reviewer: &dyn CommentReviewer) -> i64 {
+    i64::from(reviewer.at_once()).clamp(1, ROUND_SIZE)
+}
 
 /// How many comments of one account may wait for review at once. A send
 /// that would make it one more is refused with `too_many_waiting`.
@@ -231,9 +240,9 @@ pub struct Round {
 
 impl Round {
     /// Whether the loop waits [`POLL_INTERVAL`] before the next round:
-    /// this one was not full.
-    fn pauses(self) -> bool {
-        self.total() < usize::try_from(ROUND_SIZE).unwrap_or(usize::MAX)
+    /// this one held fewer than `size` comments.
+    fn pauses(self, size: i64) -> bool {
+        self.total() < usize::try_from(size).unwrap_or(usize::MAX)
     }
 
     fn total(self) -> usize {
@@ -290,9 +299,9 @@ fn input_of(envelope: &[u8]) -> Result<ReviewInput, Failure> {
 /// If the database fails, or the app state lacks the key directory, the
 /// published posts, the account standing or the block check.
 pub async fn review_round(state: &AppState) -> Result<Round, RoundError> {
-    if state.comment_reviewer().is_none() {
+    let Some(reviewer) = state.comment_reviewer() else {
         return Ok(Round::default());
-    }
+    };
     let pool = state.pool();
     let directory = state
         .key_directory()
@@ -310,7 +319,7 @@ pub async fn review_round(state: &AppState) -> Result<Round, RoundError> {
     let lease = UnixTime::from_secs(now.as_secs().saturating_add(LEASE));
     let mut round = Round::default();
     let mut asked = Vec::new();
-    for due in store::claim(pool, now, lease, ROUND_SIZE, CANDIDATES).await? {
+    for due in store::claim(pool, now, lease, round_size(reviewer), CANDIDATES).await? {
         if store::may_publish(pool, posts, standing, blocks, &due.account, &due.post_id).await? {
             asked.push(due);
         } else {
@@ -416,17 +425,17 @@ pub(crate) fn task() -> Task {
 }
 
 async fn run(state: AppState, shutdown: CancellationToken) -> TaskExit {
-    if state.comment_reviewer().is_none() {
+    let Some(size) = state.comment_reviewer().map(round_size) else {
         info!("comments: no reviewer is configured, so comments wait for one");
         return TaskExit::NothingToRun;
-    }
+    };
     loop {
         let round = tokio::select! {
             () = shutdown.cancelled() => return TaskExit::ShutDown,
             round = review_round(&state) => round,
         };
         match round {
-            Ok(round) if !round.pauses() => continue,
+            Ok(round) if !round.pauses(size) => continue,
             Ok(_) => {}
             Err(err) => warn!(error = %err, "comments: a review round failed"),
         }
