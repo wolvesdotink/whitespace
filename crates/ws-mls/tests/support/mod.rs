@@ -127,7 +127,8 @@ impl CertifiedClient {
     }
 
     /// Processes a serialized message. Returns the plaintext of an
-    /// application message, or `None` after merging a commit.
+    /// application message, or `None` after merging a commit or storing a
+    /// proposal.
     pub fn receive(&mut self, bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
         let message = MlsMessageIn::tls_deserialize_exact(bytes).map_err(|e| e.to_string())?;
         let protocol = message
@@ -143,6 +144,12 @@ impl CertifiedClient {
             ProcessedMessageContent::StagedCommitMessage(commit) => {
                 group
                     .merge_staged_commit(provider, *commit)
+                    .map_err(|e| e.to_string())?;
+                Ok(None)
+            }
+            ProcessedMessageContent::ProposalMessage(proposal) => {
+                group
+                    .store_pending_proposal(provider.storage(), *proposal)
                     .map_err(|e| e.to_string())?;
                 Ok(None)
             }
@@ -211,17 +218,20 @@ pub fn serialize_key_package(key_package: &KeyPackage) -> Vec<u8> {
 pub const INIT_KEY_AT: usize = 6;
 pub const ENCRYPTION_KEY_AT: usize = INIT_KEY_AT + 1568 + 2;
 
+/// The signature of `SignWithLabel` (RFC 9420, section 5.1.2).
+pub fn sign_with_label(signer: &DeviceSigner, label: &str, content: &[u8]) -> Vec<u8> {
+    let label = VLBytes::new(format!("MLS 1.0 {label}").into_bytes());
+    let content = VLBytes::new(content.to_vec());
+    let signed = (label, content).tls_serialize_detached().expect("encode");
+    signer.sign(&signed).expect("sign")
+}
+
 /// `package` with the ML-KEM key at `at` replaced by bytes that fail the
 /// FIPS 203 modulus check, signed again by `signer`. The leaf's signature,
 /// an empty extension list and the package's signature end the package, each
 /// signature with a two-byte length.
 pub fn with_broken_key(package: &[u8], at: usize, signer: &DeviceSigner) -> Vec<u8> {
-    let sign = |label: &str, content: &[u8]| {
-        let label = VLBytes::new(format!("MLS 1.0 {label}").into_bytes());
-        let content = VLBytes::new(content.to_vec());
-        let signed = (label, content).tls_serialize_detached().expect("encode");
-        signer.sign(&signed).expect("sign")
-    };
+    let sign = |label, content: &[u8]| sign_with_label(signer, label, content);
     let mut bytes = package.to_vec();
     bytes[at..at + 1568].fill(0xff);
     let package_end = bytes.len() - 4629;
