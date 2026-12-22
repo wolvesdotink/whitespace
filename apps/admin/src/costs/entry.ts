@@ -1,8 +1,9 @@
 // A cost entry as the form builds it, the body sent, the confirmation
 // question, and what the hub's answer means. The hub's rules own what an
-// entry may hold: the app checks nothing beyond what a form field's type
-// gives for free (a required field, the category as a choice). The amount
-// is typed as text and sent as typed, so no number ever holds it.
+// entry may hold: the app checks presence of the fields a person must
+// fill (id, amount, month of a cost, corrects of a correction) and no
+// other rule. The amount is typed as text and sent as typed, so no
+// number ever holds it.
 
 import type { components } from "@whitespace/api-client";
 import {
@@ -15,7 +16,7 @@ import {
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { type Refusal, refusalOf } from "../staff/refusal";
 
-type NewEntry = components["schemas"]["NewEntry"];
+export type NewEntry = components["schemas"]["NewEntry"];
 
 /** The categories the hub accepts, in the order the public read lists them. */
 export const CATEGORIES = [
@@ -84,74 +85,74 @@ export function bodyOf(draft: Draft): NewEntry {
   };
 }
 
-/** What the confirmation question says: the entry in words. */
-export function questionOf(
-  t: (id: AdminMessageId, values?: Record<string, string | number>) => string,
-  draft: Draft,
-): string {
+type T = (id: AdminMessageId, values?: Record<string, string | number>) => string;
+function categoryName(t: T, raw: string | null | undefined): string {
+  const cat = CATEGORIES.find((c) => c === raw);
+  return cat !== undefined ? t(`costs.cat.${cat}`) : String(raw);
+}
+
+/** What the confirmation question says: the entry in words, from the body sent. */
+export function questionOf(t: T, body: NewEntry): string {
   const parts: string[] = [];
-  if (draft.kind === "cost") {
+  const month = "month" in body ? body.month : undefined;
+  if (month !== undefined && month !== null) {
     parts.push(
       t("costs.question_cost", {
-        month: draft.month,
-        category: t(`costs.cat.${draft.category}`),
-        amount: draft.amount,
-        currency: draft.currency,
+        id: body.id,
+        month,
+        category: categoryName(t, body.category),
+        amount: body.amount,
+        currency: body.currency,
       }),
     );
   } else {
     parts.push(
       t("costs.question_correction", {
-        corrects: draft.corrects,
-        amount: draft.amount,
-        currency: draft.currency,
+        id: body.id,
+        corrects: String(("corrects" in body ? body.corrects : "") ?? ""),
+        amount: body.amount,
+        currency: body.currency,
       }),
     );
   }
-  if (draft.note !== "") parts.push(t("costs.question_note", { note: draft.note }));
+  if (body.note != null) parts.push(t("costs.question_note", { note: body.note }));
   parts.push(t("costs.question_once"));
   return parts.join(" ");
 }
 
 /** What the hub's answer to entering costs means for the form. */
 export type Sent =
-  | { readonly kind: "added" }
-  | { readonly kind: "already" }
   | { readonly kind: "lost" }
   | { readonly kind: "field"; readonly field: Field; readonly message: AdminMessageId }
   | { readonly kind: "conflict"; readonly message: AdminMessageId }
   | { readonly kind: "refused"; readonly refusal: Refusal };
 
-/** The field a pointer names, such as `/entries/0/month`. */
-function fieldOf(pointer: string | null): Field | null {
+/** The field and sentence for each pointer name the hub can send. */
+const FIELDS: Record<string, { field: Field; message: AdminMessageId }> = {
+  id: { field: "id", message: "costs.error.id" },
+  month: { field: "month", message: "costs.error.month" },
+  category: { field: "category", message: "costs.error.category" },
+  amount: { field: "amount", message: "costs.error.amount" },
+  currency: { field: "currency", message: "costs.error.currency" },
+  note: { field: "note", message: "costs.error.note" },
+  corrects: { field: "corrects", message: "costs.error.corrects" },
+};
+
+/** The field and message a pointer names, such as `/entries/0/month`. */
+function fieldMessageOf(pointer: string | null): { field: Field; message: AdminMessageId } | null {
   if (pointer === null) return null;
   const match = /^\/entries\/\d+\/(\w+)$/.exec(pointer);
   if (match === null) return null;
-  const name = match[1];
-  if (
-    name === "id" ||
-    name === "month" ||
-    name === "category" ||
-    name === "amount" ||
-    name === "currency" ||
-    name === "note" ||
-    name === "corrects"
-  ) {
-    return name;
-  }
-  return null;
+  return FIELDS[match[1] ?? ""] ?? null;
 }
 
-/** The sentence for each field a pointer can name. */
-const FIELD_MESSAGES: Record<Field, AdminMessageId> = {
-  id: "costs.error.id",
-  month: "costs.error.month",
-  category: "costs.error.category",
-  amount: "costs.error.amount",
-  currency: "costs.error.currency",
-  note: "costs.error.note",
-  corrects: "costs.error.corrects",
-};
+/** The first required field that is empty, or null when all are filled. */
+export function missingOf(d: Draft): Field | null {
+  if (d.id === "") return "id";
+  if (d.kind === "cost" && d.month === "") return "month";
+  if (d.kind === "correction" && d.corrects === "") return "corrects";
+  return d.amount === "" ? "amount" : null;
+}
 
 export function sentOf(error: ApiError): Sent {
   if (error.kind === "network" || error.kind === "response") return { kind: "lost" };
@@ -162,10 +163,8 @@ export function sentOf(error: ApiError): Sent {
 function problemSent(problem: ApiProblem): Sent {
   const cost = knownCode(problem, costProblemCodes);
   if (cost === "invalid_entry") {
-    const field = fieldOf(problem.read().pointer);
-    if (field !== null) {
-      return { kind: "field", field, message: FIELD_MESSAGES[field] };
-    }
+    const found = fieldMessageOf(problem.read().pointer);
+    if (found !== null) return { kind: "field", ...found };
     return { kind: "refused", refusal: "refusal.other" };
   }
   if (cost === "entry_conflict") {

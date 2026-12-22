@@ -13,6 +13,7 @@
 // and a device forgotten again, leaving nothing of the case behind. Every step is walked with the keyboard and
 // checked by axe in light and dark, and at 360 wide.
 
+import { randomBytes } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { scene } from "@whitespace/crypto/test-png";
 import { createIntl } from "react-intl";
@@ -917,6 +918,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   ]);
 
   // The first owner enters a cost through the Costs section.
+  const costRunId = `test-${randomBytes(6).toString("hex")}`;
   const costsLink = page
     .getByRole("navigation")
     .getByRole("link", { name: en["costs.title"], exact: true });
@@ -928,15 +930,18 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const costsMonth = page.getByRole("textbox", { name: en["costs.field.month"] });
   const costsAmount = page.getByRole("textbox", { name: en["costs.field.amount"] });
   const costsNote = page.getByRole("textbox", { name: en["costs.field.note"] });
-  await costsId.fill("test-2026-11-servers");
+  await costsId.fill(costRunId);
   await costsMonth.fill("2026-11");
   await page.getByRole("button", { name: en["costs.cat.infrastructure"] }).click();
   await costsAmount.fill("182.40");
   await costsNote.fill("invoice R-4711");
   await checkStep(page, "costs form", shoot);
   await page.getByRole("button", { name: en["costs.submit"] }).click();
-  const costsQuestion = page.getByText("Enter a cost of 182.40 EUR for 2026-11", { exact: false });
+  const costsQuestion = page.getByText(`Enter ${costRunId}`, { exact: false });
   await expect(costsQuestion.locator("..")).toBeFocused();
+  await expect(costsQuestion).toContainText("182.40 EUR");
+  await expect(costsQuestion).toContainText("2026-11");
+  await expect(costsQuestion).toContainText("Infrastructure");
   await expect(costsQuestion).toContainText("invoice R-4711");
   await expect(costsQuestion).toContainText(en["costs.question_once"]);
   await checkStep(page, "costs question", shoot);
@@ -951,19 +956,22 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await page.getByRole("button", { name: en["costs.confirm"] }).click();
   await expect(page.getByRole("button", { name: en["costs.sending"] })).toBeVisible();
   releaseCosts();
+  await expect(page.getByText(en["costs.added"])).toBeVisible();
   await expectAnnounced(page, "announcement", en["costs.added"]);
   await page.unroute("**/costs/entries");
   // After an addition the form is empty for the next entry and the id field has focus.
   await expect(costsId).toHaveValue("");
+  await expect(costsId).toBeFocused();
   await expect(costsAmount).toHaveValue("");
   await expect(costsNote).toHaveValue("");
   // Sending the same entry again answers "already there".
-  await costsId.fill("test-2026-11-servers");
+  await costsId.fill(costRunId);
   await costsMonth.fill("2026-11");
   await costsAmount.fill("182.40");
   await costsNote.fill("invoice R-4711");
   await page.getByRole("button", { name: en["costs.submit"] }).click();
   await page.getByRole("button", { name: en["costs.confirm"] }).click();
+  await expect(page.getByText(en["costs.already"])).toBeVisible();
   await expectAnnounced(page, "announcement", en["costs.already"]);
   // The staff log shows the entry.
   const costsLog = await admin.owner.log();

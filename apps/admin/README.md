@@ -155,16 +155,16 @@ The section holds a form that enters one cost entry at a time through signed `PO
 | --- | --- | --- |
 | A cost entry, `POST /costs/entries`, signed | each confirmed question below | that this member entered this entry, and when |
 
-The amount is typed as text. The app sends the characters as the person typed them, without parsing, rounding or reformatting. No JavaScript `Number` or `BigInt` ever holds the amount: the string goes from the text field to the request body. The hub checks every rule of an entry; the app checks nothing beyond what a form field's type gives for free.
+The amount is typed as text. The app sends the characters as the person typed them, without parsing, rounding or reformatting. No JavaScript `Number` or `BigInt` ever holds the amount: the string goes from the text field to the request body. The hub checks every rule of an entry; the app checks presence of the fields a person must fill (id, amount, month of a cost, corrects of a correction) and no other rule.
 
 Before the request goes out, the person sees the entry in words (month or corrected entry, category, amount with currency, note) and confirms, following the pattern the app has for an action that cannot be undone (see "Enrolling a member", the reboot of a server). After an addition the form is empty for the next entry and focus stands on the id field, so a person who enters ten invoices starts each at the same place. After a lost answer the person may send the same entry again: the hub answers "already there", and the app says so without alarm. An `invalid_entry` with a pointer shows at the field its pointer names, in a sentence the app holds per member. An `entry_conflict` shows at the id field.
 
-The entry lives in the form's state and goes with the screen; nothing reaches storage, the address or a cache.
+The entry lives in the form's state and goes with the screen; nothing reaches storage, the address or a cache. The browser test enters one cost through this form, signed like every other hub request.
 
 ### Decisions
 
 - **One entry per request, not several.** The route takes up to 120, but a person at a screen enters one at a time, confirms each, and reads the answer before the next. A batch upload is a later change. Rejected: a form that collects several entries and sends them in one request, which delays the feedback and complicates the question.
-- **No check in the app beyond the form's.** The hub owns every rule of an entry. Duplicating them in the app would drift. The form's own checks (a required field, the category as a choice) catch the most common slips; the hub's answer with its pointer handles the rest. Rejected: client-side validation of the amount format, the month range and the id characters, which would be a second copy of the hub's rules.
+- **Only a presence check in the app.** The hub owns every rule of an entry. The app checks that the fields a person must fill are not empty, so a blank form does not open a question. The hub's answer with its pointer handles the rest. Rejected: client-side validation of the amount format, the month range and the id characters, which would be a second copy of the hub's rules that drifts.
 - **The amount typed as text.** A decimal string holds its trailing zeros and its sign. A JavaScript `Number` rounds and loses trailing zeros; `BigInt` has no point. So the amount is a string from the text field to the request body. Rejected: parsing the input into a number, which would round "0.10" to "0.1" and change "00182.40" to "182.4", both of which the hub would refuse.
 - **The confirmation names the entry once more.** A cost entry cannot be taken back. The question says what goes in, one last time. Rejected: sending without a question, which the app does for no action that cannot be undone.
 

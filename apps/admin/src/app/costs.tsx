@@ -5,7 +5,7 @@
 import type { StaffClient } from "@whitespace/crypto";
 import { Notice, Panel, PillButton, Text, TextField, useTheme, webElement } from "@whitespace/ui";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { type Pressable, type TextInput, View } from "react-native";
 import {
   bodyOf,
   CATEGORIES,
@@ -13,11 +13,14 @@ import {
   type Draft,
   EMPTY_DRAFT,
   type Field,
+  missingOf,
+  type NewEntry,
   questionOf,
   sentOf,
 } from "../costs/entry";
 import { useDevice } from "../device/DeviceProvider";
 import { useText } from "../i18n";
+import { Choice } from "../moderation/form";
 import { Heading } from "../screens/Heading";
 import { readsMeAgain } from "../staff/refusal";
 import { sectionsFor } from "../staff/sections";
@@ -29,7 +32,7 @@ export default function Costs() {
   const allowed = sectionsFor(step.me.permissions).some((section) => section.href === "/costs");
   return (
     <>
-      <Heading>{t("costs.title")}</Heading>
+      <Heading key={String(allowed)}>{t("costs.title")}</Heading>
       {!allowed ? <Text>{t("costs.not_in_role")}</Text> : <CostsForm client={step.client} />}
     </>
   );
@@ -41,16 +44,16 @@ type Stage =
       readonly fieldError: FieldError | null;
       readonly refusal: string | null;
     }
-  | { readonly kind: "asking"; readonly body: ReturnType<typeof bodyOf>; readonly draft: Draft }
+  | { readonly kind: "asking"; readonly body: NewEntry; readonly draft: Draft }
   | {
       readonly kind: "sending";
-      readonly body: ReturnType<typeof bodyOf>;
+      readonly body: NewEntry;
       readonly draft: Draft;
       readonly asked: boolean;
     }
   | {
       readonly kind: "lost";
-      readonly body: ReturnType<typeof bodyOf>;
+      readonly body: NewEntry;
       readonly draft: Draft;
       readonly refusal: string | null;
     };
@@ -60,17 +63,21 @@ interface FieldError {
   readonly message: string;
 }
 
+type SuccessKind = "costs.added" | "costs.already" | null;
+
 function CostsForm({ client }: { client: StaffClient }) {
   const t = useText();
   const theme = useTheme();
   const { announce, readMe } = useDevice();
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [stage, setStage] = useState<Stage>({ kind: "editing", fieldError: null, refusal: null });
+  const [success, setSuccess] = useState<SuccessKind>(null);
   const question = useRef<ComponentRef<typeof View>>(null);
-  const button = useRef<ComponentRef<typeof View>>(null);
-  const idField = useRef<ComponentRef<typeof View>>(null);
+  const button = useRef<ComponentRef<typeof Pressable>>(null);
+  const idField = useRef<ComponentRef<typeof TextInput>>(null);
   const toButton = useRef(false);
   const toId = useRef(false);
+  const sending = useRef(false);
   const abort = useRef(new AbortController());
   useEffect(() => () => abort.current.abort(), []);
   useEffect(() => {
@@ -85,26 +92,38 @@ function CostsForm({ client }: { client: StaffClient }) {
 
   const change = (next: Partial<Draft>) => {
     setDraft({ ...draft, ...next });
+    setSuccess(null);
     if (stage.kind === "editing" && (stage.fieldError !== null || stage.refusal !== null))
       setStage({ kind: "editing", fieldError: null, refusal: null });
   };
 
   const ask = () => {
+    const missing = missingOf(draft);
+    if (missing !== null) {
+      setStage({
+        kind: "editing",
+        fieldError: { field: missing, message: t("costs.required") },
+        refusal: null,
+      });
+      return;
+    }
     const body = bodyOf(draft);
+    setSuccess(null);
     setStage({ kind: "asking", body, draft });
   };
 
-  const send = async (body: ReturnType<typeof bodyOf>, d: Draft, asked: boolean) => {
+  const send = async (body: NewEntry, d: Draft, asked: boolean) => {
+    if (sending.current) return;
+    sending.current = true;
     setStage({ kind: "sending", body, draft: d, asked });
     const answer = await client.enterCosts([body], abort.current.signal);
+    sending.current = false;
     if (abort.current.signal.aborted) return;
     if (answer.ok) {
       const wasAlready = answer.data.added === 0;
-      if (wasAlready) {
-        announce("costs.already");
-      } else {
-        announce("costs.added");
-      }
+      const key = wasAlready ? "costs.already" : "costs.added";
+      announce(key);
+      setSuccess(key);
       setDraft(EMPTY_DRAFT);
       toId.current = true;
       setStage({ kind: "editing", fieldError: null, refusal: null });
@@ -113,9 +132,6 @@ function CostsForm({ client }: { client: StaffClient }) {
     const sent = sentOf(answer.error);
     toButton.current = true;
     switch (sent.kind) {
-      case "added":
-      case "already":
-        return;
       case "lost":
         return setStage({ kind: "lost", body, draft: d, refusal: null });
       case "field":
@@ -143,6 +159,11 @@ function CostsForm({ client }: { client: StaffClient }) {
   const kept = stage.kind === "lost" || (stage.kind === "sending" && !stage.asked);
   const showQuestion = stage.kind === "asking" || (stage.kind === "sending" && stage.asked);
 
+  const fieldProps = (field: Field): { error: string } | Record<string, never> =>
+    stage.kind === "editing" && stage.fieldError?.field === field
+      ? { error: stage.fieldError.message }
+      : {};
+
   return (
     <>
       <Panel>
@@ -154,33 +175,29 @@ function CostsForm({ client }: { client: StaffClient }) {
           <Text variant="title" level={2}>
             {t("costs.form_title")}
           </Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-            {(["cost", "correction"] as const).map((k) => (
-              <PillButton
-                key={k}
-                active={draft.kind === k}
-                label={t(`costs.kind.${k}`)}
-                disabled={locked}
-                onPress={() => change({ kind: k })}
-              />
-            ))}
-          </View>
-          <View ref={idField} tabIndex={-1}>
-            <TextField
-              testID="costs-id"
-              label={t("costs.field.id")}
-              hint={t("costs.field.id_hint")}
-              value={draft.id}
-              onChangeText={(id) => change({ id })}
-              autoCapitalize="none"
-              autoCorrect={false}
-              disabled={locked}
-              {...(stage.kind === "editing" &&
-                stage.fieldError?.field === "id" && {
-                  error: stage.fieldError.message,
-                })}
-            />
-          </View>
+          <Choice
+            label={t("costs.kind_label")}
+            options={(["cost", "correction"] as const).map((k) => ({
+              value: k,
+              label: t(`costs.kind.${k}`),
+            }))}
+            chosen={draft.kind}
+            onChoose={(k) => change({ kind: k })}
+            error={undefined}
+            disabled={locked}
+          />
+          <TextField
+            ref={idField}
+            testID="costs-id"
+            label={t("costs.field.id")}
+            hint={t("costs.field.id_hint")}
+            value={draft.id}
+            onChangeText={(id) => change({ id })}
+            autoCapitalize="none"
+            autoCorrect={false}
+            disabled={locked}
+            {...fieldProps("id")}
+          />
           {draft.kind === "cost" ? (
             <>
               <TextField
@@ -192,28 +209,19 @@ function CostsForm({ client }: { client: StaffClient }) {
                 autoCapitalize="none"
                 autoCorrect={false}
                 disabled={locked}
-                {...(stage.kind === "editing" &&
-                  stage.fieldError?.field === "month" && {
-                    error: stage.fieldError.message,
-                  })}
+                {...fieldProps("month")}
               />
-              <View style={{ gap: theme.space.xs }}>
-                <Text tone="muted">{t("costs.field.category")}</Text>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-                  {CATEGORIES.map((cat) => (
-                    <PillButton
-                      key={cat}
-                      active={draft.category === cat}
-                      label={t(`costs.cat.${cat}`)}
-                      disabled={locked}
-                      onPress={() => change({ category: cat })}
-                    />
-                  ))}
-                </View>
-                {stage.kind === "editing" && stage.fieldError?.field === "category" && (
-                  <Notice text={stage.fieldError.message} />
-                )}
-              </View>
+              <Choice
+                label={t("costs.field.category")}
+                options={CATEGORIES.map((cat) => ({
+                  value: cat,
+                  label: t(`costs.cat.${cat}`),
+                }))}
+                chosen={draft.category}
+                onChoose={(cat) => change({ category: cat })}
+                error={fieldProps("category").error}
+                disabled={locked}
+              />
             </>
           ) : (
             <TextField
@@ -225,10 +233,7 @@ function CostsForm({ client }: { client: StaffClient }) {
               autoCapitalize="none"
               autoCorrect={false}
               disabled={locked}
-              {...(stage.kind === "editing" &&
-                stage.fieldError?.field === "corrects" && {
-                  error: stage.fieldError.message,
-                })}
+              {...fieldProps("corrects")}
             />
           )}
           <TextField
@@ -240,28 +245,19 @@ function CostsForm({ client }: { client: StaffClient }) {
             autoCapitalize="none"
             autoCorrect={false}
             disabled={locked}
-            {...(stage.kind === "editing" &&
-              stage.fieldError?.field === "amount" && {
-                error: stage.fieldError.message,
-              })}
+            {...fieldProps("amount")}
           />
-          <View style={{ gap: theme.space.xs }}>
-            <Text tone="muted">{t("costs.field.currency")}</Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-              {CURRENCIES.map((cur) => (
-                <PillButton
-                  key={cur}
-                  active={draft.currency === cur}
-                  label={cur}
-                  disabled={locked}
-                  onPress={() => change({ currency: cur })}
-                />
-              ))}
-            </View>
-            {stage.kind === "editing" && stage.fieldError?.field === "currency" && (
-              <Notice text={stage.fieldError.message} />
-            )}
-          </View>
+          <Choice
+            label={t("costs.field.currency")}
+            options={CURRENCIES.map((cur) => ({
+              value: cur,
+              label: cur,
+            }))}
+            chosen={draft.currency}
+            onChoose={(cur) => change({ currency: cur })}
+            error={fieldProps("currency").error}
+            disabled={locked}
+          />
           <TextField
             testID="costs-note"
             label={t("costs.field.note")}
@@ -269,20 +265,17 @@ function CostsForm({ client }: { client: StaffClient }) {
             value={draft.note}
             onChangeText={(note) => change({ note })}
             disabled={locked}
-            multiline
-            {...(stage.kind === "editing" &&
-              stage.fieldError?.field === "note" && {
-                error: stage.fieldError.message,
-              })}
+            {...fieldProps("note")}
           />
+          {success !== null && <Text>{t(success)}</Text>}
           {kept && <Notice text={t("costs.lost")} />}
-          {stage.kind === "editing" && stage.refusal !== null && <Notice text={stage.refusal} />}
+          {(stage.kind === "editing" || stage.kind === "lost") && stage.refusal !== null && (
+            <Notice text={stage.refusal} />
+          )}
           {showQuestion ? (
             <View style={{ gap: theme.space.md }}>
               <View ref={question} tabIndex={-1}>
-                <Text role="alert">
-                  {questionOf(t, stage.kind === "asking" ? stage.draft : stage.draft)}
-                </Text>
+                <Text role="alert">{questionOf(t, stage.body)}</Text>
               </View>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
                 <PillButton
@@ -302,8 +295,9 @@ function CostsForm({ client }: { client: StaffClient }) {
               </View>
             </View>
           ) : (
-            <View ref={button} tabIndex={-1} style={{ alignItems: "flex-start" }}>
+            <View style={{ alignItems: "flex-start" }}>
               <PillButton
+                ref={button}
                 variant="primary"
                 label={t(
                   stage.kind === "sending"
