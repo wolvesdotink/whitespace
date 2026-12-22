@@ -9852,7 +9852,13 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`public, no-cache`"
+                "description": "`public, no-cache`, or `no-store` with a reading pass"
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`whitespace-reading-pass`"
               }
             },
             "content": {
@@ -9870,7 +9876,13 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`public, max-age=60`"
+                "description": "`public, max-age=60`, or `no-store` with a reading pass"
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`whitespace-reading-pass`"
               }
             },
             "content": {
@@ -9898,7 +9910,13 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`public, max-age=60`"
+                "description": "`public, max-age=60`, or `no-store` with a reading pass"
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`whitespace-reading-pass`"
               }
             },
             "content": {
@@ -10254,7 +10272,13 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`public, no-cache`"
+                "description": "`public, no-cache`, or `no-store` with a reading pass"
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`whitespace-reading-pass`"
               }
             },
             "content": {
@@ -10272,7 +10296,13 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`public, max-age=60`"
+                "description": "`public, max-age=60`, or `no-store` with a reading pass"
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`whitespace-reading-pass`"
               }
             },
             "content": {
@@ -10340,7 +10370,13 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`public, no-cache`"
+                "description": "`public, no-cache`, or `no-store` with a reading pass"
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`whitespace-reading-pass`"
               }
             },
             "content": {
@@ -10368,7 +10404,13 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`public, max-age=60`"
+                "description": "`public, max-age=60`, or `no-store` with a reading pass"
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`whitespace-reading-pass`"
               }
             },
             "content": {

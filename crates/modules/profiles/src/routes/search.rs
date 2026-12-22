@@ -134,7 +134,10 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
             status = 200,
             description = "The matching profiles.",
             body = SearchPage,
-            headers(("Cache-Control" = String, description = "`public, no-cache`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, no-cache`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
         (
             status = 400,
@@ -147,7 +150,10 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
                            `invalid_limit`: limit is not a whole number from 1 to 50.",
             body = Problem,
             content_type = "application/problem+json",
-            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, max-age=60`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
         (status = 401, description = ws_core::READING_PASS_REFUSED, body = Problem, content_type = "application/problem+json"),
     ),
