@@ -14,6 +14,16 @@ before() { [ "${1:-0}" -lt $((now + $2 * 3600)) ]; }
 
 mapfile -t failed < <(systemctl list-units --failed --plain --no-legend | awk '$1 != "whitespace-check.service" { print $1 }')
 [ ${#failed[@]} -eq 0 ] || late+=("failed: ${failed[*]}")
+# systemd never calls a service failed that it starts again and again.
+for unit in ws@api ws@worker caddy postgresql@19-main nftables whitespace-{files,database}-backup.timer; do
+  systemctl is-enabled -q "$unit" 2>/dev/null || continue
+  since=$(date -d "$(systemctl show -P ActiveEnterTimestamp "$unit")" +%s) restarts=$(systemctl show -P NRestarts "$unit")
+  if ! systemctl is-active -q "$unit"; then
+    late+=("$unit is not running")
+  elif [ "${restarts:-0}" -gt 0 ] && [ $(($(date +%s) - since)) -lt 60 ]; then
+    late+=("$unit was started again within the last minute")
+  fi
+done
 
 if [ -d /etc/whitespace/certificates ]; then
   for role in media directory grant; do
@@ -35,13 +45,13 @@ if [ -d /etc/pgbackrest ]; then
   # Writes to the log and waits until the backups hold it.
   runuser -u postgres -- pgbackrest --stanza=whitespace check >/dev/null || late+=("the database's log does not reach the backups")
   # Such as a step of an account's deletion, see docs/data-export-and-deletion.md.
-  dead=$(cd / && runuser -u postgres -- psql -Atc "SELECT count(*) FROM ws_core.deliveries WHERE status = 'dead'" whitespace)
-  [ "${dead:-0}" -eq 0 ] || late+=("$dead background steps stopped for good and wait for you")
+  dead=$(cd / && runuser -u postgres -- psql -Atc "SELECT count(*) FROM ws_core.deliveries WHERE status = 'dead'" whitespace) || dead="an unknown number of"
+  [ "$dead" = 0 ] || late+=("$dead background steps stopped for good and wait for you")
 fi
 
 [ ${#late[@]} -gt 0 ] || exit 0
 for line in "${late[@]}"; do
   echo "$line"
-  curl -sS --max-time 20 -o /dev/null --data-raw "$(hostname): $line" "$ALERT_URL"
+  curl -fsS --max-time 20 -o /dev/null --data-raw "$(hostname): $line" "$ALERT_URL"
 done
 exit 1
