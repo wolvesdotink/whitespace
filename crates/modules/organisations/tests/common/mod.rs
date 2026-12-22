@@ -272,26 +272,27 @@ impl TestBlockCheck {
 }
 
 impl BlockCheck for TestBlockCheck {
-    fn blocked_between<'a>(
+    fn blocked_among<'a>(
         &'a self,
         conn: &'a mut sqlx::PgConnection,
-        a: &'a AccountId,
-        b: &'a AccountId,
-    ) -> LookupFuture<'a, bool> {
+        account: &'a AccountId,
+        others: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
         Box::pin(async move {
-            let found: bool = sqlx::query_scalar(
-                "SELECT EXISTS (
-                     SELECT 1 FROM test_social_blocks
-                     WHERE (blocker = $1 AND blocked = $2)
-                        OR (blocker = $2 AND blocked = $1)
-                 )",
+            let others: Vec<&[u8]> = others.iter().map(|a| &a.as_bytes()[..]).collect();
+            let rows: Vec<[u8; 16]> = sqlx::query_scalar(
+                "SELECT blocked FROM test_social_blocks
+                 WHERE blocker = $1 AND blocked = ANY($2)
+                 UNION
+                 SELECT blocker FROM test_social_blocks
+                 WHERE blocked = $1 AND blocker = ANY($2)",
             )
-            .bind(&a.as_bytes()[..])
-            .bind(&b.as_bytes()[..])
-            .fetch_one(&mut *conn)
+            .bind(&account.as_bytes()[..])
+            .bind(&others)
+            .fetch_all(&mut *conn)
             .await
             .map_err(LookupError::Database)?;
-            Ok(found)
+            Ok(rows.into_iter().map(AccountId::from_bytes).collect())
         })
     }
 }
