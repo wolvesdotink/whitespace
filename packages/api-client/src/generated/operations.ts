@@ -426,6 +426,14 @@ export const operationTable = {
       }
     }
   },
+  "/profiles/search": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/profiles/{handle}": {
     "get": {
       "signed": false,
