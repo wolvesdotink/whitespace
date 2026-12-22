@@ -445,7 +445,7 @@ Decisions:
 
 A story ends 86400 seconds after the publication time the hub signed (stories protocol section 8). The hub lists it until then by its clock; the viewer stops 300 seconds before then by its own, so that a viewer whose clock is behind by up to the skew never shows an ended story. A story the hub served shortly before its end therefore often fails with `expired` on the device. That is the clocks differing within the skew, not a fault of the hub, so `readAccountStories` leaves such a story out without counting it in `failed`. `VerifiedStory.expiresAt` lets the app stop showing a story it holds without asking again: stop once the greater of the clock and the viewer's `clockFloor`, plus 300 seconds, reaches it. The floor matters: with the clock alone, a device whose clock was set back would show an ended story again.
 
-Image stories fail with `image_story_not_supported` in `verifyStory`, and `signStory` signs text only: the hub publishes no image story yet.
+The hub publishes image stories, but the client core does not sign or verify them yet: `signStory` signs text only, and `verifyStory` fails with `image_story_not_supported` for an image story.
 
 Decisions:
 

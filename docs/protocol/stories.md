@@ -225,7 +225,7 @@ The hub MUST require a signed request of identity section 10 from the story's ac
 
 Then it signs the publication record of posts section 12.4 with P, by a clock that never goes back, and serves it with the story. A retry of a publication it performed gets the same record, and it never publishes a deleted story id again. A story the hub refused with `expired` is not sent again: the app signs a new story, and for an image a new manifest, by its clock at that moment. The hub lists a story until E by its clock, and from E on refuses to serve the story, its record and its media, except for the archive and collaboration records of storage section 17.3 and for the creator's own account export, which holds what the hub still keeps.
 
-The hub's stories module, `crates/modules/stories`, implements this section for text stories. A refusal is a problem details object with the code in its `code` member, as for posts.
+The hub's stories module, `crates/modules/stories`, implements this section for text and image stories. For an image story the manifest must already be published through `PUT /media/manifests/{id}` before the story is sent; publishing both in one request is a later change. A refusal is a problem details object with the code in its `code` member, as for posts.
 
 ## 11. Versioning and extension
 

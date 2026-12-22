@@ -1,25 +1,28 @@
-//! The stories module: publishing text stories, serving an account's live
-//! stories until each ends, and deleting them, in the Postgres schema
-//! `stories`.
+//! The stories module: publishing text and image stories, serving an
+//! account's live stories until each ends, and deleting them, in the
+//! Postgres schema `stories`.
 //!
 //! A story is the signed envelope of section 7 of
-//! `docs/protocol/stories.md`. The hub publishes a text story by section
-//! 10, with its own clock as now and as the publication time P, signs the
+//! `docs/protocol/stories.md`. The hub publishes a story by section 10,
+//! with its own clock as now and as the publication time P, signs the
 //! publication record of the posts protocol with P through the
 //! [`ws_core::HubRecordSigner`], and serves both exactly as stored until
-//! the story ends at P plus 86400 seconds. From then on no route but the
-//! owner's own export serves the story or its record, whatever the
-//! worker's task has done; the task removes ended rows. Image stories are refused: they need the media
-//! manifest and the media gate, a later change.
+//! the story ends at P plus 86400 seconds. For an image story the
+//! manifest must already be published through the media module, and the
+//! hub serves it with the manifest, display hints and delisted objects,
+//! as the posts module does for a post with images. From then on no route
+//! but the owner's own export serves the story or its record, whatever
+//! the worker's task has done; the task removes ended rows.
 //!
 //! The module reads key standings and the hub clock through
 //! [`ws_core::KeyDirectory`], account standings through
 //! [`ws_core::AccountStanding`], whom an account follows through
-//! [`ws_core::FollowGraph`], and the signed directory answers it serves
-//! through [`ws_core::HubDirectory`]. It depends on no other module
-//! crate, reads no other module's tables, publishes no events and keeps
-//! nothing about who read a story. The README holds the routes, the
-//! refusals and the decisions; `src/store.rs` the locks.
+//! [`ws_core::FollowGraph`], the signed directory answers it serves
+//! through [`ws_core::HubDirectory`], and the media manifests through
+//! [`ws_core::ManifestRecords`]. It depends on no other module crate,
+//! reads no other module's tables, publishes no events and keeps nothing
+//! about who read a story. The README holds the routes, the refusals and
+//! the decisions; `src/store.rs` the locks.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -51,15 +54,18 @@ mod store;
 use std::sync::Arc;
 use std::time::Duration;
 
+use sqlx::PgConnection;
 use tracing::warn;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, CancellationToken, Migration, Module, Subscription, Task, TaskExit,
+    AccountExport, AppState, CancellationToken, KeyDirectory, LookupError, LookupFuture,
+    ManifestUsers, Migration, Module, Subscription, Task, TaskExit,
 };
+use ws_protocol::ContentId;
 
 pub use routes::{
-    BODY_LIMIT_BYTES, FollowedStories, FollowedStory, NewStory, StoryDirectory, StoryOrder,
-    StoryPage, StoryPublished, StoryView,
+    BODY_LIMIT_BYTES, DisplayHints, FollowedStories, FollowedStory, NewStory, StoryDirectory,
+    StoryOrder, StoryPage, StoryPublished, StoryView,
 };
 pub use store::{MAX_FOLLOWED_WITH_STORIES, MAX_LIVE_STORIES};
 
@@ -67,6 +73,95 @@ pub use store::{MAX_FOLLOWED_WITH_STORIES, MAX_LIVE_STORIES};
 /// ended story's row stays about this long after its end while the worker
 /// runs, served only in its owner's export.
 pub const REMOVAL_INTERVAL: Duration = Duration::from_secs(300);
+
+/// The module's answer to the media module: whether a live story names a
+/// manifest. A story holds its manifest only while it is live by the hub
+/// clock.
+pub struct StoriesManifests {
+    directory: Box<dyn KeyDirectory>,
+}
+
+impl std::fmt::Debug for StoriesManifests {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoriesManifests").finish_non_exhaustive()
+    }
+}
+
+impl StoriesManifests {
+    /// A manifest check that reads the hub clock through `directory`.
+    pub fn new(directory: impl KeyDirectory) -> Self {
+        Self {
+            directory: Box::new(directory),
+        }
+    }
+
+    /// Whether a live, non-deleted, non-ended story names `manifest_id`.
+    pub fn names_manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let now = self.directory.peek_hub_clock(conn).await?;
+            let ended = i64::try_from(
+                now.as_secs()
+                    .saturating_sub(ws_protocol::limits::STORY_LIFETIME_SECS),
+            )
+            .map_err(|_| LookupError::Internal("a time beyond the database"))?;
+            store::names_manifest(conn, manifest_id, ended)
+                .await
+                .map_err(LookupError::Database)
+        })
+    }
+}
+
+/// A [`ManifestUsers`] that checks both a primary (posts) and a
+/// secondary (stories) source. The media module's deletion calls
+/// [`ManifestUsers::names_manifest`]: this returns true when either
+/// a post or a live story names the manifest.
+pub struct ChainedManifestUsers<P: ManifestUsers> {
+    primary: P,
+    stories: StoriesManifests,
+}
+
+impl<P: ManifestUsers + std::fmt::Debug> std::fmt::Debug for ChainedManifestUsers<P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChainedManifestUsers")
+            .field("primary", &self.primary)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<P: ManifestUsers> ChainedManifestUsers<P> {
+    /// Wraps `primary` and adds the stories module's check through
+    /// `stories`.
+    pub fn new(primary: P, stories: StoriesManifests) -> Self {
+        Self { primary, stories }
+    }
+}
+
+impl<P: ManifestUsers> ManifestUsers for ChainedManifestUsers<P> {
+    fn names_manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            if self.primary.names_manifest(conn, manifest_id).await? {
+                return Ok(true);
+            }
+            self.stories.names_manifest(conn, manifest_id).await
+        })
+    }
+
+    fn post_manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<ContentId>> {
+        self.primary.post_manifest(conn, post_id)
+    }
+}
 
 /// The stories module.
 #[derive(Debug, Default)]
@@ -85,11 +180,14 @@ impl Module for Stories {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "stories",
-            include_str!("../migrations/0001_stories.sql"),
-        )]
+        vec![
+            Migration::new(1, "stories", include_str!("../migrations/0001_stories.sql")),
+            Migration::new(
+                2,
+                "stories",
+                include_str!("../migrations/0002_manifest.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
