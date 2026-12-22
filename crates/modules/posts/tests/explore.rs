@@ -71,6 +71,7 @@ async fn two_requests_in_one_period_agree_when_the_clock_moved(pool: PgPool) {
     second.assert_status(StatusCode::OK);
     assert_eq!(first.post_ids(), second.post_ids());
     assert_eq!(first.body["rule"], "explore_sample");
+    assert_eq!(first.header("cache-control"), Some("no-store"));
 }
 
 #[sqlx::test(migrations = false)]
@@ -178,22 +179,6 @@ async fn a_cursor_of_an_earlier_period_starts_anew(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn explore_has_no_store(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let c = site.creator(account(1), 1).await;
-    publish_at(&site, &c, "X", START).await;
-    site.set_clock(EXPLORE_AT).await;
-    let r = site.call("GET", &explore_path(""), None).await;
-    r.assert_status(StatusCode::OK);
-    let cc = r
-        .headers
-        .get("cache-control")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    assert_eq!(cc, "no-store");
-}
-
-#[sqlx::test(migrations = false)]
 async fn two_first_requests_at_once_draw_one_sample(pool: PgPool) {
     let site = Site::start(pool).await;
     let c = site.creator(account(1), 1).await;
@@ -214,7 +199,7 @@ async fn two_first_requests_at_once_draw_one_sample(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn more_candidates_than_the_cap_and_old_posts_can_appear(pool: PgPool) {
+async fn a_sample_is_full_and_holds_posts_of_its_window_only(pool: PgPool) {
     let site = Site::start(pool).await;
     // The draw happens a window and a period after START, so its window
     // is `[START + period, START + period + window)`. Three posts from
@@ -239,6 +224,11 @@ async fn more_candidates_than_the_cap_and_old_posts_can_appear(pool: PgPool) {
     }
     for j in 0..3u64 {
         outside.push(publish_at(&site, &late, &format!("late{j}"), drawn_at + j).await);
+    }
+    // Two accounts the hub deleted: the sample takes the next posts
+    // instead, and 504 are left to fill it.
+    for i in [169u8, 170] {
+        TestStanding::delete(&site.pool, account(i)).await;
     }
     let all = walk(&site, 50).await;
     assert_eq!(all.len(), 500, "sample capped at 500, got {}", all.len());
