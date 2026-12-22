@@ -9,7 +9,7 @@ import { NAMED_LABELS } from "../i18n/namedLabels";
 import type { AccountApi, ComplaintAbout } from "../session/controller";
 import { mayHaveArrived, messageOf, type Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
-import { type ComplaintState, type LodgedComplaint, lodgeComplaint } from "./complaint";
+import { type ComplaintState, type LodgedComplaint, lodgeComplaint } from "./lodgeComplaint";
 import { say, UNKNOWN_LANGUAGE } from "./DecisionsPage";
 import type { ComplaintText } from "./sentences";
 
