@@ -102,6 +102,22 @@ google-chrome --headless --hide-scrollbars --force-device-scale-factor=1 \
 
 The SVG is 1024 by 1024 and fills its whole box, so the window size sets the export size and no margin or transparency appears. Chrome compresses the PNG its own way, so the bytes can differ between versions while the pixels stay the same. Compare the pixels, not the file hash.
 
+The web app's icons are the same picture at the sizes its manifest and iOS ask for. The ring stays inside the circle that a maskable icon keeps, so one file serves both purposes. To make them again:
+
+```sh
+while read -r size name; do
+  icon=$(mktemp --suffix=.svg)
+  sed "s/width=\"1024\" height=\"1024\"/width=\"$size\" height=\"$size\"/" assets/icon.svg > "$icon"
+  google-chrome --headless --hide-scrollbars --force-device-scale-factor=1 \
+    --window-size="$size,$size" --screenshot="$PWD/apps/mobile/public/$name" "file://$icon"
+  rm "$icon"
+done <<'SIZES'
+192 icon-192.png
+512 icon-512.png
+180 apple-touch-icon.png
+SIZES
+```
+
 ## Opening
 
 The ring spreads like a ripple and turns six degrees to level out. Both ends settle together around a fixed centre. The frame stays `#0E0E0D` and the ring stays `#F4F1EB` in both themes. Home starts with the following feed.
