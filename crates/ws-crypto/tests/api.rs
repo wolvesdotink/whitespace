@@ -310,6 +310,11 @@ fn mls_context_does_not_verify_under_nonempty_and_the_reverse() {
     let key = SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap();
     let mls_sig = key.sign(&SigningContext::mls(), b"payload").unwrap();
     assert_eq!(
+        key.verifying_key()
+            .verify(&SigningContext::mls(), b"payload", &mls_sig),
+        Ok(())
+    );
+    assert_eq!(
         key.verifying_key().verify(&NONEMPTY, b"payload", &mls_sig),
         Err(Error::InvalidSignature)
     );

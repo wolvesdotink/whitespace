@@ -206,8 +206,9 @@ impl Signed<MlsKeyCertificate> {
             return Err(Error::WrongAccount);
         }
         check_not_future(certificate.issued_at, now)?;
-        if let KeyStatus::RevokedAt(_) = status {
-            return Err(Error::WrongSigner);
+        match status {
+            KeyStatus::Active => {}
+            KeyStatus::RevokedAt(_) => return Err(Error::WrongSigner),
         }
         Ok(Verified::new(self.clone(), certificate))
     }
