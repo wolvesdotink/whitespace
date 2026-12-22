@@ -1,6 +1,6 @@
 //! The keys a provider needs, standing in for the key directory.
 
-use ws_crypto::VerifyingKey;
+use ws_crypto::{SignatureAlgorithm, VerifyingKey};
 use ws_protocol::limits::{
     MAX_CLOCK_SKEW_SECS, MAX_DELIST_PAGE_AGE_SECS, MAX_GRANT_LIFETIME_SECS, MAX_LEASE_DELIVERY_SECS,
 };
@@ -207,9 +207,20 @@ impl KeySource for HubKeys {
     }
 }
 
+/// Parses a hub grant verifying key: base64url without padding of an
+/// encoded ML-DSA-65 verifying key. `None` for anything else, including a
+/// key of another parameter set.
+pub fn parse_grant_verifying_key(text: &str) -> Option<VerifyingKey> {
+    use base64::engine::{Engine, general_purpose::URL_SAFE_NO_PAD};
+    let bytes = URL_SAFE_NO_PAD.decode(text).ok()?;
+    VerifyingKey::from_bytes(&bytes)
+        .ok()
+        .filter(|key| key.algorithm() == SignatureAlgorithm::MlDsa65)
+}
+
 #[cfg(test)]
 mod tests {
-    use ws_crypto::{SignatureAlgorithm, SigningKey};
+    use ws_crypto::SigningKey;
 
     use super::*;
 
