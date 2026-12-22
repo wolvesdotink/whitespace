@@ -2,11 +2,14 @@
 //! or decided about it, in the Postgres schema `notifications`.
 //!
 //! A notification is a pointer: its kind, the id of what it points to,
-//! and when it happened. It holds no content of its own. Two kinds so far:
+//! and when it happened. It holds no content of its own. Three kinds so far:
 //! [`About::PostRemoved`] says that a moderator's decision removed one of
 //! the account's posts and names the case, whose statement of reasons the
 //! account reads at `GET /moderation/statements`; the handler of
 //! `moderation.post_removed` ([`ws_core::PostRemoved`]) writes it.
+//! [`About::CommentRemoved`] says the same of one of the account's
+//! comments; the handler of `moderation.comment_removed`
+//! ([`ws_core::CommentRemoved`]) writes it.
 //! [`About::ReportDecided`] says that a moderator decided the case of one
 //! of the account's reports and names the report, whose decision the
 //! account reads at `GET /moderation/reports`; the handler of
@@ -53,7 +56,8 @@ use std::sync::Arc;
 
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, Migration, Module, PostRemoved, ReportDecided, Subscription,
+    AccountExport, AppState, CommentRemoved, Migration, Module, PostRemoved, ReportDecided,
+    Subscription,
 };
 
 pub use routes::{About, Notification, NotificationList};
@@ -87,6 +91,11 @@ impl Module for Notifications {
                 "report_decided",
                 include_str!("../migrations/0002_report_decided.sql"),
             ),
+            Migration::new(
+                3,
+                "comment_removed",
+                include_str!("../migrations/0003_comment_removed.sql"),
+            ),
         ]
     }
 
@@ -98,6 +107,7 @@ impl Module for Notifications {
         vec![
             events::notify::<PostRemoved>("notify_post_removed"),
             events::notify::<ReportDecided>("notify_report_decided"),
+            events::notify::<CommentRemoved>("notify_comment_removed"),
             events::erase_on_deletion(),
         ]
     }
