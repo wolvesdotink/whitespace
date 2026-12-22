@@ -785,8 +785,8 @@ mod tests {
     #[test]
     fn video_and_audio_bodies_end_with_their_extensions() {
         let id = ContentId::of;
-        let ms = NonZeroU32::MIN;
-        let video = VideoBlock::new(id(b"v"), AspectRatio::Square, ms, id(b"p"), "alt").unwrap();
+        let (ms, size) = (NonZeroU32::MIN, [NonZeroU16::MIN; 2]);
+        let video = VideoBlock::new(id(b"v"), size, ms, Some(id(b"p")), "alt").unwrap();
         let audio = AudioBlock::new(id(b"a"), ms, "title").unwrap();
         for block in [
             Block::Video(video),

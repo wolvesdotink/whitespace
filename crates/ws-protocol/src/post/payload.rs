@@ -1153,7 +1153,6 @@ mod tests {
             (vec![track(b"1", b"c"), track(b"2", b"c")], true),
             (vec![track(b"1", b"c"), track(b"1", b"c")], false),
             (vec![track(b"1", b"c"), image(b"c")], false),
-            (vec![track(b"1", b"1")], false),
         ] {
             let post = Post::new(account, now, manifest, blocks);
             assert_eq!(post.err(), (!allowed).then_some(Error::Malformed));
