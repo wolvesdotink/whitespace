@@ -391,14 +391,15 @@ export function memoryApi(
       requests.push("GET /moderation/statements");
       const answer = queued<StatementsPage>("readStatements");
       if (answer !== undefined) return answer;
-      // As the hub: one page of both, then split by what was removed.
+      // As the hub: one page of all, then split by what was removed.
       const { items, nextCursor } = page(state.statements, cursor);
-      const ofComment = (statement: Statement) => statement.content.kind === "comment";
+      const of = (kind: string) => items.filter((statement) => statement.content.kind === kind);
       return {
         ok: true,
         value: {
-          statements: items.filter((statement) => !ofComment(statement)),
-          commentStatements: items.filter(ofComment),
+          statements: of("post"),
+          commentStatements: of("comment"),
+          storyStatements: of("story"),
           nextCursor,
         },
       };
