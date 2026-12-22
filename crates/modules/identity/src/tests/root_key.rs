@@ -4,7 +4,7 @@
 
 use axum::http::StatusCode;
 use sqlx::PgPool;
-use ws_core::{KeyRecords, Module, RecordedRevocation, RecordedRootKey};
+use ws_core::{KeyDirectory, KeyRecords, Module, RecordedRevocation, RecordedRootKey};
 use ws_protocol::UnixTime;
 
 use super::common::*;
@@ -82,13 +82,16 @@ async fn a_change_that_commits_first_refuses_what_the_old_root_key_signed(pool: 
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_change_is_the_revocation_of_the_keys_it_ends(pool: PgPool) {
+async fn a_change_is_the_revocation_of_the_keys_it_ends_and_hides_those_it_leaves_out(
+    pool: PgPool,
+) {
     let hub = Hub::start(pool.clone()).await;
     let directory = IdentityDirectory::with_clock(hub.clock.clone());
     let account = hub.create_account().await;
-    let (revoked, ended) = (device_key(), device_key());
+    let (revoked, ended, left_out) = (device_key(), device_key(), device_key());
     hub.add_device(&account, &revoked).await;
     hub.add_device(&account, &ended).await;
+    hub.add_device(&account, &left_out).await;
     let revocation = revocation(&account.root, account.id, key_id(&revoked), T0);
     hub.revoke(&account, &revocation)
         .await
@@ -119,6 +122,22 @@ async fn a_change_is_the_revocation_of_the_keys_it_ends(pool: PgPool) {
                 revoked_at: UnixTime::from_secs(at),
             })
         );
+    }
+    // The mark is what a lookup goes by. No route writes it yet.
+    let hidden = key_id(&left_out);
+    sqlx::query("UPDATE identity.device_keys SET left_out = (key_id = $2) WHERE key_id = ANY($1)")
+        .bind([key_id(&ended), hidden].map(|key| key.as_bytes().to_vec()))
+        .bind(&hidden.as_bytes()[..])
+        .execute(&mut *tx)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    for (key, shown) in [(key_id(&ended), true), (hidden, false)] {
+        let recorded = directory.lock_recorded_device(&mut tx, &key).await;
+        assert_eq!(recorded.map(|d| d.is_some()).ok(), Some(shown));
+        let locked = directory.lock_device_key(&mut tx, &key).await;
+        assert_eq!(locked.map(|d| d.is_some()).ok(), Some(shown));
+        let listed = directory.device_keys(&mut tx, &[key]).await;
+        assert_eq!(listed.map(|l| l.len()).ok(), Some(usize::from(shown)));
     }
     tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
     hub.read_keys(&account, &ended)

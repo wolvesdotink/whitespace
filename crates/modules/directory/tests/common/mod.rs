@@ -213,7 +213,8 @@ CREATE TABLE IF NOT EXISTS test_identity.devices (
     certificate bytea NOT NULL,
     certified_at bigint NOT NULL,
     revocation bytea,
-    revoked_at bigint
+    revoked_at bigint,
+    left_out boolean
 );
 CREATE TABLE IF NOT EXISTS test_identity.changes (
     number bigserial PRIMARY KEY,
@@ -331,7 +332,8 @@ impl KeyRecords for TestIdentity {
             // The lock first, then the record in a statement of its own, so
             // the record is read after the lock was granted.
             let found: Option<i32> = sqlx::query_scalar(
-                "SELECT 1 FROM test_identity.devices WHERE key_id = $1 FOR SHARE",
+                "SELECT 1 FROM test_identity.devices
+                 WHERE key_id = $1 AND left_out IS NOT TRUE FOR SHARE",
             )
             .bind(&key_id.as_bytes()[..])
             .fetch_optional(&mut *conn)
@@ -414,12 +416,16 @@ impl KeyRecords for TestIdentity {
         account: &'a AccountId,
     ) -> LookupFuture<'a, Option<RecordedRootKey>> {
         Box::pin(async move {
-            sqlx::query("SELECT 1 FROM test_identity.accounts WHERE account = $1 FOR SHARE")
-                .bind(&account.as_bytes()[..])
-                .execute(&mut *conn)
-                .await
-                .map_err(lookup)?;
-            self.root_key(conn, account).await
+            let found =
+                sqlx::query("SELECT 1 FROM test_identity.accounts WHERE account = $1 FOR SHARE")
+                    .bind(&account.as_bytes()[..])
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .map_err(lookup)?;
+            match found {
+                Some(_) => self.root_key(conn, account).await,
+                None => Ok(None),
+            }
         })
     }
 }
@@ -694,11 +700,17 @@ impl Site {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         let id = account.id.as_bytes().to_vec();
-        sqlx::query("SELECT 1 FROM test_identity.accounts WHERE account = $1 FOR NO KEY UPDATE")
-            .bind(&id)
-            .execute(&mut *tx)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
+        for lock in [
+            "SELECT 1 FROM test_identity.accounts WHERE account = $1 FOR NO KEY UPDATE",
+            "SELECT 1 FROM test_identity.devices WHERE account = $1
+             ORDER BY key_id FOR NO KEY UPDATE",
+        ] {
+            sqlx::query(lock)
+                .bind(&id)
+                .execute(&mut *tx)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
         let before = TestIdentity
             .root_key(&mut tx, &account.id)
             .await
@@ -721,11 +733,12 @@ impl Site {
             .unwrap_or_else(|err| panic!("{err}"))
             .as_bytes()
             .to_vec();
-        let kept: Vec<Vec<u8>> = devices
-            .iter()
-            .filter(|(_, state)| *state == DeviceState::GoesOn)
-            .map(|(device, _)| device.key_id().as_bytes().to_vec())
-            .collect();
+        let listed = |as_: DeviceState| -> Vec<Vec<u8>> {
+            let listed = devices.iter().filter(|(_, state)| *state == as_);
+            let ids = listed.map(|(device, _)| device.key_id().as_bytes().to_vec());
+            ids.collect()
+        };
+        let (kept, ended) = (listed(DeviceState::GoesOn), listed(DeviceState::Ended));
         let at = i64::try_from(at.as_secs()).unwrap_or(0);
         for query in [
             sqlx::query("INSERT INTO test_identity.changes (account, envelope) VALUES ($1, $2)")
@@ -746,6 +759,14 @@ impl Site {
             .bind(&change)
             .bind(at)
             .bind(&kept),
+            // The first change that ends a key decides whether it left it out.
+            sqlx::query(
+                "UPDATE test_identity.devices SET left_out = key_id <> ALL($3)
+                 WHERE account = $1 AND left_out IS NULL AND key_id <> ALL($2)",
+            )
+            .bind(&id)
+            .bind(&kept)
+            .bind(&ended),
         ] {
             query
                 .execute(&mut *tx)
