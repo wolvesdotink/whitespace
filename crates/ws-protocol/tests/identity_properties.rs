@@ -13,7 +13,7 @@ use ws_protocol::{
     AccountId, Error, Extension, KeyId, StructureType, UnixTime,
     identity::{
         AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
-        HttpRequest, MlsKeyCertificate, RequestNonce, RequestSignature, SignOut,
+        HttpRequest, RequestNonce, RequestSignature, SignOut,
         SignedAccountDeletion, SignedDeviceCertificate, SignedDeviceRevocation,
         SignedMlsKeyCertificate, SignedSignOut,
     },
