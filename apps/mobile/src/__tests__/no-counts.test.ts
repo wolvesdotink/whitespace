@@ -342,6 +342,11 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     reason: "The like store, for the account's own like control on each post of the page.",
   },
   {
+    file: "apps/mobile/src/explore/ExploreScreen.tsx",
+    name: "likes",
+    reason: "The like store, for the account's own like control on each explore post.",
+  },
+  {
     file: "apps/mobile/src/people/PeopleList.tsx",
     name: "readLikers",
     reason: "The author's list of who likes one of its posts, which only the own profile opens.",
@@ -532,6 +537,7 @@ const DIRECTORIES = [
   join(src, "session"),
   join(src, "state"),
   join(src, "people"),
+  join(src, "explore"),
   join(src, "compose"),
   join(src, "costs"),
   join(src, "footprint"),

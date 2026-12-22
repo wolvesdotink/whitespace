@@ -422,6 +422,20 @@ export function memoryApi(
       const { items, nextCursor } = page(state.posts.get(account) ?? [], cursor);
       return { ok: true, value: { posts: items, nextCursor } };
     },
+    readExplore: async (cursor) => {
+      requests.push(`GET /posts/explore${cursor === null ? "" : `?cursor=${cursor}`}`);
+      const answer = queued<{ posts: Post[]; nextCursor: string | null }>("readExplore");
+      if (answer !== undefined) return answer;
+      const all = [...state.posts.values()]
+        .flat()
+        .filter((post) => {
+          const author = post.kind === "text" ? post.author : null;
+          return author !== null && !state.deleted.has(author);
+        })
+        .sort((a, b) => publishedOf(b) - publishedOf(a));
+      const { items, nextCursor } = page(all, cursor);
+      return { ok: true, value: { posts: items, nextCursor } };
+    },
     readFeed: async (cursor) => {
       requests.push(`GET /posts/feed${cursor === null ? "" : `?cursor=${cursor}`}`);
       const answer = queued<{ posts: Post[]; nextCursor: string | null }>("readFeed");

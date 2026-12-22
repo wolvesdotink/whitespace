@@ -10,7 +10,7 @@ export type EmptyStateProps = {
   icon: IconName;
   /** Already translated, like every text here. */
   title: string;
-  body: string;
+  body?: string;
   /** A button that leads somewhere useful. */
   action?: { label: string; onPress: () => void };
   testID?: string;
@@ -39,9 +39,11 @@ export function EmptyState({ icon, title, body, action, testID }: EmptyStateProp
       <Text variant="title" role="heading" align="center">
         {title}
       </Text>
-      <Text tone="muted" align="center">
-        {body}
-      </Text>
+      {body !== undefined && (
+        <Text tone="muted" align="center">
+          {body}
+        </Text>
+      )}
       {action !== undefined && (
         <View style={{ marginTop: space.xl, maxWidth: "100%" }}>
           <PillButton variant="primary" {...action} />
