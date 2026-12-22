@@ -7,9 +7,11 @@ use ws_protocol::identity::{
     AccountDeletion, DeviceCertificate, DeviceRevocation, ROOT_KEY_ALGORITHM,
 };
 use ws_protocol::{KeyId, UnixTime};
+use zeroize::Zeroizing;
 
 use crate::encoding::{self, base64url, hex};
 use crate::error::Result;
+use crate::phrase::{self, PhraseFault};
 use crate::stored::{self, Kind};
 use crate::{SignedStatement, identity_device_key};
 
@@ -20,12 +22,12 @@ use crate::{SignedStatement, identity_device_key};
 /// no method that signs a request,
 /// a post or a sign-out, so it cannot be used for one by mistake.
 ///
-/// The secret stays inside this handle. Only
-/// [`export_for_device_storage`](Self::export_for_device_storage) gives
-/// it out, in the stored form of this crate, for the platform's protected
-/// storage. Where the root key should live, and how it reaches a second
-/// device, is open (identity section 18, question 3); the
-/// package README says what each platform can protect.
+/// The secret stays inside this handle. Two methods give it out:
+/// [`export_for_device_storage`](Self::export_for_device_storage), in the
+/// stored form of this crate, for the platform's protected storage, and
+/// [`phrase`](Self::phrase), for the person to write down. A device
+/// stores it only until the person confirmed the phrase (identity section
+/// 6.2); the package README says what each platform can protect.
 #[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
 pub struct RootKey {
     key: SigningKey,
@@ -63,6 +65,32 @@ impl RootKey {
         Ok(Self {
             key: SigningKey::from_random_seed(ROOT_KEY_ALGORITHM, &seed),
         })
+    }
+
+    /// The root key of a recovery phrase (identity section 6.1), as
+    /// [`phrase`](Self::phrase) wrote it or as a person typed it: in any
+    /// case, with any white space between the words.
+    ///
+    /// Any phrase that BIP-39 made from 32 bytes gives a root key, so a
+    /// caller checks that it is the account's before it certifies anything
+    /// (identity section 6.3).
+    ///
+    /// # Errors
+    ///
+    /// The [`PhraseFault`]. A wrong word comes before a wrong count, and
+    /// that before a wrong checksum.
+    pub fn from_phrase(phrase: &str) -> core::result::Result<Self, PhraseFault> {
+        let seed = phrase::read(phrase)?;
+        Ok(Self {
+            key: SigningKey::from_random_seed(ROOT_KEY_ALGORITHM, &seed),
+        })
+    }
+
+    /// The recovery phrase of this key (identity section 6.1): 24 lowercase
+    /// words with one space between them, to show to the account holder and
+    /// nobody else. Anyone who holds these words holds the account.
+    pub fn phrase(&self) -> Zeroizing<String> {
+        phrase::write(self.key.export_seed())
     }
 
     /// The secret key in the stored form of this crate, for the device's

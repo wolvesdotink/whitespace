@@ -43,11 +43,27 @@ await created.client.put("/profiles/me", {
 });
 ```
 
+On a device that is new to an existing account, with the handle and the recovery phrase the person typed:
+
+```ts
+const signedIn = await signInWithPhrase(crypto, { ...options, handle, phrase });
+```
+
+Everything after that call is as above: `resumeAccount` at the next start if the answer was lost, `finalizeAccount` once the result is `ok`. The phrase itself comes from the root key, which the device that created the account holds until the person confirmed that they kept the phrase:
+
+```ts
+const rootKey = await loadRootKey(crypto, store);
+const phrase = rootKey?.phrase();
+rootKey?.dispose();
+// Once the person confirmed it:
+await forgetRootKey(crypto, store, record);
+```
+
 `hubRootKey` is the hub's encoded ML-DSA-87 root key. Its key id is the audience of every signed request, so a session signs for one hub only. The app gets the key from a source it trusts, such as its build configuration, never from the hub's own answer at run time.
 
 ### Creating an account safely
 
-The hub can create the account even when its answer never arrives: a timeout, a dropped connection or an unreadable body can all come after the commit. The keys of that account exist only on this device. Before the creation request is sent, the account helpers store both keys together under `account`. Once the record exists, only the app's own call to `discardPendingAccount` or `discardDamagedAccountRecord` removes it.
+The hub can create the account even when its answer never arrives: a timeout, a dropped connection or an unreadable body can all come after the commit. The keys of a new account exist only on this device. Before the creation request is sent, the account helpers store both keys together under `account`. Once the record exists, only the app's own call to `discardPendingAccount` or `discardDamagedAccountRecord` removes it, but for the cases under "Where the root key is" and "Signing in with the recovery phrase".
 
 1. `createAccount` reserves an account, then makes the device key, the certificate and the enrolment body.
 2. It creates the account record in the `pending` state with no recorded attempts, with `replace("account", null, record)`. If another call claims the slot first, `createAccount` throws `StoreOccupiedError` before sending an enrolment request. If saving the record rejects, no enrolment request has been sent. A store that wrote the record before reporting failure leaves it available for `resumeAccount`.
@@ -62,19 +78,54 @@ A failure result carries the record as the call last read it, and a later write 
 
 Creation compares against an empty slot, and later writes compare against the bytes read by the caller. The initial write sets `revision` to zero, and each replacement that updates the record increments it. Concurrent creates can claim the same empty slot only once before a successful discard makes it available again. A losing create call may have sent a reservation, and it sends no enrolment request.
 
-`finalizeAccount`, `discardPendingAccount` and `markSignedOut` take the `AccountRecord` the app read. These helpers require the supplied ID and revision to change the record. Finalize and sign-out can also return the current same-ID record if it is already in their target state. A resume that records its attempt makes an earlier read stale.
+The helpers that change a record take the `AccountRecord` the app read. `finalizeAccount` and `discardPendingAccount` require its ID and revision. `markSignedOut` and `forgetRootKey` require only its ID and try again after another write, up to 32 writes, because no other write changes what they mean. All but discard return the current same-ID record if it is already in their target state. A resume that records its attempt makes an earlier read stale.
 
 Discarding a version with zero attempts prevents any helper from sending its enrolment. With a recorded attempt, a sender may still invoke the transport after discard, or its request may already have reached the hub. A call whose result processing observes the missing or replaced record throws `AccountRecordChangedError` without writing an acknowledgement. Concurrent resumes can both succeed if they obtain send permission and observe a compatible record while processing their responses.
 
-A write must leave enough revision increments through `2^32 - 1` for the remaining transitions. That is three after an attempt on a pending record (acknowledge, finalize and sign out), two after acknowledgement and one after finalization. A write that would break this throws a `RangeError`, and an attempt write throws it before sending.
+A write must leave enough revision increments through `2^32 - 1` for the remaining transitions. That is three after an attempt on a pending record that holds the root key (acknowledge, finalize, and sign out or forget the root key), two after acknowledgement and one after finalization, and one less in each state without the root key. A write that would break this throws a `RangeError`, and an attempt write throws it before sending.
 
-The root and device keys share one record until local sign-out removes the device key. The record ends in a CRC-32 checksum of its bytes, which finds accidental damage such as a changed seed byte. Helpers that parse stored bytes check the structure and checksum, and `createAccount` treats any occupied slot as occupied without parsing it. `loadRootKey` restores the root key of a finalized or signed-out record, and `loadSession` restores both keys and checks the session's account only for a finalized record. `resumeAccount` and a finalization that advances a pending or acknowledged record restore both keys, check the session's account and reconstruct the enrolment body from the verified certificate. `finalizeAccount` returns an already finalized record only after restoring both keys and checking the session's account. A session restoration for another hub fails with `wrong_hub`.
+The device key and the root key, or its public half, share one record. The record ends in a CRC-32 checksum of its bytes, which finds accidental damage such as a changed seed byte. Helpers that parse stored bytes check the structure and checksum, and `createAccount` treats any occupied slot as occupied without parsing it. `loadRootKey` and `loadRootPublicKey` read any record that is not pending, and `loadSession` restores both keys and checks the session's account only for a finalized record. `resumeAccount` and a finalization that advances a pending or acknowledged record restore both keys, check the session's account and reconstruct the enrolment body from the verified certificate. `finalizeAccount` returns an already finalized record only after restoring both keys and checking the session's account. A session restoration for another hub fails with `wrong_hub`.
 
 A failed structure, checksum or key check throws `AccountRecordDamagedError`. The structure check counts invalid UTF-8 from the decoder and invalid JSON from the parser. The key checks count only the module's codes for stored bytes that fail deterministically, listed in `src/account.ts`, and `not_yet_valid` only when the stored certificate is checked against the latest time. Other failures, such as `unexpected` or `expired` from the module, or a `RangeError`, pass through. An invalid `hubRootKey` fails with its own `CryptoError` code.
 
 No helper deletes a damaged record on its own. A record that does not read still occupies the slot, so `createAccount` throws `StoreOccupiedError`. To remove it, the app reads the bytes with `store.get("account")`, keeps any it wants, and passes them to `discardDamagedAccountRecord`. It deletes only the bytes it validated, only after a deterministic damage check fails, and only if they are still the stored value.
 
-`Session.signOut` signs the statement and immediately drops this handle's device key. After the hub accepts the statement, `markSignedOut` can remove the stored device key from a finalized record while retaining the root key. Other in-memory handles require their own disposal. `loadSession` then returns `null`, and `loadRootKey` still returns the root key.
+`Session.signOut` signs the statement and immediately drops this handle's device key. After the hub accepts the statement, `markSignedOut` ends the stored record as the next section says. Other in-memory handles require their own disposal.
+
+### Where the root key is
+
+`AccountRecord.rootKey` says it (identity protocol section 6.2):
+
+- `held`: in the record of the device that created the account, until the app calls `forgetRootKey`. `loadRootKey` returns it.
+- `phrase_only`: only in the person's phrase. The record holds the public half. A device that signed in with the phrase starts here, and `forgetRootKey` leads here.
+
+`loadRootPublicKey` works in both, and is what pins the own account in a viewer. To delete the account or block a device in `phrase_only`, the app asks for the phrase and calls `openRootKey`, which refuses a phrase of another account.
+
+- `forgetRootKey` refuses a `pending` record. A creation can be discarded and made again with another root key, and a phrase kept for the first one would open nothing.
+- A sign-out removes a `phrase_only` record, so the next `signInWithPhrase` finds a free slot. Rejected: a `signed_out` record without keys, which holds nothing and stands in the way.
+- A sign-out of a `held` record keeps the root key in a `signed_out` record, because it can be the only copy. It still occupies the slot: the app lets the person confirm the phrase, and `forgetRootKey` then removes the record. Rejected: removing it with the device key, which would lose the account of a person who never saw the phrase.
+- A record of an earlier format version reads as damaged. Nothing is deployed, so no record needs converting. Rejected: reading both formats, code that no stored record would use.
+
+### Signing in with the recovery phrase
+
+`signInWithPhrase` follows identity protocol section 6.3. It takes the options of `createAccount` with `handle` and `phrase`, and the record it writes goes through the same states with the same helpers. A second try is `resumeAccount`, which sends the stored device key again, so one sign-in adds one device. The root key is in memory only until the device key is certified, and is wiped before the enrolment is sent. It throws `StoreOccupiedError` while the store holds any record, a signed-out one that still holds a root key included.
+
+| Result (`step`) | Meaning |
+|---|---|
+| `ok: true` | The hub enrolled this device. Call `finalizeAccount`. |
+| `phrase` | The text is no recovery phrase. `fault` is `wrong_word` with its `position` from 1, `wrong_count` or `wrong_checksum`. No request was sent. |
+| `no_account` | The hub shows no account under the handle. A deleted account looks the same, because the hub never says that a handle was used. |
+| `other_root_key` | The phrase is not this account's. It is another account's, that of an account at another hub, or a wallet's. |
+| `unverified` | The hub's root key statement does not verify with `hubRootKey`: another hub answers at `baseUrl`, or the device clock is wrong. `code` says what failed. |
+| `lookup` | The hub did not answer one of the three reads. |
+| `account` | As for `createAccount`: the record stays `pending`, for `resumeAccount`. |
+| `deleted` | The hub answered the enrolment with `account_deleted`, also in `resumeAccount`. The record is gone. |
+
+After every result from `phrase` to `lookup` the device has enrolled nothing and stores nothing.
+
+- The body in the record says which route takes it: a creation's names the account, a sign-in's does not. Rejected: a field for the route, a second statement of what the body already says.
+- `account_deleted` removes the record of a sign-in, although the answer is unsigned: the person has the phrase, so nothing is lost if it was forged. Rejected: keeping the record as after a creation, which would leave the device between signed in and signed out until the person discards it.
+- An account without a public profile has no handle to find it by, so it cannot sign in on a new device.
 
 A session after a restart:
 
@@ -92,6 +143,7 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 |---|---|
 | `generateRootKey()` | A new root key from the platform's secure random source. |
 | `restoreRootKey(stored)` | A root key from `RootKey.exportForDeviceStorage()`. |
+| `readPhrase(phrase)` | The root key of a recovery phrase, in any case and with any white space, or the first `PhraseFault`. It does not say whether the key is an account's. |
 | `generateSession(account, hubRootKey)` | A new device key for an account on one hub. |
 | `restoreSession(stored, hubRootKey)` | A session from `Session.exportForDeviceStorage()`. `wrong_hub` if it was made for another hub. |
 | `createViewerState(hubRootKey, clock?)` | An empty directory state for verifying posts. `clock` defaults to `systemClock`. |
@@ -114,6 +166,7 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `revokeDevice(account, deviceKeyId, signedAt)` | The envelope and the body of `POST /identity/accounts/{account}/revocations`. |
 | `deleteAccount(account, hubRootKey, signedAt)` | The envelope and the body of `POST /identity/accounts/{account}/deletion`: the deletion of identity protocol section 9.5, which names the hub. The hub takes it within 300 seconds of `signedAt`, so a retry signs again. |
 | `exportForDeviceStorage()` | The secret key in its stored form. |
+| `phrase()` | The recovery phrase, 24 words (identity protocol section 6.1). |
 | `dispose()` | Frees the key. |
 
 `Session`:
@@ -146,12 +199,16 @@ The account helpers:
 |---|---|
 | `createAccount(crypto, options)` | Creates an account and its record, see "Creating an account safely". |
 | `resumeAccount(crypto, options)` | Sends the enrolment of a `pending` or `acknowledged` record again. `null` without such a record. |
+| `signInWithPhrase(crypto, options)` | Signs in to an existing account, see "Signing in with the recovery phrase". |
 | `finalizeAccount(crypto, store, hubRootKey, record)` | Checks the keys, marks a `pending` or `acknowledged` record `finalized` and drops the enrolment body. Returns the finalized record, including an already finalized record with the same ID, or `null` if the requested version is unavailable. |
 | `discardPendingAccount(store, record)` | Returns `true` if the supplied unfinalized version was deleted and `false` otherwise. |
-| `markSignedOut(store, record)` | Removes the device key from a `finalized` record and keeps the root key. Returns the `signed_out` record, including an already signed out record with the same ID, or `null` if the requested version is unavailable. |
+| `markSignedOut(store, record)` | Ends a `finalized` record: removes a `phrase_only` one and returns `"removed"`, or takes the device key out of a `held` one and returns the `signed_out` record, also when it was signed out before. `null` if there is no such record. |
+| `forgetRootKey(crypto, store, record)` | Replaces the root key by its public half and returns the `phrase_only` record, also when it was gone before. Removes a `signed_out` record and returns `"removed"`. `null` for a `pending` record or if there is no such record. |
 | `discardDamagedAccountRecord(crypto, store, hubRootKey, snapshot)` | Deletes the stored bytes `snapshot` if they fail the record checks. Returns whether it deleted. |
-| `readAccountRecord(store)` | Returns the record's ID, revision, attempts, state and account, or `null` if the slot is empty. |
-| `loadRootKey(crypto, store)` | The root key of a `finalized` or `signed_out` record, otherwise `null`. |
+| `readAccountRecord(store)` | Returns the record's ID, revision, attempts, state, `rootKey` and account, or `null` if the slot is empty. |
+| `loadRootKey(crypto, store)` | The root key while the record holds it, otherwise `null`, also for a `pending` record. |
+| `loadRootPublicKey(crypto, store)` | The public half of the root key of any record that is not `pending`, otherwise `null`. |
+| `openRootKey(crypto, store, phrase)` | The root key of the signed-in account from its phrase, for one action, or the step that refused: `phrase` with its `fault`, `other_root_key` or `not_signed_in`. Stores nothing. |
 | `loadSession(crypto, store, hubRootKey)` | The session of a `finalized` record, otherwise `null`. Fails with `wrong_hub` for another hub. |
 
 Bodies come back as the types of the API spec (`components["schemas"]["NewAccount"]` and so on), so TypeScript checks that they fit the route.
@@ -529,13 +586,13 @@ Decisions:
 
 ## Keys and what each platform protects
 
-The secret keys live in Rust objects behind opaque handles. The TypeScript classes keep the module's object in a private field and show only the key id and the account in `toJSON` and Node's `inspect`. The one way out is `exportForDeviceStorage()`, which the caller calls on purpose to store the key. Dropping a signing key wipes its owned seed and expanded key; temporary copies can remain. The wrapper wipes its temporary JavaScript copy in `finally`. Rust wipes the temporary storage buffers it receives or exports when the call reaches cleanup. The restore glue copies the public hub key first, so a failure converting that argument occurs before the secret is copied into WebAssembly memory. Key derivation can leave seed copies on the WebAssembly stack, and a trap can bypass Rust cleanup.
+The secret keys live in Rust objects behind opaque handles. The TypeScript classes keep the module's object in a private field and show only the key id and the account in `toJSON` and Node's `inspect`. There are two ways out, which the caller takes on purpose: `exportForDeviceStorage()` to store the key, and `RootKey.phrase()` to show it to the person. A phrase is a JavaScript string, which cannot be wiped, so keep it only as long as the screen shows it. Dropping a signing key wipes its owned seed and expanded key; temporary copies can remain. The wrapper wipes its temporary JavaScript copy in `finally`. Rust wipes the temporary storage buffers it receives or exports when the call reaches cleanup. The restore glue copies the public hub key first, so a failure converting that argument occurs before the secret is copied into WebAssembly memory. Key derivation can leave seed copies on the WebAssembly stack, and a trap can bypass Rust cleanup.
 
 What that protects, per platform:
 
 | Platform | Where the key is | What it protects | What it does not protect |
 |---|---|---|---|
-| Web (this package) | WebAssembly memory while a handle lives; at rest wherever the app's `SecretStore` puts it. | The key handles omit secret bytes from their JSON, string and inspection output, and cryptographic errors omit the input. A request is signed only for one hub, at one time, for one method, path, query and body. | Script on the same origin. It can read WebAssembly memory and every JavaScript value, call the signer, and read any storage the page can read. A cross-site scripting bug is a stolen device key. This package uses WebAssembly signing keys and provides no non-extractable Web Crypto key option. Wiping in WebAssembly memory is best effort: the engine may keep old copies when memory grows. A crash report that captures process memory can contain live keys or residual key bytes. |
+| Web (this package) | WebAssembly memory while a handle lives; at rest wherever the app's `SecretStore` puts it. | The key handles omit secret bytes from their JSON, string and inspection output, and cryptographic errors omit the input. A request is signed only for one hub, at one time, for one method, path, query and body. | Script on the same origin. It can read WebAssembly memory and every JavaScript value, call the signer, and read any storage the page can read. A cross-site scripting bug is a stolen device key, and the account while the root key is `held` or the person types the phrase. This package uses WebAssembly signing keys and provides no non-extractable Web Crypto key option. Wiping in WebAssembly memory is best effort: the engine may keep old copies when memory grows. A crash report that captures process memory can contain live keys or residual key bytes. |
 | iOS | Process memory while in use; at rest sealed in a file, under storage keys that are Keychain items with `WhenUnlockedThisDeviceOnly`. | Other apps, backups and moving the key to another device. Locked-device access. The stored form does not reach JavaScript: `exportForDeviceStorage` returns it sealed. | The Secure Enclave has no ML-DSA, so the key is in process memory when it signs. A compromised app process can use it, and so can a script in the app, see "What a script in the app reaches". |
 | Android | Process memory while in use; at rest sealed in a file, under storage keys that AES keys in the Android Keystore wrap (StrongBox where the device has one). | Other apps, backups, and reading the stored bytes off the device without the Keystore. JavaScript as on iOS. | The Keystore cannot sign with ML-DSA, so the key is in process memory when it signs. The rest as on iOS. |
 
@@ -582,7 +639,7 @@ The `wasm-bindgen` crate in `Cargo.toml` is pinned to exactly the same version, 
 
 - The viewer tests use `test/fixtures/viewer.json`, a post and the directory answers a viewer needs, signed deterministically from test seeds. `crates/ws-ffi/tests/viewer.rs` builds it and fails if the committed copy differs. Regenerate it with `WS_FFI_WRITE_FIXTURES=1 cargo test -p ws-ffi --test viewer`.
 - The signer tests run the signer through `createApiClient` with a fake transport. They check that the method, path, raw query and body it signed are the bytes the transport sent (a percent-encoded query, an empty body and a JSON body), and read the fields of the header.
-- The account tests run the account helpers against a fake transport and `MemorySecretStore`: matching and mismatched acknowledgements (negative, fractional and unsafe `recorded_at` included), finalizing, signing out, lost answers and refusals that keep the record, a request that was never sent (also while a resume of the same record waits for the hub), discarding by record version, a discard that stops a create or a resume before it sends, concurrent creates, resumes, finalizes and discards ordered with promises, a store that rejects before or after the claim, attempt and acknowledgement writes, before finalize and discard writes, and before or after the sign-out and damaged-record removal writes, damaged records with and without a valid checksum, removing a damaged record (also against a store that compares late), module failures that leave an intact record in place (`expired`, and decoder or parser errors of another kind, included), a `not_yet_valid` error injected into the stored-certificate check that uses the latest time, a root key export that is wiped when the session export fails, finalizing an already finalized record with keys that fail their checks, the revision limit, the 32-write limit, and an invalid hub key.
+- The account tests run the account helpers against a fake transport and `MemorySecretStore`: matching and mismatched acknowledgements (negative, fractional and unsafe `recorded_at` included), finalizing, signing out, forgetting the root key and opening it from the phrase, lost answers and refusals that keep the record, a request that was never sent (also while a resume of the same record waits for the hub), discarding by record version, a discard that stops a create or a resume before it sends, concurrent creates, resumes, finalizes and discards ordered with promises, a store that rejects before or after the claim, attempt and acknowledgement writes, before finalize and discard writes, and before or after the sign-out and damaged-record removal writes, damaged records with and without a valid checksum, removing a damaged record (also against a store that compares late), module failures that leave an intact record in place (`expired`, and decoder or parser errors of another kind, included), a `not_yet_valid` error injected into the stored-certificate check that uses the latest time, a root key export that is wiped when the session export fails, finalizing an already finalized record with keys that fail their checks, the revision limit, the 32-write limit, and an invalid hub key.
 - The launcher tests run `test/hub.ts` with small Node scripts in place of the hub and short injected limits: a command that cannot be spawned, an early exit, readiness lines with unusable fields, the startup deadline armed by a handshake from the script, a deadline hook that throws or fails with a value that has no string form, the owner token, a failed drop, a hub that ignores the closing of stdin and has started a child of its own, and a teardown during startup. An `afterEach` hook calls `stopAllHubs`, signals any separately tracked grandchildren, and closes the handshake servers, including when a test assertion fails. The cases that use process groups are skipped on Windows, and a separate case checks that the launcher refuses Windows.
 - The key tests check that no secret shows in JSON, strings, Node's inspection (with and without the classes' own) or errors, in hex, base64, JSON number arrays or Buffer form, with a positive control for each form. They also check that a failed argument conversion copies no secret into WebAssembly memory.
 - The publish tests run `publishPost`, `revisePost` and `abandonPost` against the fake hub and provider of `test/world.ts` on `MemoryPendingStore`, with a device clock the test moves: each answer of the tables under "Images" with its result, a lost answer at each step, a run that stopped before it saved an answer, an abort, two runs and an abandon at once, revising or abandoning while a registration or a post is still on its way, the bounds of 641 seconds by the device clock and 371 by the hub's `Date`, the verdict of every post problem code as a literal list, and a store too slow to save. `test/drafts.ts` wraps the store with a log of its saves.
@@ -595,7 +652,7 @@ The Rust side is tested in `crates/ws-ffi`: against the protocol's test vectors 
 
 ## The interface of ws-ffi
 
-`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey` and `StaffKey` are immutable, `Session`, `ViewerState`, `ObjectCheck` and `ExportRequest` protect mutable state with a `Mutex`, and all six are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock, the storage and, behind the trait `CopyHost`, the two files of a clean copy, whose refusals are a set of their own (`CopyRefusal`).
+`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey` and `StaffKey` are immutable, `Session`, `ViewerState`, `ObjectCheck` and `ExportRequest` protect mutable state with a `Mutex`, and all six are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock, the storage and, behind the trait `CopyHost`, the two files of a clean copy, whose refusals are a set of their own (`CopyRefusal`). So are the faults of a recovery phrase (`PhraseFault`), one of which carries a position.
 
 The crate refuses the unsafe-by-accident cases itself:
 
@@ -653,7 +710,7 @@ A script that runs in the app, such as a hostile npm package, can sign and seal 
 - A conformance test that any `SavePending` store can run, for a store shared between tabs (see "One run at a time").
 - Correct the clock: read the hub's `Date` header after an `expired` problem and pass the corrected clock to `signer`.
 - Fetch the key directory once the hub serves signed answers, so the app can verify posts from others. The viewer state is ready for it; the hub tests play the directory role for now.
-- Back up the root key. Without it the account cannot add devices or revoke a lost one.
+- Screens for the recovery phrase: show it after an account was created and call `forgetRootKey` once it is confirmed, sign in with it, and ask for it before a deletion or blocking a device. Until then the app never calls `forgetRootKey`, so the device that created the account keeps the root key.
 - Decide when an account is established from authenticated evidence, such as a hub-signed directory answer that lists the account's root key and device key, and call `finalizeAccount` then. Today the app decides without such evidence.
 - Remove the seed copies that key derivation in `ws-crypto` leaves on the WebAssembly stack (see "Keys and what each platform protects").
 - Move the year-9999 time bound from the WebAssembly adapter and `src/nativeModule.ts` into the Rust core, so that one place checks it.

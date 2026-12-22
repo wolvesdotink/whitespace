@@ -11,7 +11,8 @@ import { Text } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { FeedScreen } from "../feed/FeedScreen";
 import { isolate } from "../i18n/isolate";
-import { memoryApi, profileOf, textPost } from "../testing/memoryApi";
+import type { Post } from "../session/controller";
+import { imagePost, memoryApi, profileOf, textPost } from "../testing/memoryApi";
 import { PHONE } from "../testing/screens";
 
 // The package has no @types/react-dom, so this names the two calls it uses.
@@ -58,10 +59,11 @@ async function findByLabel(label: string): Promise<HTMLElement> {
   throw new Error(`Nothing is named ${label}`);
 }
 
-it("makes the byline an anchor with the author's page as its address", async () => {
+/** Renders the feed with `post`, by Ada, whom the person follows. */
+async function renderFeed(post: Post): Promise<void> {
   const memory = memoryApi({
     profiles: new Map([[ADA, profileOf(ADA, "ada", "Ada")]]),
-    posts: new Map([[ADA, [textPost("a1", ADA, "Morning light.", 1_800_000_300)]]]),
+    posts: new Map([[ADA, [post]]]),
     following: [ADA],
   });
   process.env.EXPO_ROUTER_IMPORT_MODE = "sync";
@@ -73,9 +75,22 @@ it("makes the byline an anchor with the author's page as its address", async () 
     "u/[handle]": () => <Text>page</Text>,
   };
   await act(async () => root?.render(<ExpoRoot context={getMockContext(routes)} location="/" />));
+}
+
+it("makes the byline an anchor with the author's page as its address", async () => {
+  await renderFeed(textPost("a1", ADA, "Morning light.", 1_800_000_300));
   const byline = await findByLabel(
     en["feed.openAuthor"].replace("{name}", isolate("Ada")).replace("{handle}", isolate("ada")),
   );
   expect(byline.tagName).toBe("A");
   expect(byline.getAttribute("href")).toBe(`/u/ada?account=${ADA}`);
+});
+
+it("says in a post's name and between its texts that a part needs a newer version", async () => {
+  const parts = ["Before.", { kind: "unsupported" }, "After."] as const;
+  await renderFeed(imagePost("a1", ADA, parts, 1_800_000_300));
+  const missing = en["timeline.unsupported"];
+  const article = await findByLabel(`Ada, Before., ${missing}`);
+  expect(article.getAttribute("role")).toBe("article");
+  expect(article.textContent).toContain(`Before.${missing}After.`);
 });
