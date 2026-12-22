@@ -77,8 +77,9 @@ async function run<Facts extends CopyFacts>(
   const result = await new Promise<CopyResult<Facts>>((resolve) => {
     abort = () => resolve({ kind: "aborted" });
     signal?.addEventListener("abort", abort);
-    worker.onerror = () => resolve({ kind: "refused", code: "unexpected" });
-    worker.onmessageerror = worker.onerror;
+    const broken = () => resolve({ kind: "refused", code: "unexpected" });
+    worker.onerror = broken;
+    worker.onmessageerror = broken;
     worker.onmessage = ({ data }: MessageEvent<CopyAnswer<Facts>>) => {
       switch (data.kind) {
         case "progress":
