@@ -191,7 +191,10 @@ it.each([
   ["a tab on a Mac", { standalone: false, maxTouchPoints: 0 }, "unsupported"],
   ["another browser without pushes", { maxTouchPoints: 5 }, "unsupported"],
 ])("sends to the home screen only where that helps: %s", async (_, navigator, expected) => {
-  await inBrowser({ navigator, window: {} }, () => expect(webPush().permission()).toBe(expected));
+  const permissionIn = (window: object) =>
+    inBrowser({ navigator, window }, () => webPush().permission());
+  expect(await permissionIn({ isSecureContext: true })).toBe(expected);
+  expect(await permissionIn({ isSecureContext: false })).toBe("unsupported");
 });
 
 /** Runs `use` with the globals of `page`. */
@@ -201,7 +204,7 @@ async function inBrowser(page: { navigator: object; window: object }, use: () =>
     Object.defineProperty(globalThis, name, { value, configurable: true });
   }
   try {
-    await use();
+    return await use();
   } finally {
     Object.defineProperty(globalThis, "navigator", before.navigator);
     Object.defineProperty(globalThis, "window", before.window);
