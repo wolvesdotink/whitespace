@@ -37,7 +37,7 @@
 //! comment back with the reason `mockery`. Without it comments wait, as on
 //! a hub without a reviewer; another value refuses to start.
 //! `WS_API_LEGAL_TEXTS_DIR` names the operator's legal texts, as for
-//! `ws-api`. Without it the hub publishes none.
+//! `ws-api`. Without it, or with `none`, the hub publishes none.
 //! `WS_STAFF_FIRST_OWNER_KEY` is the staff key of the first owner, as for
 //! `ws-api`: the hub enrols it in its fresh database before it serves and
 //! prints the owner's staff id in `first_owner`, where `ws-api` logs it.

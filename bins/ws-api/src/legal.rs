@@ -23,7 +23,7 @@ use ws_identity::CurrentTerms;
 pub const LEGAL_TEXTS_DIR: &str = "WS_API_LEGAL_TEXTS_DIR";
 
 /// The setting's value on a hub that publishes no texts on purpose.
-pub(crate) const NO_TEXTS: &str = "none";
+const NO_TEXTS: &str = "none";
 
 /// The texts are the same for everyone and change with a restart. Five
 /// minutes keep a page quick to open again, and a corrected text reaches
@@ -113,7 +113,7 @@ pub struct LegalTexts {
 
 impl LegalTexts {
     /// Reads the folder that `WS_API_LEGAL_TEXTS_DIR` names, or gives `None`
-    /// when it is not set.
+    /// when it is `none` or not set.
     ///
     /// # Errors
     ///
@@ -121,6 +121,7 @@ impl LegalTexts {
     /// this module, or that has the name of no document.
     pub fn from_vars(vars: &Vars<'_>) -> Result<Option<Self>, ConfigError> {
         vars.get(LEGAL_TEXTS_DIR)
+            .filter(|dir| dir != NO_TEXTS)
             .map(|dir| Self::read(Path::new(&dir)))
             .transpose()
             .map_err(|reason| ConfigError {

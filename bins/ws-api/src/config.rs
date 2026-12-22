@@ -51,7 +51,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::legal::{LEGAL_TEXTS_DIR, LegalTexts, NO_TEXTS};
+use crate::legal::{LEGAL_TEXTS_DIR, LegalTexts};
 use crate::{FrankingKeys, HubMediaKey};
 use ws_app::config::{CommonConfig, ConfigError, Vars};
 use ws_core::LimitClass;
@@ -986,9 +986,7 @@ const ROOT_KEY_FILE: &str = "WS_HUB_ROOT_KEY_FILE";
 fn legal_texts(vars: &Vars<'_>) -> Result<Option<LegalTexts>, ConfigError> {
     let what = "the folder with the operator's legal texts (docs/legal-texts.md), or `none` for a \
                 hub that is not open to people";
-    if required(vars, LEGAL_TEXTS_DIR, what)? == NO_TEXTS {
-        return Ok(None);
-    }
+    required(vars, LEGAL_TEXTS_DIR, what)?;
     LegalTexts::from_vars(vars)
 }
 
@@ -1253,7 +1251,7 @@ mod tests {
             (MEDIA_KEY_SEED, SEED),
             (DIRECTORY_KEY_SEED, DIRECTORY_SEED),
             (FRANKING_KEY, FRANKING),
-            (LEGAL_TEXTS_DIR, NO_TEXTS),
+            (LEGAL_TEXTS_DIR, "none"),
         ]);
         map.extend(pairs.iter().copied());
         Config::from_vars(&Vars::new(|name| map.get(name).map(|v| (*v).to_owned())))
@@ -2276,7 +2274,7 @@ mod tests {
             (MEDIA_KEY_SEED, SEED),
             (DIRECTORY_KEY_SEED, DIRECTORY_SEED),
             (FRANKING_KEY, FRANKING),
-            (LEGAL_TEXTS_DIR, NO_TEXTS),
+            (LEGAL_TEXTS_DIR, "none"),
         ]);
         map.extend(pairs.iter().copied());
         let asked = std::cell::RefCell::new(std::collections::BTreeSet::new());
