@@ -269,6 +269,20 @@ describe("the like control", () => {
     expect(screen.queryByText("Morning light on the harbour.")).toBeNull();
   });
 
+  it("empties the hearts of an account's posts when it is blocked", async () => {
+    const memory = memoryApi({ ...world(), likes: new Map([["b1", [OWN]]]) });
+    await renderFeed(memory);
+    await screen.findByText("Low tide again.");
+    await act(() => router.push(`/u/${LONG_HANDLE}?account=${B}`));
+    const page = await screen.findByTestId("account-timeline");
+    const heart = () => within(page).getByTestId("like-control");
+    expect(selected(heart())).toBe(true);
+    await act(async () => {
+      await storesFor(memory.api).blockStore.change(B, true);
+    });
+    expect(selected(heart())).toBe(false);
+  });
+
   it("names the toggle in German", async () => {
     await renderFeed(memoryApi(world()), { locale: "de" });
     expect(await screen.findAllByRole("button", { name: de["like.toggle"] })).toHaveLength(2);
@@ -553,6 +567,24 @@ describe("the author's list of who liked", () => {
     expect(await screen.findByText("5 people like this post.")).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: en["people.loadMore"] }));
     expect(await screen.findByText("6 people like this post.")).toBeOnTheScreen();
+  });
+
+  it("drops an account blocked on its page, and reads the total again when it shows", async () => {
+    const memory = memoryApi(likedWorld([C, B]));
+    await renderLikers(memory);
+    await fireEvent.press(await screen.findByText(RTL_NAME));
+    await screen.findByTestId("account-timeline");
+    const again = deferred<Awaited<ReturnType<typeof memory.api.readLikers>>>();
+    memory.queue("readLikers", again.promise);
+    await act(async () => {
+      await storesFor(memory.api).blockStore.change(C, true);
+    });
+    await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
+    expect(await screen.findByText(LONG_NAME)).toBeOnTheScreen();
+    expect(screen.queryByText(RTL_NAME)).toBeNull();
+    // More accounts than this page holds, so the line says what the hub counts.
+    again.resolve({ ok: true, value: { total: 7, accounts: [B], nextCursor: "n" } });
+    expect(await screen.findByText("7 people like this post.")).toBeOnTheScreen();
   });
 
   it("leaves out an account deleted since its like, and once all arrived counts no more than the rows", async () => {

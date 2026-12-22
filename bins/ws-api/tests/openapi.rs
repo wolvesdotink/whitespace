@@ -56,6 +56,12 @@ fn documents_health_endpoints_and_problem_details() {
     );
 }
 
+/// What an unsigned route documents that also returns what accounts keep
+/// for people who are signed in.
+fn reading_pass() -> serde_json::Value {
+    serde_json::json!([{}, {ws_core::READING_PASS_SECURITY_SCHEME: []}])
+}
+
 #[test]
 fn documents_the_identity_routes_and_the_signature_scheme() {
     let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
@@ -129,13 +135,13 @@ fn documents_the_profiles_routes() {
             "/profiles/{handle}",
             "get",
             false,
-            &["200", "404", "429"][..],
+            &["200", "401", "404", "429"][..],
         ),
         (
             "/profiles/by-account/{account}",
             "get",
             false,
-            &["200", "400", "404", "429"][..],
+            &["200", "400", "401", "404", "429"][..],
         ),
     ] {
         let operation = &paths[path][method];
@@ -148,7 +154,7 @@ fn documents_the_profiles_routes() {
                 "{path}"
             );
         } else {
-            assert!(security.is_null(), "{path} must not require a signature");
+            assert_eq!(security, &reading_pass(), "{path}");
         }
         let mut documented: Vec<&str> = operation["responses"]
             .as_object()
@@ -237,7 +243,7 @@ fn documents_the_social_routes() {
         (
             "/social/post-likes/{post_id}",
             "put",
-            &["200", "400", "401", "404", "410", "413", "429"][..],
+            &["200", "400", "401", "404", "409", "410", "413", "429"][..],
         ),
         (
             "/social/post-likes/{post_id}",
@@ -372,7 +378,7 @@ fn documents_the_posts_routes() {
             "/posts/{post_id}",
             "get",
             false,
-            &["200", "400", "404", "429", "500", "503"][..],
+            &["200", "400", "401", "404", "429", "500", "503"][..],
         ),
         (
             "/posts/{post_id}",
@@ -384,13 +390,13 @@ fn documents_the_posts_routes() {
             "/posts/by-account/{account}",
             "get",
             false,
-            &["200", "400", "429", "500", "503"][..],
+            &["200", "400", "401", "429", "500", "503"][..],
         ),
         (
             "/posts/explore",
             "get",
             false,
-            &["200", "400", "429", "500", "503"][..],
+            &["200", "400", "401", "429", "500", "503"][..],
         ),
         (
             "/posts/feed",
@@ -416,7 +422,12 @@ fn documents_the_posts_routes() {
     for (path, method, signed, statuses) in expected {
         let operation = &paths[path][method];
         assert!(operation.is_object(), "{method} {path} is not documented");
-        assert_eq!(operation["security"].is_array(), signed, "{method} {path}");
+        let security = if signed {
+            serde_json::json!([{ws_core::SIGNATURE_SECURITY_SCHEME: []}])
+        } else {
+            reading_pass()
+        };
+        assert_eq!(operation["security"], security, "{method} {path}");
         assert_eq!(
             operation["tags"],
             serde_json::json!(["posts"]),

@@ -163,6 +163,11 @@ export type Problem =
   /** The hub refused this device's request. */
   | { readonly kind: "refused" }
   /**
+   * The account shows this only to people who are signed in (401
+   * `sign_in_required`), and the read went without a reading pass.
+   */
+  | { readonly kind: "sign_in_required" }
+  /**
    * The hub answered 429 `rate_limited`: too many requests from this
    * address or this account. `retryAt` is when a new request can pass, in
    * seconds since the Unix epoch, if the hub said.
@@ -298,6 +303,11 @@ export type Problem =
   | { readonly kind: "story_photo"; readonly fault: PhotoFault | "no_room" }
   /** The post's author turned comments off (409 `comments_closed`). Nothing was stored. */
   | { readonly kind: "comments_closed" }
+  /**
+   * The hub takes no comment or no like of this account under the post (409
+   * `comment_not_allowed`, `like_not_allowed`), and says no more.
+   */
+  | { readonly kind: "comment_not_allowed" | "like_not_allowed" }
   /**
    * The account has as many comments waiting for review as the hub allows
    * (409 `too_many_waiting`). Nothing was stored.
@@ -480,11 +490,13 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (context === "comment") {
         if (error.status === 409 && code === "comments_closed") return { kind: "comments_closed" };
+        if (error.status === 409 && code === "comment_not_allowed") return { kind: code };
         if (error.status === 409 && code === "comment_deleted") return { kind: "comment_deleted" };
         if (error.status === 409 && code === "not_replaceable") return { kind: "not_replaceable" };
         if (error.status === 404 && code === "comment_not_found")
           return { kind: "not_replaceable" };
       }
+      if (error.status === 409 && code === "like_not_allowed") return { kind: code };
       if (error.status === 409 && code === "following_limit_reached") {
         return { kind: "following_limit" };
       }
@@ -502,6 +514,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
           ? { kind: "creation_refused" }
           : { kind: "sign_in", why: "refused" };
       }
+      if (code === "sign_in_required") return { kind: "sign_in_required" };
       if (error.status === 404 && code === "unknown_account") return { kind: "unknown_account" };
       if (error.status === 404 && code === "post_not_found") return { kind: "post_gone" };
       if (context === "report" && error.status === 404 && code === "comment_not_found") {
@@ -609,6 +622,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.clock" };
     case "refused":
       return { id: "problem.refused" };
+    case "sign_in_required":
+      return { id: "problem.signInRequired" };
     case "rate_limited":
       return problem.retryAt === undefined
         ? { id: "problem.rateLimited" }
@@ -691,6 +706,10 @@ export function messageOf(problem: Problem): {
       return { id: REPORT_FIELD_MESSAGES[problem.field] };
     case "comments_closed":
       return { id: "comments.closed" };
+    case "comment_not_allowed":
+      return { id: "comments.error.notAllowed" };
+    case "like_not_allowed":
+      return { id: "like.notAllowed" };
     case "too_many_waiting":
       return { id: "comments.error.tooManyWaiting" };
     case "comment_deleted":

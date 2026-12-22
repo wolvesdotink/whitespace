@@ -396,13 +396,15 @@ async function findAccount(
 ): Promise<Uint8Array | Exclude<SignInResult, { readonly ok: true }>> {
   const client = createApiClient({ baseUrl: options.baseUrl, ...transportOf(options) });
   const lookup = (error: ApiError) => ({ ok: false, step: "lookup", error }) as const;
-  const profile = await client.get("/profiles/{handle}", { path: { handle: options.handle } });
-  if (!profile.ok) {
-    const { error } = profile;
+  const found = await client.get("/profiles/{handle}/account", {
+    path: { handle: options.handle },
+  });
+  if (!found.ok) {
+    const { error } = found;
     if (!(error instanceof ApiProblem && error.is("profile_not_found"))) return lookup(error);
     return { ok: false, step: "no_account" };
   }
-  const { account } = profile.data;
+  const { account } = found.data;
   const keys = await client.get("/directory/hub-keys");
   if (!keys.ok) return lookup(keys.error);
   const statement = await client.get("/directory/accounts/{account}/root-key", {
@@ -434,8 +436,9 @@ function acceptanceOf(crypto: WhitespaceCrypto, { text, minimumAge }: AcceptedTe
 
 async function checkSlotFree(store: SecretStore): Promise<void> {
   const existing = await store.get("account");
-  if (existing === null) return;
-  existing.fill(0);
+  // No new root key is sealed under a key that is due to end.
+  if (existing === null && (await store.forgetRootKey?.(null)) !== false) return;
+  existing?.fill(0);
   throw new StoreOccupiedError();
 }
 
@@ -564,9 +567,25 @@ export async function resumeAccount(
  * Returns the record without its keys, or `null` if the slot is empty. It
  * checks the record's structure and checksum. It loads no key, so a record
  * whose keys do not load still reads here.
+ *
+ * If no root key is in the slot, it also has the store make old copies of
+ * one unreadable. A start reads the record first, so this catches up on a
+ * run that ended after the record lost its root key and before the store
+ * followed. It reads again if another write came between the two, and throws
+ * `AccountRecordChangedError` if that never ends.
  */
 export async function readAccountRecord(store: SecretStore): Promise<AccountRecord | null> {
-  return withRecord(store, (parsed) => parsed.info);
+  for (let round = 0; round < maxWriteRounds; round++) {
+    const bytes = await store.get("account");
+    try {
+      const record = bytes === null ? null : parseRecord(bytes).info;
+      if (record?.rootKey === "held") return record;
+      if ((await store.forgetRootKey?.(bytes)) !== false) return record;
+    } finally {
+      bytes?.fill(0);
+    }
+  }
+  throw new AccountRecordChangedError();
 }
 
 /**
@@ -697,13 +716,17 @@ export async function forgetRootKey(
   store: SecretStore,
   record: AccountRecord,
 ): Promise<AccountRecord | "removed" | null> {
-  return rewrite(store, record, (parsed) => {
+  const forgotten = await rewrite(store, record, (parsed) => {
     const { state, rootKey } = parsed.info;
     if (state === "pending") return { done: null };
     if (rootKey === "phrase_only") return { done: parsed.info };
     if (state === "signed_out") return { write: null };
     return { write: reencode(parsed, { rootPublic: rootPublicOf(crypto, parsed) }) };
   });
+  // The record is first: the other way round, a crash between the two would
+  // leave a record whose root key no longer opens.
+  if (store.forgetRootKey !== undefined) await readAccountRecord(store);
+  return forgotten;
 }
 
 /**

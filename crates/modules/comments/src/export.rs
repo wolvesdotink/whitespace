@@ -1,11 +1,11 @@
-//! The comments section of the account export, the handler of an account
-//! deletion, and the handler of a post deletion.
+//! The comments section of the account export, and the handlers of an
+//! account deletion, a post deletion and a block.
 
 use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
-    AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, ExportError,
-    ExportFuture, ExportSink, HandlerError, PostDeleted, Subscription,
+    AccountBlocked, AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery,
+    ExportError, ExportFuture, ExportSink, HandlerError, PostDeleted, Subscription,
 };
 use ws_protocol::AccountId;
 
@@ -17,9 +17,10 @@ fn export_error(failure: Failure) -> ExportError {
     match failure {
         Failure::Database(e) => ExportError::Database(e),
         Failure::Internal(what) => ExportError::Internal(what),
-        Failure::Refused { .. } | Failure::HubKeyUnusable(_) | Failure::Busy => {
-            ExportError::Internal("a read of the export was refused")
-        }
+        Failure::SignInRequired
+        | Failure::Refused { .. }
+        | Failure::HubKeyUnusable(_)
+        | Failure::Busy => ExportError::Internal("a read of the export was refused"),
     }
 }
 
@@ -109,7 +110,10 @@ fn handler_error(failure: Failure) -> HandlerError {
     match failure {
         Failure::Database(err) => ws_core::loggable_database_error(&err).into(),
         Failure::Internal(what) => what.into(),
-        Failure::Refused { .. } | Failure::HubKeyUnusable(_) | Failure::Busy => "a refusal".into(),
+        Failure::SignInRequired
+        | Failure::Refused { .. }
+        | Failure::HubKeyUnusable(_)
+        | Failure::Busy => "a refusal".into(),
     }
 }
 
@@ -124,6 +128,25 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                 .account_id()
                 .ok_or("the deletion event names no account")?;
             store::erase(state.pool(), &account)
+                .await
+                .map_err(handler_error)
+        },
+    )
+}
+
+/// The handler of `social.blocked`: [`store::hide_blocked`].
+pub(crate) fn hide_on_block() -> Subscription {
+    Subscription::new(
+        "hide_blocked_comments",
+        |state: AppState, delivery: Delivery<AccountBlocked>| async move {
+            let (blocker, blocked) = delivery
+                .event
+                .both()
+                .ok_or("the block event names no two accounts")?;
+            let standing = state.account_standing();
+            let standing = standing.ok_or("the app has no account standing")?;
+            let blocks = state.block_check().ok_or("the app has no block check")?;
+            store::hide_blocked(state.pool(), standing, blocks, &blocker, &blocked)
                 .await
                 .map_err(handler_error)
         },

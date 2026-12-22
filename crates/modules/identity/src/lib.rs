@@ -156,6 +156,7 @@ mod error;
 mod export;
 mod export_route;
 mod hooks;
+mod readers;
 mod routes;
 mod store;
 mod terms;
@@ -181,6 +182,7 @@ pub use directory::IdentityDirectory;
 pub use env::DELETION_LOCK_TIMEOUT;
 pub use error::{Code, Place, Refusal, status};
 pub use export_route::{NewExport, SealedExportBytes};
+pub use readers::{Readers, ReadersSetting};
 pub use routes::{
     AccountCreated, AccountKeysView, DeletionView, DeviceView, NewAccount, NewAccountDeletion,
     NewCertificate, NewRevocation, NewSignOut, Reservation, ReservationRequest, RevocationKindView,
@@ -267,6 +269,11 @@ impl Module for Identity {
                 5,
                 "accepted terms",
                 include_str!("../migrations/0005_terms.sql"),
+            ),
+            Migration::new(
+                6,
+                "who may read what an account publishes, and the reading passes",
+                include_str!("../migrations/0006_readers.sql"),
             ),
         ]
     }
