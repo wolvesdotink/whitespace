@@ -468,6 +468,7 @@ const DIRECTORIES = [
   join(src, "people"),
   join(src, "compose"),
   join(src, "costs"),
+  join(src, "footprint"),
   join(src, "comments"),
   join(src, "stories"),
   join(src, "../../../packages/ui/src/components"),

@@ -191,6 +191,8 @@ export type Problem =
    * request gets the same answer, so only an update of the app helps.
    */
   | { readonly kind: "costs_unreadable" }
+  /** The usage answer holds a value this version cannot read. */
+  | { readonly kind: "footprint_unreadable" }
   /** Storage on this device failed. */
   | { readonly kind: "storage" }
   /** Anything else. The app has no better words for it. */
@@ -466,6 +468,8 @@ export function messageOf(problem: Problem): {
     case "costs_unreadable":
       // A browser tab gets the newest version by a reload; an installed app
       // only by an update.
+      return { id: Platform.OS === "web" ? "costs.unreadableWeb" : "costs.unreadableApp" };
+    case "footprint_unreadable":
       return { id: Platform.OS === "web" ? "costs.unreadableWeb" : "costs.unreadableApp" };
     case "storage":
       return { id: "problem.storage" };

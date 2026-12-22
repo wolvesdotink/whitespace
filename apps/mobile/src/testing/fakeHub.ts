@@ -305,6 +305,8 @@ export function fakeHub(
           status: 200,
           headers: { "Content-Type": "application/vnd.whitespace.sealed-export" },
         });
+      case "GET /costs/usage":
+        return answer(200, { days: [], next_before: null });
     }
     throw new Error(`the fake hub has no route ${route}`);
   };
