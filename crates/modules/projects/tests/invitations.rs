@@ -338,7 +338,7 @@ async fn pages_hold_every_row_once(pool: PgPool) {
 
 /// An invitation with a block between the reader and its inviter is not on
 /// the reader's list and cannot be accepted. Neither the length of a page
-/// nor its cursor tells of it. The project still sees it.
+/// nor its cursor nor the export tells of it. The project still sees it.
 #[sqlx::test]
 async fn a_page_of_project_invitations_does_not_tell_of_a_block(pool: PgPool) {
     let site = Site::start(pool).await;
@@ -358,6 +358,14 @@ async fn a_page_of_project_invitations_does_not_tell_of_a_block(pool: PgPool) {
         .follow(reader, "/invitations", "invitations", "invited_by")
         .await;
     assert_eq!(shown, [35, 30].map(|s| hex(account(s).as_bytes())));
+    let mut exported: Vec<String> = site
+        .export(reader)
+        .await
+        .iter()
+        .map(|record| record["data"]["invited_by"].as_str().unwrap().to_owned())
+        .collect();
+    exported.sort();
+    assert_eq!(exported, [30, 35].map(|s| hex(account(s).as_bytes())));
 
     let hidden = &paths[1];
     let reply = site.ask("POST", reader, &format!("{hidden}/accept")).await;

@@ -1,6 +1,6 @@
 //! The route that serves the sealed account export.
 
-use std::sync::{Arc, Once};
+use std::sync::Once;
 
 use axum::Extension;
 use axum::body::{Body, Bytes};
@@ -14,8 +14,8 @@ use tokio::time::Instant;
 use tracing::{debug, warn};
 use utoipa::ToSchema;
 use ws_core::{
-    AccountExport, AppState, BundleHeader, ExportChunk, ExportError, ExportHeaderSigner,
-    ExportSink, Problem, UnspentSignedRequest,
+    AppState, BundleHeader, ExportChunk, ExportError, ExportHeaderSigner, ExportSink, Problem,
+    UnspentSignedRequest,
 };
 use ws_crypto::EncapsulationKey;
 use ws_protocol::identity::{
@@ -303,7 +303,6 @@ pub(crate) async fn export(
         hub: text::hex(verifier.audience().as_bytes()),
         exported_at: exported_at.as_secs(),
     };
-    let exports: Vec<Arc<dyn AccountExport>> = state.account_exports().to_vec();
     let limits = shared.env.export;
     let (sink, chunks) = ExportSink::channel(limits.channel_chunks, limits.chunk_len);
     let writer = Writer {
@@ -311,7 +310,7 @@ pub(crate) async fn export(
         env: shared.env.clone(),
         account,
         header: bundle_header,
-        exports,
+        state,
         sink,
         deadline,
     };
@@ -553,7 +552,7 @@ struct Writer {
     env: Env,
     account: AccountId,
     header: BundleHeader,
-    exports: Vec<Arc<dyn AccountExport>>,
+    state: AppState,
     sink: ExportSink,
     deadline: Instant,
 }
@@ -576,7 +575,8 @@ impl Writer {
                 ws_core::write_bundle(
                     &mut self.conn,
                     &standing,
-                    &self.exports,
+                    self.state.block_check(),
+                    self.state.account_exports(),
                     &self.account,
                     &self.header,
                     &mut self.sink,

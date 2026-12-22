@@ -4,22 +4,25 @@
 use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
-    AccountDeleted, AccountExport, AccountStanding, AppState, Delivery, ExportError, ExportFuture,
-    ExportSink, Failure, Subscription, hex,
+    AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, ExportError,
+    ExportFuture, ExportSink, Failure, Subscription, hex,
 };
 use ws_protocol::AccountId;
 
 use crate::{invitations, store};
 
-/// Writes the account's memberships and the open invitations it received.
+/// Writes the account's memberships and the open invitations it received,
+/// those that its own list shows.
 pub(crate) struct ProjectsExport;
 
 async fn write(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
+    blocks: Option<&dyn BlockCheck>,
     account: &AccountId,
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
+    let blocks = blocks.ok_or(ExportError::Internal("the app has no block check"))?;
     let mut after = None;
     loop {
         let rows = store::export_page(conn, account, after).await?;
@@ -36,11 +39,11 @@ async fn write(
     }
     let mut after = None;
     loop {
-        let rows = invitations::export_page(conn, standing, account, after).await?;
-        let Some(last) = rows.last() else {
+        let (rows, last) = invitations::export_page(conn, standing, blocks, account, after).await?;
+        if last.is_none() {
             return Ok(());
-        };
-        after = Some(last.id);
+        }
+        after = last;
         for inv in &rows {
             let data = json!({
                 "id": hex(&inv.id),
@@ -64,10 +67,11 @@ impl AccountExport for ProjectsExport {
         &'a self,
         conn: &'a mut PgConnection,
         standing: &'a dyn AccountStanding,
+        blocks: Option<&'a dyn BlockCheck>,
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a> {
-        Box::pin(write(conn, standing, account, sink))
+        Box::pin(write(conn, standing, blocks, account, sink))
     }
 }
 

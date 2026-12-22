@@ -12,7 +12,7 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use ws_core::{
     AccountStanding, BlockCheck, Page, Position, Standing, begin_read_as, begin_write,
-    begin_write_as, begin_write_on, one_more,
+    begin_write_as, begin_write_on, one_more, without_blocked,
 };
 use ws_protocol::AccountId;
 
@@ -66,6 +66,10 @@ fn from_row(row: Row) -> Invitation {
     }
 }
 
+fn inviter(invitation: &Invitation) -> Option<AccountId> {
+    invitation.invited_by.map(AccountId::from_bytes)
+}
+
 /// Sets `invited_by` to `None` where the hub deleted the inviter and the
 /// erasure of this module has not run yet.
 async fn hide_deleted_inviters(
@@ -73,10 +77,7 @@ async fn hide_deleted_inviters(
     standing: &dyn AccountStanding,
     invitations: &mut [Invitation],
 ) -> Result<(), Failure> {
-    let inviters: Vec<AccountId> = invitations
-        .iter()
-        .filter_map(|inv| inv.invited_by.map(AccountId::from_bytes))
-        .collect();
+    let inviters: Vec<AccountId> = invitations.iter().filter_map(inviter).collect();
     let gone = standing.deleted(conn, &inviters).await?;
     for inv in invitations {
         inv.invited_by = inv
@@ -84,17 +85,6 @@ async fn hide_deleted_inviters(
             .filter(|by| !gone.contains(&AccountId::from_bytes(*by)));
     }
     Ok(())
-}
-
-/// The inviters with whom a block stands, in either direction.
-async fn blocked(
-    conn: &mut PgConnection,
-    blocks: &dyn BlockCheck,
-    caller: &AccountId,
-    inviters: impl Iterator<Item = [u8; 16]>,
-) -> Result<Vec<AccountId>, Failure> {
-    let inviters: Vec<AccountId> = inviters.map(AccountId::from_bytes).collect();
-    Ok(blocks.blocked_among(conn, caller, &inviters).await?)
 }
 
 /// The caller's role in the project, or the 404 that a project which does
@@ -304,8 +294,9 @@ pub(crate) async fn accept(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some((role, invited_by)) = offer {
-        let hidden = blocked(&mut tx, blocks, caller, invited_by.into_iter()).await?;
-        if !hidden.is_empty() {
+        if let Some(by) = invited_by.map(AccountId::from_bytes)
+            && blocks.blocked_between(&mut tx, caller, &by).await?
+        {
             return Err(invitation_not_found());
         }
         sqlx::query("DELETE FROM projects.invitations WHERE id = $1")
@@ -415,12 +406,7 @@ pub(crate) async fn mine(
         if let Some(last) = rows.last() {
             after = Some((last.created_at, last.id));
         }
-        let inviters = rows.iter().filter_map(|inv| inv.invited_by);
-        let hidden = blocked(&mut tx, blocks, caller, inviters).await?;
-        shown.extend(rows.into_iter().filter(|inv| {
-            !inv.invited_by
-                .is_some_and(|by| hidden.contains(&AccountId::from_bytes(by)))
-        }));
+        shown.extend(without_blocked(&mut tx, blocks, caller, rows, inviter).await?);
         batch = batch.saturating_mul(2).min(MAX_BATCH);
     }
     hide_deleted_inviters(&mut tx, standing, &mut shown).await?;
@@ -544,13 +530,15 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
 }
 
 /// One page of the open invitations the account received, for the export:
-/// up to [`EXPORT_PAGE`] after the invitation `after`, by id.
+/// up to [`EXPORT_PAGE`] after the invitation `after`, by id, and the last
+/// id read, or `None` at the end. Leaves out what [`mine`] leaves out.
 pub(crate) async fn export_page(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
+    blocks: &dyn BlockCheck,
     account: &AccountId,
     after: Option<[u8; 16]>,
-) -> Result<Vec<Invitation>, Failure> {
+) -> Result<(Vec<Invitation>, Option<[u8; 16]>), Failure> {
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT i.id, i.project, p.name, i.account, i.role, i.invited_by, i.created_at
          FROM projects.invitations i
@@ -564,7 +552,9 @@ pub(crate) async fn export_page(
     .bind(EXPORT_PAGE)
     .fetch_all(&mut *conn)
     .await?;
-    let mut invitations: Vec<Invitation> = rows.into_iter().map(from_row).collect();
-    hide_deleted_inviters(conn, standing, &mut invitations).await?;
-    Ok(invitations)
+    let rows: Vec<Invitation> = rows.into_iter().map(from_row).collect();
+    let last = rows.last().map(|inv| inv.id);
+    let mut shown = without_blocked(conn, blocks, account, rows, inviter).await?;
+    hide_deleted_inviters(conn, standing, &mut shown).await?;
+    Ok((shown, last))
 }
