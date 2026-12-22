@@ -82,6 +82,7 @@ fn invite(uses: NonZeroU16, days: NonZeroU16) -> ExitCode {
             let pool = ws_app::connect(&config, "ws-api-invite").await;
             let pool = pool.map_err(|err| err.to_string())?;
             let code = ws_identity::invite(&pool, uses, days).await;
+            pool.close().await;
             code.map_err(|err| err.to_string())
         })
     };
