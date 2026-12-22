@@ -99,6 +99,7 @@ describe("message files", () => {
     const web = ["unavailable.wasm", "unavailable.storage", "recovery.pointEvict"];
     const allowed = [...web, "recovery.notKept", "timeline.unsupported"];
     allowed.push("stories.unsupported", "organisationPage.open");
+    allowed.push("push.off", "push.on", "push.denied");
     const wrong = Object.entries(catalogs).flatMap(([locale, messages]) =>
       Object.entries(messages)
         .filter(([id, text]) => /browser/i.test(text) && !allowed.some((a) => id.startsWith(a)))

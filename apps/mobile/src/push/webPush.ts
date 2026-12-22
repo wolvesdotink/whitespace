@@ -12,7 +12,8 @@ export function webPush(): PushPlatform {
     return NO_PUSH;
   }
   return {
-    permission: () => Notification.permission,
+    kind: "web",
+    permission: async () => Notification.permission,
     ask: async () => (await Notification.requestPermission()) === "granted",
     subscribe: async (key, words) => {
       // The worker takes its words from its address, since it has no

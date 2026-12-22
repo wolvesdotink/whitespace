@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["PushModule"], "appDelegateSubscribers": ["PushAppDelegate"] },
+  "android": { "modules": ["ink.wolves.whitespace.push.PushModule"] }
+}

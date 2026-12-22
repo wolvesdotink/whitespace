@@ -1,0 +1,23 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <application>
+    <service android:name=".PushService" android:exported="false">
+      <intent-filter>
+        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+      </intent-filter>
+    </service>
+    <meta-data android:name="firebase_messaging_installation_id_enabled" android:value="true" />
+    <!-- Nothing goes to Google before the person turned notifications on. -->
+    <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+    <!-- The app shows them itself, not Google's services in its name. -->
+    <meta-data
+      android:name="firebase_messaging_notification_delegation_enabled"
+      android:value="false" />
+    <meta-data
+      android:name="com.google.firebase.messaging.default_notification_channel_id"
+      android:value="account" />
+    <meta-data
+      android:name="com.google.firebase.messaging.default_notification_icon"
+      android:resource="@drawable/push" />
+  </application>
+</manifest>

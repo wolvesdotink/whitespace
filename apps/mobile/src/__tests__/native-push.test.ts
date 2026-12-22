@@ -1,0 +1,58 @@
+// A phone's side of a push: what the app hears of the module, and the texts
+// that the phone shows while the app is closed.
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { MESSAGES } from "@whitespace/i18n";
+import appConfig from "../../app.config.js";
+import { nativePush } from "../push/nativePush";
+import type { PushMessage } from "../push/push";
+
+let pressed = false;
+const events = new Map<string, () => void>();
+const mockModule = {
+  addListener: (name: string, onEvent: () => void) => {
+    events.set(name, onEvent);
+    return { remove: () => events.delete(name) };
+  },
+  takePress: () => {
+    const was = pressed;
+    pressed = false;
+    return was;
+  },
+  register: () => new Promise<string>(() => {}),
+};
+jest.mock("expo", () => ({ requireNativeModule: () => mockModule }));
+
+it("hears of a press that started the app, once, and of each later one", () => {
+  const heard: PushMessage[] = [];
+  pressed = true;
+  nativePush().listen((message) => heard.push(message));
+  expect(heard).toEqual(["open_devices"]);
+  events.get("pressed")?.();
+  expect(heard).toHaveLength(1);
+  pressed = true;
+  events.get("pressed")?.();
+  expect(heard).toHaveLength(2);
+});
+
+it("does not wait for ever for a service that gives no address", async () => {
+  jest.useFakeTimers();
+  const asked = nativePush().subscribe("", { title: "", body: "" });
+  jest.advanceTimersByTime(30_000);
+  await expect(asked).rejects.toThrow("no answer");
+  jest.useRealTimers();
+});
+
+it.each(["en", "de"] as const)("gives a phone the texts that the hub names, in %s", (language) => {
+  const hub = readFileSync(join(__dirname, "../../../../crates/ws-phone-push/src/lib.rs"), "utf8");
+  const named = (which: string) =>
+    new RegExp(`const ${which}: &str = "(\\w+)"`).exec(hub)?.[1] ?? which;
+  const { ios, android } = appConfig({ config: {} }).locales[language];
+  for (const texts of [ios["Localizable.strings"], android]) {
+    expect(texts).toMatchObject({
+      [named("TITLE_KEY")]: MESSAGES[language]["push.title"],
+      [named("BODY_KEY")]: MESSAGES[language]["push.body"],
+    });
+  }
+});

@@ -4,6 +4,7 @@
 
 import { deviceStore, type Vault } from "@whitespace/crypto/device-store";
 import { requireNativeModule } from "expo";
+import { storedDismissed } from "../devices/devices";
 import { storedSeen } from "../notifications/seen";
 import {
   clearImages,
@@ -11,6 +12,8 @@ import {
   nativePhotoEncoder,
   nativePickPhotos,
 } from "../photos/nativePhotos";
+import { nativePush } from "../push/nativePush";
+import { storedPushChoice } from "../push/push";
 import { storedOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import { buildHubSettings, readHubConfig } from "./config";
@@ -35,11 +38,14 @@ export function defaultEnvironment(): SessionEnvironment {
     progress: localStorageProgress(values),
     opened: storedOpened(values),
     seen: storedSeen(values),
+    dismissed: storedDismissed(values),
+    pushChoice: storedPushChoice(values),
     hub: hub.config,
     fetch: timedFetch(),
     saveFile,
     decodeImage: nativeDecoder,
     pickPhotos: nativePickPhotos,
     encodePhoto: nativePhotoEncoder,
+    push: nativePush(),
   };
 }
