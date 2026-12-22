@@ -62,7 +62,7 @@
 //! module's decision of a removal or of a complaint, which takes a
 //! comment's row through [`withhold`] or [`lift`] while it holds no other
 //! lock, and after it only locks of its own schema, which no transaction
-//! here takes. The switch lock (3) sits between the post id and the
+//! here takes. The switch lock (3) sits between the standing and the
 //! directory, so it goes forward in every transaction that takes it. So
 //! every chain of waits goes forward in the order above and never closes
 //! into a cycle.
@@ -457,6 +457,7 @@ pub(crate) struct Collaborators<'a> {
 ///    it.
 /// 2. Lock the standing of the writer and the post's account:
 ///    `account_deleted` for the writer, `post_not_found` for the author.
+///    Then take the post's switch lock, shared ([`lock_switch_shared`]).
 /// 3. Check the hub key configuration, and take the writer's sending
 ///    lock ([`lock_writer`]).
 /// 4. With `replaces`, lock that comment's row.
@@ -501,6 +502,9 @@ pub(crate) async fn send(
         if lock_standing(&mut tx, with.standing, account, &author).await? {
             return Err(post_not_found());
         }
+        // The switch lock here, at its place in the order of `# Locking`,
+        // though the switch is read only after the comment verified.
+        lock_switch_shared(&mut tx, &comment.post()).await?;
         post = Some((comment.post(), author));
     }
     with.hub.check_configuration(&mut tx).await?;
@@ -548,7 +552,6 @@ pub(crate) async fn send(
         .contents()
         .check_publishable()
         .map_err(Failure::publish)?;
-    lock_switch_shared(&mut tx, &post_id).await?;
     if is_closed(&mut tx, &post_id).await? {
         return Err(Failure::refuse(
             Code::CommentsClosed,
@@ -627,15 +630,16 @@ pub(crate) const WRITER_LOCK_CLASS: i32 = 0x636d_7473;
 /// The first key of the advisory lock that orders a close or open of a
 /// post's comments against a send or a verdict under the same post. See
 /// [`lock_switch`] and [`lock_switch_shared`]. Two post ids whose first
-/// four bytes collide only wait for each other for a moment; nothing
-/// else depends on the lock.
+/// four digest bytes collide only wait for each other for a moment;
+/// nothing else depends on the lock.
 const SWITCH_LOCK_CLASS: i32 = 0x636d_7377;
 
 /// The second key of the switch lock: the first four bytes of the post
-/// id, as for [`lock_writer`].
+/// id's digest, after the byte that names the hash, which every id
+/// shares.
 fn switch_key(post_id: &ContentId) -> i32 {
     let bytes = post_id.to_bytes();
-    i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+    i32::from_be_bytes([bytes[1], bytes[2], bytes[3], bytes[4]])
 }
 
 /// Takes the switch lock of `post_id` exclusively, for a close or open.
@@ -1512,6 +1516,31 @@ pub(crate) async fn is_closed(
     Ok(found)
 }
 
+/// Locks `post_id` and the standing of `author`, in that order, for a
+/// close or open. Refuses a deleted caller with `account_deleted` on any
+/// post, also one the hub does not hold, so the answer tells a deleted
+/// caller nothing about a post; then any post that is not the caller's,
+/// or that the hub does not serve, with `post_not_found`.
+async fn lock_own_post(
+    conn: &mut PgConnection,
+    posts: &dyn PublishedPosts,
+    standing: &dyn AccountStanding,
+    author: &AccountId,
+    post_id: &ContentId,
+) -> Result<(), Failure> {
+    let post_author = posts.lock_post(&mut *conn, post_id).await?;
+    let standings = standing
+        .lock_standing(&mut *conn, std::slice::from_ref(author))
+        .await?;
+    if standings.first() == Some(&Standing::Deleted) {
+        return Err(account_deleted());
+    }
+    if post_author != Some(*author) {
+        return Err(post_not_found());
+    }
+    Ok(())
+}
+
 /// Turns comments off for `post_id` of `author`. Converges: 204 also when
 /// they are already off. Refuses with `post_not_found` for a post of
 /// another account or one the hub does not serve, and with
@@ -1524,19 +1553,7 @@ pub(crate) async fn close_comments(
     post_id: &ContentId,
 ) -> Result<(), Failure> {
     let mut tx = begin(pool).await?;
-    let post_author = posts
-        .lock_post(&mut tx, post_id)
-        .await?
-        .ok_or_else(post_not_found)?;
-    let standings = standing
-        .lock_standing(&mut tx, std::slice::from_ref(author))
-        .await?;
-    if standings.first() == Some(&Standing::Deleted) {
-        return Err(account_deleted());
-    }
-    if post_author != *author {
-        return Err(post_not_found());
-    }
+    lock_own_post(&mut tx, posts, standing, author, post_id).await?;
     lock_switch(&mut tx, post_id).await?;
     sqlx::query(
         "INSERT INTO comments.closed_posts (post_id, post_account) VALUES ($1, $2)
@@ -1560,19 +1577,7 @@ pub(crate) async fn open_comments(
     post_id: &ContentId,
 ) -> Result<(), Failure> {
     let mut tx = begin(pool).await?;
-    let post_author = posts
-        .lock_post(&mut tx, post_id)
-        .await?
-        .ok_or_else(post_not_found)?;
-    let standings = standing
-        .lock_standing(&mut tx, std::slice::from_ref(author))
-        .await?;
-    if standings.first() == Some(&Standing::Deleted) {
-        return Err(account_deleted());
-    }
-    if post_author != *author {
-        return Err(post_not_found());
-    }
+    lock_own_post(&mut tx, posts, standing, author, post_id).await?;
     lock_switch(&mut tx, post_id).await?;
     sqlx::query("DELETE FROM comments.closed_posts WHERE post_id = $1")
         .bind(&post_id.to_bytes()[..])

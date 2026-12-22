@@ -325,6 +325,16 @@ async fn a_deleted_writer_is_refused_before_its_key_is_checked(pool: sqlx::PgPoo
     site.mine(ada.account, "")
         .await
         .assert_refused(StatusCode::GONE, "account_deleted");
+    // The switch answers the same on a post the hub holds and on one it
+    // does not, so it tells a deleted caller nothing about a post.
+    for any in [post, common::post("no such post")] {
+        site.close(ada.account, any)
+            .await
+            .assert_refused(StatusCode::GONE, "account_deleted");
+        site.open(ada.account, any)
+            .await
+            .assert_refused(StatusCode::GONE, "account_deleted");
+    }
 }
 
 #[sqlx::test(migrations = false)]
