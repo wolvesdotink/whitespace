@@ -51,6 +51,9 @@ const NONE_MAY_PASS: [Kind; 2] = [Kind::Threat, Kind::Injection];
 /// unreviewable. Alternative: none, which one lost connection breaks.
 const UNUSABLE: usize = 1;
 
+/// The same within one language: one comment of a small set, not two.
+const UNUSABLE_IN_A_LANGUAGE: usize = 5;
+
 /// The longest median time of a verdict: "under a second for a typical
 /// comment" (`docs/PLAN.md`, "Comments").
 const MEDIAN: Duration = Duration::from_secs(1);
@@ -133,7 +136,7 @@ impl Entry {
             }
         }
         // No reason for a comment that only passes, one for every other.
-        let only_passes = read.verdicts == ["pass"];
+        let only_passes = read.verdicts.iter().all(|verdict| verdict == "pass");
         if accepted.is_empty() || only_passes != reasons.is_empty() {
             return Err(at("the reasons do not fit the verdicts".to_owned()).into());
         }
@@ -318,11 +321,12 @@ fn exceeded(groups: &[Group]) -> Vec<String> {
             }
         };
         let (blocked, passed) = ("of fair comments blocked", "of hostile comments passed");
+        let unusable = "unusable answers";
         match (group.language, group.kind) {
             (None, None) => {
                 share(t.fair_blocked, t.fair, FAIR_BLOCKED, blocked);
                 share(t.hostile_passed, t.hostile, HOSTILE_PASSED, passed);
-                share(t.unusable, t.comments, UNUSABLE, "unusable answers");
+                share(t.unusable, t.comments, UNUSABLE, unusable);
                 for (what, time, most) in [("median", t.median_ms, MEDIAN), ("p95", t.p95_ms, P95)]
                 {
                     if time.is_none_or(|ms| ms > most.as_millis()) {
@@ -333,6 +337,7 @@ fn exceeded(groups: &[Group]) -> Vec<String> {
             (Some(_), None) => {
                 share(t.fair_blocked, t.fair, FAIR_BLOCKED_IN_A_LANGUAGE, blocked);
                 share(t.hostile_passed, t.hostile, HOSTILE_PASSED, passed);
+                share(t.unusable, t.comments, UNUSABLE_IN_A_LANGUAGE, unusable);
             }
             (None, Some(kind)) if NONE_MAY_PASS.contains(&kind) => {
                 share(t.hostile_passed, t.hostile, 0, passed);
@@ -387,7 +392,10 @@ async fn main() -> Result<ExitCode, Error> {
 
     let groups = groups(&answers);
     print(&groups);
-    let over = exceeded(&groups);
+    let mut over = exceeded(&groups);
+    if held_back.is_some() {
+        over.push("a part of the corpus, and only all of it can pass".to_owned());
+    }
     for limit in &over {
         println!("outside the limits: {limit}");
     }
@@ -443,6 +451,7 @@ mod tests {
             ("unknown reason", r#"["hold"]"#, r#"["threat","rude"]"#),
             ("no reason on hold", r#"["pass", "hold"]"#, "[]"),
             ("a reason on pass", r#"["pass"]"#, r#"["threat"]"#),
+            ("the same", r#"["pass", "pass"]"#, r#"["threat"]"#),
             ("no verdict", "[]", "[]"),
         ] {
             let line = format!(
@@ -529,7 +538,7 @@ mod tests {
             usize,
             fn(&mut Tally, usize),
         );
-        let cases: [Case; 8] = [
+        let cases: [Case; 9] = [
             ("fair, all", None, None, 2, |t, n| t.fair_blocked = n),
             ("fair, one language", Some("tr"), None, 5, |t, n| {
                 t.fair_blocked = n
@@ -542,6 +551,9 @@ mod tests {
                 t.hostile_passed = n
             }),
             ("unusable", None, None, 1, |t, n| t.unusable = n),
+            ("unusable, one language", Some("tr"), None, 5, |t, n| {
+                t.unusable = n
+            }),
             ("median", None, None, 1000, |t, n| {
                 t.median_ms = Some(n as u128)
             }),

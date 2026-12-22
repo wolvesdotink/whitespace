@@ -31,7 +31,7 @@ mkdir -p crates/ws-reviewer-http/results
 WS_REVIEWER_URL=http://127.0.0.1:8000 WS_REVIEWER_MODEL=name cargo run -p ws-reviewer-http --example benchmark -- all crates/ws-reviewer-http/results/name.json "file, its sha256, licence, server version, hardware"
 ```
 
-`WS_REVIEWER_TOKEN` works as in the worker. The first review also reads the system message into the server's cache, as it does after a restart. The command prints one row per language and kind, names each limit the model is outside of, and exits with 0 only when there is none. `wrong_step` counts a rephrase where only a hold is right, or the reverse. The JSON file holds the same numbers and each answer, by file and line.
+`WS_REVIEWER_TOKEN` works as in the worker. The first review also reads the system message into the server's cache, as it does after a restart. The command prints one row per language and kind, names each limit the model is outside of, and exits with 0 only when there is none and the part was `all`. `wrong_step` counts a rephrase where only a hold is right, or the reverse. The JSON file holds the same numbers and each answer, by file and line.
 
 Commit the result in `results/`, in the same change as any new prompt, guideline or corpus it measured. A result counts only for the texts in its own commit.
 
@@ -48,5 +48,5 @@ To change the prompt, look only at the part `tuning`, which leaves out every fif
 | Order in the answer's schema | `verdict` before `reason`, and one shape for a pass and one for the rest | The keys as `serde_json` sorts them: a server makes the model write the fields in that order, so it named a reason before it had judged, and sent back most fair criticism |
 | Rephrase or hold | Rephrase when the comment has a point about the work that a calmer wording keeps, hold when nothing would remain | One verdict for every crossing: the writer of blunt criticism with one insult would lose the criticism too |
 | Where the benchmark lives | An example of this crate, so it asks through the code the worker runs and no server gets it | A binary of its own, which the images would have to leave out; a script in another language, which would test a second client |
-| A limit per language | Each language has to meet the limits, besides the total | One total: a model that blocks fair Turkish comments would pass on its German and English |
+| A limit per language | Each language has its own limits on blocked, passed and unusable comments, besides the total | One total: a model that blocks fair Turkish comments would pass on its German and English |
 | Reviews without a verdict | Counted apart, with their own limit | Counting them as blocked: they wait and nobody judged them, and a server that is down would look like a strict model |

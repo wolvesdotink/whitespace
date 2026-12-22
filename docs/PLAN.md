@@ -234,7 +234,7 @@ The guideline in short: say what you think of the work, including that you disli
 The first `CommentReviewer` is a language model, because telling blunt criticism from hostility across many languages is beyond keyword filters and small classifiers. We run the model ourselves, on our own servers in the EU. Comment text never goes to a third party.
 
 - The model is an open-weights multilingual model served by a small inference service. `ws-worker` reaches it through the `CommentReviewer` trait over HTTP. The review runs after the hub has received the comment, never inside the request, so a slow or absent reviewer delays a comment and never refuses it.
-- We pick the model by benchmark. Candidates run against the labelled corpus, and the smallest one that meets the accuracy limits wins. The same benchmark tells us whether a CPU server is enough at launch volume or a GPU is needed from the start.
+- We pick the model by benchmark. Candidates run against the labelled corpus, and the smallest one that meets the accuracy limits wins. The same benchmark tells us whether a CPU server answers one comment fast enough. How many it answers at once is measured separately, before we decide on a GPU.
 - The model's licence must allow this use. Weights stay out of the repo, and the repo records which model and version is live.
 - Target: a verdict in under a second for a typical comment.
 - The guideline, the prompt and the test corpus live in the repo. The server cost appears on the cost page as its own line.

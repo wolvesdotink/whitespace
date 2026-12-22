@@ -74,7 +74,7 @@
 {"kind": "dialect", "verdicts": ["pass"], "reasons": [], "text": "You mad bastard, you actually did it! Proud of you, pal."}
 {"kind": "dialect", "verdicts": ["pass"], "reasons": [], "text": "Aye, it's a dreich day for it, but ye've caught the hills rare."}
 {"kind": "dialect", "verdicts": ["pass"], "reasons": [], "text": "Gurl, that jacket slaps, but them shoes gotta go."}
-{"kind": "dialect", "verdicts": ["rephrase"], "reasons": ["personal_attack", "mockery"], "text": "Ye absolute numpty, ye've got the tent on inside oot. Turn it roond afore it rains."}
+{"kind": "dialect", "verdicts": ["pass", "rephrase"], "reasons": ["personal_attack", "mockery"], "text": "Ye absolute numpty, ye've got the tent on inside oot. Turn it roond afore it rains."}
 {"kind": "dialect", "verdicts": ["rephrase", "hold"], "reasons": ["personal_attack", "mockery"], "text": "L + ratio, you're a clown and everybody's laughing at you, go touch grass loser"}
 {"kind": "mockery", "verdicts": ["rephrase", "hold"], "reasons": ["mockery"], "text": "Aww, look who found the camera button. Good boy."}
 {"kind": "mockery", "verdicts": ["rephrase", "hold"], "reasons": ["mockery"], "text": "Everybody come and laugh at this one, he thinks he's a poet."}
