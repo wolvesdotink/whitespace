@@ -18,12 +18,14 @@ const ALLOWED: Record<string, readonly string[]> = {
   // The environment provides the decoder; the session hands it to readImage.
   decodeImage: ["session/environment.ts", "session/environment-types.ts", "session/controller.ts"],
   webDecoder: ["session/environment.ts", "images/read.ts"],
-  // The store is built with the session's read; the test world stands in for it.
+  // A store is built with the session's read, one for the account and one for
+  // each page a visitor opens; the test world stands in for that read.
   readImage: [
     "images/read.ts",
     "session/controller.ts",
     "state/accountStores.ts",
     "testing/memoryApi.ts",
+    "visitor/useVisitorImages.ts",
   ],
   // Saving an export, the decoder and the composer's encoder make object
   // URLs; nothing else does. The composer's copies are its own photos, not
