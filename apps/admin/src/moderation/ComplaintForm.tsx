@@ -155,7 +155,12 @@ export function ComplaintForm({
         question={(asked) =>
           complaintQuestionOf(t, asked.body, complaint.party, asked.reversal, firstModerator, kind)
         }
-        words={{ submit: "decide.submit", confirm: "complaint.confirm", lost: "complaint.lost" }}
+        words={{
+          submit: "decide.submit",
+          confirm: "complaint.confirm",
+          sending: "decide.sending",
+          lost: "complaint.lost",
+        }}
         values={{ kind }}
         name={name}
         onSubmit={() => {

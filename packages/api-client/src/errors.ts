@@ -523,7 +523,7 @@ export type StaffProblemCode = (typeof staffProblemCodes)[number];
 
 /**
  * Every `code` of the operations service's own, in the order of `Code` in
- * `bins/ws-ops/src/lib.rs`, checked against it by a test. Its routes also
+ * `bins/ws-ops/src/problems.rs`, checked against it by a test. Its routes also
  * answer the first five of `staffProblemCodes`.
  */
 export const opsProblemCodes = [
@@ -539,7 +539,7 @@ export type OpsProblemCode = (typeof opsProblemCodes)[number];
 
 /**
  * Every `code` an action of the operations service answers beyond
- * `opsProblemCodes`, in the order of `ActionCode` in `bins/ws-ops/src/lib.rs`,
+ * `opsProblemCodes`, in the order of `ActionCode` in `bins/ws-ops/src/problems.rs`,
  * checked against it by a test.
  */
 export const opsActionProblemCodes = [
@@ -554,7 +554,7 @@ export type OpsActionProblemCode = (typeof opsActionProblemCodes)[number];
 
 /**
  * Every `code` a read of a reboot of the operations service answers beyond
- * `opsProblemCodes`, in the order of `ReadCode` in `bins/ws-ops/src/lib.rs`,
+ * `opsProblemCodes`, in the order of `ReadCode` in `bins/ws-ops/src/problems.rs`,
  * checked against it by a test.
  */
 export const opsReadProblemCodes = ["action_not_found", "read_too_soon"] as const;
@@ -707,6 +707,19 @@ export const organisationProblemCodes = [
 
 /** A `code` of the organisations module, for `/organisations/...`. */
 export type OrganisationProblemCode = (typeof organisationProblemCodes)[number];
+
+/** Codes the messaging module returns. */
+export const messagingProblemCodes = [
+  "malformed",
+  "account_deleted",
+  "invalid_key_package",
+  "batch_too_large",
+  "device_package_limit_reached",
+  "too_many_devices",
+] as const;
+
+/** A `code` of the messaging module, for `/messaging/...`. */
+export type MessagingProblemCode = (typeof messagingProblemCodes)[number];
 
 /**
  * The code of `problem` if it is one of `codes`, otherwise null: a code

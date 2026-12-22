@@ -1,6 +1,6 @@
 # Whitespace messaging protocol, version 1
 
-Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, and verifies credentials. It has no hub routes, no delivery and no persistent state.
+Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, and verifies credentials. `crates/modules/messaging` stores key packages on the hub, with publishing, fetching, deletion, the last-resort package and the seven checks of section 6.1. It has no delivery and no persistent MLS state.
 
 This document defines how devices exchange end-to-end encrypted messages through the hub: the MLS groups that carry conversations, the keys and credentials that bind MLS to the identity protocol, the delivery of ciphertext, the plaintext format inside application messages, encrypted attachments, backups and reporting abuse. It is written so that anyone can build a client or a hub from this text alone, under any licence, without our code.
 
@@ -839,7 +839,7 @@ Each step is small enough for one change and states what it needs from the ones 
 
 2. **MLS key certificate in `ws-mls`.** Done. `new_mls_identity` generates an MLS signing key and certifies it with a device key. The certificate travels in a leaf node extension of type `0xF001`. `verify_leaf` checks the credential and certificate on one leaf; `verify_all_leaves` checks every leaf of a group; `verify_staged_commit_leaves` checks every leaf a staged commit brings in, before the merge. Not done: these functions refuse a leaf whose device key is revoked or not listed, where section 5.3 marks it, and they check neither the kinds of proposals (section 8.7) nor that the sender is a member. Step 5 needs both. Needs: step 1.
 
-3. **Key packages in the hub.** Add routes for publishing, fetching and deleting key packages in the hub, with the hub's verification checks (section 6.1), rate limits, the last-resort package, and the block and message request checks at fetch time. Needs: step 2.
+3. **Key packages in the hub.** Done, apart from two limits named below. `crates/modules/messaging` has the routes to publish, fetch, count and delete key packages. `ws_mls::verify_key_package` runs the seven checks of section 6.1. The hub hands out one package per device that is not revoked, a regular one once and the last-resort package when no regular one is left. A block in either direction answers as nothing there. A package past its lifetime is not handed out; its row goes at the account's next publish or with the account, not on the day it expires as section 6.5 asks. The rate limits are 100 publish or delete requests per hour and 50 fetches per hour, both per account. Not built: the limit of 2 fetches per source account per target device per day (section 6.4), so one account can use up the regular packages of another account's devices and leave them with the last-resort package; and the message request setting (section 7.2). Needs: step 2.
 
 4. **Persistent, encrypted MLS state on the device.** `openmls_sqlite_storage` or a custom `StorageProvider`, encrypted at rest (decision 0002, item 4). It keeps the private keys of the last-resort package (section 6.3). Needs: step 2.
 

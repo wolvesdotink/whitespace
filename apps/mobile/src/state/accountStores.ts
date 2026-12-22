@@ -188,18 +188,16 @@ const LOOKUPS_AT_ONCE = 4;
 export async function withPostBylines(
   api: AccountApi,
   posts: readonly Post[],
-  known: Map<string, Byline> = new Map(),
+  known?: ReadonlyMap<string, Byline>,
 ): Promise<FeedEntry[]> {
-  const missing = posts
-    .map(authorOf)
-    .filter((author): author is string => author !== null && !known.has(author));
-  for (const [author, byline] of await bylinesOf(api, missing)) known.set(author, byline);
+  const authors = posts.map(authorOf).filter((author) => author !== null);
+  const bylines = await bylinesOf(api, authors, known);
   return posts.map((post): FeedEntry => {
     const author = authorOf(post);
     return {
       id: post.id,
       post,
-      byline: author === null ? { kind: "unknown" } : (known.get(author) ?? { kind: "unknown" }),
+      byline: author === null ? { kind: "unknown" } : (bylines.get(author) ?? { kind: "unknown" }),
     };
   });
 }
@@ -220,20 +218,25 @@ async function readFeedPage(
   if (cursor !== null) {
     for (const entry of feed.getSnapshot().items) {
       const author = authorOf(entry.post);
-      if (author !== null && entry.byline.kind !== "unknown") known.set(author, entry.byline);
+      if (author !== null) known.set(author, entry.byline);
     }
   }
   const items = await withPostBylines(api, answer.value.posts, known);
   return { ok: true, value: { items, nextCursor: answer.value.nextCursor } };
 }
 
-/** Reads the profile of each of `accounts`, a few at once, for the line that names it. */
+/**
+ * The line that names each of `accounts`: as `known` has it, unless that
+ * is `unknown`, or from its profile, a few read at once.
+ */
 export async function bylinesOf(
   api: AccountApi,
   accounts: readonly string[],
+  known: ReadonlyMap<string, Byline> = new Map(),
 ): Promise<Map<string, Byline>> {
-  const bylines = new Map<string, Byline>();
-  await inBatches([...new Set(accounts)], LOOKUPS_AT_ONCE, async (account) => {
+  const bylines = new Map([...known].filter(([, byline]) => byline.kind !== "unknown"));
+  const missing = new Set(accounts.filter((account) => !bylines.has(account)));
+  await inBatches([...missing], LOOKUPS_AT_ONCE, async (account) => {
     const read = await api.readProfileOf(account);
     bylines.set(
       account,

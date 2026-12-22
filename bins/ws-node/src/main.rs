@@ -10,153 +10,86 @@
     reason = "a command-line program: start errors go to stderr"
 )]
 
+use std::error::Error;
+use std::future::Future;
 use std::process::ExitCode;
 
+use ws_node::NodeError;
 use ws_node::config::Config;
-use ws_process::config::Vars;
+use ws_process::config::{CommonConfig, Vars};
 
 const USAGE: &str = "usage: ws-node [--adopt-storage | --print-provider-id]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        [] => serve(),
-        ["--adopt-storage"] => adopt_storage(),
-        ["--print-provider-id"] => print_provider_id(),
+    let ended = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => configured().and_then(|config| {
+            // The log holds why a running node ended, for its supervisor.
+            block_on(serve(config)).inspect_err(|error| tracing::error!(%error, "ws-node failed"))
+        }),
+        ["--adopt-storage"] => configured().and_then(|config| block_on(adopt(config))),
+        ["--print-provider-id"] => CommonConfig::from_vars(&Vars::from_process())
+            .map_err(Into::into)
+            .and_then(|common| block_on(print_provider_id(common))),
         ["--help" | "-h"] => {
             println!("{USAGE}");
-            ExitCode::SUCCESS
+            Ok(())
         }
         _ => {
             eprintln!("{USAGE}");
-            ExitCode::from(2)
-        }
-    }
-}
-
-fn serve() -> ExitCode {
-    let config = match Config::from_vars(&Vars::from_process()) {
-        Ok(config) => config,
-        Err(err) => {
-            eprintln!("ws-node: invalid configuration: {err}");
-            return ExitCode::FAILURE;
+            return ExitCode::from(2);
         }
     };
-    if let Err(err) = ws_process::init_logging(config.common.log_format, &config.common.log_filter)
-    {
-        eprintln!("ws-node: cannot set up logging: {err}");
-        return ExitCode::FAILURE;
-    }
-    let runtime = match tokio::runtime::Runtime::new() {
-        Ok(runtime) => runtime,
-        Err(err) => {
-            tracing::error!(error = %err, "cannot start the async runtime");
-            return ExitCode::FAILURE;
-        }
-    };
-    match runtime.block_on(async {
-        let shutdown = ws_process::listen_for_shutdown().map_err(ws_node::NodeError::Signal)?;
-        let pool = ws_process::connect(&config.common, "ws-node")
-            .await
-            .map_err(ws_node::NodeError::Database)?;
-        let listener = tokio::net::TcpListener::bind(config.addr)
-            .await
-            .map_err(|source| ws_node::NodeError::Listen {
-                addr: config.addr,
-                source,
-            })?;
-        ws_node::run(&config, pool, listener, shutdown).await
-    }) {
+    match ended {
         Ok(()) => ExitCode::SUCCESS,
-        Err(err) => {
-            tracing::error!(error = %err, "ws-node failed");
+        Err(error) => {
+            eprintln!("ws-node: {error}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn adopt_storage() -> ExitCode {
-    let config = match Config::from_vars(&Vars::from_process()) {
-        Ok(config) => config,
-        Err(err) => {
-            eprintln!("ws-node: invalid configuration: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
-    if let Err(err) = ws_process::init_logging(config.common.log_format, &config.common.log_filter)
-    {
-        eprintln!("ws-node: cannot set up logging: {err}");
-        return ExitCode::FAILURE;
-    }
-    let runtime = match tokio::runtime::Runtime::new() {
-        Ok(runtime) => runtime,
-        Err(err) => {
-            tracing::error!(error = %err, "cannot start the async runtime");
-            return ExitCode::FAILURE;
-        }
-    };
-    let adopted = runtime.block_on(async {
-        let pool = ws_process::connect(&config.common, "ws-node-adopt")
-            .await
-            .map_err(ws_node::NodeError::Database)?;
-        let adopted = ws_node::adopt(&config, pool.clone()).await;
-        pool.close().await;
-        adopted
-    });
-    match adopted {
-        Ok(()) => {
-            println!("ws-node: storage adopted");
-            ExitCode::SUCCESS
-        }
-        Err(err) => {
-            eprintln!("ws-node: adopting storage failed: {err}");
-            ExitCode::FAILURE
-        }
-    }
+/// Reads the settings and sets up logging.
+fn configured() -> Result<Config, Box<dyn Error>> {
+    let config = Config::from_vars(&Vars::from_process())
+        .map_err(|error| format!("invalid configuration: {error}"))?;
+    ws_process::init_logging(config.common.log_format, &config.common.log_filter)
+        .map_err(|error| format!("cannot set up logging: {error}"))?;
+    Ok(config)
 }
 
-fn print_provider_id() -> ExitCode {
-    let common = match ws_process::config::CommonConfig::from_vars(&Vars::from_process()) {
-        Ok(c) => c,
-        Err(err) => {
-            eprintln!("ws-node: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let runtime = match tokio::runtime::Runtime::new() {
-        Ok(r) => r,
-        Err(err) => {
-            eprintln!("ws-node: cannot start the async runtime: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let result = runtime.block_on(async {
-        let pool = ws_process::connect(&common, "ws-node-id")
-            .await
-            .map_err(ws_node::NodeError::Database)?;
-        ws_node::identity::migrate(&pool)
-            .await
-            .map_err(|e| ws_node::NodeError::Identity(e.to_string()))?;
-        let identity = ws_node::identity::identity_key(&pool)
-            .await
-            .map_err(|e| ws_node::NodeError::Identity(e.to_string()))?;
-        pool.close().await;
-        Ok::<_, ws_node::NodeError>(identity.provider_id())
-    });
-    match result {
-        Ok(id) => {
-            let hex: String = id.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
-            println!("{hex}");
-            ExitCode::SUCCESS
-        }
-        Err(err) => {
-            eprintln!("ws-node: {err}");
-            ExitCode::FAILURE
-        }
-    }
+fn block_on(step: impl Future<Output = Result<(), NodeError>>) -> Result<(), Box<dyn Error>> {
+    let runtime = tokio::runtime::Runtime::new()
+        .map_err(|error| format!("cannot start the async runtime: {error}"))?;
+    Ok(runtime.block_on(step)?)
+}
+
+async fn serve(config: Config) -> Result<(), NodeError> {
+    let shutdown = ws_process::listen_for_shutdown().map_err(NodeError::Signal)?;
+    let pool = ws_process::connect(&config.common, "ws-node").await?;
+    let listener = tokio::net::TcpListener::bind(config.addr)
+        .await
+        .map_err(|source| NodeError::Listen {
+            addr: config.addr,
+            source,
+        })?;
+    ws_node::run(&config, pool, listener, shutdown).await
+}
+
+async fn adopt(config: Config) -> Result<(), NodeError> {
+    let pool = ws_process::connect(&config.common, "ws-node-adopt").await?;
+    let adopted = ws_node::adopt(&config, pool.clone()).await;
+    pool.close().await;
+    adopted?;
+    println!("ws-node: storage adopted");
+    Ok(())
+}
+
+async fn print_provider_id(common: CommonConfig) -> Result<(), NodeError> {
+    let pool = ws_process::connect(&common, "ws-node-id").await?;
+    let id = ws_node::provider_id(&pool).await?;
+    pool.close().await;
+    let hex: String = id.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    println!("{hex}");
+    Ok(())
 }

@@ -92,12 +92,19 @@ impl Client {
         self.request(Method::GET, path, None, headers).await
     }
 
-    pub(crate) async fn options(
+    /// The preflight a browser sends before `method` with `headers`.
+    pub(crate) async fn preflight(
         &self,
         path: &str,
-        headers: &[(&str, &str)],
+        method: &str,
+        headers: &str,
     ) -> Result<Response, String> {
-        self.request(Method::OPTIONS, path, None, headers).await
+        let headers = [
+            ("Access-Control-Request-Method", method),
+            ("Access-Control-Request-Headers", headers),
+            ("Origin", "https://example.com"),
+        ];
+        self.request(Method::OPTIONS, path, None, &headers).await
     }
 
     async fn request(

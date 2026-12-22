@@ -20,7 +20,7 @@ const STATUSES: Record<VolumeStatus, AdminMessageId> = {
 
 /** The status in a word. A newer service can send a status this version has no word for. */
 export function volumeStatusWord(status: string): AdminMessageId {
-  return statusWordIn(status, STATUSES, STATUSES.unrecognised);
+  return statusWordIn(status, STATUSES);
 }
 
 /** The lines of a volume's entry below its name and status. */
