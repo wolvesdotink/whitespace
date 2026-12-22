@@ -9,7 +9,7 @@ use openmls::group::{
     PublicProcessMessageError as Unprocessed, StageCommitError as BadCommit, ValidationError,
 };
 use openmls::prelude::{
-    ContentType, CreationFromExternalError as BadEpoch, GroupId, KeyPackage,
+    ContentType, CreationFromExternalError as BadEpoch, KeyPackage,
     KeyPackageVerifyError as BadPackage, LeafNode, LeafNodeIndex, MlsMessageBodyIn, MlsMessageIn,
     ProcessedMessageContent, Proposal, ProtocolMessage, RatchetTreeIn, Sender, StagedCommit,
     tls_codec::{Deserialize as _, Serialize as _},
@@ -32,9 +32,8 @@ const MAX_OTHER_LEN: usize = 256 * 1024;
 
 /// The public state of one group, and the proposals that wait in it.
 ///
-/// It reads no clock, no directory and no database. The caller loads it with
-/// [`HubGroup::from_bytes`], runs one request on it and stores
-/// [`HubGroup::to_bytes`] in the same transaction.
+/// The caller loads it with [`HubGroup::from_bytes`], runs one request on it
+/// and stores [`HubGroup::to_bytes`], in one transaction.
 pub struct HubGroup {
     pub(crate) group: PublicGroup,
     /// Its storage is the one place of the waiting proposals.
@@ -50,8 +49,7 @@ pub struct GroupDevice {
     pub account: AccountId,
     /// The device key that signed the leaf's certificate.
     pub key_id: KeyId,
-    /// Whether the account has left and waits for the commit that removes
-    /// it. The hub queues no application message for such a device.
+    /// Whether the account has left and waits for the commit that removes it.
     pub leaving: bool,
 }
 
@@ -60,8 +58,8 @@ pub struct GroupDevice {
 pub struct CommitChange {
     /// The devices it adds, each of which gets the welcome.
     pub added: Vec<GroupDevice>,
-    /// The accounts of `added` that had no leaf before. The rules for blocks
-    /// and message requests (messaging section 7.2) apply to these alone.
+    /// The accounts of `added` that had no leaf before or had left. The rules
+    /// for blocks and requests (messaging section 7.2) apply to these alone.
     pub new_accounts: Vec<AccountId>,
     /// The devices it removes.
     pub removed: Vec<GroupDevice>,
@@ -76,8 +74,7 @@ pub struct UncertifiedCommit {
 }
 
 /// A commit that passed every check this crate can make. The caller applies
-/// the rules that need a database to `change` and then stores `next`, whose
-/// epoch and devices are those after the commit.
+/// the rules that need a database to `change` and then stores `next`.
 pub struct CheckedCommit {
     /// The group after the commit.
     pub next: HubGroup,
@@ -147,8 +144,7 @@ impl HubGroup {
         self.group.group_context().epoch().as_u64()
     }
 
-    /// The hash of the current tree, as the group info of a welcome of this
-    /// epoch has it.
+    /// The hash of the current tree, which a welcome of this epoch names.
     pub fn tree_hash(&self) -> &[u8] {
         self.group.group_context().tree_hash()
     }
@@ -161,8 +157,7 @@ impl HubGroup {
     /// [`HubError::BrokenState`].
     pub fn tree(&self) -> Result<Vec<u8>, HubError> {
         let tree = self.group.export_ratchet_tree();
-        tree.tls_serialize_detached()
-            .map_err(|_| HubError::BrokenState)
+        tree.tls_serialize_detached().map_err(broken)
     }
 
     /// The device of each leaf, in the order of the leaves.
@@ -171,10 +166,8 @@ impl HubGroup {
     ///
     /// Only if the stored value holds a leaf that no check let in.
     pub fn devices(&self) -> Result<Vec<GroupDevice>, HubError> {
-        let waiting = self
-            .group
-            .queued_proposals(self.provider.storage())
-            .map_err(|_| HubError::BrokenState)?;
+        let waiting = self.group.queued_proposals(self.provider.storage());
+        let waiting = waiting.map_err(broken)?;
         let leaves = self.group.treesync().full_leaves();
         leaves
             .map(|(index, leaf)| {
@@ -215,9 +208,7 @@ impl HubGroup {
             return Err(HubError::OverLimit);
         }
         let before = self.devices()?;
-        let lifetimes = LeafNodeLifetimePolicy::VerifyAt(now.as_secs());
-        let (content, committer) =
-            self.handshake(&KeyId::of(sender.key), &before, commit, lifetimes)?;
+        let (content, committer) = self.handshake(&KeyId::of(sender.key), &before, commit)?;
         let ProcessedMessageContent::StagedCommitMessage(staged) = content else {
             return Err(HubError::Malformed);
         };
@@ -241,7 +232,7 @@ impl HubGroup {
 
         self.group
             .merge_commit(self.provider.storage(), *staged)
-            .map_err(|_| HubError::BrokenState)?;
+            .map_err(broken)?;
         verify_parents(&self.group)?;
         let mut added = self.devices()?;
         if added.len() > MAX_LEAVES {
@@ -249,7 +240,8 @@ impl HubGroup {
         }
         // A new leaf can take the place of one that the commit removes.
         added.retain(|device| !kept.iter().any(|old| old.leaf == device.leaf));
-        let had: BTreeSet<_> = before.iter().map(|device| device.account).collect();
+        let had = before.iter().filter(|device| !device.leaving);
+        let had: BTreeSet<_> = had.map(|device| device.account).collect();
         let accounts: BTreeSet<_> = added.iter().map(|device| device.account).collect();
         let new_accounts = accounts.difference(&had).copied().collect();
         let change = CommitChange {
@@ -266,17 +258,17 @@ impl HubGroup {
 
     /// Holds the proposals by which an account leaves (messaging section
     /// 7.8): one Remove for each leaf of the account, all or none. From then
-    /// on the group refuses what the account sends, and every commit that
-    /// does not remove these leaves. `sender` is the device that signed the
-    /// request. An account that already left gets
-    /// [`HubError::NotAMember`].
+    /// on the group refuses what the account sends, a second leave too, and
+    /// every commit that does not remove these leaves. `sender` is the device
+    /// that signed the request.
     ///
     /// # Errors
     ///
     /// The first check that fails; no proposal is then held.
     pub fn leave(&mut self, sender: &KeyId, messages: &[&[u8]]) -> Result<(), HubError> {
         let devices = self.devices()?;
-        let account = member(sender, &devices)?.account;
+        let device = devices.iter().find(|device| device.key_id == *sender);
+        let account = device.ok_or(HubError::NotAMember)?.account;
         let own = devices.iter().filter(|device| device.account == account);
         let mut own: BTreeSet<_> = own.map(|device| device.leaf).collect();
         if messages.len() != own.len() {
@@ -284,9 +276,7 @@ impl HubGroup {
         }
         let mut proposals = Vec::with_capacity(own.len());
         for bytes in messages {
-            // A Remove brings no leaf, so there is no lifetime to check.
-            let lifetimes = LeafNodeLifetimePolicy::Skip;
-            let (content, _) = self.handshake(sender, &devices, bytes, lifetimes)?;
+            let (content, _) = self.handshake(sender, &devices, bytes)?;
             let ProcessedMessageContent::ProposalMessage(proposal) = content else {
                 return Err(HubError::Malformed);
             };
@@ -296,67 +286,61 @@ impl HubGroup {
             }
             proposals.push(*proposal);
         }
-        proposals.into_iter().try_for_each(|proposal| {
-            let storage = self.provider.storage();
-            self.group
-                .add_proposal(storage, proposal)
-                .map_err(|_| HubError::BrokenState)
-        })
+        for proposal in proposals {
+            let stored = self.group.add_proposal(self.provider.storage(), proposal);
+            stored.map_err(broken)?;
+        }
+        Ok(())
     }
 
-    /// Checks an application message from the device `sender` and returns its
-    /// `authenticated_data`, the franking commitment (messaging section 12.2).
+    /// Checks an application message for the group `group_id` at `epoch` and
+    /// returns its `authenticated_data`, the franking commitment (messaging
+    /// section 12.2). The caller checks that the sending device has a leaf and
+    /// is not leaving, with the devices it keeps for the delivery.
     ///
-    /// The leaf that encrypted the message is hidden from the hub, so this
-    /// says that the device is a member, not that the message is from it.
+    /// Decision: a function of the id and the epoch. Rejected: a method of the
+    /// loaded group. At 100 leaves it would read 1.5 MB for each message.
     ///
     /// # Errors
     ///
     /// The first check that fails.
-    pub fn check_application(&self, sender: &KeyId, bytes: &[u8]) -> Result<[u8; 32], HubError> {
+    pub fn check_application(
+        group_id: &[u8],
+        epoch: u64,
+        bytes: &[u8],
+    ) -> Result<[u8; 32], HubError> {
         if bytes.len() > MAX_OTHER_LEN {
             return Err(HubError::OverLimit);
         }
-        member(sender, &self.devices()?)?;
         let MlsMessageBodyIn::PrivateMessage(message) = message(bytes)? else {
             return Err(HubError::Malformed);
         };
-        if message.content_type() != ContentType::Application {
+        let of_group = message.group_id().as_slice() == group_id;
+        if !of_group || message.content_type() != ContentType::Application {
             return Err(HubError::Malformed);
         }
-        let epoch = message.epoch().as_u64();
-        self.current(message.group_id(), epoch, HubError::StaleEpoch)?;
+        current(message.epoch().as_u64(), epoch, HubError::StaleEpoch)?;
         <[u8; 32]>::try_from(message.aad()).map_err(|_| HubError::Malformed)
-    }
-
-    /// Refuses another group's message, and one of another epoch: `earlier`
-    /// is the answer for a past one.
-    fn current(&self, group: &GroupId, epoch: u64, earlier: HubError) -> Result<(), HubError> {
-        if group != self.group.group_id() {
-            return Err(HubError::Malformed);
-        }
-        match epoch.cmp(&self.epoch()) {
-            Ordering::Less => Err(earlier),
-            Ordering::Equal => Ok(()),
-            Ordering::Greater => Err(HubError::FutureEpoch),
-        }
     }
 
     /// Reads a `PublicMessage` of this epoch from a leaf of the device
     /// `sender`, which must not be leaving, and lets OpenMLS check its
     /// signature and apply it to the tree. Returns the sender's leaf too.
+    /// [`UncertifiedCommit::certify`] checks the lifetimes of key packages.
     fn handshake(
         &self,
         sender: &KeyId,
         devices: &[GroupDevice],
         bytes: &[u8],
-        lifetimes: LeafNodeLifetimePolicy,
     ) -> Result<(ProcessedMessageContent, LeafNodeIndex), HubError> {
         let MlsMessageBodyIn::PublicMessage(message) = message(bytes)? else {
             return Err(HubError::Malformed);
         };
+        if message.group_id() != self.group.group_id() {
+            return Err(HubError::Malformed);
+        }
         let epoch = message.epoch().as_u64();
-        self.current(message.group_id(), epoch, HubError::EpochConflict)?;
+        current(epoch, self.epoch(), HubError::EpochConflict)?;
         let Sender::Member(leaf) = *message.sender() else {
             return Err(HubError::NotAMember);
         };
@@ -364,21 +348,21 @@ impl HubGroup {
         if !device.is_some_and(|device| device.key_id == *sender && !device.leaving) {
             return Err(HubError::NotAMember);
         }
-        let message = ProtocolMessage::from(message);
+        let (crypto, message) = (self.provider.crypto(), ProtocolMessage::from(message));
         self.group
-            .process_message_with_lifetime_policy(self.provider.crypto(), message, lifetimes)
+            .process_message_with_lifetime_policy(crypto, message, LeafNodeLifetimePolicy::Skip)
             .map(|processed| (processed.into_content(), leaf))
             .map_err(|error| refusal(&error))
     }
 
-    /// Checks that there is a welcome when the commit adds devices, that it
-    /// names each of their key packages (`added`) once, and no other.
+    /// Checks that the welcome names the key packages in `added` and no other,
+    /// and that there is none when the commit adds nobody.
     fn check_welcome(&self, welcome: Option<&[u8]>, added: &[KeyPackage]) -> Result<(), HubError> {
         let mut expected = added
             .iter()
             .map(|package| package.hash_ref(self.provider.crypto()))
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| HubError::BrokenState)?;
+            .map_err(broken)?;
         let mut named = match welcome.map(message).transpose()? {
             None => Vec::new(),
             Some(MlsMessageBodyIn::Welcome(welcome)) if !added.is_empty() => welcome
@@ -419,13 +403,16 @@ impl UncertifiedCommit {
             let (_, certificate) = claims(package.leaf_node(), 0)?;
             let device = lookup(&certificate.signer_key_id())
                 .ok_or(HubError::Protocol(Invalid::WrongSigner))?;
-            let bytes = package
-                .tls_serialize_detached()
-                .map_err(|_| HubError::BrokenState)?;
+            let bytes = package.tls_serialize_detached().map_err(broken)?;
             verify_key_package(&self.commit.next.provider, &bytes, &device, self.now)?;
         }
         Ok(self.commit)
     }
+}
+
+/// Hides why something failed that no request can cause.
+pub(crate) fn broken<E>(_: E) -> HubError {
+    HubError::BrokenState
 }
 
 /// Reads one MLS message without a byte after it.
@@ -435,12 +422,14 @@ fn message(bytes: &[u8]) -> Result<MlsMessageBodyIn, HubError> {
         .map_err(|_| HubError::Malformed)
 }
 
-/// The device `sender` in `devices`, unless its account is leaving.
-fn member<'a>(sender: &KeyId, devices: &'a [GroupDevice]) -> Result<&'a GroupDevice, HubError> {
-    devices
-        .iter()
-        .find(|device| device.key_id == *sender && !device.leaving)
-        .ok_or(HubError::NotAMember)
+/// Refuses a message whose `epoch` is not the `current` one. `earlier` is the
+/// answer for a past one.
+fn current(epoch: u64, current: u64, earlier: HubError) -> Result<(), HubError> {
+    match epoch.cmp(&current) {
+        Ordering::Less => Err(earlier),
+        Ordering::Equal => Ok(()),
+        Ordering::Greater => Err(HubError::FutureEpoch),
+    }
 }
 
 /// The leaf that a Remove proposal removes, `None` for any other kind.
@@ -469,8 +458,7 @@ fn proposals(commit: &StagedCommit) -> Result<(Vec<KeyPackage>, Vec<u32>), HubEr
     Ok((added, removed))
 }
 
-/// Checks a leaf that the requesting device made for itself. A key package
-/// has the same rules (messaging section 6.1).
+/// Checks a leaf that the requesting device made for itself.
 fn verify_own_leaf(
     leaf: &LeafNode,
     device: &DeviceKeyAnswer<'_>,
@@ -480,8 +468,7 @@ fn verify_own_leaf(
         return Err(HubError::PostQuantumGuard);
     }
     // The answer is for the requesting device whoever signed the certificate,
-    // so a certificate of another device fails as `WrongSigner`. The index
-    // would only name the leaf in an error that this module drops.
+    // so a certificate of another device fails as `WrongSigner`.
     Ok(verify_leaf(leaf, 0, &|_| Some(*device), now)?)
 }
 
@@ -517,8 +504,7 @@ fn refusal(error: &Unprocessed) -> HubError {
 #[error("{}", self.code().unwrap_or("the stored group is broken"))]
 #[non_exhaustive]
 pub enum HubError {
-    /// The bytes are not the message the request needs, or do not apply to
-    /// the group.
+    /// The bytes are not the message it takes, or do not apply to the group.
     Malformed,
     /// A message is too long, or a commit has more than 32 Adds.
     OverLimit,

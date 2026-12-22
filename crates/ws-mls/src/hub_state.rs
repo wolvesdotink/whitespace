@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use ws_crypto::ContentHash;
 
-use crate::hub_group::{HubError, HubGroup};
+use crate::hub_group::{HubError, HubGroup, broken};
 use crate::{CIPHERSUITE, provider};
 
 impl HubGroup {
@@ -82,10 +82,6 @@ impl HubGroup {
         let group = load().map_err(broken)?.ok_or(HubError::BrokenState)?;
         Ok(Self { group, provider })
     }
-}
-
-fn broken<E>(_: E) -> HubError {
-    HubError::BrokenState
 }
 
 /// The layout in which OpenMLS reads its `TreeSync` from storage. OpenMLS

@@ -8,7 +8,7 @@ use openmls::prelude::{
 };
 use support::{CertifiedClient, NOW, account, lookup_for, serialize, sign_with_label};
 use ws_mls::{CIPHERSUITE, CheckedCommit, CommitChange, GroupDevice, HubError, HubGroup};
-use ws_protocol::{AccountId, KeyId};
+use ws_protocol::{AccountId, KeyId, UnixTime};
 
 /// A serialized commit and its welcome.
 type Commit = (Vec<u8>, Option<Vec<u8>>);
@@ -102,12 +102,20 @@ fn commit(client: &mut CertifiedClient, add: &[KeyPackage], remove: &[&Certified
     (serialize(bundle.commit()), welcome)
 }
 
-/// Drops the commit and the proposals that the client made itself.
+fn drop_pending_commit(client: &mut CertifiedClient) {
+    let group = client.group.as_mut().expect("in a group");
+    group
+        .clear_pending_commit(client.provider.storage())
+        .expect("clear");
+}
+
+/// Drops the commit and the proposals that wait in the client's group.
 fn drop_pending(client: &mut CertifiedClient) {
-    let (storage, group) = (client.provider.storage(), client.group.as_mut());
-    let group = group.expect("in a group");
-    group.clear_pending_commit(storage).expect("clear");
-    group.clear_pending_proposals(storage).expect("clear");
+    drop_pending_commit(client);
+    let group = client.group.as_mut().expect("in a group");
+    group
+        .clear_pending_proposals(client.provider.storage())
+        .expect("clear");
 }
 
 /// Joins with the tree that the hub serves.
@@ -281,20 +289,23 @@ fn the_hub_follows_a_group_through_its_life() {
     let leaving: Vec<_> = leaving.iter().map(|device| device.leaving).collect();
     assert_eq!(leaving, [false, true, true, false]);
 
-    // The group goes on only without Bob, and hears nothing more from him.
+    // The group goes on only without Bob, and takes nothing more from him.
     let refused = hub.check(&alice, &before, &[]).err();
     assert_eq!(refused, Some(HubError::EpochConflict));
     let empty = commit(&mut tablet, &[], &[]);
     let refused = hub.check(&tablet, &empty, &[]).err();
     assert_eq!(refused, Some(HubError::NotAMember));
-    let hello = message(&mut tablet, &[0; 32]);
-    let refused = hub.load().check_application(&key_id(&tablet), &hello);
+    let refused = hub.load().leave(&key_id(&bob), &[&leave[0], &leave[1]]);
     assert_eq!(refused, Err(HubError::NotAMember));
 
     for proposal in &leave {
         alice.receive(proposal).expect("proposal");
         phone.receive(proposal).expect("proposal");
     }
+    let back = commit(&mut alice, &[package(&bob, own())], &[]);
+    drop_pending_commit(&mut alice);
+    let back = hub.check(&alice, &back, &[&bob]).expect("accepted");
+    assert_eq!(back.change.new_accounts, accounts([2]));
     let removal = commit(&mut alice, &[], &[]);
     let change = hub.commit(&mut alice, &removal, &[]);
     let gone = [device(&bob, 1), device(&tablet, 2)];
@@ -457,6 +468,18 @@ fn a_refused_commit_has_the_code_of_its_fault() {
     let mut forged = good.clone();
     let inside = bytes.len() - 200;
     forged.0[inside] ^= 1;
+    // In 2096 the leaves of the group stay, and a new one is too old.
+    let at = |commit: &Commit| {
+        let (sender, now) = (
+            alice.device_key_answer(),
+            UnixTime::from_secs(4_000_000_001),
+        );
+        let group = hub.load();
+        let commit = group.check_commit(&sender, &commit.0, commit.1.as_deref(), now)?;
+        commit.certify(&lookup_for(&[&carol]))
+    };
+    at(&new_key).expect("accepted");
+    assert_eq!(code(at(&good)), "malformed");
     let without_welcome = (bytes.clone(), None);
     let with_another_welcome = (bytes.clone(), other.1);
     let with_a_welcome_for_nobody = (new_key.0, welcome);
@@ -560,26 +583,20 @@ fn a_leave_holds_the_leaves_of_the_sender_alone() {
 
 #[test]
 fn an_application_message_is_of_this_epoch_and_has_a_commitment() {
-    let (mut hub, mut alice, _) = pair();
-    let alices = key_id(&alice);
-    let send = |hub: &Hub, sender, message: &[u8]| hub.load().check_application(sender, message);
+    let (_, mut alice, _) = pair();
+    let check = |epoch, message: &[u8]| HubGroup::check_application(&[7; 32], epoch, message);
 
     let hello = message(&mut alice, &[5; 32]);
-    assert_eq!(send(&hub, &alices, &hello), Ok([5; 32]));
+    assert_eq!(check(1, &hello), Ok([5; 32]));
+    assert_eq!(code(check(2, &hello)), "stale_epoch");
+    assert_eq!(code(check(0, &hello)), "future_epoch");
+    let other_group = HubGroup::check_application(&[8; 32], 1, &hello);
+    assert_eq!(code(other_group), "malformed");
     let short = message(&mut alice, &[5; 31]);
-    assert_eq!(code(send(&hub, &alices, &short)), "malformed");
-    let long = vec![0; 256 * 1024 + 1];
-    assert_eq!(code(send(&hub, &alices, &long)), "over_limit");
-    let stranger = key_id(&client(9));
-    assert_eq!(code(send(&hub, &stranger, &hello)), "not_a_member");
-
-    let update = commit(&mut alice, &[], &[]);
-    assert_eq!(code(send(&hub, &alices, &update.0)), "malformed");
-    let before = Hub(hub.0.clone());
-    hub.commit(&mut alice, &update, &[]);
-    assert_eq!(code(send(&hub, &alices, &hello)), "stale_epoch");
-    let ahead = message(&mut alice, &[5; 32]);
-    assert_eq!(code(send(&before, &alices, &ahead)), "future_epoch");
+    assert_eq!(code(check(1, &short)), "malformed");
+    assert_eq!(code(check(1, &vec![0; 256 * 1024 + 1])), "over_limit");
+    let handshake = commit(&mut alice, &[], &[]);
+    assert_eq!(code(check(1, &handshake.0)), "malformed");
 }
 
 #[test]
