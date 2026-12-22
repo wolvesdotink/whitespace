@@ -455,6 +455,9 @@ export function memoryApi(
       if (on && state.deleted.has(account)) {
         return { ok: false, problem: { kind: "account_deleted" } };
       }
+      if (on && state.blocked.includes(account)) {
+        return { ok: false, problem: { kind: "refused" } };
+      }
       state.following = state.following.filter((other) => other !== account);
       if (on) state.following.unshift(account);
       return { ok: true, value: null };
@@ -463,12 +466,15 @@ export function memoryApi(
       requests.push(`GET /social/blocks/${account}`);
       const answer = queued<boolean>("readBlock");
       if (answer !== undefined) return answer;
-      return { ok: true, value: state.blocked.includes(account) };
+      return { ok: true, value: !state.deleted.has(account) && state.blocked.includes(account) };
     },
     setBlock: async (account, on) => {
       requests.push(`${on ? "PUT" : "DELETE"} /social/blocks/${account}`);
       const answer = queued<null>("setBlock");
       if (answer !== undefined) return answer;
+      if (on && state.deleted.has(account)) {
+        return { ok: false, problem: { kind: "account_deleted" } };
+      }
       if (on) {
         state.blocked = state.blocked.filter((other) => other !== account);
         state.blocked.unshift(account);
@@ -483,7 +489,8 @@ export function memoryApi(
       requests.push("GET /social/blocks");
       const answer = queued<{ accounts: string[]; nextCursor: string | null }>("readBlocks");
       if (answer !== undefined) return answer;
-      const { items, nextCursor } = page(state.blocked, cursor);
+      const live = state.blocked.filter((account) => !state.deleted.has(account));
+      const { items, nextCursor } = page(live, cursor);
       return { ok: true, value: { accounts: items, nextCursor } };
     },
     readPeople: async (list, cursor) => {

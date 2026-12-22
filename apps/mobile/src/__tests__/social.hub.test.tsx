@@ -176,7 +176,7 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   expect(readFollow).toMatchObject({ ok: true, value: false });
 
   const followBlocked = await rApi.setFollow(authorApi.account, true);
-  expect(followBlocked).toMatchObject({ ok: false });
+  expect(followBlocked).toMatchObject({ ok: false, problem: { kind: "refused" } });
 
   const blocks = await rApi.readBlocks(null);
   expect(blocks.ok && blocks.value.accounts).toContain(authorApi.account);

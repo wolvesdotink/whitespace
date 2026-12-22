@@ -245,6 +245,7 @@
   "block.unblock": "Unblock",
   "block.unblocking": "Unblocking…",
   "block.confirm": "Block @{handle}? This ends the follows between you, in both directions. Lifting the block does not bring them back.",
+  "block.blocked": "You blocked {name}.",
   "block.unblocked": "You unblocked {name}.",
   "block.listLink": "Blocked accounts",
   "block.listTitle": "Blocked accounts",

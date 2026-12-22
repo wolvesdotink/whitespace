@@ -278,7 +278,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
       <BottomBar testID="account-actions">
         <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
         {!blocked && <FollowControl store={followStore} account={profile.account} name={name} />}
-        <BlockControl store={blockStore} account={profile.account} handle={profile.handle} />
+        <BlockControl store={blockStore} account={profile.account} handle={profile.handle} name={name} api={api} />
       </BottomBar>
     </View>
   );

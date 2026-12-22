@@ -1,10 +1,10 @@
 import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useFocusEffect } from "expo-router";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
-import { type FocusTarget, focus } from "../components/focus";
+import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -41,7 +41,7 @@ export function BlockedList({ api }: { api: AccountApi }) {
   const theme = useTheme();
   const linkTo = useLinkTo();
   const leave = useLeave();
-  const { announcer } = storesFor(api);
+  const { blockStore, announcer } = storesFor(api);
   const start = useRef<FocusTarget>(null);
   const [list] = useState(
     () =>
@@ -59,6 +59,15 @@ export function BlockedList({ api }: { api: AccountApi }) {
     }, [list]),
   );
 
+  useEffect(
+    () =>
+      blockStore.onChange((account, on) => {
+        if (on) list.markStale();
+        else list.filter((person) => person.id !== account);
+      }),
+    [blockStore, list],
+  );
+
   const items = useMemo(
     () =>
       snapshot.items.map((person) => ({
@@ -68,18 +77,17 @@ export function BlockedList({ api }: { api: AccountApi }) {
           <BlockedRow
             byline={bylineOf(person.byline, intl, (handle) => linkTo(pageHref(handle, person.id)))}
             unblock={async (name: string) => {
-              const answer = await api.setBlock(person.id, false);
-              if (answer.ok) {
-                list.filter((item) => item.id !== person.id);
+              const result = await blockStore.change(person.id, false);
+              if (result.ok) {
                 focus(start.current);
                 announcer.say("block.unblocked", { name: isolate(name) });
               }
-              return answer;
+              return result;
             }}
           />
         ),
       })),
-    [snapshot.items, intl, linkTo, api, list, announcer],
+    [snapshot.items, intl, linkTo, blockStore, announcer],
   );
 
   return (
@@ -137,6 +145,11 @@ function BlockedRow({
   const intl = useIntl();
   const theme = useTheme();
   const [state, setState] = useState<UnblockState>({ kind: "idle" });
+  const retry = useRef<FocusTarget>(null);
+  const failed = state.kind === "failed";
+  useEffect(() => {
+    if (failed) refocus(retry.current);
+  }, [failed]);
   const run = async () => {
     setState({ kind: "unblocking" });
     const answer = await unblock(byline.name);
@@ -150,6 +163,7 @@ function BlockedRow({
         <ProblemNotice
           problem={state.problem}
           action={{
+            ref: retry,
             label: intl.formatMessage({ id: "common.tryAgain" }),
             onPress: () => void run(),
           }}
@@ -157,7 +171,9 @@ function BlockedRow({
       ) : (
         <View style={{ flexDirection: "row", gap: theme.space.sm }}>
           <PillButton
-            label={intl.formatMessage({ id: "block.unblock" })}
+            label={intl.formatMessage({
+              id: state.kind === "unblocking" ? "block.unblocking" : "block.unblock",
+            })}
             onPress={() => void run()}
             disabled={state.kind === "unblocking"}
           />

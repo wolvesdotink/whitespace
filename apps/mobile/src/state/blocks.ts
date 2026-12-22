@@ -84,18 +84,30 @@ export class BlockStore {
     );
   }
 
-  async change(account: string, on: boolean): Promise<void> {
-    const current = this.get(account);
-    if (current.kind !== "ready" || current.busy) return;
-    this.#set(account, { ...current, busy: true, problem: null });
+  async change(
+    account: string,
+    on: boolean,
+  ): Promise<{ ok: true } | { ok: false; problem: Problem }> {
+    const current = this.#entries.get(account);
+    if (current !== undefined) {
+      if (current.kind !== "ready" || current.busy)
+        return { ok: false, problem: { kind: "refused" } };
+      this.#set(account, { ...current, busy: true, problem: null });
+    }
     const answer = await this.#api.setBlock(account, on);
     if (answer.ok) {
-      this.#set(account, { kind: "ready", on, busy: false, problem: null });
+      if (current !== undefined) {
+        this.#set(account, { kind: "ready", on, busy: false, problem: null });
+      }
       for (const listener of this.#changes) listener(account, on);
-    } else {
-      this.#set(account, { ...current, busy: false, problem: answer.problem });
+      if (current !== undefined && !this.#watchers.has(account)) this.#forget(account);
+      return { ok: true };
     }
-    if (!this.#watchers.has(account)) this.#forget(account);
+    if (current !== undefined) {
+      this.#set(account, { ...current, busy: false, problem: answer.problem });
+      if (!this.#watchers.has(account)) this.#forget(account);
+    }
+    return { ok: false, problem: answer.problem };
   }
 
   #forget(account: string): void {

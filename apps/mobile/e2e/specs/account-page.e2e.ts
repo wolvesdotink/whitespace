@@ -176,6 +176,11 @@ test("following an account found on the Explore tab brings its posts into the fe
   const blockedList = page.getByTestId("blocked-list");
   await expect(page.getByRole("heading", { name: text("block.listTitle") })).toBeVisible();
   await expect(blockedList.getByText(author.profile.name)).toBeVisible();
+  await walkScreen(page, "blocked list");
+  await expectNoDigits(blockedList, "the blocked list", [
+    author.profile.handle,
+    author.profile.name,
+  ]);
 
   // Unblock from the list: the row leaves.
   await blockedList.getByRole("button", { name: text("block.unblock") }).click();

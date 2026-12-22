@@ -8,5 +8,5 @@ export default function BlockedAccountsScreen() {
   const api = useAccountApi();
   const leave = useLeave();
   if (api === null) return <AccountNeeded icon="users" leave={leave} />;
-  return <BlockedList api={api} />;
+  return <BlockedList key={api.account} api={api} />;
 }

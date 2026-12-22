@@ -55,7 +55,7 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
   const linkTo = useLinkTo();
   const leave = useLeave();
   const kind = source.list;
-  const { followStore, ownPosts, announcer } = storesFor(api);
+  const { followStore, blockStore, ownPosts, announcer } = storesFor(api);
   // How many accounts like the post, from the page that arrived last; only
   // the author reads it.
   const [total, setTotal] = useState<number | null>(null);
@@ -83,13 +83,17 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
   const start = useRef<FocusTarget>(null);
   useEffect(() => {
     if (kind !== "following") return;
-    // An unfollowed account leaves at once. A followed one comes with the
-    // next read, when the list shows again.
     return followStore.onChange((account, on) => {
       if (on) list.markStale();
       else list.filter((person) => person.id !== account);
     });
   }, [followStore, kind, list]);
+  useEffect(() => {
+    if (kind !== "followers" && kind !== "following") return;
+    return blockStore.onChange((account, on) => {
+      if (on) list.filter((person) => person.id !== account);
+    });
+  }, [blockStore, kind, list]);
   useFocusEffect(
     useCallback(() => {
       void list.load();
