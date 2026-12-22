@@ -110,6 +110,9 @@ pub struct Fixture {
     /// An image story by the device key in good standing, with its
     /// expiring manifest and publication record.
     pub image_story: PublishedStory,
+    /// As `image_story`, with a manifest that expires at `NOW` plus 600
+    /// seconds. Not in the JSON.
+    pub short_story: PublishedStory,
 }
 
 /// The seeded keys every fixture signs with.
@@ -363,8 +366,9 @@ impl Keys {
     }
 
     /// An image story by `device`, created 600 seconds before `now`, with
-    /// an expiring manifest and a publication record.
-    fn publish_story(&self, now: u64, standing: Vec<u8>) -> PublishedStory {
+    /// a manifest that expires `lifetime` seconds later and a publication
+    /// record.
+    fn publish_story(&self, now: u64, lifetime: u64, standing: Vec<u8>) -> PublishedStory {
         let original = ContentId::of(b"the fixture's story image");
         let entry = ObjectEntry::new(
             original,
@@ -377,7 +381,7 @@ impl Keys {
         let created = at(now, -600);
         let manifest = Manifest::new(self.account, created, vec![entry])
             .unwrap()
-            .with_expiry(created.saturating_add(86_400))
+            .with_expiry(created.saturating_add(lifetime))
             .unwrap();
         let manifest = envelope(
             StructureType::MediaManifest,
@@ -570,7 +574,9 @@ impl Fixture {
             k.standing(NOW, &k.device, None),
         );
 
-        let image_story = k.publish_story(NOW, k.standing(NOW, &k.device, None));
+        let standing = k.standing(NOW, &k.device, None);
+        let image_story = k.publish_story(NOW, 86_400, standing.clone());
+        let short_story = k.publish_story(NOW, 1_200, standing);
 
         Self {
             hub_root_key: k.hub_root.verifying_key().as_bytes().to_vec(),
@@ -582,6 +588,7 @@ impl Fixture {
             revoked,
             image,
             image_story,
+            short_story,
         }
     }
 

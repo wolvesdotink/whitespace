@@ -708,6 +708,19 @@ export const organisationProblemCodes = [
 /** A `code` of the organisations module, for `/organisations/...`. */
 export type OrganisationProblemCode = (typeof organisationProblemCodes)[number];
 
+/** Codes the messaging module returns. */
+export const messagingProblemCodes = [
+  "malformed",
+  "account_deleted",
+  "invalid_key_package",
+  "batch_too_large",
+  "device_package_limit_reached",
+  "too_many_devices",
+] as const;
+
+/** A `code` of the messaging module, for `/messaging/...`. */
+export type MessagingProblemCode = (typeof messagingProblemCodes)[number];
+
 /**
  * The code of `problem` if it is one of `codes`, otherwise null: a code
  * this client does not know, such as one a newer hub sends, or none.

@@ -10,7 +10,6 @@
 //! The suite touches the provider only over HTTP. It depends on no module
 //! crate.
 
-#![warn(missing_docs)]
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
 // wrap: use get, checked_*, try_from and iterators. See docs/engineering.md,
@@ -35,19 +34,12 @@
 
 mod check;
 mod client;
+mod expect;
 
 pub use check::{CheckResult, Outcome};
 
 use ws_crypto::SigningKey;
 use ws_protocol::UnixTime;
-
-/// Keys the suite uses to sign grants and leases.
-pub(crate) struct SuiteKeys<'a> {
-    /// The hub grant signing key.
-    pub(crate) grant_key: &'a SigningKey,
-    /// The provider id the provider under test claims.
-    pub(crate) provider_id: ws_protocol::ProviderId,
-}
 
 /// Runs every check against the provider at `base_url` and returns the
 /// results. `now` is the current time, used to sign grants and leases.
@@ -59,21 +51,20 @@ pub async fn run(
     grant_key: &SigningKey,
     now: UnixTime,
 ) -> Result<Vec<CheckResult>, String> {
-    let c = client::Client::new(base_url)?;
-    let desc_resp = c.get("/provider").await?;
-    if desc_resp.status != hyper::StatusCode::OK {
-        return Err(format!(
-            "provider description returned {}",
-            desc_resp.status
-        ));
+    let client = client::Client::new(base_url)?;
+    let r = client.get("/provider").await?;
+    if r.status != hyper::StatusCode::OK {
+        return Err(format!("provider description returned {}", r.status));
     }
-    let desc = ws_protocol::http::ProviderDescription::from_bytes(&desc_resp.body)
+    let description = ws_protocol::http::ProviderDescription::from_bytes(&r.body)
         .map_err(|e| format!("invalid provider description: {e}"))?;
-    let keys = SuiteKeys {
+    let suite = check::Suite {
+        client,
         grant_key,
-        provider_id: desc.provider(),
+        provider: description.provider(),
+        now,
     };
-    Ok(check::run_all(&c, &keys, now).await)
+    Ok(check::run_all(&suite).await)
 }
 
 /// A summary line for one check result.
