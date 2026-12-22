@@ -4401,6 +4401,7 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "uuid",
+ "ws-core",
  "ws-crypto",
  "ws-protocol",
 ]
@@ -4885,6 +4886,14 @@ dependencies = [
  "ws-core",
  "ws-crypto",
  "ws-protocol",
+]
+
+[[package]]
+name = "ws-video"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "thiserror",
 ]
 
 [[package]]
