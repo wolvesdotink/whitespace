@@ -100,7 +100,8 @@ export function fakeHub(
   /** The directory entry the hub serves for each provider id, in base64url. */
   const providers = new Map<string, string>();
   const script: Record<string, Scripted[]> = {};
-  const requests: { method: string; path: string; signed: boolean }[] = [];
+  /** Each request the hub got. `query` is the query string, when there is one. */
+  const requests: { method: string; path: string; query?: string; signed: boolean }[] = [];
   const rootKeyIds = new Map<string, string>();
   const created = new Set<string>();
   const revoked = new Set<string>();
@@ -116,7 +117,13 @@ export function fakeHub(
     const method = (init.method ?? "GET").toUpperCase();
     const body = init.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
     const signature = new Headers(init.headers).get("Whitespace-Signature");
-    requests.push({ method, path: pathname, signed: signature !== null });
+    const query = searchParams.toString();
+    requests.push({
+      method,
+      path: pathname,
+      ...(query !== "" && { query }),
+      signed: signature !== null,
+    });
     const route = `${method} ${pathname.replace(/[0-9a-f]{66}/, "{post_id}").replace(/[0-9a-f]{32}/, "{account}")}`;
     let next = script[route]?.shift();
     if (next === "lost") throw new TypeError("connection reset");

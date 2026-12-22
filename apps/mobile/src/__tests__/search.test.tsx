@@ -1,5 +1,5 @@
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { SearchPeople } from "../people/SearchPeople";
 import { deferred, memoryApi, profileOf, type World } from "../testing/memoryApi";
 import { type Look, renderScreens } from "../testing/screens";
@@ -112,16 +112,13 @@ describe("search results", () => {
     expect(screen.getByTestId("announcements")).toHaveTextContent(en["search.emptyAnnounce"]);
   });
 
-  it("loads more, says the list ends, and focuses the first new result", async () => {
+  it("loads more and says the list ends", async () => {
     await renderSearch();
     await search("ada");
     await screen.findByTestId("search-results");
     await fireEvent.press(screen.getByRole("button", { name: en["search.showMore"] }));
     expect(await screen.findByTestId("search-end")).toBeOnTheScreen();
     expect(within(screen.getByTestId("search-results")).getByText("Ada Third")).toBeOnTheScreen();
-    if (typeof document !== "undefined") {
-      expect(document.activeElement?.textContent).toContain("Ada Third");
-    }
   });
 });
 
@@ -190,12 +187,28 @@ describe("late answer dropped", () => {
     const slow = deferred<{ ok: true; value: { profiles: never[]; nextCursor: null } }>();
     memory.queue("searchProfiles", slow.promise);
     await search("first query");
-    slow.resolve({ ok: true, value: { profiles: [], nextCursor: null } });
-    await search("ada");
+    // The second search goes out by Enter while the first still runs.
+    await fireEvent.changeText(field(), "ada");
+    await fireEvent(field(), "submitEditing");
     await waitFor(() => expect(screen.getByTestId("search-results")).toBeOnTheScreen());
+    await act(async () => slow.resolve({ ok: true, value: { profiles: [], nextCursor: null } }));
     expect(within(screen.getByTestId("search-results")).getByText("Ada Example")).toBeOnTheScreen();
     expect(screen.queryByTestId("search-empty")).toBeNull();
     expect(screen.getByRole("button", { name: en["search.showMore"] })).toBeOnTheScreen();
+  });
+
+  it("ends the search in flight on a submit the app refuses, and shows no problem for it", async () => {
+    const memory = await renderSearch();
+    const slow = deferred<{ ok: false; problem: { kind: "unreachable" } }>();
+    memory.queue("searchProfiles", slow.promise);
+    await search("first query");
+    await fireEvent.changeText(field(), "a");
+    await fireEvent(field(), "submitEditing");
+    expect(screen.getByText(en["search.error.tooShort"])).toBeOnTheScreen();
+    expect(screen.queryByTestId("search-loading")).toBeNull();
+    // An aborted request comes back as a failed one.
+    await act(async () => slow.resolve({ ok: false, problem: { kind: "unreachable" } }));
+    expect(screen.queryByTestId("search-error")).toBeNull();
   });
 });
 

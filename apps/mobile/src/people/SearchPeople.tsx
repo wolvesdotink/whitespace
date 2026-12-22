@@ -30,6 +30,11 @@ type ListState =
       readonly result: SearchResult;
       readonly moreLoading: boolean;
       readonly moreProblem: Problem | null;
+      /**
+       * The row focus goes to after "Show more": the first new one, or the
+       * last one when the page brought none. A new object each time.
+       */
+      readonly landing: { readonly account: string } | null;
     }
   | { readonly kind: "empty" }
   | { readonly kind: "error"; readonly problem: Problem };
@@ -52,29 +57,38 @@ export function SearchPeople({ api }: { api: AccountApi }) {
   const [sort, setSort] = useState<Sort>("newest");
   const [list, setList] = useState<ListState>({ kind: "idle" });
   const [activeQuery, setActiveQuery] = useState("");
-  const [focusTarget, setFocusTarget] = useState<string | null>(null);
   const focusRef = useRef<FocusTarget>(null);
   const abortRef = useRef<AbortController | null>(null);
   const genRef = useRef(0);
 
+  // "Show more" left the screen while its page was read, so focus would
+  // fall to the page's start: it goes to the row the page names.
+  const landing = list.kind === "done" ? list.landing : null;
   useEffect(() => {
-    if (focusTarget !== null && focusRef.current !== null) {
-      focus(focusRef.current);
-      setFocusTarget(null);
-    }
-  }, [focusTarget]);
+    if (landing !== null) focus(focusRef.current);
+  }, [landing]);
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  /** Ends the request in flight: an aborted read is no problem to show, and its answer is dropped. */
+  const cancel = () => {
+    abortRef.current?.abort();
+    genRef.current += 1;
+  };
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+      genRef.current += 1;
+    },
+    [],
+  );
 
   const runSearch = async (query: string, sortOrder: Sort, cursor: string | null) => {
-    abortRef.current?.abort();
+    cancel();
     const controller = new AbortController();
     abortRef.current = controller;
-    const gen = ++genRef.current;
+    const gen = genRef.current;
     if (cursor === null) {
       setList({ kind: "searching" });
       setActiveQuery(query);
-      setFocusTarget(null);
     } else {
       setList((prev) =>
         prev.kind === "done" ? { ...prev, moreLoading: true, moreProblem: null } : prev,
@@ -112,6 +126,7 @@ export function SearchPeople({ api }: { api: AccountApi }) {
           result: page,
           moreLoading: false,
           moreProblem: null,
+          landing: null,
         });
         announcer.say("search.resultsAnnounce");
       }
@@ -120,19 +135,24 @@ export function SearchPeople({ api }: { api: AccountApi }) {
         if (prev.kind !== "done") return prev;
         const existing = new Set(prev.result.profiles.map((p) => p.account));
         const fresh = page.profiles.filter((p) => !existing.has(p.account));
-        const firstNew = fresh[0]?.account ?? null;
         const merged: SearchResult = {
           profiles: [...prev.result.profiles, ...fresh],
           nextCursor: page.nextCursor,
         };
-        if (firstNew !== null) setFocusTarget(firstNew);
-        return { kind: "done", result: merged, moreLoading: false, moreProblem: null };
+        const account = (fresh[0] ?? prev.result.profiles.at(-1))?.account;
+        return {
+          kind: "done",
+          result: merged,
+          moreLoading: false,
+          moreProblem: null,
+          landing: account === undefined ? null : { account },
+        };
       });
     }
   };
 
   const prepareQuery = (raw: string): string | null => {
-    const stripped = raw.trim().replace(/^@/, "");
+    const stripped = raw.trim().replace(/^@/, "").trim();
     const normalized = stripped.normalize("NFC");
     const codePoints = [...normalized].length;
     if (codePoints < 2) {
@@ -150,7 +170,15 @@ export function SearchPeople({ api }: { api: AccountApi }) {
     setFieldError(undefined);
     const query = prepareQuery(value);
     if (query === null) {
-      abortRef.current?.abort();
+      // Nothing is sent, and what was being read stops with it.
+      cancel();
+      setList((prev) =>
+        prev.kind === "searching"
+          ? { kind: "idle" }
+          : prev.kind === "done"
+            ? { ...prev, moreLoading: false }
+            : prev,
+      );
       return;
     }
     void runSearch(query, sort, null);
@@ -259,7 +287,7 @@ export function SearchPeople({ api }: { api: AccountApi }) {
           {profiles.map((profile) => (
             <View
               key={profile.account}
-              ref={profile.account === focusTarget ? focusRef : undefined}
+              ref={profile.account === landing?.account ? focusRef : undefined}
               tabIndex={-1}
             >
               <Panel gap="sm">

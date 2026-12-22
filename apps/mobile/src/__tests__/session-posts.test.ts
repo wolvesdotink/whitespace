@@ -391,7 +391,7 @@ describe("profiles", () => {
 });
 
 describe("searchProfiles", () => {
-  it("sends GET /profiles/search unsigned with the query, sort and limit", async () => {
+  it("sends GET /profiles/search unsigned with the query and the sort", async () => {
     const { hub, api } = await signedIn();
     hub.profiles.set(B, {
       account: B,
@@ -403,11 +403,16 @@ describe("searchProfiles", () => {
       held_handles: [],
       next_handle_change_at: null,
     });
-    const result = await api.searchProfiles("bea", "handle", null);
-    expect(result).toMatchObject({ ok: true });
-    const req = hub.requests.find((r) => r.path.startsWith("/profiles/search"));
-    expect(req).toBeDefined();
-    expect(req?.signed).toBe(false);
+    expect(await api.searchProfiles("bea", "handle", null)).toEqual({
+      ok: true,
+      value: {
+        profiles: [expect.objectContaining({ account: B, handle: "bea" })],
+        nextCursor: null,
+      },
+    });
+    expect(hub.requests.filter((r) => r.path === "/profiles/search")).toEqual([
+      { method: "GET", path: "/profiles/search", query: "q=bea&sort=handle", signed: false },
+    ]);
   });
 
   it("maps query_too_short and malformed", async () => {
@@ -439,6 +444,11 @@ describe("searchProfiles", () => {
         next_cursor: null,
       },
     });
+    expect(await api.searchProfiles("xx", "newest", null)).toEqual({
+      ok: false,
+      problem: { kind: "unexpected" },
+    });
+    hub.queue("GET /profiles/search", { status: 200, body: null });
     expect(await api.searchProfiles("xx", "newest", null)).toEqual({
       ok: false,
       problem: { kind: "unexpected" },

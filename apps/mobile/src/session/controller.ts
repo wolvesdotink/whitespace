@@ -2962,30 +2962,16 @@ export const MAX_LIKES_READ = 50;
  * profiles with valid account ids, string handles and string display
  * names, and a cursor that is a string or absent.
  */
-function checkedSearchPage(page: {
-  profiles: PublicProfile[];
-  next_cursor?: string | null;
-}): Outcome<SearchPage> {
+function checkedSearchPage(page: unknown): Outcome<SearchPage> {
+  const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
+  if (typeof page !== "object" || page === null || !("profiles" in page)) return unexpected;
   const profiles: unknown = page.profiles;
-  if (!Array.isArray(profiles)) {
-    return { ok: false, problem: { kind: "unexpected" } };
-  }
-  for (const entry of profiles) {
-    if (!isCheckedSearchProfile(entry)) {
-      return { ok: false, problem: { kind: "unexpected" } };
-    }
-  }
-  const cursor: unknown = page.next_cursor;
-  if (cursor !== undefined && cursor !== null && typeof cursor !== "string") {
-    return { ok: false, problem: { kind: "unexpected" } };
-  }
-  return {
-    ok: true,
-    value: {
-      profiles: page.profiles,
-      nextCursor: typeof cursor === "string" ? cursor : null,
-    },
-  };
+  // The hub's largest page is 50 (`limit` of the profiles module).
+  if (!Array.isArray(profiles) || profiles.length > 50) return unexpected;
+  if (!profiles.every(isCheckedSearchProfile)) return unexpected;
+  const cursor: unknown = "next_cursor" in page ? page.next_cursor : null;
+  if (cursor !== undefined && cursor !== null && typeof cursor !== "string") return unexpected;
+  return { ok: true, value: { profiles, nextCursor: typeof cursor === "string" ? cursor : null } };
 }
 
 function isCheckedSearchProfile(value: unknown): value is PublicProfile {
