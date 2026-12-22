@@ -11,7 +11,7 @@ export type Permission = components["schemas"]["Permission"];
 
 export interface Section {
   /** The path of the section's screen. */
-  readonly href: "/staff" | "/moderation" | "/log" | "/infrastructure";
+  readonly href: "/staff" | "/moderation" | "/log" | "/infrastructure" | "/costs";
   readonly label: AdminMessageId;
   /** The permission of the hub (crates/modules/staff/README.md, "Roles") the section needs. */
   readonly requires: Permission;
@@ -22,6 +22,7 @@ export const SECTIONS: readonly Section[] = [
   { href: "/moderation", label: "moderation.title", requires: "moderate" },
   { href: "/log", label: "log.title", requires: "read_staff_log" },
   { href: "/infrastructure", label: "infra.title", requires: "operate_infrastructure" },
+  { href: "/costs", label: "costs.title", requires: "enter_costs" },
 ];
 
 /** The sections a member with `permissions` may open, in the order of `SECTIONS`. */
