@@ -121,6 +121,7 @@ pub(crate) fn object_problem(r: &Response, expected: u16, code: &str) -> Checked
 /// The answer to `HEAD` where a `GET` gets [`object_problem`].
 pub(crate) fn object_problem_head(r: &Response, expected: u16) -> Checked {
     status(r, expected)?;
+    media_type(r, "application/problem+json")?;
     body(r, b"")?;
     no_store(r)
 }

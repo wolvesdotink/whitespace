@@ -406,14 +406,14 @@ async fn send_over(
         return Err(FetchError::Encoded);
     }
 
-    // The declared length refuses a body over the cap before it is read,
-    // and sizes the buffer once, so that a large body is not copied while
-    // the buffer grows. Without one the least length is 0.
+    // The declared length refuses a body over the cap before it is read. It
+    // never sizes the buffer (binding section 8.6), which grows with the
+    // bytes that arrived. Without one the least length is 0.
     let declared = usize::try_from(body.size_hint().lower()).unwrap_or(usize::MAX);
     if declared > max_body {
         return Err(FetchError::TooLarge);
     }
-    let mut collected = Vec::with_capacity(declared);
+    let mut collected = Vec::new();
     let mut limited = Limited::new(body, max_body);
     while let Some(frame) = within(
         limited.frame(),

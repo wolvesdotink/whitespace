@@ -292,6 +292,15 @@ const FAULTS: &[Fault] = &[
         &["download headers"],
     ),
     (
+        "HEAD without the media type of a refusal",
+        |x| {
+            if x.method == Method::HEAD && x.status.as_u16() >= 400 {
+                x.headers.remove(header::CONTENT_TYPE);
+            }
+        },
+        &["not found: never uploaded", "malformed content id in path"],
+    ),
+    (
         "HEAD without an entity tag",
         |x| {
             if x.is(Method::HEAD, "/v1/objects/", 200) {
