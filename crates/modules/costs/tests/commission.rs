@@ -5,7 +5,7 @@ mod common;
 
 use std::sync::Mutex;
 
-use common::{Site, day};
+use common::{Site, day, until_statements_wait};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use time::Date;
@@ -155,23 +155,37 @@ async fn the_rate_follows_from_the_costs_and_payments_of_the_finished_quarter(po
     assert_eq!(rates[1], last_quarter);
     assert_eq!(rates[2]["late_costs"], 4000);
     assert_eq!(rates[2]["reserve"], 25000);
+
+    for sql in [
+        "UPDATE costs.rates SET set_on = set_on",
+        "DELETE FROM costs.rates",
+        "TRUNCATE costs.rates",
+        "UPDATE costs.month_payments SET borne = borne",
+        "DELETE FROM costs.month_payments",
+        "TRUNCATE costs.month_payments",
+    ] {
+        let refused = sqlx::query(sql).execute(&site.pool).await.unwrap_err();
+        assert!(refused.to_string().contains("cannot change or go"), "{sql}");
+    }
 }
 
+/// Both see that the rate is due, and both wait for whoever has the ledger.
 #[sqlx::test(migrations = false)]
 async fn two_processes_set_one_rate(pool: PgPool) {
     let site = Site::start(pool).await;
     let payments = Payments::default();
-    enter(
-        &site,
-        "2026-12-02",
-        &["2026-10", "2026-11", "2026-12"],
-        "1.00",
-    )
-    .await;
+    let months = ["2026-10", "2026-11", "2026-12"];
+    enter(&site, "2026-12-02", &months, "1.00").await;
     settle(&site, &payments, "2027-01-14").await;
     site.set_ledger_day(day("2027-01-15")).await;
+    let mut other = site.pool.begin().await.unwrap();
+    let lock = "LOCK TABLE costs.ledger_entries IN SHARE ROW EXCLUSIVE MODE";
+    sqlx::query(lock).execute(&mut *other).await.unwrap();
     let step = || settle_payments(&site.pool, &payments);
-    let (a, b, c) = tokio::join!(step(), step(), step());
-    let set = [a, b, c].map(Result::unwrap);
+    let (a, b, ()) = tokio::join!(step(), step(), async {
+        until_statements_wait(&site.pool, 2).await;
+        other.commit().await.unwrap();
+    });
+    let set = [a, b].map(Result::unwrap);
     assert_eq!(set.iter().flatten().count(), 1, "{set:?}");
 }
