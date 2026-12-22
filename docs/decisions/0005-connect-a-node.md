@@ -161,7 +161,7 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 6. **The upload check as a library** over HTTPS and for a named account. Done: `check_node` in `crates/ws-fetch`. `ws-conformance` signs the same grant and lease and sends them over plain HTTP for a fixed account.
 7. **The delist feed per provider.** Done. No node has a list before step 9.
 8. **The preview store.**
-9. **The connection record**, `POST` and `DELETE /media/nodes`, the daily check, deletion and export. Needs 4 to 6.
+9. **The connection record**, `POST` and `DELETE /media/nodes`, the daily check, deletion and export. It gives the node a delist list before the first grant, and records there what the hub stores at the node itself, such as the segments of a video: today only the grant a person asks for does. Needs 4 to 6.
 10. **The directory's read of connected nodes.** Needs 9.
 11. **Grants, location check, fetch, leases and renewals at half the term for the node**, behind one switch so that publishing never half works. Needs 2, 3, 5 and 7 to 10, and 16.
 12. **The app's connect screen.** Needs 9 and 16.

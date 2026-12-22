@@ -85,10 +85,10 @@ async fn a_decision_that_commits_late_still_reaches_the_provider(pool: PgPool) {
     let mut late = site.pool.begin().await.unwrap();
     let mut early = site.pool.begin().await.unwrap();
     let delister = Delister(TestPosts);
-    let listed = delister.delist_post_media(&mut late, &first_post);
+    let listed = delister.delist_media(&mut late, &first_post);
     listed.await.unwrap();
     assert!(page(&site, 0).await.content_ids().is_empty());
-    let listed = delister.delist_post_media(&mut early, &second_post);
+    let listed = delister.delist_media(&mut early, &second_post);
     listed.await.unwrap();
     early.commit().await.unwrap();
     let read = page(&site, 0).await;
