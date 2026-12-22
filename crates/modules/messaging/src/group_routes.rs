@@ -31,6 +31,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
     let writes = OpenApiRouter::default()
         .routes(limited(LimitClass::GroupCreate, routes!(create_group)))
         .routes(limited(LimitClass::GroupCommit, routes!(commit_to_group)))
+        .routes(limited(LimitClass::GroupCommit, routes!(leave_group)))
         .layer(DefaultBodyLimit::max(GROUP_BODY_LIMIT));
     let queue = OpenApiRouter::default()
         .routes(limited(LimitClass::MessageQueue, routes!(read_queue)))
@@ -101,6 +102,14 @@ pub struct CreateGroupInput {
     /// The first commit and its welcome.
     #[serde(flatten)]
     pub first: CommitInput,
+}
+
+/// The body of `POST /messaging/groups/{group}/leave`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct LeaveInput {
+    /// A Remove proposal for each leaf of the caller's account, each an MLS
+    /// `PublicMessage` in base64url without padding.
+    pub proposals: Vec<String>,
 }
 
 /// A group after a commit.
@@ -232,6 +241,49 @@ async fn commit_to_group(
     let epoch = groups::commit(&state, signed.caller(), group, commit, time()).await?;
     let group_id = hex(&group);
     Ok(Json(GroupEpoch { group_id, epoch }))
+}
+
+/// Leave a group.
+///
+/// Takes one Remove proposal for each leaf of the caller's account (messaging
+/// section 7.8). They go into the queue of every other device of the group.
+/// From then on the hub takes nothing from the account for this group, a
+/// second leave included, and the next commit has to remove its leaves. The
+/// hub deletes a group in which nobody else is left.
+#[utoipa::path(
+    post, path = "/groups/{group}/leave", tag = "messaging",
+    params(("group" = String, Path, description = "The group id, 64 hex digits.")),
+    request_body = LeaveInput,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The account left."),
+        (status = 400, description = "`malformed`, also for fewer or more proposals than the account has leaves, or `over_limit`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`not_a_member`, also when the account left before or there is no such group.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`epoch_conflict` or `future_epoch`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`forbidden_proposal` or `bad_signature`.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn leave_group(
+    State(state): State<AppState>,
+    path: PathText,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let group = group_id(path)?;
+    let input: LeaveInput = body(&signed)?;
+    let proposals = input.proposals.iter().map(|text| decode(text));
+    let proposals = proposals.collect::<Result<_, _>>()?;
+    groups::leave(&state, signed.caller(), group, proposals).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Read your queue.

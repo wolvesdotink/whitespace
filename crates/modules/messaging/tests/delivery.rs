@@ -5,10 +5,10 @@ mod common;
 use axum::http::StatusCode;
 use common::mls::hub;
 use common::{Device, Reply, Site, account, base64, hex};
-use openmls::prelude::{Extensions, GroupId, MlsGroup};
+use openmls::prelude::{Extensions, GroupId, LeafNodeIndex, MlsGroup};
 use openmls_traits::OpenMlsProvider as _;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use ws_core::{AccountDeleted, DeviceRevoked};
 use ws_protocol::UnixTime;
 
@@ -55,6 +55,18 @@ async fn post(site: &Site, device: &Device, path: &str, body: &Value) -> Reply {
 
 async fn commit(site: &Site, device: &Device, id: u8, body: &Value) -> Reply {
     let path = format!("/groups/{}/commits", hex(&[id; 32]));
+    post(site, device, &path, body).await
+}
+
+/// The body that leaves with a proposal for each of `leaves`.
+fn leaving(device: &mut Device, leaves: &[u32]) -> Value {
+    let leaves = leaves.iter().map(|leaf| LeafNodeIndex::new(*leaf));
+    let proposal = |leaf| base64(&hub::removal(&mut device.client, leaf));
+    json!({"proposals": leaves.map(proposal).collect::<Vec<_>>()})
+}
+
+async fn leave(site: &Site, device: &Device, id: u8, body: &Value) -> Reply {
+    let path = format!("/groups/{}/leave", hex(&[id; 32]));
     post(site, device, &path, body).await
 }
 
@@ -137,6 +149,14 @@ async fn group(site: &Site, creator: &mut Device, id: u8, others: &mut [&mut Dev
     for device in others {
         join(site, device).await;
     }
+}
+
+/// Holds the row of every group, so that requests wait after they loaded it.
+async fn hold_groups(site: &Site) -> Transaction<'_, Postgres> {
+    let mut held = site.pool.begin().await.expect("begin");
+    let hold = sqlx::query("SELECT 1 FROM messaging.groups FOR UPDATE");
+    hold.execute(&mut *held).await.expect("lock");
+    held
 }
 
 fn revoke(site: &Site, device: &Device) {
@@ -479,11 +499,7 @@ async fn a_deletion_beside_a_commit_that_adds_the_account_leaves_nothing_of_it(p
 
     // The commit has the account, so the deletion waits for it.
     let add = change(&mut alice, &[&bob], &[]);
-    let mut held = site.pool.begin().await.expect("begin");
-    sqlx::query("SELECT 1 FROM messaging.groups FOR UPDATE")
-        .execute(&mut *held)
-        .await
-        .expect("lock");
+    let held = hold_groups(&site).await;
     let deletion = async {
         site.lock_waiters(1).await;
         let tx = site.lock_for_deletion(account(2)).await;
@@ -510,4 +526,83 @@ async fn a_deletion_beside_a_commit_that_adds_the_account_leaves_nothing_of_it(p
     };
     let (refused, ()) = tokio::join!(commit(&site, &alice, 7, &add), deletion);
     refused.assert_refused(403, "not_reachable");
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_account_leaves_with_all_its_devices(pool: PgPool) {
+    let site = site(pool).await;
+    let [mut alice, mut bob, mut tablet] = [1, 2, 2].map(|n| site.device(account(n)));
+    group(&site, &mut alice, 7, &mut [&mut bob, &mut tablet]).await;
+
+    // A leave and a commit that both loaded the group: one of them counts.
+    let update = change(&mut alice, &[], &[]);
+    let left = leaving(&mut bob, &[1, 2]);
+    let held = hold_groups(&site).await;
+    let release = async {
+        site.lock_waiters(2).await;
+        held.rollback().await.expect("rollback");
+    };
+    let (committed, first, ()) = tokio::join!(
+        commit(&site, &alice, 7, &update),
+        leave(&site, &bob, 7, &left),
+        release
+    );
+    if committed.status == StatusCode::OK {
+        first.assert_refused(409, "epoch_conflict");
+        merge(&mut alice);
+        hub::drop_pending(&mut bob.client);
+        for device in [&mut bob, &mut tablet] {
+            let page = queue(&site, device).await;
+            let update = bytes(&page["entries"][0]["data"]);
+            device.client.receive(&update).expect("a commit");
+        }
+        let left = leaving(&mut bob, &[1, 2]);
+        let second = leave(&site, &bob, 7, &left).await;
+        second.assert(StatusCode::NO_CONTENT);
+    } else {
+        first.assert(StatusCode::NO_CONTENT);
+        // It would leave him in the group.
+        committed.assert_refused(409, "epoch_conflict");
+        hub::drop_pending_commit(&mut alice.client);
+    }
+
+    // The others have the proposals, and nothing more of his counts.
+    let leaves = async |device: &Device| {
+        let page = queue(&site, device).await;
+        let entries = page["entries"].as_array().expect("a list").iter();
+        let leaves = entries.filter(|entry| entry["kind"] == "leave");
+        leaves.map(|e| bytes(&e["data"])).collect::<Vec<_>>()
+    };
+    assert_eq!(leaves(&bob).await, [[0_u8; 0]; 0]);
+    let proposals = leaves(&alice).await;
+    assert_eq!(proposals.len(), 2);
+    assert_eq!(leaves(&tablet).await, proposals);
+    let late = change(&mut tablet, &[], &[]);
+    let refused = commit(&site, &tablet, 7, &late).await;
+    refused.assert_refused(403, "not_a_member");
+
+    // The commit that takes him out reaches him too.
+    for proposal in &proposals {
+        alice.client.receive(proposal).expect("a proposal");
+    }
+    let removal = change(&mut alice, &[], &[]);
+    let removed = commit(&site, &alice, 7, &removal).await;
+    removed.assert(StatusCode::OK);
+    merge(&mut alice);
+    let page = queue(&site, &bob).await;
+    let last = page["entries"].as_array().and_then(|e| e.last());
+    assert_eq!(last.expect("an entry")["data"], removal["commit"]);
+
+    // The direct chat still names him, until his account is deleted.
+    let direct = "SELECT count(*) FROM messaging.groups WHERE cardinality(direct) = 2";
+    assert_eq!(site.number(direct).await, 1);
+    site.others.world().deleted.insert(account(2));
+    site.deliver(&AccountDeleted::new(&account(2))).await;
+    assert_eq!(site.number(TRACES).await, 0);
+
+    // The group goes with the last account that leaves.
+    let left = leaving(&mut alice, &[0]);
+    let last = leave(&site, &alice, 7, &left).await;
+    last.assert(StatusCode::NO_CONTENT);
+    assert_eq!(site.number(GROUPS).await, 0);
 }

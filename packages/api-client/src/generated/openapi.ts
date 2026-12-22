@@ -960,6 +960,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/messaging/groups/{group}/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Leave a group.
+         * @description Takes one Remove proposal for each leaf of the caller's account (messaging
+         *     section 7.8). They go into the queue of every other device of the group.
+         *     From then on the hub takes nothing from the account for this group, a
+         *     second leave included, and the next commit has to remove its leaves. The
+         *     hub deletes a group in which nobody else is left.
+         */
+        post: operations["leave_group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/messaging/key-packages": {
         parameters: {
             query?: never;
@@ -3827,6 +3851,14 @@ export interface components {
              *     ascending order of key id, in base64url without padding.
              */
             answers: string[];
+        };
+        /** @description The body of `POST /messaging/groups/{group}/leave`. */
+        LeaveInput: {
+            /**
+             * @description A Remove proposal for each leaf of the caller's account, each an MLS
+             *     `PublicMessage` in base64url without padding.
+             */
+            proposals: string[];
         };
         /** @description Whether the caller likes a post. */
         LikeView: {
@@ -8220,6 +8252,103 @@ export interface operations {
                 };
             };
             /** @description A leaf, a certificate or a proposal is refused; the code says why. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `group_commit`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    leave_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group id, 64 hex digits. */
+                group: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaveInput"];
+            };
+        };
+        responses: {
+            /** @description The account left. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`, also for fewer or more proposals than the account has leaves, or `over_limit`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_a_member`, also when the account left before or there is no such group. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `epoch_conflict` or `future_epoch`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden_proposal` or `bad_signature`. */
             422: {
                 headers: {
                     [name: string]: unknown;

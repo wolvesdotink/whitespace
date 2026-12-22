@@ -24,6 +24,8 @@ const PAGE_BYTES: i64 = 2 * 1024 * 1024;
 pub enum EntryKind {
     /// A commit that leads the group to its next epoch.
     Commit,
+    /// A proposal by which an account leaves.
+    Leave,
     /// The welcome of a group the device was added to.
     Welcome,
     /// The hub recorded the revocation of a device with a leaf in the group.
@@ -33,8 +35,9 @@ pub enum EntryKind {
 }
 
 impl EntryKind {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::Commit,
+        Self::Leave,
         Self::Welcome,
         Self::DeviceRevoked,
         Self::AccountDeleted,
@@ -43,6 +46,7 @@ impl EntryKind {
     const fn as_str(self) -> &'static str {
         match self {
             Self::Commit => "commit",
+            Self::Leave => "leave",
             Self::Welcome => "welcome",
             Self::DeviceRevoked => "device_revoked",
             Self::AccountDeleted => "account_deleted",

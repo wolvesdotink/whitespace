@@ -3596,6 +3596,128 @@
         "x-whitespace-limit-class": "group_commit"
       }
     },
+    "/messaging/groups/{group}/leave": {
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Leave a group.",
+        "description": "Takes one Remove proposal for each leaf of the caller's account (messaging\nsection 7.8). They go into the queue of every other device of the group.\nFrom then on the hub takes nothing from the account for this group, a\nsecond leave included, and the next commit has to remove its leaves. The\nhub deletes a group in which nobody else is left.",
+        "operationId": "leave_group",
+        "parameters": [
+          {
+            "name": "group",
+            "in": "path",
+            "description": "The group id, 64 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaveInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The account left."
+          },
+          "400": {
+            "description": "`malformed`, also for fewer or more proposals than the account has leaves, or `over_limit`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_a_member`, also when the account left before or there is no such group.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`epoch_conflict` or `future_epoch`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`forbidden_proposal` or `bad_signature`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `group_commit`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "group_commit"
+      }
+    },
     "/messaging/key-packages": {
       "get": {
         "tags": [
@@ -14026,6 +14148,22 @@
               "type": "string"
             },
             "description": "One key standing envelope (structure type 49) for each device key\nthe hub recorded for the account, revoked ones included, in\nascending order of key id, in base64url without padding."
+          }
+        }
+      },
+      "LeaveInput": {
+        "type": "object",
+        "description": "The body of `POST /messaging/groups/{group}/leave`.",
+        "required": [
+          "proposals"
+        ],
+        "properties": {
+          "proposals": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A Remove proposal for each leaf of the caller's account, each an MLS\n`PublicMessage` in base64url without padding."
           }
         }
       },

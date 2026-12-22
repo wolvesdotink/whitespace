@@ -378,7 +378,7 @@ MLS does not let a member commit a Remove of its own leaf (RFC 9420, section 12.
 2. The hub refuses a commit that does not remove the leaving leaves, with `epoch_conflict`. The committer finds the proposals in its queue and commits again.
 3. Every member device that is online commits the proposals at once, as in section 5.5, so that a leave does not wait for the next change of the group.
 4. The leaving device deletes its group state when the commit arrives, or after 30 days.
-5. If no other account is in the group, the hub deletes the group.
+5. If no device is left in the group that could commit, because every other account left too or lost its devices (section 5.5), the hub deletes the group.
 
 A leave whose proposals name an epoch that has passed is refused with `epoch_conflict` and sent again.
 
@@ -853,7 +853,7 @@ Each step is small enough for one change and states what it needs from the ones 
 5. **Delivery, commit ordering and the hub-served tree.** Needs: step 3. In two halves:
 
    1. **The group as the hub sees it.** Done. `ws_mls::HubGroup` holds the public state of one group and makes the checks of sections 7.8, 8.6 and 8.7 that need no database, on epoch 0, a commit with its welcome, a leave and an application message. It gives the ratchet tree with its hash, the devices of the group, and what a commit adds and removes. It is one value to store for each group. Not done: the hub does not look again at leaves that are already in the tree.
-   2. **The routes and the queues.** Done: per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, blocks and direct chats on an Add, what a revocation and a deletion do to groups and queues (section 5.5), and the tree for a welcome. Not built: leaving, the check that the sender of an application message has a leaf and has not left, the limits in section 13.
+   2. **The routes and the queues.** Done: per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, blocks and direct chats on an Add, what a revocation and a deletion do to groups and queues (section 5.5), the tree for a welcome, and leaving. Not built: the check that the sender of an application message has a leaf and has not left, the limits in section 13.
 
 6. **A conversation of two.** Create a group, add one other account's devices, send and receive one application message. The plaintext format, the franking commitment and the hub's tag. Add keyed BLAKE3 to `crates/ws-crypto` for the commitment. No attachments, no groups larger than two. Needs: steps 4 and 5.
 

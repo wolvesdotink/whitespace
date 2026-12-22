@@ -158,7 +158,7 @@ classes! {
     KeyPackageFetch = "key_package_fetch",
     /// Creating MLS groups.
     GroupCreate = "group_create",
-    /// Commits to an MLS group.
+    /// Commits to an MLS group, and leaving one.
     GroupCommit = "group_commit",
     /// Reading and acknowledging a device's queue, and the tree for a welcome
     /// in it.

@@ -280,6 +280,14 @@ export const operationTable = {
       }
     }
   },
+  "/messaging/groups/{group}/leave": {
+    "post": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/messaging/key-packages": {
     "get": {
       "signed": true,

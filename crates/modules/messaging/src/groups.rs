@@ -2,7 +2,7 @@
 //!
 //! A change loads the state and checks it without a lock, which takes tens
 //! of milliseconds for a large group. Then it takes its locks, and stores
-//! the result only if the group is still at the epoch it loaded. The
+//! the result only if the group is still at the revision it loaded. The
 //! README lists the lock order and why each pair of requests ends in one of
 //! its two orders.
 
@@ -81,10 +81,10 @@ async fn off_thread<T: Send + 'static>(
     Ok(done?)
 }
 
-/// The epoch and the state of a group that `device` is in.
+/// The revision and the state of a group that `device` is in.
 async fn load(state: &AppState, group: &GroupId, device: KeyId) -> Result<(i64, Vec<u8>), Failure> {
     sqlx::query_as(
-        "SELECT epoch, state FROM messaging.groups g WHERE group_id = $1 AND EXISTS \
+        "SELECT revision, state FROM messaging.groups g WHERE group_id = $1 AND EXISTS \
          (SELECT 1 FROM messaging.members m WHERE m.group_id = g.group_id AND device_key_id = $2)",
     )
     .bind(&group[..])
@@ -191,21 +191,22 @@ async fn begin(
     Ok(tx)
 }
 
-/// Locks `group`, which must still be at `epoch`, until the transaction ends,
-/// so that its commits go one after the other. Returns the two accounts of a
+/// Locks `group`, which must still be at `revision`, until the transaction
+/// ends, so that its commits and leaves go one after the other. Returns the two accounts of a
 /// direct chat.
 async fn lock_at(
     conn: &mut PgConnection,
     group: &GroupId,
-    epoch: i64,
+    revision: i64,
 ) -> Result<Option<Vec<Vec<u8>>>, Failure> {
-    let (now_at, direct): (i64, _) =
-        sqlx::query_as("SELECT epoch, direct FROM messaging.groups WHERE group_id = $1 FOR UPDATE")
-            .bind(&group[..])
-            .fetch_optional(conn)
-            .await?
-            .ok_or(HubError::NotAMember)?;
-    if epoch != now_at {
+    let (now_at, direct): (i64, _) = sqlx::query_as(
+        "SELECT revision, direct FROM messaging.groups WHERE group_id = $1 FOR UPDATE",
+    )
+    .bind(&group[..])
+    .fetch_optional(conn)
+    .await?
+    .ok_or(HubError::NotAMember)?;
+    if revision != now_at {
         return Err(HubError::EpochConflict.into());
     }
     Ok(direct)
@@ -260,19 +261,66 @@ pub async fn commit(
     sent: Commit,
     now: UnixTime,
 ) -> Result<i64, Failure> {
-    let (epoch, stored) = load(state, &group, caller.key_id()).await?;
+    let (revision, stored) = load(state, &group, caller.key_id()).await?;
     let base = move |_: &DeviceKeyAnswer<'_>| HubGroup::from_bytes(&stored);
     let checked = check(state, caller, base, sent, now).await?;
     let mut tx = begin(state, caller, &checked.change.added).await?;
-    let direct = lock_at(&mut tx, &group, epoch).await?;
-    sqlx::query("UPDATE messaging.groups SET epoch = $2, state = $3 WHERE group_id = $1")
-        .bind(&group[..])
-        .bind(checked.epoch)
-        .bind(&checked.state)
-        .execute(&mut *tx)
-        .await?;
+    let direct = lock_at(&mut tx, &group, revision).await?;
+    sqlx::query(
+        "UPDATE messaging.groups SET epoch = $2, state = $3, revision = revision + 1 \
+         WHERE group_id = $1",
+    )
+    .bind(&group[..])
+    .bind(checked.epoch)
+    .bind(&checked.state)
+    .execute(&mut *tx)
+    .await?;
     deliver_commit(state, tx, caller, &checked, direct).await?;
     Ok(checked.epoch)
+}
+
+/// Holds the proposals by which the account of `caller` leaves `group`, and
+/// puts them into the queues of the other devices (messaging section 7.8).
+pub async fn leave(
+    state: &AppState,
+    caller: Caller,
+    group: GroupId,
+    proposals: Vec<Vec<u8>>,
+) -> Result<(), Failure> {
+    let device = caller.key_id();
+    let (revision, stored) = load(state, &group, device).await?;
+    let (stored, proposals) = off_thread(move || {
+        let messages: Vec<&[u8]> = proposals.iter().map(Vec::as_slice).collect();
+        let mut group = HubGroup::from_bytes(&stored)?;
+        group.leave(&device, &messages)?;
+        Ok((group.to_bytes()?, proposals))
+    })
+    .await?;
+
+    let mut tx = begin(state, caller, &[]).await?;
+    lock_at(&mut tx, &group, revision).await?;
+    queues::lock_all(&mut tx, &group, &[]).await?;
+    for (statement, value) in [
+        (
+            "UPDATE messaging.groups SET state = $2, revision = revision + 1 WHERE group_id = $1",
+            &stored[..],
+        ),
+        (
+            "UPDATE messaging.members SET leaving = TRUE WHERE group_id = $1 AND account = $2",
+            &caller.account().as_bytes()[..],
+        ),
+    ] {
+        let statement = sqlx::query(statement).bind(&group[..]).bind(value);
+        statement.execute(&mut *tx).await?;
+    }
+    let to = queues::recipients(&mut tx, &group, &[device.as_bytes().to_vec()]).await?;
+    let mut ids = Vec::with_capacity(proposals.len());
+    for proposal in &proposals {
+        ids.push(queues::put(&mut tx, &group, EntryKind::Leave, proposal, None, &to).await?);
+    }
+    drop_abandoned(&mut tx, &group).await?;
+    queues::stamp(&mut tx, store::directory(state)?, &ids).await?;
+    Ok(tx.commit().await?)
 }
 
 /// Makes `devices` members of `group`, also those that were and come back.
@@ -286,7 +334,7 @@ async fn add_members(
         "INSERT INTO messaging.members (group_id, device_key_id, account) \
          SELECT DISTINCT $1::bytea, d.* FROM unnest($2::bytea[], $3::bytea[]) AS d \
          ON CONFLICT (group_id, device_key_id) \
-         DO UPDATE SET fell_behind = FALSE",
+         DO UPDATE SET fell_behind = FALSE, leaving = FALSE",
     )
     .bind(&group[..])
     .bind(&keys)
@@ -432,7 +480,8 @@ pub async fn end_delivery(
 async fn drop_abandoned(conn: &mut PgConnection, group: &[u8]) -> Result<(), sqlx::Error> {
     sqlx::query(
         "DELETE FROM messaging.groups g WHERE group_id = $1 AND NOT EXISTS \
-         (SELECT 1 FROM messaging.members m WHERE m.group_id = g.group_id AND NOT revoked)",
+         (SELECT 1 FROM messaging.members m \
+          WHERE m.group_id = g.group_id AND NOT revoked AND NOT leaving)",
     )
     .bind(group)
     .execute(conn)

@@ -355,7 +355,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `key_package_publish` | `POST /messaging/key-packages`, `DELETE /messaging/key-packages` | 6000/60 | 100/3600 | Publishing and deleting MLS key packages. Each publish verifies the key package's MLS signature and certificate. 100 requests an hour for all devices of an account together, where the protocol asks for 100 per device (messaging section 13.1) |
 | `key_package_fetch` | `GET /messaging/key-packages/{account}` | 6000/60 | 50/3600 | Fetching another account's key packages to start a conversation. Each fetch consumes one regular package per device. 50 per hour per account is the protocol's limit (messaging section 13.1) |
 | `group_create` | `POST /messaging/groups` | 6000/60 | 10/3600 | Creating an encrypted group. The hub parses the group and verifies each added device. 10 per hour per account is the protocol's limit (messaging section 13.1) |
-| `group_commit` | `POST /messaging/groups/{group}/commits` | 6000/60 | 10/60 | Changing an encrypted group. Each commit makes every member process it, and the hub parses up to 1.5 MB. 10 a minute for all groups of an account together, where the protocol asks for 10 per group (messaging section 13.1) |
+| `group_commit` | `POST /messaging/groups/{group}/commits`, `POST /messaging/groups/{group}/leave` | 6000/60 | 10/60 | Changing an encrypted group, or leaving it. Each commit makes every member process it, and the hub parses up to 1.5 MB. 10 a minute for all groups of an account together, where the protocol asks for 10 per group (messaging section 13.1) |
 | `message_queue` | `GET /messaging/queue`, `GET /messaging/queue/{number}/tree`, `DELETE /messaging/queue/{number}` | 6000/60 | 240/60 | A device reading its queue, with the tree of a welcome in it, and acknowledging what it read. 120 fetches a minute, each with an acknowledgement, for all devices of an account together, where the protocol asks for 120 per device (messaging section 13.1) |
 
 Existing limits stay where they are: the export slots, the media module's `rate_limited` for concurrent uploads and unexpired grants, the hosted provider's own upload limits and its connection admission.
@@ -683,6 +683,7 @@ The messaging module in `crates/modules/messaging` keeps MLS key packages, the e
 | `DELETE /messaging/key-packages` | yes | The calling device deletes its key packages, all or by id |
 | `POST /messaging/groups` | yes | Creates a group from its epoch 0, its first commit and the welcome |
 | `POST /messaging/groups/{group}/commits` | yes | A member device changes the group, with a welcome for each device it adds |
+| `POST /messaging/groups/{group}/leave` | yes | The caller's account leaves the group with all its devices; another member's next commit removes them |
 | `GET /messaging/queue` | yes | The oldest entries of the calling device's queue, and the groups in which it fell behind |
 | `GET /messaging/queue/{number}/tree` | yes | The ratchet tree with which the calling device joins the group of a welcome in its queue |
 | `DELETE /messaging/queue/{number}` | yes | The calling device acknowledges its entries up to this number, and the hub deletes them |
