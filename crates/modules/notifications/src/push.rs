@@ -58,12 +58,18 @@ pub enum NewPushTarget {
         /// `application_server_key` of this hub.
         endpoint: String,
     },
+    /// The app on an iPhone.
+    Apple {
+        /// The device token that Apple gave the app, its bytes in lowercase
+        /// hex.
+        token: String,
+    },
 }
 
 /// What the hub can wake, and whether it wakes the caller's device.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PushSettings {
-    /// The kinds of target the hub takes: `web`, or none.
+    /// The kinds of target the hub takes, `web` and `apple`, or none.
     pub kinds: Vec<String>,
     /// The key a browser needs for its subscription, in base64url without
     /// padding, or null when the hub does not take `web`.
@@ -153,9 +159,10 @@ pub(crate) async fn register_push(
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
     no_query(&signed)?;
-    let NewPushTarget::Web { endpoint: address } =
-        serde_json::from_slice(signed.body()).map_err(|_| MALFORMED)?;
-    let kind = PushKind::Web;
+    let (kind, address) = match serde_json::from_slice(signed.body()).map_err(|_| MALFORMED)? {
+        NewPushTarget::Web { endpoint } => (PushKind::Web, endpoint),
+        NewPushTarget::Apple { token } => (PushKind::Apple, token),
+    };
     let provider = state.push_provider(kind).ok_or(Failure::Refused {
         code: Code::PushKindUnavailable,
         detail: "This hub sends no push of this kind.",
