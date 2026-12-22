@@ -1,4 +1,5 @@
 export {
+  type AcceptedTerms,
   type AccountRecord,
   AccountRecordChangedError,
   AccountRecordDamagedError,
