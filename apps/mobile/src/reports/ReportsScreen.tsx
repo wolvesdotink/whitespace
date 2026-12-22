@@ -1,5 +1,6 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Panel, Text } from "@whitespace/ui";
+import type { ReactNode } from "react";
 import { useIntl } from "react-intl";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import type { Subject } from "../report/report";
@@ -24,6 +25,7 @@ const HEADINGS: Readonly<Record<Subject["kind"], MessageId>> = {
   post: "reports.heading",
   comment: "reports.commentHeading",
   story: "reports.storyHeading",
+  profile: "reports.profileHeading",
 };
 
 /** What a report names, by its ids. */
@@ -38,6 +40,8 @@ function namedBy(subject: Subject): readonly Line[] {
       ];
     case "story":
       return [{ id: "reports.story", values: { storyId: subject.story } }];
+    case "profile":
+      return [{ id: "reports.profile", values: { account: subject.account } }];
   }
 }
 
@@ -46,24 +50,26 @@ export function ReportsScreen({ api }: { api: AccountApi }) {
   const list = storesFor(api).reports;
   return (
     <DecisionsPage list={list} words={WORDS} testID="reports">
-      {(entry) => <ReportPanel key={entry.id} api={api} entry={entry} list={list} />}
+      {(entry) => <ReportPanel key={entry.id} own={{ api, list }} entry={entry} />}
     </DecisionsPage>
   );
 }
 
 /**
- * One report. It names what was reported by id and reads nothing of it: the
- * hub sends no more, the app has no page for one post, and the person
- * reported it as harmful (app README, "Decisions").
+ * One report, once decided with the form to complain about the decision on
+ * one of the account's `own`, or with `children` in its place. It names what
+ * was reported by id and reads nothing of it: the hub sends no more, the app
+ * has no page for one post, and the person reported it as harmful (app
+ * README, "Decisions").
  */
-function ReportPanel({
-  api,
+export function ReportPanel({
+  own,
   entry,
-  list,
+  children,
 }: {
-  api: AccountApi;
+  own?: { api: AccountApi; list: PagedList<ReportEntry> };
   entry: ReportEntry;
-  list: PagedList<ReportEntry>;
+  children?: ReactNode;
 }) {
   const intl = useIntl();
   const { report } = entry;
@@ -84,27 +90,30 @@ function ReportPanel({
           <Text variant="label" level={3}>
             {intl.formatMessage({ id: "statements.redressTitle" })}
           </Text>
-          <Complaint
-            api={api}
-            about={{ report_id: entry.id }}
-            complaint={decision.complaint}
-            name={intl.formatMessage(
-              { id: NAMED_LABELS.complainReport.name },
-              { date: dateOf(report.received_at) },
-            )}
-            onLodged={(complaint) =>
-              list.update(entry.id, (current) => ({
-                ...current,
-                report: {
-                  ...current.report,
-                  decision: current.report.decision
-                    ? { ...current.report.decision, complaint }
-                    : null,
-                },
-              }))
-            }
-            text={text.complaint}
-          />
+          {children}
+          {own !== undefined && (
+            <Complaint
+              api={own.api}
+              about={{ report_id: entry.id }}
+              complaint={decision.complaint}
+              name={intl.formatMessage(
+                { id: NAMED_LABELS.complainReport.name },
+                { date: dateOf(report.received_at) },
+              )}
+              onLodged={(complaint) =>
+                own.list.update(entry.id, (current) => ({
+                  ...current,
+                  report: {
+                    ...current.report,
+                    decision: current.report.decision
+                      ? { ...current.report.decision, complaint }
+                      : null,
+                  },
+                }))
+              }
+              text={text.complaint}
+            />
+          )}
           {text.redress.map((line) => (
             <Text key={line.id}>{say(intl, line)}</Text>
           ))}

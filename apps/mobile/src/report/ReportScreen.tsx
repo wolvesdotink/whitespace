@@ -7,6 +7,7 @@ import { Choices } from "../components/Choices";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COMPLAINT_MAX, complaintRoomOf } from "../compose/rules";
+import { CopyButton } from "../organisations/CopyButton";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
 import { mayHaveArrived, messageOf, type ReportField } from "../session/problems";
@@ -18,6 +19,7 @@ import {
   EMPTY_DRAFT,
   formAfter,
   type Ground,
+  grouped,
   type ReportDraft,
   type ReportForm,
   reportBody,
@@ -31,18 +33,28 @@ type Landing = "start" | "send" | "result" | ReportField;
 const GROUNDS: readonly Ground[] = ["illegal", "guideline"];
 
 /**
- * The form that reports `subject`, a post, a comment or a story, a page of
- * its own. All ask the same and send one body; only the sentences that name
- * what is reported differ. Opening it sends
- * nothing; "Send report" sends one signed request. What the person enters
- * lives here, in memory, until the page closes or the hub took the report;
- * nothing of it is stored, put in the address or announced.
+ * The form that reports `subject`, a page of its own. All ask the same and
+ * send one body; only the sentences that name what is reported differ.
+ * Opening it sends nothing; "Send report" sends one request through `api`.
+ * What the person enters lives here, in memory, until the page closes or the
+ * hub took the report; nothing of it is stored, put in the address or
+ * announced.
  */
-export function ReportScreen({ api, subject }: { api: AccountApi; subject: Subject }) {
+export function ReportScreen({
+  api,
+  subject,
+  onLeave,
+}: {
+  api: Pick<AccountApi, "reportPost">;
+  subject: Subject;
+  /** Where "Back" and "Cancel" go, if not back to the page before. */
+  onLeave?: () => void;
+}) {
   const intl = useIntl();
   const words = SUBJECT_WORDS[subject.kind];
   const theme = useTheme();
-  const leave = useLeave();
+  const back = useLeave();
+  const leave = onLeave ?? back;
   const [draft, setDraft] = useState<ReportDraft>(EMPTY_DRAFT);
   const [form, setForm] = useState<ReportForm>({ kind: "open", problem: null });
   const views = useRef<Partial<Record<Landing, FocusTarget | null>>>({});
@@ -83,10 +95,10 @@ export function ReportScreen({ api, subject }: { api: AccountApi; subject: Subje
     }
   };
 
-  const back = <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />;
+  const done = <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />;
   if (form.kind === "received" || form.kind === "gone") {
     return (
-      <ActionScreen testID="report" actions={back}>
+      <ActionScreen testID="report" actions={done}>
         <Panel gap="lg">
           <Text variant="title" role="heading">
             {intl.formatMessage({ id: words.title })}
@@ -106,7 +118,21 @@ export function ReportScreen({ api, subject }: { api: AccountApi; subject: Subje
                 </Text>
               </View>
               <Text>{intl.formatMessage({ id: "report.next" })}</Text>
-              <Text>{intl.formatMessage({ id: "report.where" })}</Text>
+              {form.receipt.code == null ? (
+                <Text>{intl.formatMessage({ id: "report.where" })}</Text>
+              ) : (
+                <>
+                  <Text>{intl.formatMessage({ id: "openReport.keep" })}</Text>
+                  <Text variant="title" selectable testID="report-code">
+                    {grouped(form.receipt.code)}
+                  </Text>
+                  <CopyButton
+                    text={grouped(form.receipt.code)}
+                    copy="organisation.copyCode"
+                    share="organisation.shareCode"
+                  />
+                </>
+              )}
               <Text variant="caption" tone="muted" selectable testID="report-reference">
                 {intl.formatMessage(
                   { id: "report.reference" },
