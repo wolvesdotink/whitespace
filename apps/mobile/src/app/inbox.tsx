@@ -5,5 +5,5 @@ import { useAccountApi } from "../session/SessionProvider";
 export default function NotificationsRoute() {
   const api = useAccountApi();
   if (api === null) return null;
-  return <NotificationsScreen api={api} />;
+  return <NotificationsScreen key={api.account} api={api} />;
 }

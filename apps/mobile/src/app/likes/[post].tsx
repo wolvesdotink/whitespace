@@ -16,5 +16,5 @@ export default function LikersRoute() {
   const leave = useLeave();
   if (api === null) return <AccountNeeded icon="heart" leave={leave} />;
   const post = Array.isArray(params.post) ? (params.post[0] ?? "") : params.post;
-  return <PeopleList key={post} api={api} list="likers" post={post} />;
+  return <PeopleList key={`${api.account}/${post}`} api={api} list="likers" post={post} />;
 }

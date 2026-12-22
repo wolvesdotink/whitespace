@@ -8,5 +8,5 @@ export default function FollowingScreen() {
   const api = useAccountApi();
   const leave = useLeave();
   if (api === null) return <AccountNeeded icon="users" leave={leave} />;
-  return <PeopleList api={api} list="following" />;
+  return <PeopleList key={api.account} api={api} list="following" />;
 }

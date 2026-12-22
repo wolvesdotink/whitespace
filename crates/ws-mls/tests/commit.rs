@@ -30,7 +30,15 @@ impl Scene {
     fn check(&self, committer: &Sender, commit: &StagedCommit) -> Result<(), Error> {
         let clients = [&self.alice, &self.bob, &self.eve];
         let lookup = lookup_for(&clients);
-        ws_mls::verify_staged_commit_leaves(self.alice.group(), committer, commit, &lookup, NOW)
+        let crypto = self.alice.provider.crypto();
+        ws_mls::verify_staged_commit_leaves(
+            self.alice.group(),
+            committer,
+            commit,
+            crypto,
+            &lookup,
+            NOW,
+        )
     }
 
     /// Alice's check of the commit that `make` makes in her own group,
@@ -320,4 +328,63 @@ fn a_commit_holds_only_adds_and_removes_of_members() {
     scene.alice.group = Some(group);
     store_proposal(&mut scene.alice, &serialize(&removal));
     assert_eq!(scene.own(commit_pending), Err(Error::NotAMember));
+}
+
+/// Replaces the key of every parent node in `value`.
+fn break_parents(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            if fields.contains_key("unmerged_leaves") {
+                let key = serde_json::json!({ "key": { "vec": vec![0xff_u8; 1568] } });
+                fields.insert("encryption_key".to_owned(), key);
+            }
+            fields.values_mut().for_each(break_parents);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(break_parents),
+        _ => {}
+    }
+}
+
+/// OpenMLS takes any bytes as a parent node's key, from a commit's path and
+/// from a welcome's tree. The test writes them into what Alice stored: first
+/// into the commit she has not merged, then into her tree.
+#[test]
+fn a_parent_node_with_a_broken_key_is_refused() {
+    let mut scene = Scene::new();
+    let group_id = scene.alice.group().group_id().clone();
+    let break_stored = |alice: &mut CertifiedClient, name: &[u8]| {
+        let storage = alice.provider.storage();
+        let mut values = storage.values.write().expect("lock");
+        let (_, value) = values
+            .iter_mut()
+            .find(|(key, _)| key.starts_with(name))
+            .expect("stored");
+        let mut json = serde_json::from_slice(value).expect("JSON");
+        break_parents(&mut json);
+        *value = serde_json::to_vec(&json).expect("JSON");
+        drop(values);
+        alice.group = MlsGroup::load(storage, &group_id).expect("load");
+    };
+    let update = |group: &mut MlsGroup, alice: &CertifiedClient| {
+        group
+            .self_update(
+                &alice.provider,
+                &alice.identity.signer,
+                LeafNodeParameters::default(),
+            )
+            .expect("self update");
+    };
+    assert_eq!(scene.own(update), Ok(()));
+
+    let mut group = scene.alice.group.take().expect("in a group");
+    update(&mut group, &scene.alice);
+    break_stored(&mut scene.alice, b"GroupState");
+    let committer = Sender::Member(group.own_leaf_index());
+    let commit = scene.alice.group().pending_commit().expect("a commit");
+    assert_eq!(scene.check(&committer, commit), Err(Error::BadParentNode));
+
+    break_stored(&mut scene.alice, b"Tree");
+    let clients = [&scene.alice, &scene.bob];
+    let all = ws_mls::verify_all_leaves(scene.alice.group(), &lookup_for(&clients), NOW);
+    assert_eq!(all, Err(Error::BadParentNode));
 }

@@ -152,6 +152,11 @@ pub enum Error {
     #[error("leaf {0}: the encryption key is not an ML-KEM-1024 key")]
     BadEncryptionKey(u32),
 
+    /// The encryption key of a parent node is not a usable ML-KEM-1024 key,
+    /// or OpenMLS cannot build the tree the commit leads to.
+    #[error("the encryption key of a parent node is not an ML-KEM-1024 key")]
+    BadParentNode,
+
     /// The commit gives a member's leaf to another account.
     #[error("leaf {0}: the commit gives it to another account")]
     AccountChanged(u32),
@@ -193,9 +198,6 @@ fn untagged(encoded: &[u8]) -> &[u8] {
 
 /// The leaves of the members of `group`, each with its index.
 fn leaves(group: &MlsGroup) -> impl Iterator<Item = (u32, &LeafNode)> {
-    // `members` lists the leaves that are not blank, so `leaf` finds each.
-    group.members().filter_map(|member| {
-        let leaf = group.public_group().leaf(member.index)?;
-        Some((member.index.u32(), leaf))
-    })
+    let leaves = group.public_group().treesync().full_leaves();
+    leaves.map(|(index, leaf)| (index.u32(), leaf))
 }

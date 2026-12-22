@@ -18,9 +18,11 @@ import { type Page, PagedList } from "../state/pagedList";
 import { pageHref } from "./routes";
 import { useLeave } from "./useLeave";
 
-type Person = { readonly id: string; readonly byline: Byline };
+/** An account in a list, with what names it. */
+export type Person = { readonly id: string; readonly byline: Byline };
 
-const LABELS = {
+/** What a list of accounts says while it reads. */
+export const PEOPLE_LABELS = {
   loading: "people.loading",
   loadingMore: "people.loadingMore",
   loadMore: "people.loadMore",
@@ -142,7 +144,7 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
   const status: TimelineStatus =
     first.kind === "error" && first.problem.kind === "post_gone"
       ? { kind: "error", message: intl.formatMessage({ id: "likers.gone" }) }
-      : listStatus(snapshot, list, intl, LABELS);
+      : listStatus(snapshot, list, intl, PEOPLE_LABELS);
   return (
     <View style={{ flex: 1 }} testID="people-list">
       <Timeline
@@ -190,7 +192,7 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
           }),
         }}
         status={status}
-        more={listMore(snapshot, list, intl, LABELS)}
+        more={listMore(snapshot, list, intl, PEOPLE_LABELS)}
         refresh={{ refreshing: snapshot.refreshing, onRefresh: () => void list.refresh() }}
       />
       <BottomBar>
@@ -201,7 +203,7 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
 }
 
 /** Reads the profile of each account of a page for its row. */
-async function withBylines(
+export async function withBylines(
   api: AccountApi,
   page: { readonly accounts: readonly string[]; readonly nextCursor: string | null },
 ): Promise<Outcome<Page<Person>>> {
@@ -210,6 +212,12 @@ async function withBylines(
     (account): Person => ({ id: account, byline: bylines.get(account) ?? { kind: "unknown" } }),
   );
   return { ok: true, value: { items: people, nextCursor: page.nextCursor } };
+}
+
+/** The name an account shows under: its display name, or a stand-in when it has none. */
+export function nameOf(byline: Byline, intl: IntlShape): string {
+  const name = byline.kind === "profile" ? byline.profile.display_name.trim() : "";
+  return name || intl.formatMessage({ id: "feed.unnamed" });
 }
 
 /** The line that names an account of a list, leading to its page when it has a handle. */
@@ -221,7 +229,7 @@ export function bylineOf(
   switch (byline.kind) {
     case "profile": {
       const { profile } = byline;
-      const name = profile.display_name.trim() || intl.formatMessage({ id: "feed.unnamed" });
+      const name = nameOf(byline, intl);
       return {
         name,
         handle: intl.formatMessage({ id: "ownProfile.handle" }, { handle: profile.handle }),
@@ -237,7 +245,7 @@ export function bylineOf(
     case "none":
       return { name: intl.formatMessage({ id: "people.noProfile" }) };
     case "unknown":
-      return { name: intl.formatMessage({ id: "feed.unnamed" }) };
+      return { name: nameOf(byline, intl) };
   }
 }
 
