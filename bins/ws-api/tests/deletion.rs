@@ -971,16 +971,18 @@ async fn the_operators_export_is_the_persons_own(pool: PgPool) {
     assert_eq!(std::fs::read(&file).ok(), Some(written));
     assert_eq!(operator_entries(&pool).await.len(), 1);
 
-    // The file is there when the export finds the account locked.
+    // The file is there when a timer of the server ends the preparation,
+    // which reads as busy.
     std::fs::remove_file(&file).unwrap_or_else(|err| panic!("{err}"));
     let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
-    sqlx::query("SELECT 1 FROM identity.accounts WHERE account = $1 FOR UPDATE")
-        .bind(&filled.gone.account.as_bytes()[..])
+    sqlx::query("LOCK TABLE identity.clock IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     let failed = export(&account, staff, "File 14", right);
     assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("Retry later"), "{stderr}");
     assert!(!file.exists(), "{failed:?}");
     assert_eq!(operator_entries(&pool).await.len(), 2);
 }
