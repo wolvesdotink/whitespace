@@ -47,6 +47,7 @@ fn provider_id() -> ProviderId {
 }
 
 fn now() -> UnixTime {
+    // check-allow(test-clock): the provider checks grants against the system clock
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()

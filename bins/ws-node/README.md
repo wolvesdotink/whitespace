@@ -7,7 +7,7 @@ A self-hostable Whitespace storage provider: one binary that serves the [storage
 The node needs a Postgres database for its state and a directory for the bytes. With both ready:
 
 ```sh
-export DATABASE_URL=postgres://user:pass@localhost:5432/ws_node
+export DATABASE_URL=postgres://${USER}:${PASSWORD}@localhost:5432/ws_node
 export WS_NODE_DIR=/var/lib/ws-node/storage
 export WS_NODE_PROVIDER_ID=<64 lowercase hex digits>
 export WS_NODE_BASE_URL=https://media.example.org
