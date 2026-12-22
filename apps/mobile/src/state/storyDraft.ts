@@ -1,48 +1,97 @@
-// The story being written. It lives in memory for as long as the account is
-// signed in on this tab, so leaving the writer keeps it; a reload loses it
-// (see the app README, "Decisions"). This store is the one owner of the
-// text, the language, the signed story kept for "Try again" and the request
-// that publishes it.
+// The story being written: a text or a photo. It lives in memory for as long
+// as the account is signed in on this tab, so leaving the writer keeps it; a
+// reload loses it (see the app README, "Decisions"). This store is the one
+// owner of the text, the photo's copy and its address, the description, the
+// language, what a retry needs, and the requests that publish the story.
 
-import type { SignedStory } from "@whitespace/crypto";
+import type { ImageStoryResumable, SignedStory } from "@whitespace/crypto";
+import type { PhotoPrep, PickedPhoto, PreparedPhoto } from "../photos/prepare";
 import type { AccountApi } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import type { Announcer } from "./announcer";
+import {
+  autoWait,
+  type DraftClock,
+  type PickRefusal,
+  type Publishing,
+  platformClock,
+} from "./draft";
 
-export type StoryDraft = {
+/** Nothing runs. `problem` is why the last send ended without the hub's yes, until the story changes. */
+type Open = { readonly kind: "open"; readonly problem: Problem | null };
+/** A request runs; nothing changes until it ends. */
+type Sending = { readonly kind: "sending" };
+/** A run stopped and can go on unchanged, as in the composer. */
+type Waiting = Extract<Publishing, { kind: "waiting" }>;
+
+type Shared = {
+  /** What the person typed. A photo story does not send it: it shows again once the photo goes. */
   readonly text: string;
   /**
    * The language tag the story carries, `null` for none. `undefined` until
    * the person chooses: the writer then offers the device's language.
    */
   readonly language: string | null | undefined;
-  /** A request runs; nothing changes until it ends. */
-  readonly sending: boolean;
-  /** Why the last send ended without the hub's yes, until the story changes. */
-  readonly problem: Problem | null;
+  /**
+   * The last story sent may be published: a send of it ended without an
+   * answer, and no answer since said the hub does not hold it. With a
+   * signed story held, "Try again" settles it; without, the person changed
+   * the story, and the next press may make a second one.
+   */
+  readonly unanswered: boolean;
+};
+
+export type TextStory = Shared & {
+  readonly kind: "text";
+  readonly status: Open | Sending;
   /**
    * The story signed for the text and language, held after a send that did
    * not end in the hub's yes: the hub may hold it, so the next press sends
    * the same bytes, which name the same story.
    */
   readonly kept: SignedStory | null;
-  /**
-   * The last story sent may be published: a send of it ended without an
-   * answer, and no answer since said the hub does not hold it. With `kept`,
-   * "Try again" settles it; without, the person changed the story, and the
-   * next press may make a second one.
-   */
-  readonly unanswered: boolean;
+  /** The last picked file: its copy is being made, or why the app did not take it. */
+  readonly pick: "making" | Omit<PickRefusal, "key"> | null;
 };
 
-const EMPTY: StoryDraft = {
+export type PhotoStory = Shared & {
+  readonly kind: "photo";
+  readonly status: Open | Sending | Waiting;
+  /** The copy the story publishes. Its address goes when the photo does. */
+  readonly photo: PreparedPhoto;
+  /** As typed; the session constructs it before it signs. */
+  readonly altText: string;
+  /** What the last run returned, which the next one needs (`ImageStoryResumable`). */
+  readonly resumable: ImageStoryResumable | null;
+};
+
+export type StoryDraft = TextStory | PhotoStory;
+
+const OPEN: Open = { kind: "open", problem: null };
+const SENDING: Sending = { kind: "sending" };
+
+const EMPTY: TextStory = {
+  kind: "text",
   text: "",
   language: undefined,
-  sending: false,
-  problem: null,
+  status: OPEN,
   kept: null,
   unanswered: false,
+  pick: null,
 };
+
+/** The aspect ratio code of 9:16, the one a story takes (stories protocol section 7.2). */
+const STORY_ASPECT = 4;
+
+/** Whether the draft holds a signed story, which the next press sends again. */
+export function holdsSigned(draft: StoryDraft): boolean {
+  return (draft.kind === "text" ? draft.kept : (draft.resumable?.story ?? null)) !== null;
+}
+
+/** The draft with its photo gone: the text as the person left it. */
+function withoutPhoto({ text, language, unanswered }: PhotoStory): TextStory {
+  return { ...EMPTY, text, language, unanswered };
+}
 
 /**
  * Whether the signed story is kept for the next press. It is dropped only
@@ -83,17 +132,42 @@ function unanswered(problem: Problem): boolean {
   }
 }
 
+/** Stops of a run that leave open whether the hub published the signed story. */
+function lostAnswer(reason: Waiting["reason"]): boolean {
+  return reason === "network" || reason === "unavailable" || reason === "unexpected";
+}
+
+/**
+ * The draft after a run that returned `resumable`; `lost` says whether the
+ * hub may have published the story with no answer. A story sent before the
+ * person changed it stays unanswered until this one is signed.
+ */
+function afterRun(
+  draft: PhotoStory,
+  resumable: ImageStoryResumable | null,
+  lost: boolean,
+): PhotoStory {
+  const next = { ...draft, resumable };
+  const sameStory = holdsSigned(draft) === holdsSigned(next);
+  const open = draft.unanswered && sameStory;
+  return { ...next, unanswered: open || (lost && holdsSigned(next)) };
+}
+
 export class StoryDraftStore {
   #draft: StoryDraft = EMPTY;
   readonly #listeners = new Set<() => void>();
   readonly #api: AccountApi;
   readonly #announcer: Announcer;
-  /** Stops the request when the session ends; leaving the writer does not. */
+  /** Stops the requests when the session ends; leaving the writer does not. */
   readonly #stop = new AbortController();
+  readonly #clock: DraftClock;
+  /** Ends the wait for a photo story's next run, which then does not start. */
+  #endWait: () => void = () => {};
 
-  constructor(api: AccountApi, announcer: Announcer) {
+  constructor(api: AccountApi, announcer: Announcer, clock: DraftClock = platformClock) {
     this.#api = api;
     this.#announcer = announcer;
+    this.#clock = clock;
   }
 
   getSnapshot = (): StoryDraft => this.#draft;
@@ -108,65 +182,188 @@ export class StoryDraftStore {
     for (const listener of this.#listeners) listener();
   }
 
-  /** A change of the person's: another story, so the kept one and the last problem go. */
-  #edit(change: Pick<StoryDraft, "text"> | Pick<StoryDraft, "language">): void {
-    if (this.#draft.sending || this.#stop.signal.aborted) return;
-    this.#set({ ...this.#draft, ...change, problem: null, kept: null });
-  }
-
-  setText(text: string): void {
-    this.#edit({ text });
-  }
-
-  setLanguage(language: string | null): void {
-    this.#edit({ language });
+  /** Whether the person may change the draft: no request runs, and the session lasts. */
+  #open(): boolean {
+    return this.#draft.status.kind !== "sending" && !this.#stop.signal.aborted;
   }
 
   /**
-   * Signs the story, unless one is kept, and sends it. The request goes on
+   * A change of the person's makes another story: the signed one, the last
+   * problem and the wait for a next run go. The core takes a changed photo
+   * story only without the `resumable` of the one before.
+   */
+  #edit(next: StoryDraft): void {
+    this.#endWait();
+    this.#set(
+      next.kind === "text"
+        ? { ...next, status: OPEN, kept: null }
+        : { ...next, status: OPEN, resumable: null },
+    );
+  }
+
+  setText(text: string): void {
+    if (this.#open() && this.#draft.kind === "text") this.#edit({ ...this.#draft, text });
+  }
+
+  setLanguage(language: string | null): void {
+    if (this.#open()) this.#edit({ ...this.#draft, language });
+  }
+
+  setAltText(altText: string): void {
+    if (this.#open() && this.#draft.kind === "photo") this.#edit({ ...this.#draft, altText });
+  }
+
+  /**
+   * Makes the copy of a picked file in the 9:16 frame, which then takes the
+   * text's place. A file the copy refuses leaves the text, with the reason
+   * in `pick`. Nothing is sent.
+   */
+  async addPhoto({ name, blob }: PickedPhoto): Promise<void> {
+    const kit = this.#api.photos;
+    const draft = this.#draft;
+    if (!this.#open() || kit === undefined || draft.kind !== "text" || draft.pick === "making") {
+      return;
+    }
+    this.#set({ ...draft, pick: "making" });
+    let prep: PhotoPrep;
+    try {
+      prep = await kit.prepare(blob, STORY_ASPECT);
+    } catch {
+      prep = { ok: false, refusal: { kind: "undecodable" } };
+    }
+    // The text and the language may have changed meanwhile.
+    const now = this.#draft;
+    if (this.#stop.signal.aborted || now.kind !== "text") {
+      if (prep.ok) prep.photo.release();
+    } else if (prep.ok) {
+      const { kept: _, pick: __, ...shared } = now;
+      this.#edit({ ...shared, kind: "photo", photo: prep.photo, altText: "", resumable: null });
+    } else {
+      this.#set({ ...now, pick: { name, refusal: prep.refusal } });
+    }
+  }
+
+  removePhoto(): void {
+    const draft = this.#draft;
+    if (!this.#open() || draft.kind !== "photo") return;
+    draft.photo.release();
+    this.#edit(withoutPhoto(draft));
+  }
+
+  /**
+   * Publishes the story, or sends the signed one again. The requests go on
    * when the writer is left, so the store learns the answer. Resolves to
-   * whether the hub took it; the draft is then empty again, and `published`
-   * is set.
+   * whether the hub took the story, for a photo after the runs the store
+   * starts by itself too; `published` is then set. Nothing starts while a
+   * photo's copy is made.
    */
   async publish(language: string | null, published: { set(): void }): Promise<boolean> {
     const draft = this.#draft;
-    if (draft.sending || this.#stop.signal.aborted) return false;
-    let story = draft.kept;
-    let mayHold = draft.unanswered;
-    if (story === null) {
-      const signed = this.#api.signStory(draft.text, language);
-      if (!signed.ok) return this.#fail(signed.problem, null, mayHold);
-      story = signed.value;
-      // The person read the sentence about a second story and pressed.
-      mayHold = false;
-    }
-    this.#set({ ...draft, sending: true, problem: null });
-    const answer = await this.#api.publishStory(story, this.#stop.signal);
-    if (this.#stop.signal.aborted) return false;
-    if (!answer.ok) {
-      const keep = keepsStory(answer.problem);
-      return this.#fail(
-        answer.problem,
-        keep ? story : null,
-        keep && (mayHold || unanswered(answer.problem)),
-      );
-    }
-    this.#set(EMPTY);
+    if (!this.#open() || (draft.kind === "text" && draft.pick === "making")) return false;
+    const took =
+      draft.kind === "text"
+        ? await this.#publishText(draft, language)
+        : await this.#publishPhoto(language);
+    if (!took) return false;
     published.set();
     this.#announcer.say("storyWriter.published");
     return true;
   }
 
-  #fail(problem: Problem, kept: SignedStory | null, mayHold: boolean): false {
-    this.#set({ ...this.#draft, sending: false, problem, kept, unanswered: mayHold });
+  async #publishText(draft: TextStory, language: string | null): Promise<boolean> {
+    let story = draft.kept;
+    let mayHold = draft.unanswered;
+    if (story === null) {
+      const signed = this.#api.signStory(draft.text, language);
+      if (!signed.ok) {
+        return this.#fail({ ...draft, kept: null, unanswered: mayHold }, signed.problem);
+      }
+      story = signed.value;
+      // The person read the sentence about a second story and pressed.
+      mayHold = false;
+    }
+    this.#set({ ...draft, status: SENDING });
+    const answer = await this.#api.publishStory(story, this.#stop.signal);
+    if (this.#stop.signal.aborted) return false;
+    if (!answer.ok) {
+      const { problem } = answer;
+      const kept = keepsStory(problem) ? story : null;
+      mayHold = kept !== null && (mayHold || unanswered(problem));
+      return this.#fail({ ...draft, kept, unanswered: mayHold }, problem);
+    }
+    this.#set(EMPTY);
+    return true;
+  }
+
+  /**
+   * Runs `publishImageStory` until it ends or waits for the person, on the
+   * composer's schedule (`autoWait`). Each run gets what the one before
+   * returned: one without it could publish a second story.
+   */
+  async #publishPhoto(language: string | null): Promise<boolean> {
+    this.#endWait();
+    for (let streak = 1; ; streak += 1) {
+      const draft = this.#draft;
+      if (draft.kind !== "photo") return false;
+      this.#set({ ...draft, status: SENDING });
+      const { photo, altText, resumable } = draft;
+      const run = { photo, altText, language, resumable, signal: this.#stop.signal };
+      const answer = await this.#api.publishImageStory(run);
+      if (this.#stop.signal.aborted || answer.kind === "aborted") return false;
+      switch (answer.kind) {
+        case "published":
+          photo.release();
+          // The text was not published, so it stays.
+          this.#set({ ...withoutPhoto(draft), unanswered: false });
+          return true;
+        case "refused": {
+          const { problem } = answer;
+          // A story that is over is settled, and the next press makes a new one.
+          const keeps = problem.kind !== "story_over" && keepsStory(problem);
+          const next = keeps || !answer.resumable?.story ? answer.resumable : null;
+          return this.#fail(afterRun(draft, next, unanswered(problem)), problem);
+        }
+        case "retry": {
+          const wait = autoWait(streak, answer.after);
+          const dueAt = wait === null ? null : this.#clock.now() + wait;
+          this.#set({
+            ...afterRun(draft, answer.resumable, lostAnswer(answer.reason)),
+            status: { kind: "waiting", reason: answer.reason, dueAt },
+          });
+          if (wait === null) this.#announcer.say("compose.wait.stopped");
+          else if (streak === 1) this.#announcer.say("storyWriter.paused");
+          if (wait === null || !(await this.#waited(wait))) return false;
+        }
+      }
+    }
+  }
+
+  /** Waits `ms` milliseconds. Resolves to false if `#endWait` ended the wait before. */
+  #waited(ms: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const cancel = this.#clock.after(ms, () => resolve(true));
+      this.#endWait = () => {
+        cancel();
+        resolve(false);
+      };
+    });
+  }
+
+  #fail(draft: StoryDraft, problem: Problem): false {
+    this.#set({ ...draft, status: { kind: "open", problem } });
     const { id, values } = messageOf(problem);
     this.#announcer.say(id, values);
     return false;
   }
 
-  /** Ends the store with the session that made it: the request stops and the story goes. */
+  /**
+   * Ends the store with the session that made it: the request stops, no run
+   * follows, and the story goes, with the address of its photo's copy.
+   */
   end(): void {
     this.#stop.abort();
+    this.#endWait();
+    if (this.#draft.kind === "photo") this.#draft.photo.release();
     this.#set(EMPTY);
   }
 }

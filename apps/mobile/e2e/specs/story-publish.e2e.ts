@@ -1,9 +1,12 @@
-// Publishing a text story from the own profile, and deleting it: the
-// writer says what expiry cannot promise, one press sends one signed
-// story, the viewer opens on it, another account sees it, and after the
-// deletion nobody does.
+// Publishing a story from the own profile, and deleting it: the writer says
+// what expiry cannot promise, one press sends one signed story, the viewer
+// opens on it, another account sees it, and after the deletion nobody does.
+// A photo takes the text's place in the writer, and the copy the app makes
+// of it reaches the viewer of another account.
 
 import type { Page, Route } from "@playwright/test";
+import { scene } from "@whitespace/crypto/test-png";
+import { decodePng, encodeJpeg, jpegWithLocation } from "../../src/testing/nodePhotos";
 import { expect, test } from "../fixtures";
 import {
   expectAccountPage,
@@ -13,12 +16,16 @@ import {
   secondAccount,
   signedInAccount,
 } from "../support/app";
-import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
+import { expectAccessible, expectDrawn, expectNoHorizontalOverflow } from "../support/checks";
 import { hubAccountOf, isHubRequest, recordHubRequests } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
 import { expectAnnounced } from "../support/live";
 import { text } from "../support/messages";
 import { showScheme } from "../support/scheme";
+
+// The hosted provider that takes the photo's upload needs the hub at an
+// origin of its own, as in the composer's photo spec.
+test.use({ hubOrigin: "other" });
 
 async function axe(page: Page, screen: string): Promise<void> {
   for (const scheme of ["light", "dark"] as const) {
@@ -28,7 +35,25 @@ async function axe(page: Page, screen: string): Promise<void> {
   await showScheme(page, null);
 }
 
+/** Holds the hub's answer to a published story until the returned function lets it through. */
+async function holdStory(page: Page): Promise<() => void> {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    (url) => isHubRequest(url) && url.pathname.startsWith("/stories/"),
+    async (route: Route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      await released;
+      await route.continue();
+    },
+  );
+  return release;
+}
+
 const WORDS = "First light over the harbour.";
+const HILLS = "Hills under a pale sun, seen from the valley.";
 
 test("a person writes a text story, publishes it from the own profile, and deletes it after the question @desktop", async ({
   page,
@@ -62,18 +87,7 @@ test("a person writes a text story, publishes it from the own profile, and delet
   await walkScreen(page, "story writer");
   await axe(page, "story writer");
 
-  // The hub's answer waits until the test lets it through.
-  let release = () => {};
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const hold = async (route: Route) => {
-    if (route.request().method() !== "PUT") return route.fallback();
-    await released;
-    await route.continue();
-  };
-  const isStory = (url: URL) => isHubRequest(url) && url.pathname.startsWith("/stories/");
-  await page.route(isStory, hold);
+  const release = await holdStory(page);
   const sent = recordHubRequests(page);
   await writer.getByRole("button", { name: text("storyWriter.publish") }).click();
   await expect(writer.getByRole("button", { name: text("storyWriter.publishing") })).toBeDisabled();
@@ -89,7 +103,6 @@ test("a person writes a text story, publishes it from the own profile, and delet
       .filter(({ path }) => path.startsWith("/stories/") && !path.startsWith("/stories/by-account"))
       .map(({ method, signed }) => `${method} ${signed ? "signed" : "unsigned"}`),
   ).toEqual(["PUT signed"]);
-  await page.unroute(isStory, hold);
 
   // Closing goes back to the profile, whose link now shows without a reload.
   await page.getByRole("button", { name: text("stories.close") }).click();
@@ -145,4 +158,71 @@ test("a person writes a text story, publishes it from the own profile, and delet
   await expect(
     reader.page.getByTestId("account-header").getByRole("link", { name: text("stories.open") }),
   ).toHaveCount(0);
+});
+
+test("a person publishes a photo as a story, described, and another account sees it @desktop", async ({
+  page,
+  stack,
+  newContext,
+  shoot,
+}) => {
+  const reader = await secondAccount(newContext, newProfile("Rita Reader"));
+  const profile = await signedInAccount(page, newProfile("Pat Painter"));
+  const account = await hubAccountOf(stack.hubUrl, profile.handle);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await reader.page.emulateMedia({ reducedMotion: "reduce" });
+  await openProfile(page);
+  await page.getByRole("button", { name: text("ownProfile.newStory") }).click();
+  const writer = page.getByTestId("story-writer");
+  await page.getByTestId("story-text").fill(WORDS);
+
+  // One photo as a phone's camera writes it, with the place it was taken:
+  // the hub refuses the file itself, so only the app's copy can be published.
+  const pixels = decodePng(scene(640, 480, 0));
+  if (pixels === null) throw new Error("the scene did not decode");
+  const buffer = Buffer.from(jpegWithLocation(encodeJpeg(pixels)));
+  const add = writer.getByRole("button", { name: text("storyWriter.addPhoto") });
+  const pick = async () => {
+    const chooser = page.waitForEvent("filechooser");
+    await add.focus();
+    await page.keyboard.press("Enter");
+    expect((await chooser).isMultiple()).toBe(false);
+    await (await chooser).setFiles([{ name: "IMG_0042.jpg", mimeType: "image/jpeg", buffer }]);
+  };
+  const description = page.getByTestId("story-photo");
+  await pick();
+  await expect(description).toBeFocused();
+  await expect(page.getByTestId("story-text")).toHaveCount(0);
+
+  // Removing it brings the text back, and focus stays on the control's place.
+  await writer.getByRole("button", { name: text("storyWriter.removePhoto") }).focus();
+  await page.keyboard.press("Enter");
+  await expect(add).toBeFocused();
+  await expect(page.getByTestId("story-text")).toHaveValue(WORDS);
+
+  await pick();
+  await description.fill(HILLS);
+  await expectDrawn(page, "story-preview", HILLS);
+  await expectNoHorizontalOverflow(page, "story writer with a photo");
+  await shoot(page, "story writer with a photo");
+  await walkScreen(page, "story writer with a photo");
+  await axe(page, "story writer with a photo");
+
+  const release = await holdStory(page);
+  await writer.getByRole("button", { name: text("storyWriter.publish") }).click();
+  await expect(writer.getByRole("button", { name: text("storyWriter.publishing") })).toBeDisabled();
+  release();
+
+  // The viewer opens on the published photo, in place of the writer.
+  await expectDrawn(page, "story", HILLS);
+  expect(new URL(page.url()).pathname).toBe(`/account-stories/${account}`);
+  await expectAnnounced(page, "announcements", text("storyWriter.published"));
+  await shoot(page, "published photo story");
+
+  await openAccountPage(reader.page, profile.handle);
+  await reader.page
+    .getByTestId("account-header")
+    .getByRole("link", { name: text("stories.open") })
+    .click();
+  await expectDrawn(reader.page, "story", HILLS);
 });

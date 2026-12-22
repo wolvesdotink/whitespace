@@ -66,6 +66,23 @@ export async function expectAccessible(page: Page, screen: string): Promise<void
   expect(found, `axe found serious or critical violations on ${screen}`).toEqual([]);
 }
 
+/** Waits until the photo named `name` in `scope` draws a decoded `blob:` image. */
+export async function expectDrawn(page: Page, scope: string, name: string): Promise<void> {
+  const photo = page.getByTestId(scope).getByRole("img", { name, exact: true });
+  await expect(photo).toBeVisible({ timeout: 20_000 });
+  // The browser loads an image only near the viewport.
+  await photo.scrollIntoViewIfNeeded();
+  await expect
+    .poll(() =>
+      photo.evaluate((element) =>
+        [...element.querySelectorAll("img")].some(
+          (img) => img.complete && img.naturalWidth > 0 && img.src.startsWith("blob:"),
+        ),
+      ),
+    )
+    .toBe(true);
+}
+
 /**
  * Fails if the page or any vertical scroller on it is wider than its box,
  * which would cut text off or scroll sideways on a phone.
