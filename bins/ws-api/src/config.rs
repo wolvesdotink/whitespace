@@ -291,6 +291,7 @@ pub fn class_var(class: LimitClass) -> &'static str {
         LimitClass::CommentHide => "WS_API_RATE_LIMIT_COMMENT_HIDE",
         LimitClass::Staff => "WS_API_RATE_LIMIT_STAFF",
         LimitClass::Report => "WS_API_RATE_LIMIT_REPORT",
+        LimitClass::ProfileSearch => "WS_API_RATE_LIMIT_PROFILE_SEARCH",
     }
 }
 
@@ -324,6 +325,7 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
         LimitClass::CommentHide => (SIGNED, Some(Quota::of(120, 600))),
         LimitClass::Staff => (Some(Quota::of(600, 60)), None),
         LimitClass::Report => (SIGNED, Some(Quota::of(10, 3600))),
+        LimitClass::ProfileSearch => (Some(Quota::of(600, 60)), None),
     };
     ClassLimits { client, account }
 }

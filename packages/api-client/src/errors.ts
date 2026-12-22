@@ -487,6 +487,7 @@ export const commentProblemCodes = [
   "comment_deleted",
   "not_replaceable",
   "too_many_waiting",
+  "comments_closed",
   "comment_not_found",
   "post_not_found",
   "invalid_cursor",
