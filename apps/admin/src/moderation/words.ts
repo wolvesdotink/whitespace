@@ -33,6 +33,20 @@ export function when(intl: IntlShape, seconds: number): string {
 
 /** What a row of the queue says: what the case names, when it opened, how many reports, whether one says illegal. */
 export function caseRow(intl: IntlShape, summary: CaseSummary): string {
+  const startedBy: string = summary.started_by;
+  // An appeal is of a comment; one of anything else is a kind this version does not know.
+  if (startedBy === "appeal" && kindOf(summary.content) === "comment") {
+    return intl.formatMessage(
+      { id: "moderation.row_appeal" },
+      { opened: when(intl, summary.opened_at) },
+    );
+  }
+  if (startedBy !== "report") {
+    return intl.formatMessage(
+      { id: "moderation.row_unknown" },
+      { opened: when(intl, summary.opened_at) },
+    );
+  }
   const id = summary.illegal ? "moderation.row_illegal" : "moderation.row";
   return intl.formatMessage(
     { id },
@@ -51,7 +65,7 @@ export function caseRow(intl: IntlShape, summary: CaseSummary): string {
  * version has no word for.
  */
 export function wordFor(
-  prefix: "category" | "ground" | "outcome",
+  prefix: "category" | "ground" | "outcome" | "reason",
   value: string,
 ): AdminMessageId | null {
   const id = `${prefix}.${value}`;
@@ -91,7 +105,12 @@ export function postNotice(
  * read as a string, see `wordFor`: a later hub may add states.
  */
 export type CommentShown =
-  | { readonly kind: "text"; readonly comment: PublishedComment; readonly state: string }
+  | {
+      readonly kind: "text";
+      readonly comment: PublishedComment;
+      readonly state: string;
+      readonly reason: string | null;
+    }
   | { readonly kind: "gone" }
   | { readonly kind: "unverified" }
   | { readonly kind: "failed"; readonly refusal: Refusal };
@@ -102,7 +121,7 @@ export function commentShown(read: CaseCommentRead): CommentShown {
   if (state === "gone") return { kind: "gone" };
   return read.comment === null
     ? { kind: "unverified" }
-    : { kind: "text", comment: read.comment, state };
+    : { kind: "text", comment: read.comment, state, reason: read.reason };
 }
 
 /** The sentence the page shows with the comment's text, or in its place. */
@@ -119,6 +138,29 @@ export function commentSentence(
     case "failed":
       return [shown.refusal, {}];
   }
+}
+
+/**
+ * Whether the comment of an appeal case is in a state where the appeal
+ * can no longer publish it, as one sentence, or `null` when it can
+ * (`held` or `rephrase`) or while the read runs. `gone` is a kind of
+ * its own in `CommentShown`, not a state under `text`.
+ */
+export function appealCommentNotice(shown: CommentShown | null): AdminMessageId | null {
+  if (shown === null) return null;
+  if (shown.kind === "gone") return "case.appeal_comment_notice";
+  if (shown.kind !== "text") return null;
+  const { state } = shown;
+  if (state === "held" || state === "rephrase") return null;
+  return "case.appeal_comment_notice";
+}
+
+/** The values for `case.appeal_comment_notice`, or empty. */
+export function appealCommentNoticeValues(shown: CommentShown | null): Record<string, string> {
+  if (shown === null) return {};
+  if (shown.kind === "gone") return { state: "gone" };
+  if (shown.kind !== "text") return {};
+  return { state: shown.state };
 }
 
 const NOT_SERVED = {

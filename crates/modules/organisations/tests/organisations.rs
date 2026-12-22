@@ -334,6 +334,16 @@ async fn a_deleted_caller_gets_410(pool: PgPool) {
     get.assert_refused(StatusCode::GONE, "account_deleted");
     let list = site.list_mine(alice, "").await;
     list.assert_refused(StatusCode::GONE, "account_deleted");
+    // The membership routes too, though erasure left alice a member of nothing.
+    let org = hex(&[0xaa; 16]);
+    let target = hex(account(2).as_bytes());
+    for reply in [
+        site.set_role(alice, &org, &target, "member").await,
+        site.remove_member(alice, &org, &target).await,
+        site.leave(alice, &org).await,
+    ] {
+        reply.assert_refused(StatusCode::GONE, "account_deleted");
+    }
 }
 
 #[sqlx::test]

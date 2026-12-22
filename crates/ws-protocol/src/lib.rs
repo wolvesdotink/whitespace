@@ -26,6 +26,8 @@
 //!   for each object whether it holds it. It is not signed.
 //! - [`DelistPage`]: one page of the content ids the hub delisted for a
 //!   provider, signed by the hub grant key.
+//! - [`ConnectionStatement`]: a node's proof that it agrees to serve an
+//!   account on a hub, signed by the node's identity key.
 //!
 //! A manifest can carry an expiry time, which makes it a story. It stops
 //! verifying at that time plus the clock skew, and so do its derivations.
@@ -123,6 +125,12 @@
 //!   every object present.
 //! - Check downloads with [`ObjectVerifier`] or [`verify_object`], and use
 //!   no byte before the check passes.
+//! - Apply the hub's fetcher rules to a [`ConnectionStatement`]'s base URL
+//!   before any request. The crate checks the syntax of directory
+//!   section 9.3 only.
+//! - Store the `issued_at` of an accepted connection statement and pass it
+//!   back as `last_accepted` on the next verification for the same
+//!   provider id.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -152,6 +160,7 @@ mod base_url;
 mod clock;
 mod codec;
 pub mod comment;
+mod connection;
 mod delist;
 mod derivation;
 pub mod directory;
@@ -170,8 +179,12 @@ pub mod post;
 pub mod story;
 
 pub use acknowledgement::{ACKNOWLEDGEMENT_VERSION, LeaseAcknowledgement, ObjectState};
-pub use base_url::check_base_url;
+pub use base_url::{check_base_url, check_path};
 pub use clock::TimeFloor;
+pub use connection::{
+    CONNECTION_STATEMENT_VERSION, ConnectionStatement, SignedConnectionStatement,
+    VerifiedConnectionStatement, decode_connect_code, encode_connect_code,
+};
 pub use delist::{DELIST_PAGE_VERSION, DelistPage, SignedDelistPage, VerifiedDelistPage};
 pub use derivation::{DERIVATION_VERSION, Derivation, SignedDerivation, VerifiedDerivation};
 pub use download::{ObjectVerifier, verify_object};

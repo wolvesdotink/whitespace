@@ -77,6 +77,7 @@ it("lists a comment the reviewer sent back among the account's own, with its rea
             text: "Answering myself.",
             state: "rephrase",
             reason: "mockery",
+            appeal: null,
           },
         ],
         failed: false,

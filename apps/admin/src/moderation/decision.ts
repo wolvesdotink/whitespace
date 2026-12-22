@@ -22,8 +22,14 @@ export type Outcome = components["schemas"]["Outcome"];
 export type Ground = components["schemas"]["Ground"];
 export type Rule = components["schemas"]["ReportCategory"];
 
-/** The outcomes, grounds and rules the form offers, in the protocol's order. */
-export const OUTCOMES = ["no_action", "removed"] as const satisfies readonly Outcome[];
+/** The outcomes a report case offers. */
+export const REPORT_OUTCOMES = ["no_action", "removed"] as const satisfies readonly Outcome[];
+/** The outcomes an appeal case offers. */
+export const APPEAL_OUTCOMES = [
+  "appeal_upheld",
+  "appeal_rejected",
+] as const satisfies readonly Outcome[];
+/** The grounds and rules the form offers, in the protocol's order. */
 export const GROUNDS = ["illegal", "guideline"] as const satisfies readonly Ground[];
 export const RULES = [
   "violence_or_threat",
@@ -93,11 +99,31 @@ export function explanationFits(text: string): boolean {
   return fits(text, EXPLANATION_MAX) && !CONTROL_BUT_LINES.test(text);
 }
 
+/** The outcomes the form offers for a case that `startedBy` started, or none for an unknown kind. */
+export function caseOutcomesFor(startedBy: string, kind: string | null = null): readonly Outcome[] {
+  if (startedBy === "appeal") return kind === "comment" ? APPEAL_OUTCOMES : [];
+  if (startedBy === "report") return REPORT_OUTCOMES;
+  return [];
+}
+
+/** Whether `outcome` is an appeal outcome, which takes only an explanation. */
+function isAppealOutcome(outcome: string): boolean {
+  return outcome === "appeal_upheld" || outcome === "appeal_rejected";
+}
+
+/** The hint that says what an appeal outcome does, as a message id, or `null` for a report outcome. */
+export function outcomeHintOf(outcome: Outcome): AdminMessageId | null {
+  if (outcome === "appeal_upheld") return "decide.outcome_appeal_upheld_hint";
+  if (outcome === "appeal_rejected") return "decide.outcome_appeal_rejected_hint";
+  return null;
+}
+
 /**
  * The body for `draft` on content of `kind`, holding only the members its
  * outcome and ground take, since the hub refuses a member that does not
  * belong: a comment has no media, so its removal never holds
- * `delist_media`. Or the fields that break a rule of section 4.
+ * `delist_media`. An appeal outcome takes only an explanation. Or the
+ * fields that break a rule of section 4.
  */
 export function bodyOf(
   draft: Draft,
@@ -114,6 +140,7 @@ export function bodyOf(
   if (outcome === "removed" && ground === "guideline" && rule === null) fields.push("rule");
   if (!explanationFits(explanation)) fields.push("explanation");
   if (fields.length > 0 || outcome === null) return { ok: false, fields };
+  if (isAppealOutcome(outcome)) return { ok: true, body: { outcome, explanation } };
   if (outcome === "no_action") return { ok: true, body: { outcome, explanation } };
   if (ground === "illegal") {
     const delist = kind === "post" ? { delist_media: draft.delist } : {};
@@ -145,14 +172,27 @@ export type Format = (id: AdminMessageId, values?: Record<string, string | numbe
 
 /** What the question before the decision on content of `kind` says: the decision in words, then that it is final. */
 export function questionOf(t: Format, body: NewDecision, kind: Kind): string {
-  const decision =
-    body.outcome === "no_action"
-      ? t("decide.question_no_action", { kind })
-      : body.ground === "guideline"
-        ? t("decide.question_guideline", { kind, rule: t(`category.${body.rule ?? "other"}`) })
-        : t(body.delist_media === true ? "decide.question_delist" : "decide.question_illegal", {
-            kind,
-          });
+  const { outcome } = body;
+  let decision: string;
+  if (outcome === "appeal_upheld") {
+    decision = t("decide.question_appeal_upheld", { kind });
+  } else if (outcome === "appeal_rejected") {
+    decision = t("decide.question_appeal_rejected", { kind });
+  } else if (outcome === "no_action") {
+    decision = t("decide.question_no_action", { kind });
+  } else if (body.ground === "guideline") {
+    decision = t("decide.question_guideline", {
+      kind,
+      rule: t(`category.${body.rule ?? "other"}`),
+    });
+  } else {
+    decision = t(
+      body.delist_media === true ? "decide.question_delist" : "decide.question_illegal",
+      {
+        kind,
+      },
+    );
+  }
   return `${decision} ${t("decide.question_once")}`;
 }
 
@@ -164,8 +204,8 @@ export type Sent<F> =
   | { readonly kind: "first" }
   /** `invalid_decision` with a pointer the form has a field for. */
   | { readonly kind: "field"; readonly field: F }
-  /** Refused, with the sentence the form shows. */
-  | { readonly kind: "refused"; readonly refusal: AdminMessageId };
+  /** Refused, with the sentence the form shows. `certain` means the first try did not stand, so a retry returns to editing. */
+  | { readonly kind: "refused"; readonly refusal: AdminMessageId; readonly certain?: true };
 
 /**
  * The meaning of `error` for a decision, given what `own` makes of the
@@ -209,6 +249,8 @@ export function fieldAt(pointer: string | null, prefix = ""): Field | null {
 export function sentOf(error: ApiError): Sent<Field> {
   return sentWith(error, (problem) => {
     if (problem.is("case_closed")) return { kind: "first" };
+    if (problem.is("cannot_publish"))
+      return { kind: "refused", refusal: "decide.cannot_publish", certain: true };
     if (!problem.is("invalid_decision")) return null;
     const field = fieldAt(problem.read().pointer);
     return field === null ? null : { kind: "field", field };

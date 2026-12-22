@@ -21,7 +21,7 @@ import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/account
 import { PagedList } from "../state/pagedList";
 import { CommentAction } from "./CommentAction";
 import { CommentWriter, useCommentMode } from "./CommentWriter";
-import { OwnComments, type OwnCommentsState, useOwnComments } from "./OwnComments";
+import { canAppeal, OwnComments, type OwnCommentsState, useOwnComments } from "./OwnComments";
 
 /**
  * An entry of the list: a comment that verified, with its writer's line, or
@@ -228,7 +228,7 @@ export function CommentsScreen({
     }
   }, [sendProblem, list]);
 
-  const { remove } = own;
+  const { remove, mark, tryReload } = own;
   const deleteComment = useCallback(
     async (id: string) => {
       const answer = await api.deleteComment(id);
@@ -242,6 +242,29 @@ export function CommentsScreen({
       return { ok: true } as const;
     },
     [api, remove, list, announcer, mode],
+  );
+  const appealComment = useCallback(
+    async (id: string) => {
+      const answer = await api.appealComment(id);
+      if (answer.ok) {
+        mark(id, "open");
+        announcer.say("comments.appealOpen");
+        focus(start.current);
+        void tryReload();
+        return { ok: true } as const;
+      }
+      if (answer.problem.kind !== "appeal_gone") return answer;
+      // The list was stale. When the read shows the comment gone or past an
+      // appeal, its control leaves with it: say why, and move focus first.
+      const now = await tryReload();
+      if (now === null || now.some((comment) => comment.id === id && canAppeal(comment))) {
+        return answer;
+      }
+      focus(start.current);
+      announcer.say("comments.appealGone");
+      return { ok: true } as const;
+    },
+    [api, mark, tryReload, announcer],
   );
   const authored = author === api.account;
 
@@ -396,8 +419,10 @@ export function CommentsScreen({
               state={ownShown}
               retry={() => void own.reload()}
               onDelete={deleteComment}
+              onAppeal={appealComment}
               mode={mode}
               closed={closed}
+              gone={gone}
             />
           </View>
         }

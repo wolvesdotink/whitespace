@@ -12,6 +12,7 @@ import type {
   Abandoned,
   AbandonOptions,
   AccountRecord,
+  AppealState,
   AspectRatioCode,
   Clock,
   CommentPage,
@@ -245,6 +246,7 @@ export type CommentsPage = {
  * keeps it: the text this device signed, checked against this device's
  * key, and the hub's unsigned word on its review.
  */
+
 export type OwnComment = {
   readonly id: string;
   readonly text: string;
@@ -255,6 +257,11 @@ export type OwnComment = {
    * and for a reason this build does not know.
    */
   readonly reason: CommentReason | null;
+  /**
+   * Where the writer's appeal stands: `open`, `rejected`, `unknown` for
+   * a value this build does not know, or `null` when no appeal was lodged.
+   */
+  readonly appeal: AppealState | "unknown" | null;
 };
 
 /**
@@ -413,6 +420,8 @@ export interface AccountApi {
   reportPost(report: NewReport): Promise<Outcome<ReportReceipt>>;
   /** One page of another account's posts, newest first. */
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
+  /** One page of the explore sample, the same for everyone. Unsigned. */
+  readExplore(cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the following feed, newest first. */
   readFeed(cursor: string | null): Promise<Outcome<PostsPage>>;
   /**
@@ -517,6 +526,13 @@ export interface AccountApi {
   ): Promise<Outcome<CommentState>>;
   /** Deletes one of the account's comments, in any state. Deleting it twice is safe. */
   deleteComment(commentId: string): Promise<Outcome<null>>;
+  /**
+   * Appeals a held or sent-back comment to a moderator. The hub answers a
+   * repeat with the first appeal, so sending the same again after a lost
+   * answer changes nothing. A comment id that is not one gets `appeal_gone`
+   * without a request. Signed.
+   */
+  appealComment(commentId: string): Promise<Outcome<null>>;
   /**
    * The account's own comments under the post `postId` that are not
    * published, newest first. The hub lists them for every post at once,
@@ -1864,6 +1880,22 @@ export class SessionController {
           lookupOf,
         );
       },
+      readExplore: async (cursor) => {
+        const answer = await hub.get("/posts/explore", {
+          query: cursor === null ? {} : { cursor },
+        });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
+        return this.#verifyOthers(
+          env,
+          crypto,
+          hub,
+          answer.data,
+          { own: account, list: null },
+          live,
+          stored,
+          lookupOf,
+        );
+      },
       readFeed: async (cursor) => {
         const answer = await hub.get("/posts/feed", {
           query: cursor === null ? {} : { cursor },
@@ -2188,6 +2220,18 @@ export class SessionController {
         }
         return { ok: false, problem: problemOf(answer.error, "signed") };
       },
+      appealComment: async (commentId) => {
+        if (!isPostId(commentId)) return { ok: false, problem: { kind: "appeal_gone" } };
+        const answer = await hub.post("/moderation/appeals", {
+          body: { comment_id: commentId },
+        });
+        if (answer.ok) return { ok: true, value: null };
+        const { error } = answer;
+        if (error.kind === "problem" && error.is("comment_not_found")) {
+          return { ok: false, problem: { kind: "appeal_gone" } };
+        }
+        return { ok: false, problem: problemOf(error, "signed") };
+      },
       readOwnComments: async (postId, signal) => {
         if (!isPostId(postId)) return { ok: true, value: { comments: [], failed: false } };
         const session = this.#session;
@@ -2210,7 +2254,7 @@ export class SessionController {
           });
           if (!page.ok) return { ok: false, problem: problemOf(page.error, "signed") };
           failed ||= page.failed > 0;
-          for (const { comment, state, reason } of page.comments) {
+          for (const { comment, state, reason, appeal } of page.comments) {
             if (comment.postIdText !== postId || state === "published") continue;
             own.push({
               id: comment.commentIdText,
@@ -2218,6 +2262,7 @@ export class SessionController {
               // The state and the reason are the hub's unsigned word.
               state: isKnown(OWN_STATES, state) ? state : "unknown",
               reason: reason !== null && isKnown(REASONS, reason) ? reason : null,
+              appeal: appeal === null ? null : isKnown(APPEAL_STATES, appeal) ? appeal : "unknown",
             });
           }
           cursor = page.nextCursor;
@@ -3012,6 +3057,9 @@ const OWN_STATES: Record<Exclude<CommentState, "published">, true> = {
   unreviewable: true,
   hidden: true,
 };
+
+/** The appeal values this build has words for. */
+const APPEAL_STATES: Record<AppealState, true> = { open: true, rejected: true };
 
 /** The reasons this build shows in words (comments protocol section 11.1). */
 const REASONS: Record<CommentReason, true> = {

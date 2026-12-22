@@ -18,6 +18,9 @@ export type CommentState = Schemas["CommentState"];
 /** Why the reviewer sent a comment back or held it. */
 export type CommentReason = Schemas["CommentReason"];
 
+/** Where a comment's appeal stands, as the hub says. */
+export type AppealState = Schemas["Appeal"];
+
 /** One of the writer's own comments: what this device checked, and the hub's word on its review. */
 export interface OwnComment {
   readonly comment: VerifiedComment;
@@ -27,6 +30,8 @@ export interface OwnComment {
   readonly receivedAt: number;
   /** The comment this one replaced, hex, if any. */
   readonly replaces: string | null;
+  /** Where the writer's appeal stands: `open`, `rejected`, or absent. */
+  readonly appeal: AppealState | null;
 }
 
 /** A published comment, verified. `publishedAt` and the order are the hub's word, outside every signature. */
@@ -156,6 +161,7 @@ export async function readOwnComments(
       reason: entry.reason ?? null,
       receivedAt: entry.received_at,
       replaces: entry.replaces ?? null,
+      appeal: entry.appeal ?? null,
     });
   });
   return {
