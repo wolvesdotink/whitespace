@@ -20,7 +20,9 @@ const { en } = MESSAGES;
 const POST = `01${"ab".repeat(32)}`;
 const globals = globalThis as { fetch?: unknown };
 const original = globals.fetch;
-const shared = jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction", activityType: undefined });
+const shared = jest
+  .spyOn(Share, "share")
+  .mockResolvedValue({ action: "sharedAction", activityType: undefined });
 
 afterEach(() => {
   globals.fetch = original;
