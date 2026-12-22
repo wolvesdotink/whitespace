@@ -3,7 +3,8 @@
 # it survives a restart, and that a lost hub and a lost database come back
 # from the backups without the account deleted since. The servers are three
 # containers with systemd: the database, the hub with its worker, and the
-# box the backups go to. Needs Docker, Node 24 and the installed workspace.
+# box that takes the backups and the alerts and answers for the comments'
+# reviewer. Needs Docker, Node 24 and the installed workspace.
 #
 #   deploy/prove/run.sh <whitespace-version.tar.gz> <folder of keys.sh>
 #
@@ -38,7 +39,8 @@ setup() {
     >"$work/$server.log" 2>&1 || { tail -30 "$work/$server.log" >&2; return 1; }
 }
 both() {
-  server database 2 -v /srv/whitespace; server hub 3 -v /srv/whitespace
+  # In memory: the disk under a Docker volume may be fuller than check.sh allows.
+  server database 2 --tmpfs /srv/whitespace; server hub 3 --tmpfs /srv/whitespace
   # Side by side: ws-api tries again until its database is there.
   setup database "$1" database & local first=$!
   setup hub "$1" hub worker
@@ -52,11 +54,16 @@ docker network create --subnet "$net.0/24" whitespace-prove >/dev/null
 server box 4 --device /dev/loop-control --device-cgroup-rule 'b 7:* rwm'
 on box sh -c 'useradd -m -d /box example && mkdir -p /run/sshd /box/.ssh && ssh-keygen -A && /usr/sbin/sshd -p 23' >/dev/null
 cat "$keys"/secrets/*.ssh.pub | on box sh -c 'cat >/box/.ssh/authorized_keys'
-on box python3 -c 'import http.server as h, sys, os
+openssl rand -hex 32 | tee "$keys/secrets/reviewer.token" | on box sh -c 'cat >/token'
+on box python3 -c 'import http.server as h, sys, os, json
 class H(h.BaseHTTPRequestHandler):
     log_message = lambda *_: None
     def do_POST(s):
-        open("/alerts", "ab").write(s.rfile.read(int(s.headers["Content-Length"])) + b"\n"); s.send_response(204); s.end_headers()
+        body, code, verdict = s.rfile.read(int(s.headers["Content-Length"])), 200, {"content": "{\"verdict\":\"pass\",\"reason\":null}"}
+        if s.path != "/": code = 200 if s.headers["Authorization"] == "Bearer " + open("/token").read().strip() else 401
+        elif os.path.exists("/deaf"): code = 500
+        else: open("/alerts", "ab").write(body + b"\n")
+        s.send_response(code); s.end_headers(); s.wfile.write(json.dumps({"choices": [{"finish_reason": "stop", "message": verdict}]}).encode())
 if os.fork() == 0: h.HTTPServer(("", 8000), H).serve_forever()' 2>/dev/null
 cat >"$work/site.env" <<EOF
 HUB_HOST=hub.example.org
@@ -73,10 +80,16 @@ BACKUP_PATH=/box/backups
 ALERT_URL=http://$net.4:8000
 TLS_ISSUER=internal
 TLS_WARN_HOURS=0
+WS_WEB_PUSH_CONTACT=mailto:push@example.org
+WS_REVIEWER_URL=http://$net.4:8000
+WS_REVIEWER_MODEL=stand-in
 EOF
 on box ssh-keyscan -p 23 "$net.4" >"$keys/backup.known_hosts" 2>/dev/null
 cp -r ../../apps/mobile/e2e/support/legal-texts "$keys/"
+# As an earlier `keys.sh new` left the folder.
+rm -f "$keys/secrets/web-push.key"
 ../keys.sh pack "$keys" "$work/site.env"
+fails grep WS_REVIEWER "$keys/hub/api.env"
 
 volume() { on box bash -s "$1" <../volume.sh; }
 device=$(on box sh -c 'truncate -s 300M /volume; d=$(losetup -f | cut -d" " -f1); [ -b "$d" ] || mknod "$d" b 7 "${d#/dev/loop}"; losetup "$d" /volume; echo "$d"
@@ -94,10 +107,28 @@ on box grep -q photo /srv/whitespace/photo
 say "an empty volume is formatted, a damaged or a foreign one is not"
 
 both ""
+# What the operator reads of ws-api and of ws-worker.
+web_push() { [ "$(grep -c "\"browsers\":$1" "$work/hub.log")" = 2 ]; }
+web_push false
 say "installed on two new servers"
+on box touch /deaf
 node client.mjs publish
 node client.mjs check anna ben
-say "two sign-ups, each with a post and a photo, through the proxy"
+say "two sign-ups, each with a post and a photo, and a reviewed comment, through the proxy"
+fails on database systemctl start whitespace-cases
+on box rm /deaf
+# The alert, and how often it has arrived after another run.
+told() { on database systemctl start whitespace-cases && [ "$(on box grep -cx "database: waiting for a moderator: $1" /alerts)" = "$2" ]; }
+report='cases 1, complaints 0; reported as against the law: yes'
+told "$report" 1
+told "$report" 1
+on database touch -d '25 hours ago' /var/lib/whitespace-cases/told
+told "$report" 2
+on database runuser -u postgres -- psql -qv ON_ERROR_STOP=1 whitespace <<<"SET search_path = moderation; UPDATE cases SET state = 'closed';
+INSERT INTO decisions SELECT case_id, 'no_action', NULL, NULL, NULL, 'x', 'report', false, 'platform', NULL, case_id, 0, false, false FROM cases;
+INSERT INTO complaints (complaint_id, case_id, party, received_at, explanation, state) SELECT case_id, case_id, 'author', 0, 'x', 'open' FROM cases"
+told 'cases 0, complaints 1; reported as against the law: no' 1
+say "a case and a complaint reach the operator, once each, again after a day, and again after a failed alert"
 node browser.mjs
 say "both web apps work under their security headers, and the app posts a photo"
 # The client offers a key for the classical group only and names ML-KEM second.
@@ -116,6 +147,7 @@ say "a restart is a wait, not an error"
 
 first=$(on hub cat /opt/whitespace/current/VERSION)
 ../keys.sh certify "$keys" >/dev/null
+../keys.sh web-push "$keys"
 ../keys.sh pack "$keys" "$work/site.env"
 docker cp -q "$keys/hub/." whitespace-prove-hub:/etc/whitespace
 on hub sh -c 'cp -r /root/whitespace-* /root/next && cd /root/next && echo next >VERSION && sed -i "\| ./VERSION|d" SHA256SUMS && sha256sum ./VERSION >>SHA256SUMS && deploy/setup.sh hub worker' >"$work/hub.log" 2>&1
@@ -124,7 +156,8 @@ node client.mjs check anna ben
 on hub "/opt/whitespace/releases/$first/deploy/setup.sh" hub worker >"$work/hub.log" 2>&1
 [ "$(on hub readlink /opt/whitespace/current)" = "/opt/whitespace/releases/$first" ]
 node client.mjs check anna ben
-say "an update with renewed certificates, and the way back"
+web_push true
+say "an update with renewed certificates and a key for web push, and the way back"
 
 on hub systemctl start whitespace-files-backup
 node client.mjs delete ben
@@ -140,8 +173,10 @@ on hub sh -c 'cd /srv/whitespace && rmdir files && mv kept files; sed -i "s/^DAT
 until [ "$(on hub systemctl show -P NRestarts ws@worker)" -gt 1 ]; do sleep 0.2; done
 alerts hub 'hub: ws@worker '
 on database systemctl stop postgresql@19-main
+on database sh -c 'mount -t tmpfs -o size=1M full /srv/whitespace && head -c 900K /dev/zero >/srv/whitespace/file'
 alerts database 'database: an unknown number of background steps'
-say "an empty store is not backed up; it, a service in a loop and an unreadable count reach the operator"
+on box grep -q 'database: the volume is 8. percent full' /alerts
+say "an empty store is not backed up; it, a service in a loop, a full volume and an unreadable count reach the operator"
 
 docker rm -fv whitespace-prove-{database,hub} >/dev/null
 both 1
@@ -169,6 +204,6 @@ on hub systemctl stop ws@api
 fails on hub sh -c "journalctl -u caddy | grep -F $net.1"
 for server in hub database; do
   on "$server" journalctl --no-pager -o cat >"$work/journal"
-  for secret in "$keys"/secrets/*.{seed,key,password}; do fails grep -qFf "$secret" "$work/journal"; done
+  for secret in "$keys"/secrets/*.{seed,key,password,token}; do fails grep -qFf "$secret" "$work/journal"; done
 done
 say "no secret in a journal, no visitor's address in the proxy's"
