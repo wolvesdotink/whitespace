@@ -7660,7 +7660,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "The payment, 32 hex digits.",
+            "description": "The payment, 32 lowercase hex digits.",
             "required": true,
             "schema": {
               "type": "string"

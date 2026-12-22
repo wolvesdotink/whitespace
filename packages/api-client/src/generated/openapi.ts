@@ -11965,7 +11965,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The payment, 32 hex digits. */
+                /** @description The payment, 32 lowercase hex digits. */
                 id: string;
             };
             cookie?: never;
