@@ -585,7 +585,8 @@ pub struct Statement {
     /// Whether the decision delisted the post's media: the hub issues no
     /// grant for the bytes, in any post, and its provider stops serving
     /// them and never stores them again. Always false for a comment and a
-    /// profile, which have no media.
+    /// profile, which have no media, and for a post or a story that was gone
+    /// before the decision.
     pub media_delisted: bool,
     /// Whether the platform takes a complaint about the decision.
     pub complaint: Complaint,
