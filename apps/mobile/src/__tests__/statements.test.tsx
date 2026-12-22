@@ -41,10 +41,18 @@ function statement(change: Change = {}): Statement {
   return Object.assign(base, change);
 }
 
-/** A verified post of the own account, written in German. */
+/** A verified post of the own account, written in German, that is advertising. */
 function german(publishedAt: number): Post {
   const parts = [{ kind: "text", text: "Ein Beitrag." }] as const;
-  return { id: POST, kind: "text", author: OWN, parts, language: "de", publishedAt };
+  return {
+    id: POST,
+    kind: "text",
+    author: OWN,
+    parts,
+    language: "de",
+    paidPartnership: true,
+    publishedAt,
+  };
 }
 
 function ids(lines: readonly { id: MessageId }[]): MessageId[] {
@@ -289,14 +297,15 @@ describe("the page", () => {
       { kind: "image", image: photo("c1", 1, "A red door.") },
     ],
     language: "en",
+    paidPartnership: false,
     publishedAt: DECIDED - 60,
   };
 
   it.each<[string, Post | null, readonly string[], readonly string[]]>([
     [
-      "verified, with its language and time",
+      "verified, with its label, language and time",
       german(DECIDED - 60),
-      ["Ein Beitrag.", "Published on January 15, 2027, in German."],
+      [en["advertising.label"], "Ein Beitrag.", "Published on January 15, 2027, in German."],
       [],
     ],
     ["not verified", { id: POST, kind: "unverified" }, [en["timeline.unverified"]], []],

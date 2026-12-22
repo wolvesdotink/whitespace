@@ -56,6 +56,7 @@ function text(id: string, body: string, publishedAt = 1_800_000_000): Post {
     author: "a".repeat(32),
     parts: [{ kind: "text", text: body }],
     language: "en",
+    paidPartnership: false,
     publishedAt,
   };
 }

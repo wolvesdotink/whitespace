@@ -9,6 +9,7 @@ import {
   type Abandoned,
   abandonPost,
   type Clock,
+  fromBase64,
   loadCrypto,
   MemoryPendingStore,
   type PendingPost,
@@ -882,17 +883,26 @@ test("an abort stops the upload and leaves a value the next run finishes", async
   expect(world.sent("POST /media/grants")).toHaveLength(1);
 });
 
-test("text, alt text and language change without a new manifest", async () => {
+test("text, alt text, language and label change without a new manifest", async () => {
   const { world, saved, run } = harness();
   world.once("PUT /posts/", () => problem(422, "invalid_format", { block: 0 }));
   await run(prepared());
   const stopped = saved.at(-1) ?? prepared();
-  const revised = revisePost(crypto, stopped, draftWith([first, second], "Better words."));
+  const revised = revisePost(crypto, stopped, {
+    ...draftWith([first, second], "Better words."),
+    paidPartnership: true,
+  });
   if (!revised.ok) throw new Error("refused");
   expect(revised.pending.manifest).toEqual(stopped.manifest);
   expectPublished(await run(revised.pending));
   expect(world.manifests.size).toBe(1);
   expect(world.posts.size).toBe(1);
+  // The label is the byte after the envelope's header, the version, the
+  // account, the created at and the language "en" (posts protocol section 7).
+  const labels = saved.flatMap(({ post }) =>
+    post === null ? [] : [fromBase64(post.envelope)[42 + 1 + 16 + 8 + 1 + 2]],
+  );
+  expect([labels[0], labels.at(-1)]).toEqual([0, 1]);
 });
 
 test("a draft fault comes back before anything is sent", () => {

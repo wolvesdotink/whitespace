@@ -131,6 +131,8 @@ export type Draft = {
    * the person chooses: the composer then offers the device's language.
    */
   readonly language: string | null | undefined;
+  /** Whether the post says it is advertising. The person says so anew for each post. */
+  readonly paidPartnership: boolean;
   /** The photos in the post's order. */
   readonly photos: readonly DraftPhoto[];
   /** The files of the last pick that did not become photos. */
@@ -197,6 +199,7 @@ export function givenUp(pending: PendingKind): boolean {
 const EMPTY: Omit<Draft, "pending"> = {
   text: "",
   language: undefined,
+  paidPartnership: false,
   photos: [],
   refused: [],
   leftOut: 0,
@@ -289,6 +292,10 @@ export class DraftStore {
 
   setLanguage(language: string | null): void {
     if (this.#open()) this.#edit({ language });
+  }
+
+  setPaidPartnership(paidPartnership: boolean): void {
+    if (this.#open()) this.#edit({ paidPartnership });
   }
 
   setAltText(key: string, altText: string): void {
@@ -489,8 +496,9 @@ export class DraftStore {
         if (this.#draft.photos.some((p) => p.copy.kind === "making")) return false;
         const held = this.#pending.value;
         const from = held !== null && !held.abandoned ? held : null;
+        const { text, paidPartnership } = this.#draft;
         const prepared = this.#api.preparePost(
-          { text: this.#draft.text, language, photos: this.#composed() },
+          { text, language, paidPartnership, photos: this.#composed() },
           from,
         );
         if (!prepared.ok) {

@@ -92,17 +92,23 @@ export function postItem(
     case "text": {
       const date = intl.formatDate(new Date(post.publishedAt * 1000), { dateStyle: "medium" });
       const blocks = blocksOf(post.parts, intl);
+      const header = {
+        date,
+        ...(post.paidPartnership && {
+          advertising: intl.formatMessage({ id: "advertising.label" }),
+        }),
+        ...extra,
+      };
       // A post of text alone keeps the text card, which sets short text large.
       if (blocks.every((block) => block.kind === "text")) {
         return {
           id: post.id,
           kind: "text",
           text: post.parts.map((part) => (part.kind === "text" ? part.text : "")).join("\n\n"),
-          date,
-          ...extra,
+          ...header,
         };
       }
-      return { id: post.id, kind: "post", blocks, date, ...extra };
+      return { id: post.id, kind: "post", blocks, ...header };
     }
     case "unverified":
       return {

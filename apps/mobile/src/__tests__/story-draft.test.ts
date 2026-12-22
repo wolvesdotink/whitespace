@@ -50,6 +50,7 @@ it("goes on by itself with what the last run returned, and the hub holds one sto
   store.setText("Kept for later.");
   await store.addPhoto(hill);
   store.setAltText("A hill.");
+  store.setPaidPartnership(true);
   memory.imageStorySteps(
     { kind: "retry", reason: "unavailable", after: null, signed: false },
     { ...LOST, after: 7 },
@@ -68,13 +69,16 @@ it("goes on by itself with what the last run returned, and the hub holds one sto
   await time.advance(7_000);
   expect(await took).toBe(true);
   expect(given()).toEqual([null, "unsigned", "story-1"]);
-  expect(memory.world.stories.get(OWN)).toMatchObject([{ id: "story-1", language: "en" }]);
+  expect(memory.world.stories.get(OWN)).toMatchObject([
+    { id: "story-1", language: "en", paidPartnership: true },
+  ]);
   expect(published.get()).toBe(true);
   expect(photos.revoked).toEqual(photos.made);
-  // The text was not part of the story.
+  // The text was not part of the story, and the label was the photo's.
   expect(store.getSnapshot()).toMatchObject({
     kind: "text",
     text: "Kept for later.",
+    paidPartnership: false,
     unanswered: false,
   });
 });
@@ -139,6 +143,7 @@ it.each<[string, Problem, boolean, string | null, boolean]>([
 it.each<[string, (store: StoryDraftStore) => void, string]>([
   ["description", (store) => store.setAltText("Another hill."), "photo"],
   ["language", (store) => store.setLanguage("de"), "photo"],
+  ["label", (store) => store.setPaidPartnership(true), "photo"],
   ["photo", (store) => store.removePhoto(), "text"],
 ])(
   "a change of the %s after signing ends the wait, and warns until another story is signed",
