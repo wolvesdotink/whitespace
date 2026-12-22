@@ -1,9 +1,10 @@
 //! The module's records: each story the hub published, until it ends.
-//! Every query of the schema `stories` lives here, in `publish` and in
-//! `read`. Another module's
+//! Every query of the schema `stories` lives here, in `publish`, in
+//! `read` and in the crate's `moderation`. Another module's
 //! records are read only through the [`KeyDirectory`], the
-//! [`HubDirectory`], the [`AccountStanding`], the [`FollowGraph`] and
-//! the [`ManifestRecords`] of `ws-core`, on the same connection.
+//! [`HubDirectory`], the [`AccountStanding`], the [`FollowGraph`],
+//! the [`ManifestRecords`] and the [`StoryCases`] of `ws-core`, on the same
+//! connection.
 //!
 //! # Locks
 //!
@@ -15,8 +16,12 @@
 //! ascending key id order ([`KeyDirectory::lock_device_key`]), then
 //! the hub clock row ([`KeyDirectory::hub_clock`]), and writes only
 //! its own new row after it. A deletion takes the story id lock, then the
-//! account's standing shared. The removal of ended stories takes the clock row, then the rows
-//! it deletes, and the erasure of an account only the rows it deletes.
+//! story's row, then the account's standing shared. A report, a decision or
+//! a reversal of the moderation module takes the story's row before any
+//! standing too, and peeks at the clock. The removal of ended
+//! stories takes the clock row, then the rows
+//! it reads, passing over a locked one, and the erasure of an account only
+//! the rows it deletes.
 //! That is the one order of the posts module's transactions and of the
 //! identity module's (story id locks, configuration row, manifest locks,
 //! account rows, device key rows, clock row, then this module's rows),
@@ -41,7 +46,7 @@ mod publish;
 mod read;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{AccountStanding, KeyDirectory, LookupError, Standing};
+use ws_core::{AccountStanding, KeyDirectory, LookupError, Standing, StoryCases};
 use ws_protocol::limits::STORY_LIFETIME_SECS;
 use ws_protocol::post::SignedPublication;
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
@@ -69,10 +74,26 @@ fn time_from_db(secs: i64) -> Result<UnixTime, Failure> {
         .map_err(|_| Failure::Internal("a negative time in the database"))
 }
 
+pub(crate) fn content_id_from_db(bytes: &[u8]) -> Result<ContentId, Failure> {
+    ContentId::from_bytes(bytes).map_err(|_| Failure::Internal("a stored id does not parse"))
+}
+
+pub(crate) fn account_from_db(bytes: &[u8]) -> Result<AccountId, Failure> {
+    <[u8; 16]>::try_from(bytes)
+        .map(AccountId::from_bytes)
+        .map_err(|_| Failure::Internal("an account id of the wrong length"))
+}
+
+pub(crate) fn key_id_from_db(bytes: &[u8]) -> Result<KeyId, Failure> {
+    <[u8; 32]>::try_from(bytes)
+        .map(KeyId::from_bytes)
+        .map_err(|_| Failure::Internal("a key id of the wrong length"))
+}
+
 /// The latest publication time of a story that has ended at `now`: a story
 /// published at P ends at P plus [`STORY_LIFETIME_SECS`], and the hub
 /// serves it only while `now` is before that.
-fn ended_by(now: UnixTime) -> Result<i64, Failure> {
+pub(crate) fn ended_by(now: UnixTime) -> Result<i64, Failure> {
     time_to_db(UnixTime::from_secs(
         now.as_secs().saturating_sub(STORY_LIFETIME_SECS),
     ))
@@ -99,7 +120,7 @@ async fn lock_story(conn: &mut PgConnection, story_id: &ContentId) -> Result<(),
     Ok(())
 }
 
-fn media_key_of(record: &[u8]) -> Result<KeyId, Failure> {
+pub(crate) fn media_key_of(record: &[u8]) -> Result<KeyId, Failure> {
     SignedPublication::from_bytes(record)
         .map(|signed| signed.signer_key_id())
         .map_err(|_| Failure::Internal("a stored publication record does not parse"))
@@ -107,6 +128,14 @@ fn media_key_of(record: &[u8]) -> Result<KeyId, Failure> {
 
 fn account_deleted() -> Failure {
     Failure::refuse(Code::AccountDeleted, "The hub deleted this account.")
+}
+
+/// The condition on a row its author learns of: any but that of an ended
+/// story that only a case keeps, which would tell them of a report.
+macro_rules! author_sees {
+    () => {
+        "(NOT kept OR withheld_by IS NOT NULL)"
+    };
 }
 
 /// Deletes the story `story_id` of `account` (section 5 of the stories
@@ -125,15 +154,18 @@ pub(crate) async fn delete(
 ) -> Result<(), Failure> {
     let mut tx = begin(pool).await?;
     lock_story(&mut tx, story_id).await?;
+    let owner: Option<Vec<u8>> = sqlx::query_scalar(concat!(
+        "SELECT account FROM stories.stories WHERE story_id = $1 AND ",
+        author_sees!(),
+        " FOR UPDATE"
+    ))
+    .bind(&story_id.to_bytes()[..])
+    .fetch_optional(&mut *tx)
+    .await?;
     let standings = standing.lock_standing(&mut tx, &[account]).await?;
     if standings.contains(&Standing::Deleted) {
         return Err(account_deleted());
     }
-    let owner: Option<Vec<u8>> =
-        sqlx::query_scalar("SELECT account FROM stories.stories WHERE story_id = $1")
-            .bind(&story_id.to_bytes()[..])
-            .fetch_optional(&mut *tx)
-            .await?;
     if owner.as_deref() != Some(&account.as_bytes()[..]) {
         return Err(Failure::refuse(
             Code::StoryNotFound,
@@ -160,7 +192,7 @@ pub(crate) async fn names_manifest(
     manifest_id: &ContentId,
     now: UnixTime,
 ) -> Result<bool, LookupError> {
-    let ended = ended_by(now).map_err(|_| LookupError::Internal("a time beyond the database"))?;
+    let ended = ended_by(now)?;
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM stories.stories
          WHERE manifest_id = $1 AND NOT deleted AND published_at > $2)",
@@ -172,33 +204,81 @@ pub(crate) async fn names_manifest(
 }
 
 /// Removes every row of a story that has ended by the hub clock, deleted
-/// or not, in transactions of at most [`BATCH`] rows. Returns how many it
-/// removed. Each transaction only deletes, so two workers can run it at
-/// once and a crash loses nothing.
+/// or not, in transactions of at most [`BATCH`] rows, but keeps a story
+/// that is not deleted while a case of `cases` needs it. Returns how many
+/// it removed. It asks with the rows locked, so a report that found the
+/// story live is seen, and passes over a row a report holds until the next
+/// round. Two workers can run it at once and a crash loses nothing.
 pub(crate) async fn remove_ended(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
+    cases: &dyn StoryCases,
 ) -> Result<u64, Failure> {
     let mut removed = 0u64;
+    let mut after = (-1, Vec::new());
     loop {
         let mut tx = begin(pool).await?;
         let now = directory.hub_clock(&mut tx).await?;
-        let count = sqlx::query(
-            "DELETE FROM stories.stories WHERE story_id IN (
-                 SELECT story_id FROM stories.stories WHERE published_at <= $1
-                 ORDER BY published_at LIMIT $2)",
+        let rows: Vec<(Vec<u8>, i64, bool)> = sqlx::query_as(
+            "SELECT story_id, published_at, deleted FROM stories.stories
+             WHERE published_at <= $1 AND (published_at, story_id) > ($2, $3)
+             ORDER BY published_at, story_id LIMIT $4 FOR UPDATE SKIP LOCKED",
         )
         .bind(ended_by(now)?)
+        .bind(after.0)
+        .bind(&after.1)
         .bind(BATCH)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+        .fetch_all(&mut *tx)
+        .await?;
+        let ended = rows
+            .iter()
+            .filter(|(_, _, deleted)| !deleted)
+            .map(|(id, ..)| content_id_from_db(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let needed: Vec<Vec<u8>> = cases
+            .needed(&mut tx, &ended)
+            .await?
+            .iter()
+            .map(|id| id.to_bytes().to_vec())
+            .collect();
+        sqlx::query("UPDATE stories.stories SET kept = true WHERE story_id = ANY($1) AND NOT kept")
+            .bind(&needed)
+            .execute(&mut *tx)
+            .await?;
+        let unneeded: Vec<&Vec<u8>> = rows
+            .iter()
+            .map(|(id, ..)| id)
+            .filter(|id| !needed.contains(id))
+            .collect();
+        let count = sqlx::query("DELETE FROM stories.stories WHERE story_id = ANY($1)")
+            .bind(&unneeded)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
         tx.commit().await?;
         removed = removed.saturating_add(count);
-        if count < BATCH.unsigned_abs() {
-            return Ok(removed);
+        match rows.last() {
+            Some((id, at, _)) if i64::try_from(rows.len()) == Ok(BATCH) => {
+                after = (*at, id.clone())
+            }
+            _ => return Ok(removed),
         }
     }
+}
+
+/// The manifest that the story `story_id` names, unless the story was
+/// deleted.
+pub(crate) async fn manifest_of(
+    conn: &mut PgConnection,
+    story_id: &ContentId,
+) -> Result<Option<ContentId>, Failure> {
+    let id: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT manifest_id FROM stories.stories WHERE story_id = $1")
+            .bind(&story_id.to_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await?
+            .flatten();
+    id.as_deref().map(content_id_from_db).transpose()
 }
 
 /// Removes every row of `account`, which the hub deleted, in transactions
@@ -226,18 +306,19 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
 /// story that is not deleted its envelope and record.
 pub(crate) type ExportRow = (Vec<u8>, i64, Option<Vec<u8>>, Option<Vec<u8>>);
 
-/// The rows of `account` after `after`, a publication time and a story id,
-/// oldest first, at most [`BATCH`].
+/// The rows of `account` its author learns of after `after`, a publication
+/// time and a story id, oldest first, at most [`BATCH`].
 pub(crate) async fn export_page(
     conn: &mut PgConnection,
     account: &AccountId,
     after: (i64, Vec<u8>),
 ) -> Result<Vec<ExportRow>, Failure> {
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(concat!(
         "SELECT story_id, published_at, envelope, record FROM stories.stories
-         WHERE account = $1 AND (published_at, story_id) > ($2, $3)
-         ORDER BY published_at, story_id LIMIT $4",
-    )
+         WHERE account = $1 AND (published_at, story_id) > ($2, $3) AND ",
+        author_sees!(),
+        " ORDER BY published_at, story_id LIMIT $4",
+    ))
     .bind(&account.as_bytes()[..])
     .bind(after.0)
     .bind(after.1)

@@ -14,19 +14,21 @@ use serde::Serialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AppState, LimitClass, PublishedComments, PublishedPosts, StaffLog, limited,
+    AccountStanding, AppState, LimitClass, PublishedComments, PublishedPosts, PublishedStories,
+    StaffLog, limited,
 };
 
 use crate::error::Failure;
 use crate::hex;
-use crate::store::{self, Written};
+use crate::store::{self, Named, Written};
 
 pub use bodies::{
-    AppealReceived, CaseComment, CaseCommentDirectory, CaseCommentState, CaseList, CaseSummary,
-    CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary,
-    ComplaintView, Contact, ContentRef, DecisionView, NewAppeal, NewComplaint,
+    AppealReceived, CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseStory,
+    CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
+    ComplaintSummary, ComplaintView, Contact, ContentRef, DecisionView, NewAppeal, NewComplaint,
     NewComplaintDecision, NewDecision, NewRemoval, NewReport, OwnReport, OwnReportDecision,
-    OwnReportList, ReplacingRemoval, ReportReceived, ReportView, Statement, StatementList,
+    OwnReportList, OwnStoryReport, ReplacingRemoval, ReportReceived, ReportView, Statement,
+    StatementList,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
 
@@ -43,6 +45,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::Staff, routes!(staff::list_cases)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_comment)))
+        .routes(limited(LimitClass::Staff, routes!(staff::get_case_story)))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_case)))
         .routes(limited(
             LimitClass::AccountRead,
@@ -72,6 +75,13 @@ fn comments(state: &AppState) -> Result<&dyn PublishedComments, Failure> {
     )
 }
 
+fn stories(state: &AppState) -> Result<&dyn PublishedStories, Failure> {
+    wired(
+        state.published_stories(),
+        "the app has no published stories",
+    )
+}
+
 fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
     wired(state.account_standing(), "the app has no account standing")
 }
@@ -84,6 +94,7 @@ fn restrictions(state: &AppState) -> Result<store::Restrictions<'_>, Failure> {
     Ok(store::Restrictions {
         posts: posts(state)?,
         comments: comments(state)?,
+        stories: stories(state)?,
         delisting: wired(state.media_delisting(), "the app has no delist list")?,
         standing: standing(state)?,
         directory: wired(state.key_directory(), "the app has no key directory")?,
@@ -102,10 +113,19 @@ fn answer<T, V: Serialize>(written: Written<T>, view: impl FnOnce(T) -> V) -> Re
 const PROBLEM: &str = "application/problem+json";
 
 fn content_ref(content: &store::Content) -> ContentRef {
+    let (post_id, comment_id, story_id) = match content.named {
+        Named::Post(id) => (Some(id), None, None),
+        Named::Comment {
+            comment_id,
+            post_id,
+        } => (Some(post_id), Some(comment_id), None),
+        Named::Story(id) => (None, None, Some(id)),
+    };
     ContentRef {
-        kind: content.kind(),
+        kind: content.named.kind(),
         author: content.author.map(|author| hex(author.as_bytes())),
-        post_id: content.post_id.to_text(),
-        comment_id: content.comment_id.map(|id| id.to_text()),
+        post_id: post_id.map(|id| id.to_text()),
+        comment_id: comment_id.map(|id| id.to_text()),
+        story_id: story_id.map(|id| id.to_text()),
     }
 }

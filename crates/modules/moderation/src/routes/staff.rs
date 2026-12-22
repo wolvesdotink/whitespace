@@ -7,19 +7,23 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ws_core::{AppState, CommentStanding, LookupError, Problem, StaffRequest, require};
-use ws_protocol::UnixTime;
+use ws_core::{
+    AppState, CommentStanding, LookupError, Problem, StaffRequest, StoryStanding, require,
+};
+use ws_protocol::{KeyId, UnixTime};
 
 use super::bodies::{
-    CaseComment, CaseCommentDirectory, CaseCommentState, CaseList, CaseSummary, CaseView,
-    ComplaintDecisionView, ComplaintList, ComplaintSummary, ComplaintView, Contact, DecisionView,
-    NewComplaintDecision, NewDecision, ReportView,
+    CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseStory, CaseStoryState, CaseSummary,
+    CaseView, ComplaintDecisionView, ComplaintList, ComplaintSummary, ComplaintView, Contact,
+    DecisionView, NewComplaintDecision, NewDecision, ReportView,
 };
 use super::parse::{
     EXPLANATION_MAX_CHARS, bounded, case_id_of, cursor, invalid_cursor, malformed, next_cursor,
     one_cursor, parse_decision, parse_hex, parse_removal, read_cursor,
 };
-use super::{PROBLEM, answer, comments, content_ref, restrictions, staff_log, standing, wired};
+use super::{
+    PROBLEM, answer, comments, content_ref, restrictions, staff_log, standing, stories, wired,
+};
 use crate::error::{Code, Failure};
 use crate::hex;
 use crate::store::{self, Decided};
@@ -148,6 +152,43 @@ pub(super) async fn get_case(
     }))
 }
 
+fn base64(bytes: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// The directory answers for content that `signers` signed and whose record
+/// `media_key` signed.
+async fn directory(
+    state: &AppState,
+    signers: &[KeyId],
+    media_key: KeyId,
+) -> Result<CaseDirectory, Failure> {
+    let hub = wired(
+        state.hub_directory(),
+        "the app has no key directory that signs",
+    )?;
+    let answers = hub
+        .answers(state, signers, &[media_key])
+        .await
+        .map_err(|error| match error {
+            LookupError::Busy => Failure::Busy,
+            LookupError::HubKeyUnusable(_) => Failure::Problem(
+                Problem::new(StatusCode::SERVICE_UNAVAILABLE)
+                    .with_code(ws_core::HUB_KEY_UNUSABLE)
+                    .with_detail("The directory cannot answer with its keys now."),
+            ),
+            LookupError::Database(_) | LookupError::Internal(_) => Failure::from(error),
+        })?;
+    Ok(CaseDirectory {
+        key_standings: answers.key_standings.iter().map(|b| base64(b)).collect(),
+        hub_key_certificates: answers
+            .hub_key_certificates
+            .iter()
+            .map(|b| base64(b))
+            .collect(),
+    })
+}
+
 /// The comment a case names. Requires `moderate`.
 ///
 /// The comment as the hub holds it now, published, hidden by the post's
@@ -166,7 +207,7 @@ pub(super) async fn get_case(
         (status = 400, description = "`malformed`: the case id does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
-        (status = 404, description = "`case_not_found`: no case has this id. `comment_not_found`: the case names a post.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `comment_not_found`: the case names no comment.", body = Problem, content_type = PROBLEM),
         (status = 503, description = "`hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again.", body = Problem, content_type = PROBLEM),
     ),
 )]
@@ -185,7 +226,6 @@ pub(super) async fn get_case_comment(
         case_id,
     )
     .await?;
-    let base64 = |bytes: &[u8]| URL_SAFE_NO_PAD.encode(bytes);
     let writer = writer.map(|writer| hex(writer.as_bytes()));
     let Some(held) = held else {
         return Ok(Json(CaseComment {
@@ -195,33 +235,10 @@ pub(super) async fn get_case_comment(
             comment: None,
             record: None,
             published_at: None,
-            directory: CaseCommentDirectory::default(),
+            directory: CaseDirectory::default(),
         }));
     };
-    let hub = wired(
-        state.hub_directory(),
-        "the app has no key directory that signs",
-    )?;
-    let answers = hub
-        .answers(&state, &[held.signer_key_id], &[held.media_key_id])
-        .await
-        .map_err(|error| match error {
-            LookupError::Busy => Failure::Busy,
-            LookupError::HubKeyUnusable(_) => Failure::Problem(
-                Problem::new(StatusCode::SERVICE_UNAVAILABLE)
-                    .with_code(ws_core::HUB_KEY_UNUSABLE)
-                    .with_detail("The directory cannot answer with its keys now."),
-            ),
-            LookupError::Database(_) | LookupError::Internal(_) => Failure::from(error),
-        })?;
-    let directory = CaseCommentDirectory {
-        key_standings: answers.key_standings.iter().map(|b| base64(b)).collect(),
-        hub_key_certificates: answers
-            .hub_key_certificates
-            .iter()
-            .map(|b| base64(b))
-            .collect(),
-    };
+    let directory = directory(&state, &[held.signer_key_id], held.media_key_id).await?;
     Ok(Json(CaseComment {
         writer,
         state: match held.standing {
@@ -239,30 +256,101 @@ pub(super) async fn get_case_comment(
     }))
 }
 
+/// The story a case names. Requires `moderate`.
+///
+/// The story as the hub holds it now, live, withheld by a removal or ended,
+/// with its signed bytes and the directory answers to verify them, or `gone`
+/// with nothing. The hub keeps an ended story for its case alone, while the
+/// case is open and until nobody can complain about its decision, and serves
+/// it nowhere else. Every read writes an entry `case_read` to the staff log
+/// before it answers.
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}/story",
+    tag = "moderation",
+    params(("case_id" = String, Path, description = "The case id, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The story.", body = CaseStory),
+        (status = 400, description = "`malformed`: the case id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `story_not_found`: the case names no story.", body = Problem, content_type = PROBLEM),
+        (status = 503, description = "`hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn get_case_story(
+    State(state): State<AppState>,
+    case_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<CaseStory>, Failure> {
+    let case_id = case_id_of(case_id)?;
+    let (author, held) = store::read_case_story(
+        state.pool(),
+        staff_log(&state)?,
+        stories(&state)?,
+        standing(&state)?,
+        staff.caller(),
+        case_id,
+    )
+    .await?;
+    let author = author.map(|author| hex(author.as_bytes()));
+    let Some(held) = held else {
+        return Ok(Json(CaseStory {
+            author,
+            state: CaseStoryState::Gone,
+            story: None,
+            record: None,
+            manifest: None,
+            delisted: Vec::new(),
+            directory: CaseDirectory::default(),
+        }));
+    };
+    let mut signers = vec![held.signer_key_id];
+    signers.extend(held.manifest.as_ref().map(|m| m.signer_key_id));
+    signers.dedup();
+    Ok(Json(CaseStory {
+        author,
+        state: match held.standing {
+            StoryStanding::Live => CaseStoryState::Live,
+            StoryStanding::Withheld => CaseStoryState::Withheld,
+            StoryStanding::Ended => CaseStoryState::Ended,
+        },
+        story: Some(base64(&held.envelope)),
+        record: Some(base64(&held.record)),
+        manifest: held.manifest.as_ref().map(|m| base64(&m.envelope)),
+        delisted: held
+            .manifest
+            .iter()
+            .flat_map(|m| m.delisted.iter().map(ws_protocol::ContentId::to_text))
+            .collect(),
+        directory: directory(&state, &signers, held.media_key_id).await?,
+    }))
+}
+
 /// Decide a case. Requires `moderate`.
 ///
-/// The moderator decides no action, or that the content is no longer
-/// shown, and gives what a statement of reasons holds: for a removal the
-/// ground and the law or guideline rule it rests on, and for every
-/// outcome an explanation for the person who will read it. The hub adds
-/// that a report started the case, that a person decided, that the
-/// decision reaches the whole platform with no end, who decided and when.
-/// The decision closes the case. A removal stops the hub serving the post
-/// or the comment on every route from the answer on, to anyone but a
-/// comment's writer; the hub keeps it. A removal of
-/// illegal content with `delist_media` also delists every object of the
-/// post's media, for good and for every post that holds the same bytes:
-/// from the answer on the hub issues no grant for them and names them
-/// delisted wherever it serves their manifest, and its provider stops
-/// serving them shortly after, also when the author's account is deleted
-/// in between. A comment has no media, and `delist_media` on its case is
-/// refused. A removal of content its author or the
-/// account deletion removed before still decides the case, and answers
-/// `withheld` false: nothing is withheld or delisted. Each decision writes
-/// an entry `case_decide` to the staff log, and one that delists the
-/// media of a post it withheld a second entry, `media_delist`. The same moderator sending the same
-/// decision again gets the first, unchanged; any other decision of a
-/// closed case is refused.
+/// The moderator decides no action, or that the content is no longer shown,
+/// and gives what a statement of reasons holds: for a removal the ground and
+/// the law or guideline rule it rests on, and for every outcome an explanation
+/// for the person who will read it. The hub adds that a report started the
+/// case, that a person decided, that the decision reaches the whole platform
+/// with no end, who decided and when. The decision closes the case. A removal
+/// stops the hub serving the content on every route from the answer on, to
+/// anyone but a comment's writer; the hub keeps it, a story as `GET
+/// /moderation/cases/{case_id}/story` says. A removal of illegal content with
+/// `delist_media` also delists every object of the media of the post or the
+/// story, for good and for every post that holds the same bytes: from the
+/// answer on the hub issues no grant for them and names them delisted wherever
+/// it serves their manifest, and its provider stops serving them shortly
+/// after, also when the author's account is deleted in between. A comment has
+/// no media, and `delist_media` on its case is refused. A removal of content
+/// its author or the account deletion removed before, or of a story that
+/// ended, still decides the case, and answers `withheld` false: nothing is
+/// withheld or delisted. Each decision writes an entry `case_decide` to the
+/// staff log, and one that delists the media of content it withheld a second
+/// entry, `media_delist`. The same moderator sending the same decision again
+/// gets the first, unchanged; any other decision of a closed case is refused.
 #[utoipa::path(
     post,
     path = "/cases/{case_id}/decision",
@@ -364,9 +452,10 @@ pub(super) async fn list_complaints(
 /// before; media the removal delisted stays delisted, and a post its
 /// author deleted while it was withheld is deleted instead. On a
 /// comment's case it serves the comment again in its place, hidden if the
-/// post's author had hidden it, unless its writer deleted it meanwhile.
-/// Reversing a reporter's complaint against no action removes the post or
-/// the comment with the `removal` it names, as a decision of a case
+/// post's author had hidden it, unless its writer deleted it meanwhile. A
+/// story is served again until it ends, and one that ended is not.
+/// Reversing a reporter's complaint against no action removes the content
+/// with the `removal` it names, as a decision of a case
 /// removes it: it decides the content's open case, or a new case closed
 /// at once, whose id the answer gives; the author or the writer reads its
 /// statement of reasons and can complain about it. A later reversal of

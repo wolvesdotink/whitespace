@@ -4,7 +4,7 @@ use sqlx::{Postgres, Transaction};
 use ws_core::StaffCaller;
 
 use super::decisions::{Decision, Restrictions, record_decision};
-use super::{Content, id16, lock_author, random_id};
+use super::{Content, Named, id16, lock_author, random_id};
 use crate::CaseState;
 use crate::error::{Code, Failure};
 
@@ -20,7 +20,7 @@ pub(super) struct Reversal<'a> {
 /// A removal a reversal made, for its staff log entries.
 pub(super) struct Removal {
     pub(super) case_id: [u8; 16],
-    /// Whether it withheld the post and delists its media.
+    /// Whether it withheld the content and delists its media.
     pub(super) delisted: bool,
 }
 
@@ -36,9 +36,9 @@ pub(super) enum Removed {
     Changed,
 }
 
-/// Removes the post or the comment of a reversal as a decision of a case
+/// Removes the content of a reversal as a decision of a case
 /// removes it, on `tx`, before the complaint row: withholds it through
-/// `with`; for a removal that withheld a post and delists media, lists
+/// `with`; for a removal that withheld it and delists media, lists
 /// the media; then decides the content's open case with the removal, or
 /// a new case closed at once, which names the complaint. Content that is
 /// gone is withheld by nobody, and the removal stands with `withheld`
@@ -57,12 +57,12 @@ pub(super) async fn remove_on_reversal(
 ) -> Result<Removed, Failure> {
     let content = reversal.content;
     let (kind, content_id) = (
-        content.kind().as_str(),
-        &content.content_id().to_bytes()[..],
+        content.named.kind().as_str(),
+        &content.named.content_id().to_bytes()[..],
     );
-    // The case the removal decides is needed before the post id or the
-    // comment's row, which a withholding locks, so it is read first and
-    // checked under the lock.
+    // The case the removal decides is needed before the post id or the row of
+    // the comment or the story, which a withholding locks, so it is read first
+    // and checked under the lock.
     let open: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT case_id FROM moderation.cases
          WHERE kind = $1 AND content_id = $2 AND state = 'open'",
@@ -75,26 +75,29 @@ pub(super) async fn remove_on_reversal(
         Some(open) => id16(open.clone())?,
         None => random_id()?,
     };
-    // The author's standing is locked after the post id and before the
-    // comment's row, for the case a removal may insert below.
-    let (withheld, author) = match (reversal.removal, content.comment_id) {
-        (Some(_), Some(comment_id)) => {
+    // The author's standing is locked after the post id or the story's row
+    // and before the comment's row, for the case a removal may insert below.
+    let (withheld, author) = match (reversal.removal, content.named) {
+        (Some(_), named @ Named::Comment { .. }) => {
             let author = lock_author(tx, with.standing, content.author).await?;
-            let withheld = with.comments.withhold(tx, &comment_id, case_id).await?;
-            (withheld, author)
+            (with.withhold(tx, named, case_id).await?, author)
         }
-        (Some(_), None) => {
-            let withheld = with.posts.withhold(tx, &content.post_id, case_id).await?;
+        (Some(_), named @ (Named::Post(_) | Named::Story(_))) => {
+            let withheld = with.withhold(tx, named, case_id).await?;
             let author = lock_author(tx, with.standing, content.author).await?;
             (withheld, author)
         }
         (None, _) => (false, None),
     };
-    // A comment that is gone locks nothing in its withholding, so the
-    // contested case's row puts two reversals that remove on the same
-    // decision one after the other. A post id locks whatever became of
-    // the post, and a reversal that names no removal makes none.
-    if content.comment_id.is_some() && reversal.removal.is_some() {
+    // A comment or a story that is gone locks nothing in its withholding, so
+    // the contested case's row puts two reversals that remove on the same
+    // decision one after the other. A post id locks whatever became of the
+    // post, and a reversal that names no removal makes none.
+    let locks_nothing = match content.named {
+        Named::Comment { .. } | Named::Story(_) => true,
+        Named::Post(_) => false,
+    };
+    if locks_nothing && reversal.removal.is_some() {
         sqlx::query("SELECT 1 FROM moderation.cases WHERE case_id = $1 FOR UPDATE")
             .bind(&reversal.case_id[..])
             .execute(&mut **tx)
@@ -143,10 +146,10 @@ pub(super) async fn remove_on_reversal(
         }
         (None, Some(removal)) => removal,
     };
-    // A removal that stands withholds the content already, and the posts
-    // and the comments modules keep one withholding case per post or
-    // comment, so this removal would withhold nothing and could stand
-    // while that one is reversed and the content served.
+    // A removal that stands withholds the content already, and the modules
+    // that own it keep one withholding case each, so this removal would
+    // withhold nothing and could stand while that one is reversed and the
+    // content served.
     let stands: bool = sqlx::query_scalar(
         "SELECT EXISTS (
              SELECT FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
@@ -168,7 +171,7 @@ pub(super) async fn remove_on_reversal(
     let delisted = withheld && removal.ruling.delists_media();
     if delisted {
         with.delisting
-            .delist_post_media(tx, &content.post_id)
+            .delist_media(tx, &content.named.content_id())
             .await?;
     }
     // The case row: the open case read above, still open, or a new one
@@ -196,7 +199,7 @@ pub(super) async fn remove_on_reversal(
             .bind(kind)
             .bind(author.map(|author| *author.as_bytes()))
             .bind(content_id)
-            .bind(content.comment_id.map(|_| content.post_id.to_bytes()))
+            .bind(content.named.under())
             .bind(CaseState::Open.as_str())
             .bind(&reversal.complaint_id[..])
             .fetch_optional(&mut **tx)

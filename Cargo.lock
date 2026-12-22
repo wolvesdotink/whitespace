@@ -4307,6 +4307,7 @@ dependencies = [
  "ws-identity",
  "ws-imaging",
  "ws-media",
+ "ws-moderation",
  "ws-posts",
  "ws-profiles",
  "ws-protocol",

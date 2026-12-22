@@ -23,8 +23,9 @@ pub(crate) enum Outcome {
     Existing(Vec<u8>),
 }
 
-/// The row of an earlier publication: whether the story was deleted, P,
-/// and the record of one that was not.
+/// The row of an earlier publication: whether the story was deleted, as
+/// which one a moderator's removal withholds counts, P, and the record of
+/// one that was not.
 type Earlier = (bool, i64, Option<Vec<u8>>);
 
 /// Publishes a story for `account`, the account of the signed request,
@@ -88,7 +89,8 @@ async fn decide(
     // refuses it with its code.
     let manifest_id = signed.unverified_manifest().ok().flatten();
     let earlier: Option<Earlier> = sqlx::query_as(
-        "SELECT deleted, published_at, record FROM stories.stories WHERE story_id = $1",
+        "SELECT deleted OR withheld_by IS NOT NULL, published_at, record
+         FROM stories.stories WHERE story_id = $1",
     )
     .bind(&story_id.to_bytes()[..])
     .fetch_optional(&mut *conn)

@@ -1,0 +1,345 @@
+//! A reported story with the real stories, moderation, staff and identity
+//! modules, on a hub clock the tests set.
+
+mod common;
+
+use std::sync::Arc;
+
+use axum::http::StatusCode;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use common::Reply;
+use common::devices::{Device, Setup, hex, now, request};
+use common::hub::{certificates, settings};
+use common::staff::{enrolled_owner, staff_call};
+use common::stories::{DAY, id, ids, live, put, signed};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_identity::ManualClock;
+use ws_protocol::identity::AccountDeletion;
+use ws_protocol::post::TextBlock;
+use ws_protocol::story::StoryContent;
+
+/// A hub with a moderator, an author of stories and a reporter.
+struct Site {
+    setup: Setup,
+    clock: Arc<ManualClock>,
+    start: u64,
+    owner: SigningKey,
+    owner_id: String,
+    author: Device,
+    reporter: Device,
+}
+
+impl Site {
+    async fn start(pool: PgPool) -> Self {
+        // check-allow(test-clock): staff sign at the real time, and the tests set the hub's from there.
+        let start = now().as_secs();
+        let clock = Arc::new(ManualClock::new(start));
+        let setup = Setup::start_manual(pool, clock.clone(), settings(certificates(start)))
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let owner =
+            SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+        Self {
+            owner_id: enrolled_owner(&setup, &owner).await,
+            author: setup.device().await,
+            reporter: setup.device().await,
+            setup,
+            clock,
+            start,
+            owner,
+        }
+    }
+
+    /// A story of the author with `text`, published now. Returns its
+    /// envelope.
+    async fn publish(&self, text: &str) -> Vec<u8> {
+        let block = TextBlock::new(text).unwrap_or_else(|err| panic!("{err}"));
+        let at = self.setup.now().as_secs();
+        let story = signed(&self.author, at, StoryContent::Text(block));
+        let reply = put(&self.setup, &self.author, &story).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+        story
+    }
+
+    async fn post(&self, device: &Device, path: &str, body: &Value) -> Reply {
+        let request = self.setup.signed(device, "POST", path, &body.to_string());
+        self.setup.send(request).await
+    }
+
+    async fn report(&self, ids: Value) -> Reply {
+        let mut body = json!({"category": "harassment", "ground": "guideline",
+                              "explanation": "It mocks my brother."});
+        if let (Some(body), Some(ids)) = (body.as_object_mut(), ids.as_object()) {
+            body.extend(ids.clone());
+        }
+        self.post(&self.reporter, "/moderation/reports", &body)
+            .await
+    }
+
+    /// Reports the story `envelope`. Returns the id of its case.
+    async fn case_of(&self, envelope: &[u8]) -> String {
+        let reply = self.report(json!({"story_id": id(envelope)})).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+        let queue = self.staff("GET", "/moderation/cases", None).await;
+        let case = queue["cases"].as_array().into_iter().flatten().find(
+            |case| case["content"] == json!({"kind": "story", "story_id": id(envelope), "author": hex(self.author.account.as_bytes())}),
+        );
+        case.unwrap_or_else(|| panic!("{queue}"))["case_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    async fn staff(&self, method: &str, path: &str, body: Option<Value>) -> Value {
+        let by = (&self.owner, self.owner_id.as_str());
+        let (status, answer) = staff_call(&self.setup, by, method, path, body).await;
+        assert!(status.is_success(), "{path}: {status} {answer}");
+        answer
+    }
+
+    /// Removes the story of `case_id`. Returns whether that withheld it.
+    async fn remove(&self, case_id: &str) -> Value {
+        let path = format!("/moderation/cases/{case_id}/decision");
+        let decision = json!({"outcome": "removed", "ground": "guideline", "rule": "harassment",
+                              "explanation": "The story mocks a person by name."});
+        self.staff("POST", &path, Some(decision)).await["withheld"].clone()
+    }
+
+    /// Lets the author contest `case_id` and a moderator reverse it.
+    async fn reverse(&self, case_id: &str) {
+        let complaint = json!({"case_id": case_id, "explanation": "He asked me to post it."});
+        let lodged = self
+            .post(&self.author, "/moderation/complaints", &complaint)
+            .await;
+        assert_eq!(lodged.status, StatusCode::CREATED, "{:?}", lodged.body);
+        let id = lodged.json()["complaint_id"].clone();
+        let path = format!(
+            "/moderation/complaints/{}/decision",
+            id.as_str().unwrap_or_default()
+        );
+        let reversal = json!({"outcome": "reversed", "reasons": "Both of them agreed to it."});
+        self.staff("POST", &path, Some(reversal)).await;
+    }
+
+    /// The state and the story envelope the case serves its moderator.
+    async fn shown(&self, case_id: &str) -> (Value, Value) {
+        let path = format!("/moderation/cases/{case_id}/story");
+        let story = self.staff("GET", &path, None).await;
+        (story["state"].clone(), story["story"].clone())
+    }
+
+    /// The ids of the author's stories the hub serves.
+    async fn served(&self) -> Vec<String> {
+        ids(&live(&self.setup, &self.author).await)
+    }
+
+    async fn delete(&self, envelope: &[u8]) -> Reply {
+        let path = format!("/stories/{}", id(envelope));
+        self.setup.call(&self.author, "DELETE", &path).await
+    }
+
+    async fn remove_ended(&self) -> u64 {
+        ws_stories::remove_ended_now(&self.setup.state)
+            .await
+            .unwrap_or_else(|why| panic!("{why}"))
+    }
+}
+
+fn as_sent(envelope: &[u8]) -> Value {
+    URL_SAFE_NO_PAD.encode(envelope).into()
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_report_takes_a_live_story_and_answers_every_other_alike(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let ended = site.publish("Good morning.").await;
+    site.clock.set(site.start + DAY - 1);
+    let (withheld, deleted, reported) = (
+        site.publish("My brother again.").await,
+        site.publish("Never mind.").await,
+        site.publish("Good night.").await,
+    );
+    // The last second of the first story.
+    site.case_of(&ended).await;
+    site.clock.set(site.start + DAY);
+    let case_id = site.case_of(&withheld).await;
+    assert_eq!(site.remove(&case_id).await, json!(true));
+    assert_eq!(site.delete(&deleted).await.status, StatusCode::NO_CONTENT);
+
+    let unknown = site.report(json!({"story_id": id(b"nothing")})).await;
+    let expected = unknown.assert_problem(StatusCode::NOT_FOUND);
+    assert_eq!(expected["code"], "story_not_found");
+    for (label, story) in [
+        ("ended", ended),
+        ("withheld", withheld),
+        ("deleted", deleted),
+    ] {
+        let refused = site.report(json!({"story_id": id(&story)})).await;
+        assert_eq!(
+            refused.assert_problem(StatusCode::NOT_FOUND),
+            expected,
+            "{label}"
+        );
+    }
+
+    // A report names one content.
+    let story_id = id(&reported);
+    for ids in [
+        json!({}),
+        json!({"story_id": story_id, "post_id": story_id}),
+        json!({"story_id": story_id, "comment_id": story_id}),
+        json!({"comment_id": story_id}),
+        json!({"story_id": "zz"}),
+    ] {
+        let refused = site.report(ids.clone()).await;
+        assert_eq!(
+            refused.assert_problem(StatusCode::BAD_REQUEST)["code"],
+            "malformed",
+            "{ids}"
+        );
+    }
+    site.case_of(&reported).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_removal_withholds_a_story_and_a_reversal_serves_it_until_its_end(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let first = site.publish("My brother again.").await;
+    let second = site.publish("And his hat.").await;
+    let mut cases = Vec::new();
+    for story in [&first, &second] {
+        let case_id = site.case_of(story).await;
+        assert_eq!(
+            site.shown(&case_id).await,
+            (json!("live"), as_sent(story)),
+            "{case_id}"
+        );
+        assert_eq!(site.remove(&case_id).await, json!(true));
+        cases.push(case_id);
+    }
+    assert_eq!(site.served().await, Vec::<String>::new());
+    assert_eq!(
+        site.shown(&cases[0]).await,
+        (json!("withheld"), as_sent(&first))
+    );
+    // A retry of the publication does not bring it back.
+    let retry = put(&site.setup, &site.author, &first).await;
+    assert!(retry.status.is_client_error(), "{:?}", retry.body);
+
+    // The author's statements and the reporter's reports name both, apart
+    // from posts. The hub sorts within one second by random ids.
+    let own = |device, path: &'static str| site.setup.call(device, "GET", path);
+    let statements = own(&site.author, "/moderation/statements").await.json();
+    let reports = own(&site.reporter, "/moderation/reports").await.json();
+    assert_eq!(
+        (&statements["statements"], &reports["reports"]),
+        (&json!([]), &json!([]))
+    );
+    let named = |list: &Value, id: &str, outcome: &str| {
+        let mut named: Vec<(Value, Value)> = list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| Some((e.pointer(id)?.clone(), e.pointer(outcome)?.clone())))
+            .collect();
+        named.sort_by_key(|(id, _)| id.to_string());
+        named
+    };
+    let mut both = [id(&first), id(&second)].map(|id| (json!(id), json!("removed")));
+    both.sort_by_key(|(id, _)| id.to_string());
+    assert_eq!(
+        named(
+            &statements["story_statements"],
+            "/content/story_id",
+            "/outcome"
+        ),
+        both
+    );
+    assert_eq!(
+        named(&reports["story_reports"], "/story_id", "/decision/outcome"),
+        both
+    );
+
+    // The first reversal comes before the end of the stories, the second
+    // after it.
+    site.reverse(&cases[0]).await;
+    assert_eq!(site.served().await, [id(&first)]);
+    site.clock.set(site.start + DAY);
+    site.reverse(&cases[1]).await;
+    assert_eq!(site.served().await, Vec::<String>::new());
+    assert_eq!(
+        site.shown(&cases[1]).await,
+        (json!("ended"), as_sent(&second))
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_ended_story_stays_for_its_case_alone_while_someone_can_complain(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let reported = site.publish("My brother again.").await;
+    site.publish("Good night.").await;
+    let case_id = site.case_of(&reported).await;
+    site.clock.set(site.start + DAY);
+    assert_eq!(site.remove_ended().await, 1, "the story of no case");
+    assert_eq!(
+        site.shown(&case_id).await,
+        (json!("ended"), as_sent(&reported))
+    );
+    // Its author learns nothing of it, or they would learn of the report.
+    assert_eq!(
+        site.delete(&reported)
+            .await
+            .assert_problem(StatusCode::NOT_FOUND)["code"],
+        "story_not_found"
+    );
+    let (_, bundle) = site.setup.export(&site.author).await;
+    let bundle = String::from_utf8_lossy(&bundle.unwrap_or_default()).into_owned();
+    assert!(!bundle.contains(&id(&reported)), "{bundle}");
+
+    // The removal of an ended story stands and withholds nothing.
+    assert_eq!(site.remove(&case_id).await, json!(false));
+    let decided_days_ago = |days: i64| {
+        sqlx::query(
+            "UPDATE moderation.decisions
+             SET decided_at = floor(extract(epoch FROM now()))::bigint - $1 * 86400",
+        )
+        .bind(days)
+        .execute(&pool)
+    };
+    for (days, removed, state) in [(183, 0, "ended"), (184, 1, "gone")] {
+        decided_days_ago(days)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(site.remove_ended().await, removed, "after {days} days");
+        assert_eq!(site.shown(&case_id).await.0, state, "after {days} days");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_case_shows_no_story_its_author_deleted_or_whose_author_is_gone(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (deleted, left) = (
+        site.publish("Never mind.").await,
+        site.publish("My brother again.").await,
+    );
+    let (first, second) = (site.case_of(&deleted).await, site.case_of(&left).await);
+    assert_eq!(site.delete(&deleted).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(site.shown(&first).await, (json!("gone"), Value::Null));
+
+    let author = &site.author;
+    let deletion = AccountDeletion::new(author.account, site.setup.audience, site.setup.now())
+        .sign(&author.root)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let body = json!({ "deletion": URL_SAFE_NO_PAD.encode(deletion.as_bytes()) }).to_string();
+    let path = format!(
+        "/identity/accounts/{}/deletion",
+        hex(author.account.as_bytes())
+    );
+    let reply = site.setup.send(request("POST", &path, body, None)).await;
+    assert!(reply.status.is_success(), "{:?}", reply.body);
+    // Before any handler ran.
+    assert_eq!(site.shown(&second).await, (json!("gone"), Value::Null));
+}

@@ -81,4 +81,5 @@ pub fn handler_state(pool: PgPool) -> AppState {
         .with_key_directory(ws_identity::IdentityDirectory::new())
         .with_published_posts(ws_posts::PostsRecords)
         .with_manifest_users(ws_posts::PostsManifests)
+        .with_story_cases(ws_moderation::Cases)
 }

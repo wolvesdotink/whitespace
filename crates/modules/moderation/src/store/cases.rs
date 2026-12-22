@@ -1,16 +1,17 @@
-//! What staff read: the queue, a case, and the comment a case names.
+//! What staff read: the queue, a case, and the comment or the story a case
+//! names; and which stories the cases still need.
 
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 use ws_core::{
-    AccountStanding, CommentStanding, HeldComment, PublishedComments, StaffAction, StaffCaller,
-    StaffLog, StaffLogEntry, StaffResource,
+    AccountStanding, CommentStanding, HeldComment, HeldStory, LookupError, PublishedComments,
+    PublishedStories, StaffAction, StaffCaller, StaffLog, StaffLogEntry, StaffResource,
 };
-use ws_protocol::AccountId;
+use ws_protocol::{AccountId, ContentId};
 
 use super::complaints::{ComplaintDecided, complaint_decided};
 use super::decisions::{Decided, decision_of};
-use super::{Content, PAGE, begin, content, id16, started_by};
+use super::{Content, Named, PAGE, begin, case_content, content, id16, started_by};
 use crate::error::{Code, Failure};
 use crate::{CaseState, Category, Ground, Party, StartedBy};
 
@@ -178,7 +179,7 @@ pub(crate) async fn read_case(
 /// deleted account is gone. A held or sent-back comment is answered for an appeal alone.
 /// Writes the entry `case_read` with `caller` to the staff log in
 /// the same transaction, as [`read_case`] does. Refuses an unknown case
-/// with `case_not_found` and a case of a post with `comment_not_found`,
+/// with `case_not_found` and a case of other content with `comment_not_found`,
 /// and then writes nothing.
 pub(crate) async fn read_case_comment(
     pool: &PgPool,
@@ -189,21 +190,18 @@ pub(crate) async fn read_case_comment(
     case_id: [u8; 16],
 ) -> Result<(Option<AccountId>, Option<HeldComment>), Failure> {
     let mut tx = begin(pool).await?;
-    let row = sqlx::query(
-        "SELECT kind, author, content_id, post_id, started_by
-         FROM moderation.cases WHERE case_id = $1",
-    )
-    .bind(&case_id[..])
-    .fetch_optional(&mut *tx)
-    .await?;
-    let row = row.ok_or(Failure::refuse(Code::CaseNotFound, "No case has this id."))?;
-    let named = content(&row)?;
-    let comment_id = named.comment_id.ok_or(Failure::refuse(
-        Code::CommentNotFound,
-        "The case names a post, not a comment.",
-    ))?;
-    let of_appeal = started_by(&row)? == StartedBy::Appeal;
-    let held = match named.author {
+    let (content, started_by) = case_content(&mut tx, case_id).await?;
+    let comment_id = match content.named {
+        Named::Comment { comment_id, .. } => comment_id,
+        Named::Post(_) | Named::Story(_) => {
+            return Err(Failure::refuse(
+                Code::CommentNotFound,
+                "The case names no comment.",
+            ));
+        }
+    };
+    let of_appeal = started_by == StartedBy::Appeal;
+    let held = match content.author {
         Some(writer) if standing.deleted(&mut tx, &[writer]).await?.is_empty() => comments
             .held_comment(&mut tx, &comment_id)
             .await?
@@ -221,7 +219,80 @@ pub(crate) async fn read_case_comment(
     };
     log.append(&mut tx, caller, entry).await?;
     tx.commit().await?;
-    Ok((named.author, held))
+    Ok((content.author, held))
+}
+
+/// The story the case `case_id` names, with its author, as the stories
+/// module holds it now, each `None` when it is gone. The story of a deleted
+/// account is gone. Writes the entry `case_read` as [`read_case_comment`]
+/// does. Refuses an unknown case with `case_not_found` and a case of other
+/// content with `story_not_found`, and then writes nothing.
+pub(crate) async fn read_case_story(
+    pool: &PgPool,
+    log: &dyn StaffLog,
+    stories: &dyn PublishedStories,
+    standing: &dyn AccountStanding,
+    caller: StaffCaller,
+    case_id: [u8; 16],
+) -> Result<(Option<AccountId>, Option<HeldStory>), Failure> {
+    let mut tx = begin(pool).await?;
+    let (content, _) = case_content(&mut tx, case_id).await?;
+    let story_id = match content.named {
+        Named::Story(story_id) => story_id,
+        Named::Post(_) | Named::Comment { .. } => {
+            return Err(Failure::refuse(
+                Code::StoryNotFound,
+                "The case names no story.",
+            ));
+        }
+    };
+    let held = match content.author {
+        Some(author) if standing.deleted(&mut tx, &[author]).await?.is_empty() => {
+            stories.held_story(&mut tx, &story_id).await?
+        }
+        Some(_) | None => None,
+    };
+    let entry = StaffLogEntry {
+        action: StaffAction::CaseRead,
+        resource: StaffResource::Case(case_id),
+    };
+    log.append(&mut tx, caller, entry).await?;
+    tx.commit().await?;
+    Ok((content.author, held))
+}
+
+/// How long a decided case still needs its story: article 20(1) of the
+/// Digital Services Act gives a complainant at least six months, and no six
+/// months are longer than 184 days.
+const COMPLAINT_SECS: i64 = 184 * 86_400;
+
+/// Those of `story_ids` that a case needs: an open one, one decided within
+/// [`COMPLAINT_SECS`], or one with an open complaint.
+pub(crate) async fn needed_stories(
+    conn: &mut PgConnection,
+    story_ids: &[ContentId],
+) -> Result<Vec<ContentId>, LookupError> {
+    let ids: Vec<Vec<u8>> = story_ids.iter().map(|id| id.to_bytes().to_vec()).collect();
+    let needed: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT DISTINCT c.content_id
+         FROM moderation.cases c LEFT JOIN moderation.decisions d USING (case_id)
+         WHERE c.kind = 'story' AND c.content_id = ANY($1)
+           AND (d.case_id IS NULL
+                OR d.decided_at > floor(extract(epoch FROM now()))::bigint - $2
+                OR EXISTS (SELECT FROM moderation.complaints k
+                           WHERE k.case_id = c.case_id AND k.state = 'open'))",
+    )
+    .bind(&ids)
+    .bind(COMPLAINT_SECS)
+    .fetch_all(conn)
+    .await?;
+    needed
+        .iter()
+        .map(|id| {
+            ContentId::from_bytes(id)
+                .map_err(|_| LookupError::Internal("a stored id does not parse"))
+        })
+        .collect()
 }
 
 /// The complaints against the decision of `case_id`, in the order
