@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
-use hyper::body::Body;
+use hyper::body::{Body, Incoming};
 use hyper::header::{self, HeaderValue};
-use hyper::{Method, Request};
+use hyper::{Method, Request, Response};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -464,13 +464,24 @@ pub(crate) async fn send_over(
         .await
         .map_err(|_| FetchError::Unavailable)?;
     let _driver = AbortOnDrop(tokio::spawn(connection));
+    let size = request.body().size_hint().lower();
+    let sent = sender.send_request(request);
+    read_answer(sent, size, max_body, deadline).await
+}
 
+/// Waits for the response to a request with a body of `size` bytes, which
+/// `sent` sends, and reads it under the times and limits of every answer.
+pub(crate) async fn read_answer(
+    sent: impl Future<Output = hyper::Result<Response<Incoming>>>,
+    size: u64,
+    max_body: usize,
+    deadline: Instant,
+) -> Result<Answer, FetchError> {
     // The answer starts after the node read the request, so the head's time
     // starts after the time the body takes at the minimum rate.
-    let end = transfer_time(request.body().size_hint().lower())
+    let end = transfer_time(size)
         .and_then(|sending| sending.checked_add(HEAD_TIMEOUT))
         .map_or(deadline, after);
-    let sent = sender.send_request(request);
     let response = within(sent, end, deadline, FetchError::HeadTimeout)
         .await?
         .map_err(|_| FetchError::Unavailable)?;
@@ -530,20 +541,32 @@ pub(crate) async fn send_over(
 
 /// TLS 1.3 with aws-lc-rs, against the system's roots.
 pub(crate) fn build_tls_connector() -> Result<TlsConnector, FetchError> {
+    let config = tls_config(system_roots()?, &[&rustls::version::TLS13])?;
+    Ok(TlsConnector::from(Arc::new(config)))
+}
+
+/// The certificate roots of the system.
+pub(crate) fn system_roots() -> Result<rustls::RootCertStore, FetchError> {
     let mut roots = rustls::RootCertStore::empty();
     let (added, _) =
         roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
     if added == 0 {
         return Err(FetchError::NoRoots);
     }
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::aws_lc_rs::default_provider(),
-    ))
-    .with_protocol_versions(&[&rustls::version::TLS13])
-    .map_err(|_| FetchError::TlsSetup)?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
-    Ok(TlsConnector::from(Arc::new(config)))
+    Ok(roots)
+}
+
+/// TLS of the given versions with aws-lc-rs, against `roots`.
+pub(crate) fn tls_config(
+    roots: rustls::RootCertStore,
+    versions: &[&'static rustls::SupportedProtocolVersion],
+) -> Result<rustls::ClientConfig, FetchError> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    Ok(rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(versions)
+        .map_err(|_| FetchError::TlsSetup)?
+        .with_root_certificates(roots)
+        .with_no_client_auth())
 }
 
 struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
