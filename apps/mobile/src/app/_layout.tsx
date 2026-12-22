@@ -398,6 +398,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "report.storyTitle" }) }}
         />
         <Stack.Screen
+          name="report/profile/[account]"
+          options={{ title: intl.formatMessage({ id: "report.profileTitle" }) }}
+        />
+        <Stack.Screen
           name="new-story"
           options={{ title: intl.formatMessage({ id: "storyWriter.title" }) }}
         />

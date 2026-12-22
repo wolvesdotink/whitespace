@@ -194,6 +194,13 @@ describe("following", () => {
   });
 });
 
+it("leads from another account's page to the form that reports its profile", async () => {
+  await renderScreens(memoryApi(world()).api, { "report/profile/[account]": () => null }, "/u/noa");
+  const name = `Report the profile of ${inSentence(RTL_NAME)}`;
+  await fireEvent.press(await screen.findByRole("link", { name }));
+  expect(screen).toHavePathname(`/report/profile/${C}`);
+});
+
 describe("a page that is not there", () => {
   it("says no one has an unknown handle", async () => {
     const memory = memoryApi(world());

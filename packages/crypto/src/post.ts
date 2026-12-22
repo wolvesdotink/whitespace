@@ -1,14 +1,13 @@
-// One published post read by its id through the public route and verified
-// as posts protocol section 11 says, for a reader that knows the post id,
-// such as the admin app reading the post a case names or the post a
-// reported comment stands under.
+// One post verified as posts protocol section 11 says: read by its id
+// through the public route, as the admin app reads the post a reported
+// comment stands under, or as a staff read of a case gave it.
 
-import { type ApiClient, type ApiError, ApiProblem } from "@whitespace/api-client";
+import { type ApiClient, type ApiError, ApiProblem, type components } from "@whitespace/api-client";
 import { claimedAccount, fromBase64, fromHex } from "./bytes.ts";
 import type { VerifiedPost, ViewerState } from "./core.ts";
 import { addCertificates, pinAccount } from "./directory.ts";
 
-/** What `readPost` found. */
+/** What a read of one post found. */
 export type PostRead =
   | {
       readonly kind: "verified";
@@ -20,9 +19,9 @@ export type PostRead =
        */
       readonly delisted: readonly string[];
     }
-  /** The hub serves no post with this id: it was deleted, withheld, or never published. */
+  /** The hub gave no post of this id: it was deleted or, on the public route, withheld or never published. */
   | { readonly kind: "not_found" }
-  /** The hub served a post that does not verify as the requested author's post of this id. */
+  /** The hub gave a post that does not verify as the author's post of this id. */
   | { readonly kind: "unverified" }
   | { readonly kind: "failed"; readonly error: ApiError };
 
@@ -30,23 +29,17 @@ export type PostRead =
 const POST_TYPE = 32;
 
 /**
- * Reads the post `postId` of `author` (hex) with `GET /posts/{post_id}`,
- * or, with `author` null, of the account the post names, which the post's
- * signature and the hub's publication record must then both bind; pins
- * the author's root key in `viewer` from the hub's signed statement
- * (`GET /directory/accounts/{account}/root-key`) unless it is pinned, and
- * verifies the post with the directory answers served beside it. A
- * certificate or a statement that does not verify adds nothing, and the
- * post then fails as `unverified`.
+ * Reads the post `postId` with `GET /posts/{post_id}` and verifies it as the
+ * post of the account it names itself, which its signature and the hub's
+ * publication record must both bind.
  */
 export async function readPost(options: {
   readonly client: ApiClient;
   readonly viewer: ViewerState;
   readonly postId: string;
-  readonly author: string | null;
   readonly signal?: AbortSignal;
 }): Promise<PostRead> {
-  const { client, viewer, postId } = options;
+  const { client, postId } = options;
   const signal = options.signal === undefined ? {} : { signal: options.signal };
   const answer = await client.get("/posts/{post_id}", { path: { post_id: postId }, ...signal });
   if (!answer.ok) {
@@ -54,22 +47,49 @@ export async function readPost(options: {
     const gone = error instanceof ApiProblem && error.is("post_not_found");
     return gone ? { kind: "not_found" } : { kind: "failed", error };
   }
-  const view = answer.data;
-  addCertificates(viewer, view.directory.hub_key_certificates);
+  const { post, publication, manifest, directory, delisted } = answer.data;
+  const given = { post, record: publication, manifest, directory, delisted };
+  return verifyGivenPost({ ...options, author: null, given });
+}
+
+/**
+ * Verifies the post the hub gave as the post `postId` of `author`, both hex,
+ * or, with `author` null, of the account it names itself, with the directory
+ * answers beside it: pins the author's root key in `viewer` from the hub's
+ * signed statement (`GET /directory/accounts/{account}/root-key`) unless it
+ * is pinned. A certificate or a statement that does not verify adds nothing,
+ * and the post then fails as `unverified`.
+ */
+export async function verifyGivenPost(options: {
+  readonly client: ApiClient;
+  readonly viewer: ViewerState;
+  readonly postId: string;
+  readonly author: string | null;
+  readonly given: {
+    readonly post: string;
+    readonly record: string;
+    readonly manifest?: string | null | undefined;
+    readonly directory: components["schemas"]["CaseDirectory"];
+    readonly delisted: readonly string[];
+  };
+  readonly signal?: AbortSignal;
+}): Promise<PostRead> {
+  const { client, viewer, postId, given } = options;
+  addCertificates(viewer, given.directory.hub_key_certificates);
   try {
-    const author = options.author ?? claimedAccount(fromBase64(view.post), POST_TYPE);
+    const author = options.author ?? claimedAccount(fromBase64(given.post), POST_TYPE);
     if (author === null) return { kind: "unverified" };
     const error = await pinAccount(client, viewer, author, options.signal);
     if (error?.kind === "network") return { kind: "failed", error };
     const post = viewer.verifyPost({
-      record: fromBase64(view.publication),
-      post: fromBase64(view.post),
-      ...(view.manifest != null && { manifest: fromBase64(view.manifest) }),
-      standings: view.directory.key_standings.map(fromBase64),
+      record: fromBase64(given.record),
+      post: fromBase64(given.post),
+      ...(given.manifest != null && { manifest: fromBase64(given.manifest) }),
+      standings: given.directory.key_standings.map(fromBase64),
       requestedPost: fromHex(postId),
       requestedAccount: fromHex(author),
     });
-    return { kind: "verified", post, delisted: view.delisted };
+    return { kind: "verified", post, delisted: given.delisted };
   } catch {
     return { kind: "unverified" };
   }

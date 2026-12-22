@@ -457,6 +457,7 @@ export function memoryApi(
           reports: of("post"),
           commentReports: of("comment"),
           storyReports: of("story"),
+          profileReports: of("profile"),
           nextCursor,
         },
       };

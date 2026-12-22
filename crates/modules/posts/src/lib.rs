@@ -219,8 +219,8 @@ use utoipa_axum::router::OpenApiRouter;
 
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
-    AccountExport, AppState, LookupError, LookupFuture, ManifestUsers, Migration, Module,
-    PublishedPosts, Subscription,
+    AccountExport, AppState, HeldPost, LookupError, LookupFuture, ManifestRecords, ManifestUsers,
+    Migration, Module, PublishedPosts, Subscription,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -407,6 +407,19 @@ impl PublishedPosts for PostsRecords {
     ) -> LookupFuture<'a, ()> {
         Box::pin(async move {
             store::lift(tx, post_id, case_id)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn held_post<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+        manifests: &'a dyn ManifestRecords,
+    ) -> LookupFuture<'a, Option<HeldPost>> {
+        Box::pin(async move {
+            store::held(conn, post_id, manifests)
                 .await
                 .map_err(lookup_error)
         })

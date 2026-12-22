@@ -177,6 +177,8 @@ export type ReportsPage = {
   readonly commentReports: readonly OwnReport[];
   /** The reports of stories on the same page, newest first, each with `story_id`. */
   readonly storyReports: readonly OwnReport[];
+  /** The reports of profiles on the same page, newest first, each with `account`. */
+  readonly profileReports: readonly OwnReport[];
   readonly nextCursor: string | null;
 };
 
@@ -2058,14 +2060,16 @@ export class SessionController {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const { reports, comment_reports, story_reports, next_cursor } = answer.data;
+        const { reports, comment_reports, story_reports, profile_reports, next_cursor } =
+          answer.data;
         return {
           ok: true,
           value: {
             reports,
             commentReports: comment_reports,
-            // As for the statements about stories.
+            // As for the statements about stories and profiles.
             storyReports: story_reports ?? [],
+            profileReports: profile_reports ?? [],
             nextCursor: next_cursor ?? null,
           },
         };
@@ -2097,10 +2101,14 @@ export class SessionController {
       reportPost: async (report) => {
         // Comment and story ids have the form of a post id (moderation protocol section 1).
         const story = report.story_id ?? null;
+        const profile = report.account ?? null;
         if (story !== null && !isPostId(story)) {
           return { ok: false, problem: { kind: "story_gone" } };
         }
-        if (story === null && !isPostId(report.post_id ?? "")) {
+        if (profile !== null && !isAccountId(profile)) {
+          return { ok: false, problem: { kind: "profile_gone" } };
+        }
+        if (story === null && profile === null && !isPostId(report.post_id ?? "")) {
           return { ok: false, problem: { kind: "post_gone" } };
         }
         const comment = report.comment_id ?? null;
