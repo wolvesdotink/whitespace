@@ -4029,6 +4029,118 @@
         "x-whitespace-limit-class": "group_commit"
       }
     },
+    "/messaging/groups/{group}/messages": {
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Send a message.",
+        "description": "Puts an application message of the group's current epoch into the queue of\nevery other member device, the caller's own other devices included\n(messaging section 8.3). After `stale_epoch` the device reads its queue,\nencrypts the message again and sends it again. Without an answer it does\nthe same: the hub cannot tell the two apart and delivers both, and the\nreceivers drop the second by its message id. The answer does not say which\ndevices the message reached.",
+        "operationId": "send_message",
+        "parameters": [
+          {
+            "name": "group",
+            "in": "path",
+            "description": "The group id, 64 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The hub took the message."
+          },
+          "400": {
+            "description": "`malformed`, also for a commitment that is not 32 bytes, or `over_limit`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_a_member`, also when the account left or there is no such group. In a direct chat `not_reachable`, when one of the two blocks the other.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`stale_epoch` or `future_epoch`, or `fell_behind`, when the device missed entries of the group and has to be added again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `message_send`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "message_send"
+      }
+    },
     "/messaging/key-packages": {
       "get": {
         "tags": [
@@ -5019,7 +5131,7 @@
           "moderation"
         ],
         "summary": "Decide a case. Requires `moderate`.",
-        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment has\nno media, and `delist_media` on its case is refused. A removal of content\nits author or the account deletion removed before, or of a story that\nended, still decides the case, and answers `withheld` false: nothing is\nwithheld or delisted. Each decision writes an entry `case_decide` to the\nstaff log, and one that delists the media of content it withheld a second\nentry, `media_delist`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
+        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoved profile is shown to its owner alone, who shows another by saving\none with another handle. A removal of content its author or the account\ndeletion removed before, of a story that ended, or of a profile that says\nother words than the case is about still decides the case, and answers\n`withheld` false: nothing is withheld or delisted. Each decision writes an entry `case_decide` to the\nstaff log, and one that delists the media of content it withheld a second\nentry, `media_delist`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
         "operationId": "decide_case",
         "parameters": [
           {
@@ -5114,7 +5226,96 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/moderation/cases/{case_id}/profile": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "The profile a case names. Requires `moderate`.",
+        "description": "The words the profile had when the case opened, which the case is about,\nbeside what it says now, or `gone` when the owner deleted it. Both go with\nthe deletion of the account. Every read writes an entry `case_read` to the\nstaff log before it answers.",
+        "operationId": "get_case_profile",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "description": "The case id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The profile.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the case id does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`case_not_found`: no case has this id. `profile_not_found`: the case names no profile.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5247,7 +5448,7 @@
           "moderation"
         ],
         "summary": "The open complaints. Requires `moderate`.",
-        "description": "Each complaint not yet decided, oldest first: its id, the case whose\ndecision it contests and who lodged it, the author or a reporter, never\nan account. Read its text in the case, which writes the staff log.\nPass `cursor` from the last page for the next.",
+        "description": "Each complaint not yet decided, oldest first: its id, the case whose\ndecision it contests with what that names, and who lodged it, the author\nor a reporter, never a reporter's account. Read its text in the case,\nwhich writes the staff log.\nPass `cursor` from the last page for the next.",
         "operationId": "list_complaints",
         "parameters": [
           {
@@ -5432,7 +5633,7 @@
           "moderation"
         ],
         "summary": "Decide a complaint. Requires `moderate`.",
-        "description": "The moderator decides whether the decision the complaint contests\nstands (`upheld`) or is reversed (`reversed`), and gives the reasons\nthe complainant reads. Reversing the author's complaint against a\nremoval serves the post again from the answer on, where it was served\nbefore; media the removal delisted stays delisted, and a post its\nauthor deleted while it was withheld is deleted instead. On a\ncomment's case it serves the comment again in its place, hidden if the\npost's author had hidden it, unless its writer deleted it meanwhile. A\nstory is served again until it ends, and one that ended is not.\nReversing a reporter's complaint against no action removes the content\nwith the `removal` it names, as a decision of a case\nremoves it: it decides the content's open case, or a new case closed\nat once, whose id the answer gives; the author or the writer reads its\nstatement of reasons and can complain about it. A later reversal of\nanother complaint against the same decision names no removal and makes\nnone. A reporter's complaint against a removal can only be upheld in\nthis version, as can one against no action while another case's\nremoval of the content stands or once the removal an earlier complaint\nmade was reversed. The contested\ncase and its decision stay as they are. Each decision writes an entry\n`complaint_decide` to the staff log, after the entries of the removal's\ndecision. The same moderator sending the same decision again gets the\nfirst, unchanged; any other decision of a decided complaint is refused.",
+        "description": "The moderator decides whether the decision the complaint contests\nstands (`upheld`) or is reversed (`reversed`), and gives the reasons\nthe complainant reads. Reversing the author's complaint against a\nremoval serves the post again from the answer on, where it was served\nbefore; media the removal delisted stays delisted, and a post its\nauthor deleted while it was withheld is deleted instead. On a\ncomment's case it serves the comment again in its place, hidden if the\npost's author had hidden it, unless its writer deleted it meanwhile. A\nstory is served again until it ends, and one that ended is not. A profile\nis shown again unless its owner saved another or deleted it meanwhile.\nReversing a reporter's complaint against no action removes the content\nwith the `removal` it names, as a decision of a case\nremoves it: it decides the content's open case, or a new case closed\nat once, whose id the answer gives; the author or the writer reads its\nstatement of reasons and can complain about it. A later reversal of\nanother complaint against the same decision names no removal and makes\nnone. A reporter's complaint against a removal can only be upheld in\nthis version, as can one against no action while another case's\nremoval of the content stands or once the removal an earlier complaint\nmade was reversed. The contested\ncase and its decision stay as they are. Each decision writes an entry\n`complaint_decide` to the staff log, after the entries of the removal's\ndecision. The same moderator sending the same decision again gets the\nfirst, unchanged; any other decision of a decided complaint is refused.",
         "operationId": "decide_complaint",
         "parameters": [
           {
@@ -5527,7 +5728,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment or a profile delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5571,7 +5772,7 @@
           "moderation"
         ],
         "summary": "The reports the caller sent, and what became of each.",
-        "description": "Each report the caller sent, newest first, with its id and the time\nthe hub received it, as the confirmation gave them, the post it named,\nthe comment and the post it stands under, or the story, the reports of\ncomments and of stories each in a list of their own,\nand the decision of its case once a moderator decided it: when, no\naction or removed, for a removal whether as illegal or as against the\nguideline, that a person decided, and whether the platform takes a\ncomplaint about it. It never names the content's author, another report\nor how many there are, the moderator, or the case. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
+        "description": "Each report the caller sent, newest first, with its id and the time\nthe hub received it, as the confirmation gave them, the post it named,\nthe comment and the post it stands under, the story, or the account whose\nprofile it named, the reports of each kind but posts in a list of their own,\nand the decision of its case once a moderator decided it: when, no\naction or removed, for a removal whether as illegal or as against the\nguideline, that a person decided, and whether the platform takes a\ncomplaint about it. It never names the author of a post, a comment or a\nstory, the words a profile had, another report\nor how many there are, the moderator, or the case. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
         "operationId": "list_own_reports",
         "parameters": [
           {
@@ -5637,8 +5838,8 @@
         "tags": [
           "moderation"
         ],
-        "summary": "Report a post, a comment or a story.",
-        "description": "The signed-in caller tells the platform that a published post, a comment\nothers can see under it, or a live story is illegal or breaks the\nguideline. A report of illegal content is a notice of article 16 of the\nDigital Services Act: it states good faith and, outside child sexual abuse\nmaterial, gives the reporter's name and email address. The report opens a\ncase for the content, or joins its open case. The answer is the reporter's\nconfirmation. Reporting the same content again while its case is open\nanswers the first report and changes nothing. Nobody but staff who moderate\nlearns of a report.",
+        "summary": "Report a post, a comment, a story or a profile.",
+        "description": "The signed-in caller tells the platform that a published post, a comment\nothers can see under it, a live story, or the profile of an account is\nillegal or breaks the guideline. A report of a profile is about the words\nit shows when the hub takes the report: once its owner changes them, a\nreport opens a case of its own. A report of illegal content is a notice of\narticle 16 of the Digital Services Act: it states good faith and, outside child sexual abuse\nmaterial, gives the reporter's name and email address. The report opens a\ncase for the content, or joins its open case. The answer is the reporter's\nconfirmation. Reporting the same content again while its case is open\nanswers the first report and changes nothing. Nobody but staff who moderate\nlearns of a report.",
         "operationId": "post_report",
         "requestBody": {
           "content": {
@@ -5692,7 +5893,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld.",
+            "description": "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5746,7 +5947,7 @@
           "moderation"
         ],
         "summary": "The statements of reasons about the caller's own content.",
-        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment or a story,\nthe statements about comments and about stories each in a list of their\nown. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
+        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe caller's profile, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words it removed. A\nstatement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
         "operationId": "list_statements",
         "parameters": [
           {
@@ -5815,7 +6016,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications.",
-        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided` and `story_removed`. Pass `cursor` from the last page\nfor the next. Pass `newer_than`, the highest `id` the device has shown, to get only the\nnewer ones. The hub keeps no record of what the caller read, and\nreading writes nothing.",
+        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed` and `profile_removed`. Pass `cursor`\nfrom the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the\nnewer ones. The hub keeps no record of what the caller read, and\nreading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -8226,7 +8427,7 @@
           "profiles"
         ],
         "summary": "Read your profile.",
-        "description": "The profile with what only its account sees: when it last changed,\nwhen the handle can change again, and the handles held for the account.",
+        "description": "The profile with what only its account sees: when it last changed,\nwhen the handle can change again, the handles held for the account, and\nthe case whose decision removed the profile, if one did.",
         "operationId": "get_own",
         "responses": {
           "200": {
@@ -8292,7 +8493,7 @@
           "profiles"
         ],
         "summary": "Create or replace your profile.",
-        "description": "The account is the one that signed the request, never one named in the\nbody or the path. The first call creates the profile and answers 201,\nlater calls replace it and answer 200. A call that changes nothing\nanswers 200 and records nothing.\n\nA handle other than the current one is a handle change. The old handle\nis then held for this account for 30 days: nobody else can take it, and\nthis account can take it back. After a change, the next one is possible\nafter 14 days. The first handle of an account is not a change.",
+        "description": "The account is the one that signed the request, never one named in the\nbody or the path. The first call creates the profile and answers 201,\nlater calls replace it and answer 200. A call that changes nothing\nanswers 200 and records nothing.\n\nA handle other than the current one is a handle change. The old handle\nis then held for this account for 30 days: nobody else can take it, and\nthis account can take it back. After a change, the next one is possible\nafter 14 days. The first handle of an account is not a change.\n\nWhile a moderation decision removes the profile, only a profile with\nanother handle is accepted, however recent the last change is, and it is\nshown at once.",
         "operationId": "put_own",
         "requestBody": {
           "content": {
@@ -8354,7 +8555,7 @@
             }
           },
           "409": {
-            "description": "`handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. The `pointer` member is `/handle`.",
+            "description": "`handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. `handle_removed`: a moderation decision removed the caller's profile with this handle. The `pointer` member is `/handle`.",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -8424,7 +8625,7 @@
           "profiles"
         ],
         "summary": "Delete your profile.",
-        "description": "The handle is then held for this account for 30 days, as after a\nhandle change. A new profile of this account may take it back. Creating\na profile again is a handle change, so the 14 days between changes\napply.",
+        "description": "The handle is then held for this account for 30 days, as after a\nhandle change. A new profile of this account may take it back. Creating\na profile again is a handle change, so the 14 days between changes\napply. A handle that a moderation decision removed stays removed.",
         "operationId": "delete_own",
         "responses": {
           "204": {
@@ -12890,6 +13091,26 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A moderator's decision removed the caller's profile. Its statement of\nreasons is the one with this `case_id` at\n`GET /moderation/statements`.",
+            "required": [
+              "case_id",
+              "kind"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The case id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "profile_removed"
+                ]
+              }
+            }
           }
         ],
         "description": "What a notification points to. `kind` names what happened, and the\nother members, which each kind names for itself, the ids to follow."
@@ -13185,6 +13406,82 @@
               "null"
             ],
             "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          }
+        }
+      },
+      "CaseProfile": {
+        "type": "object",
+        "description": "The profile a case names: the words the case is about, beside what the\nprofile says now. A profile is not signed, so the hub vouches for both.",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The profile's account, the `author` of the case, 32 lowercase hex\ndigits, or null once the hub deleted that account."
+          },
+          "now": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CaseProfileWords",
+                "description": "What the profile says now, null when gone."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reported": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CaseProfileWords",
+                "description": "The words the profile had when the case opened. The case is about\nthese, and a removal withholds the profile only while `now` holds the\nsame. Null once the hub deleted the account."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/CaseProfileState",
+            "description": "Whether the hub shows the profile now."
+          }
+        }
+      },
+      "CaseProfileState": {
+        "type": "string",
+        "description": "Whether the hub shows the profile a case names now.",
+        "enum": [
+          "shown",
+          "withheld",
+          "gone"
+        ]
+      },
+      "CaseProfileWords": {
+        "type": "object",
+        "description": "The words of a profile: what its owner wrote and every public read of it\nshows.",
+        "required": [
+          "handle",
+          "display_name"
+        ],
+        "properties": {
+          "bio": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bio, or null."
+          },
+          "display_name": {
+            "type": "string",
+            "description": "The display name. Isolate it as the profiles routes say."
+          },
+          "handle": {
+            "type": "string",
+            "description": "The handle, in lowercase."
           }
         }
       },
@@ -13691,6 +13988,7 @@
         "required": [
           "complaint_id",
           "case_id",
+          "content",
           "party",
           "received_at"
         ],
@@ -13702,6 +14000,10 @@
           "complaint_id": {
             "type": "string",
             "description": "The complaint id, 32 lowercase hex digits."
+          },
+          "content": {
+            "$ref": "#/components/schemas/ContentRef",
+            "description": "What the case names."
           },
           "party": {
             "$ref": "#/components/schemas/Party",
@@ -13778,7 +14080,8 @@
         "enum": [
           "post",
           "comment",
-          "story"
+          "story",
+          "profile"
         ]
       },
       "ContentRef": {
@@ -13793,7 +14096,7 @@
               "string",
               "null"
             ],
-            "description": "The account id of the author of the post or the story, or of the\ncomment's writer, 32\nlowercase hex digits, or null once the hub deleted that account."
+            "description": "The account id of the author of the post or the story, of the\ncomment's writer, or of the profile, 32 lowercase hex digits, or null\nonce the hub deleted that account."
           },
           "comment_id": {
             "type": [
@@ -13811,7 +14114,7 @@
               "string",
               "null"
             ],
-            "description": "The post id, 66 lowercase hex digits: the post, or the post the\ncomment stands under. Read the post through `GET /posts/{post_id}`\nand the comment through `GET /moderation/cases/{case_id}/comment`.\nAbsent for a story."
+            "description": "The post id, 66 lowercase hex digits: the post, or the post the\ncomment stands under. Read the post through `GET /posts/{post_id}`\nand the comment through `GET /moderation/cases/{case_id}/comment`.\nAbsent for a story and a profile, whose words a moderator reads\nthrough `GET /moderation/cases/{case_id}/profile`."
           },
           "story_id": {
             "type": [
@@ -14171,7 +14474,7 @@
           },
           "withheld": {
             "type": "boolean",
-            "description": "Whether the decision withheld the content: true for a removal of\ncontent the hub still held, false for no action, for a removal of\ncontent its author or the account deletion had removed before, and\nfor one of a story that had ended. A\nremoval that withheld nothing delisted nothing either."
+            "description": "Whether the decision withheld the content: true for a removal of\ncontent the hub still held, false for no action, for a removal of\ncontent its author or the account deletion had removed before, for\none of a story that had ended, and for one of a profile that said\nother words by then. A removal that withheld nothing delisted\nnothing either."
           }
         }
       },
@@ -15253,6 +15556,37 @@
           }
         }
       },
+      "MessageInput": {
+        "type": "object",
+        "description": "The body of `POST /messaging/groups/{group}/messages`.",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "The application message, an MLS `PrivateMessage` with the 32 bytes of\nthe franking commitment as its `authenticated_data`, in base64url\nwithout padding."
+          }
+        }
+      },
+      "MessageSender": {
+        "type": "object",
+        "description": "Who sent a message, as the signature of the request showed it. The device\ncompares it with the leaf that the message was encrypted by (messaging\nsection 9.2).",
+        "required": [
+          "account",
+          "device_key_id"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account id, 32 hex digits."
+          },
+          "device_key_id": {
+            "type": "string",
+            "description": "The id of the device key, 64 hex digits."
+          }
+        }
+      },
       "MyComments": {
         "type": "object",
         "description": "One page of the caller's comments that are not published.",
@@ -15660,13 +15994,20 @@
       },
       "NewReport": {
         "type": "object",
-        "description": "A report of a post, of a comment under a post, or of a story. It names\na post by `post_id`, a comment by `post_id` and `comment_id`, and a story\nby `story_id` alone.",
+        "description": "A report of a post, of a comment under a post, of a story, or of a\nprofile. It names a post by `post_id`, a comment by `post_id` and\n`comment_id`, a story by `story_id` alone, and a profile by `account`\nalone.",
         "required": [
           "category",
           "ground",
           "explanation"
         ],
         "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a report of a profile: the id of its account, 32 lowercase hex\ndigits. The report is about the words the profile shows when the hub\ntakes it."
+          },
           "category": {
             "$ref": "#/components/schemas/ReportCategory",
             "description": "What the report says is wrong."
@@ -16105,6 +16446,43 @@
           }
         }
       },
+      "OwnProfileReport": {
+        "type": "object",
+        "description": "A report of a profile the caller sent, with the decision of its case.",
+        "required": [
+          "report_id",
+          "received_at"
+        ],
+        "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account whose profile the report named, 32 lowercase hex digits,\nor null once the hub deleted that account."
+          },
+          "decision": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OwnReportDecision",
+                "description": "The decision of the report's case, or null while the case is open."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received the report, in seconds since the Unix epoch."
+          },
+          "report_id": {
+            "type": "string",
+            "description": "The report id, 32 lowercase hex digits, as the confirmation gave\nit."
+          }
+        }
+      },
       "OwnProfileView": {
         "type": "object",
         "description": "A profile as its own account sees it: the public profile and what only\nthe account needs.",
@@ -16157,6 +16535,13 @@
             "format": "int64",
             "description": "When the handle can change again, in seconds since the Unix epoch,\nor null if it can change now.",
             "minimum": 0
+          },
+          "removed_by_case": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The case whose decision removed this profile, 32 lowercase hex\ndigits, or null. While it is set, only this account reads the\nprofile. A profile saved with another handle is shown at once."
           },
           "updated_at": {
             "type": "integer",
@@ -16273,7 +16658,8 @@
         "required": [
           "reports",
           "comment_reports",
-          "story_reports"
+          "story_reports",
+          "profile_reports"
         ],
         "properties": {
           "comment_reports": {
@@ -16289,6 +16675,13 @@
               "null"
             ],
             "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          },
+          "profile_reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwnProfileReport"
+            },
+            "description": "The reports of profiles, newest first, apart for the same reason."
           },
           "reports": {
             "type": "array",
@@ -17050,6 +17443,17 @@
             "type": "integer",
             "format": "int64",
             "description": "When the hub received it, in seconds since the Unix epoch by the hub\nclock."
+          },
+          "sender": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageSender",
+                "description": "Who sent it, for a `message` only."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -17556,11 +17960,22 @@
           },
           "media_delisted": {
             "type": "boolean",
-            "description": "Whether the decision delisted the post's media: the hub issues no\ngrant for the bytes, in any post, and its provider stops serving\nthem and never stores them again. Always false for a comment, which\nhas no media."
+            "description": "Whether the decision delisted the post's media: the hub issues no\ngrant for the bytes, in any post, and its provider stops serving\nthem and never stores them again. Always false for a comment and a\nprofile, which have no media."
           },
           "outcome": {
             "$ref": "#/components/schemas/Outcome",
             "description": "What was decided."
+          },
+          "profile": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CaseProfileWords",
+                "description": "For a profile only: the words the decision removed, which the\nprofile may no longer have."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reach": {
             "$ref": "#/components/schemas/Reach",
@@ -17597,7 +18012,8 @@
         "required": [
           "statements",
           "comment_statements",
-          "story_statements"
+          "story_statements",
+          "profile_statements"
         ],
         "properties": {
           "comment_statements": {
@@ -17613,6 +18029,13 @@
               "null"
             ],
             "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          },
+          "profile_statements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Statement"
+            },
+            "description": "The statements about the caller's profile, newest first, each with a\n`content` of kind `profile` and the removed words in `profile`, apart\nfor the same reason and under the same bound."
           },
           "statements": {
             "type": "array",

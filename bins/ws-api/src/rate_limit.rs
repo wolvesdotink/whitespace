@@ -18,7 +18,8 @@
 //!   the account it names. A route that takes
 //!   [`ws_core::UnspentSignedRequest`] checks the budget without spending
 //!   before its costly work, and spends it once it knows it serves the
-//!   request.
+//!   request. An account spends at most one part in [`GROUP_PARTS`] of its
+//!   [`LimitClass::MessageSend`] budget on one encrypted group.
 //!
 //! Each budget is a GCRA bucket (the generic cell rate algorithm, a token
 //! bucket that stores one time per key), see [`Quota`]. The state lives in
@@ -35,7 +36,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use axum::extract::{ConnectInfo, MatchedPath, Request, State};
+use axum::RequestExt;
+use axum::extract::{ConnectInfo, MatchedPath, RawPathParams, Request, State};
 use axum::http::{HeaderMap, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -356,6 +358,14 @@ pub const V6_56_FACTOR: u32 = 4;
 /// How many times the class budget an IPv6 /48 gets.
 pub const V6_48_FACTOR: u32 = 16;
 
+/// One group gets one part in this many of the budget an account has for
+/// sending messages: 60 a minute of 300 (messaging section 13.1).
+pub const GROUP_PARTS: u32 = 5;
+
+/// The group a message goes to, as a hash of its id with a key chosen at
+/// random when the process starts.
+pub type GroupHash = u64;
+
 /// Who a client is, for its budget.
 ///
 /// Its `Debug` output names only the kind of key, never the address or
@@ -523,7 +533,7 @@ pub struct RateLimiter {
     limits: RateLimits,
     routes: HashMap<(Method, String), LimitClass>,
     clients: Shards<(LimitClass, ClientKey)>,
-    accounts: Shards<(LimitClass, AccountId)>,
+    accounts: Shards<(LimitClass, AccountId, Option<GroupHash>)>,
     clock: Arc<dyn Clock>,
 }
 
@@ -611,6 +621,14 @@ impl RateLimiter {
         u64::try_from(self.clock.now().as_nanos()).unwrap_or(u64::MAX)
     }
 
+    /// The group that the path of `request` names, percent-decoded as its
+    /// handler reads it, or another spelling would have a budget of its own.
+    async fn group_of(&self, request: &mut Request) -> Option<GroupHash> {
+        let params = request.extract_parts::<RawPathParams>().await.ok()?;
+        let group = params.iter().find(|(name, _)| *name == "group");
+        group.map(|(_, id)| self.accounts.hasher.hash_one(id))
+    }
+
     /// Spends one request of `client`'s budget in `class`: of every key
     /// of [`ClientKey::with_groups`], or of none.
     ///
@@ -632,25 +650,33 @@ impl RateLimiter {
             .map_err(|wait| refuse(class, "client", wait))
     }
 
-    /// Spends one request of `account`'s budget in `class`.
+    /// Spends one request of `account`'s budget in `class`, and of the part
+    /// of it for `group` if the request sends to one, or of none.
     ///
     /// # Errors
     ///
-    /// [`RateLimited`] when none is left.
-    pub fn admit_account(&self, class: LimitClass, account: AccountId) -> Result<(), RateLimited> {
+    /// [`RateLimited`] when one of the two has none left.
+    pub fn admit_account(
+        &self,
+        class: LimitClass,
+        account: AccountId,
+        group: Option<GroupHash>,
+    ) -> Result<(), RateLimited> {
         let Some(quota) = self.limits.class(class).account else {
             return Ok(());
         };
+        let mut keys = vec![((class, account, None), quota)];
+        keys.extend(group.map(|group| ((class, account, Some(group)), quota.part(GROUP_PARTS))));
         let now = self.now();
         self.accounts
             .lock(&(class, account))
-            .admit((class, account), now, &quota)
+            .admit_all(&keys, now)
             .map_err(|wait| refuse(class, "account", wait))
     }
 
     /// Whether `account` has a request of its budget in `class` left, the
-    /// same answer [`RateLimiter::admit_account`] would give, without
-    /// spending it.
+    /// same answer [`RateLimiter::admit_account`] would give without a group,
+    /// without spending it.
     ///
     /// # Errors
     ///
@@ -662,7 +688,7 @@ impl RateLimiter {
         let now = self.now();
         self.accounts
             .lock(&(class, account))
-            .check((class, account), now, &quota)
+            .check((class, account, None), now, &quota)
             .map_err(|wait| refuse(class, "account", wait))
     }
 
@@ -709,10 +735,14 @@ pub async fn limit(
         return refused.into_response();
     }
     if limiter.limits.class(class).account.is_some() {
+        let group = match class {
+            LimitClass::MessageSend => limiter.group_of(&mut request).await,
+            _ => None,
+        };
         let admit = Arc::clone(&limiter);
         let check = Arc::clone(&limiter);
         request.extensions_mut().insert(AccountLimit::new(
-            move |account| admit.admit_account(class, account),
+            move |account| admit.admit_account(class, account, group),
             move |account| check.check_account(class, account),
         ));
     }
@@ -984,7 +1014,7 @@ mod tests {
             assert!(limiter.check_account(class, account).is_ok());
         }
         assert_eq!(limiter.tracked(), (0, 0));
-        assert!(limiter.admit_account(class, account).is_ok());
+        assert!(limiter.admit_account(class, account, None).is_ok());
         let refused = limiter.check_account(class, account);
         assert_eq!(refused.map_err(|r| r.retry_after_secs()), Err(60));
         // A class without an account budget always passes.

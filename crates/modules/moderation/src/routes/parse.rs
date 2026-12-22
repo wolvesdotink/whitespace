@@ -3,11 +3,11 @@
 use axum::extract::Path;
 use axum::extract::rejection::PathRejection;
 use ws_core::SignedRequest;
-use ws_protocol::ContentId;
+use ws_protocol::{AccountId, ContentId};
 
 use super::bodies::{NewComplaint, NewDecision, NewRemoval, NewReport};
 use crate::error::{Code, Failure};
-use crate::store::{self, Basis, Named, Position, Ruling, TimePosition};
+use crate::store::{self, Basis, Position, Reported, Ruling, TimePosition};
 use crate::{Category, Ground, Outcome, hex};
 
 /// The most characters, Unicode scalar values, an explanation may have.
@@ -91,20 +91,31 @@ pub(super) fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
             .transpose()
             .map_err(|_| malformed("A post, comment or story id is 66 lowercase hex digits."))
     };
+    let account = body
+        .account
+        .as_deref()
+        .map(|text| {
+            parse_hex::<16>(text.as_bytes())
+                .map(AccountId::from_bytes)
+                .ok_or_else(|| malformed("An account id is 32 lowercase hex digits."))
+        })
+        .transpose()?;
     let named = match (
         id(&body.post_id)?,
         id(&body.comment_id)?,
         id(&body.story_id)?,
+        account,
     ) {
-        (Some(post_id), None, None) => Named::Post(post_id),
-        (Some(post_id), Some(comment_id), None) => Named::Comment {
+        (Some(post_id), None, None, None) => Reported::Post(post_id),
+        (Some(post_id), Some(comment_id), None, None) => Reported::Comment {
             comment_id,
             post_id,
         },
-        (None, None, Some(story_id)) => Named::Story(story_id),
+        (None, None, Some(story_id), None) => Reported::Story(story_id),
+        (None, None, None, Some(account)) => Reported::Profile(account),
         _ => {
             return Err(malformed(
-                "A report names a post, a comment with its post, or a story.",
+                "A report names a post, a comment with its post, a story, or a profile's account.",
             ));
         }
     };

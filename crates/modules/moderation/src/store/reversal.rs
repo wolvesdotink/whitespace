@@ -58,7 +58,7 @@ pub(super) async fn remove_on_reversal(
     let content = reversal.content;
     let (kind, content_id) = (
         content.named.kind().as_str(),
-        &content.named.content_id().to_bytes()[..],
+        content.content_id().map(|id| id.to_bytes()),
     );
     // The case the removal decides is needed before the post id or the row of
     // the comment or the story, which a withholding locks, so it is read first
@@ -76,25 +76,26 @@ pub(super) async fn remove_on_reversal(
         None => random_id()?,
     };
     // The author's standing is locked after the post id or the story's row
-    // and before the comment's row, for the case a removal may insert below.
-    let (withheld, author) = match (reversal.removal, content.named) {
-        (Some(_), named @ Named::Comment { .. }) => {
+    // and before the row of the comment or the profile, for the case a
+    // removal may insert below.
+    let (withheld, author) = match (reversal.removal, &content.named) {
+        (Some(_), Named::Comment { .. } | Named::Profile(_)) => {
             let author = lock_author(tx, with.standing, content.author).await?;
-            (with.withhold(tx, named, case_id).await?, author)
+            (with.withhold(tx, content, case_id).await?, author)
         }
-        (Some(_), named @ (Named::Post(_) | Named::Story(_))) => {
-            let withheld = with.withhold(tx, named, case_id).await?;
+        (Some(_), Named::Post(_) | Named::Story(_)) => {
+            let withheld = with.withhold(tx, content, case_id).await?;
             let author = lock_author(tx, with.standing, content.author).await?;
             (withheld, author)
         }
         (None, _) => (false, None),
     };
-    // A comment or a story that is gone locks nothing in its withholding, so
-    // the contested case's row puts two reversals that remove on the same
+    // A comment, a story or a profile that is gone locks nothing in its
+    // withholding, so the contested case's row puts two reversals that remove on the same
     // decision one after the other. A post id locks whatever became of the
     // post, and a reversal that names no removal makes none.
     let locks_nothing = match content.named {
-        Named::Comment { .. } | Named::Story(_) => true,
+        Named::Comment { .. } | Named::Story(_) | Named::Profile(_) => true,
         Named::Post(_) => false,
     };
     if locks_nothing && reversal.removal.is_some() {
@@ -169,10 +170,8 @@ pub(super) async fn remove_on_reversal(
         ));
     }
     let delisted = withheld && removal.ruling.delists_media();
-    if delisted {
-        with.delisting
-            .delist_media(tx, &content.named.content_id())
-            .await?;
+    if delisted && let Some(id) = content.content_id() {
+        with.delisting.delist_media(tx, &id).await?;
     }
     // The case row: the open case read above, still open, or a new one
     // when there was none and still is none.
@@ -188,20 +187,32 @@ pub(super) async fn remove_on_reversal(
             .await?
         }
         None => {
+            // A deletion since `content` was read took the words with it.
+            let named = match (&content.named, author) {
+                (Named::Profile(_), None) => Named::Profile(None),
+                (named, _) => named.clone(),
+            };
+            let content = Content { author, named };
+            let words = content.words();
             sqlx::query_scalar(
                 "INSERT INTO moderation.cases
-                     (case_id, kind, author, content_id, post_id, state, opened_at, complaint_id)
-                 VALUES ($1, $2, $3, $4, $5, $6, floor(extract(epoch FROM now()))::bigint, $7)
+                     (case_id, kind, author, content_id, post_id, state, opened_at, complaint_id,
+                      handle, display_name, bio)
+                 VALUES ($1, $2, $3, $4, $5, $6, floor(extract(epoch FROM now()))::bigint, $7,
+                         $8, $9, $10)
                  ON CONFLICT (kind, content_id) WHERE state = 'open' DO NOTHING
                  RETURNING case_id",
             )
             .bind(&case_id[..])
             .bind(kind)
             .bind(author.map(|author| *author.as_bytes()))
-            .bind(content_id)
+            .bind(content.content_id().map(|id| id.to_bytes()))
             .bind(content.named.under())
             .bind(CaseState::Open.as_str())
             .bind(&reversal.complaint_id[..])
+            .bind(words.map(|words| &words.handle))
+            .bind(words.map(|words| &words.display_name))
+            .bind(words.and_then(|words| words.bio.as_ref()))
             .fetch_optional(&mut **tx)
             .await?
         }
