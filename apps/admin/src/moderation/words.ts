@@ -16,6 +16,7 @@ import type { IntlShape } from "react-intl";
 import { type Refusal, refusalOf } from "../staff/refusal";
 
 export type CaseSummary = components["schemas"]["CaseSummary"];
+export type CaseList = components["schemas"]["CaseList"];
 export type CaseView = components["schemas"]["CaseView"];
 export type Decision = components["schemas"]["DecisionView"];
 export type ContentRef = components["schemas"]["ContentRef"];
@@ -62,7 +63,10 @@ export function when(intl: IntlShape, seconds: number): string {
   return intl.formatDate(seconds * 1000, { dateStyle: "medium", timeStyle: "short" });
 }
 
-/** What a row of the queue says: what the case names, when it opened, how many reports, whether one says illegal. */
+/**
+ * What a row of the queue says: what the case names, when it opened, how
+ * many reports, whether one says illegal, and every category they named.
+ */
 export function caseRow(intl: IntlShape, summary: CaseSummary): string {
   const startedBy: string = summary.started_by;
   // An appeal is of a comment; one of anything else is a kind this version does not know.
@@ -79,7 +83,7 @@ export function caseRow(intl: IntlShape, summary: CaseSummary): string {
     );
   }
   const id = summary.illegal ? "moderation.row_illegal" : "moderation.row";
-  return intl.formatMessage(
+  const row = intl.formatMessage(
     { id },
     {
       kind: kindOf(summary.content) ?? "other",
@@ -87,6 +91,15 @@ export function caseRow(intl: IntlShape, summary: CaseSummary): string {
       count: summary.report_count,
     },
   );
+  const t = (message: AdminMessageId) => intl.formatMessage({ id: message });
+  const categories = intl.formatList(summary.categories.map((name) => word(t, "category", name)));
+  return `${row} ${intl.formatMessage({ id: "moderation.row_categories" }, { categories })}`;
+}
+
+/** Who else opened the case lately, or `null` when nobody did or the case holds nothing left to decide. */
+export function otherReader(view: CaseView): components["schemas"]["OtherRead"] | null {
+  const open = !closed(view) || view.complaints.some(({ decision }) => decision == null);
+  return open ? (view.read_by_other ?? null) : null;
 }
 
 /**
