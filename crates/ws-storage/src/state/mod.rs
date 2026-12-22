@@ -39,7 +39,7 @@ use ws_protocol::{AccountId, ContentId, GrantId, MediaType, ObjectState, UnixTim
 
 pub use postgres::{
     AccountEnded, BackendBinding, ClaimMode, EndedGrant, Inventory, MIGRATIONS, PgStateStore,
-    SCHEMA, StateClaim, delist_content, end_account,
+    RenewedFuture, RenewedObjects, SCHEMA, StateClaim, delist_content, end_account,
 };
 
 use crate::{AccountLimits, AccountUsage, GenerationId, StorageError, SystemClock, UploadId};
@@ -288,10 +288,23 @@ pub type MissingCheck = dyn Fn(
     + Send
     + Sync;
 
+/// A page of [`StateStore::deletion_candidates`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CandidatePage {
+    /// The objects to decide.
+    pub ended: Vec<ContentId>,
+    /// How many ended objects of the page wait for a renewal, see
+    /// [`PgStateStore::renewed_by`].
+    pub waiting: usize,
+    /// What the next page starts after. `None` after the last page.
+    pub next: Option<(UnixTime, ContentId)>,
+}
+
 /// The result of [`StateStore::decide_deletion`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
-    /// The object is live. Nothing changed.
+    /// The object is live, or waits for a renewal, see
+    /// [`PgStateStore::renewed_by`]. Nothing changed.
     Live,
     /// The content id has no retain until. Nothing changed.
     NoObject,
@@ -563,15 +576,17 @@ pub trait StateStore: Send + Sync + 'static {
     /// objects, it changes nothing and returns [`LeaseOutcome::Limited`].
     /// The new holds are counted in the same snapshot as the rest, and a
     /// pending upload of the account for an object that a new hold charges
-    /// counts once.
+    /// counts once. A store with [`PgStateStore::renewed_by`] applies the
+    /// limit only to a conditional lease.
     ///
     /// Otherwise it raises each retain until to the lease's, and decides
     /// each state after the raise. In the same step it raises the hold of
     /// the lease's account on each object, so that account pays for the
     /// bytes while the lease keeps them. An object that is no longer live
     /// at the reading is first deleted as the deletion decision does, so
-    /// the lease never brings it back and it is absent. A generation whose
-    /// file is missing is detached in the same step, as
+    /// the lease never brings it back and it is absent, except in a store
+    /// that keeps it for this lease, see [`PgStateStore::renewed_by`]. A
+    /// generation whose file is missing is detached in the same step, as
     /// [`detach_missing`](Self::detach_missing) does, and its object is
     /// absent. The states come back in the order of the lease's objects.
     fn accept_lease(
@@ -667,13 +682,16 @@ pub trait StateStore: Send + Sync + 'static {
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<u64, StorageError>> + Send;
 
-    /// Content ids whose retain until passed by `clock`, at most `limit`.
-    /// A hint for the sweep: the decision checks again under the lock.
+    /// The next `limit` objects whose retain until passed by `clock`, in
+    /// ascending order of retain until and content id, starting after
+    /// `after`. Paging moves past objects that wait for a renewal. The
+    /// decision checks each object again under the lock.
     fn deletion_candidates(
         &self,
         clock: UnixTime,
+        after: Option<(UnixTime, ContentId)>,
         limit: u32,
-    ) -> impl Future<Output = Result<Vec<ContentId>, StorageError>> + Send;
+    ) -> impl Future<Output = Result<CandidatePage, StorageError>> + Send;
 
     /// Section 10.4 "Deleting", the decision, and "Removing a retain until
     /// without an object". Takes the content id lock, then reads the

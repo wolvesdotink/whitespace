@@ -4,7 +4,7 @@
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, BlockCheck, Page, Position, Standing, begin_read_as, begin_write,
+    AccountStanding, BlockCheck, Caller, Page, Position, Standing, begin_read_as, begin_write,
     begin_write_as, begin_write_on, one_more, without_blocked,
 };
 use ws_protocol::AccountId;
@@ -282,29 +282,35 @@ pub(crate) async fn accept(
 ///
 /// A caller who is not a member always succeeds, whatever exists, and a
 /// contributor who declines nothing is always refused, so the answer tells
-/// neither whether the invitation exists.
+/// neither whether the invitation exists. A suspended caller withdraws only an
+/// invitation they sent.
 pub(crate) async fn remove(
     pool: &PgPool,
     standing: &dyn AccountStanding,
-    caller: &AccountId,
+    signer: &Caller,
     project: &[u8; 16],
     inv_id: &[u8; 16],
 ) -> Result<(), Failure> {
+    let caller = &signer.account();
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
     let member = membership(&mut tx, project, caller).await?;
     if member.is_some_and(|(role, _)| role < ROLE_ADMIN) {
         return Err(below_admin());
     }
-    sqlx::query(
+    let own: Option<bool> = sqlx::query_scalar(
         "DELETE FROM projects.invitations
-         WHERE id = $1 AND project = $2 AND (account = $3 OR $4)",
+         WHERE id = $1 AND project = $2 AND (account = $3 OR $4)
+         RETURNING coalesce(account = $3 OR invited_by = $3, FALSE)",
     )
     .bind(&inv_id[..])
     .bind(&project[..])
     .bind(id(caller))
     .bind(member.is_some())
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
+    if own == Some(false) {
+        signer.refuse_suspended()?;
+    }
     tx.commit().await?;
     Ok(())
 }

@@ -254,6 +254,11 @@ impl Module for Identity {
                 "deleted accounts and retired keys",
                 include_str!("../migrations/0002_deletion.sql"),
             ),
+            Migration::new(
+                3,
+                "suspensions of accounts",
+                include_str!("../migrations/0003_suspensions.sql"),
+            ),
         ]
     }
 
