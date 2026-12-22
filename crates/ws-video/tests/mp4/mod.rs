@@ -132,7 +132,7 @@ pub fn refresh(data: &mut [u8], numbers: &[usize]) {
 }
 
 /// A box: the fields before its children (all of a leaf), then the children.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Node {
     pub kind: [u8; 4],
     pub data: Vec<u8>,
@@ -161,7 +161,8 @@ fn parse(mut data: &[u8]) -> Vec<Node> {
         let (this, rest) = data.split_at(word(data, 0) as usize);
         let (kind, body) = (this[4..8].try_into().unwrap(), &this[8..]);
         let fields = match &kind {
-            b"moov" | b"trak" | b"edts" | b"mdia" | b"minf" | b"dinf" | b"stbl" | b"wave" => 0,
+            b"moov" | b"trak" | b"edts" | b"mdia" | b"minf" | b"dinf" | b"stbl" | b"wave"
+            | b"moof" | b"traf" | b"mvex" => 0,
             b"stsd" | b"dref" => 8,
             b"avc1" => 78,
             b"mp4a" => 28 + 16 * usize::from(body[9]),

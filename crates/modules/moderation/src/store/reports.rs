@@ -1,19 +1,17 @@
-//! Reports of posts and comments.
+//! Reports of posts, comments and stories.
 
 use sqlx::PgPool;
-use ws_core::{AccountStanding, PublishedComments, PublishedPosts};
-use ws_protocol::{AccountId, ContentId};
+use ws_core::{AccountStanding, PublishedComments, PublishedPosts, PublishedStories};
+use ws_protocol::AccountId;
 
-use super::{Content, Received, Written, begin, db_now, lock_active, random_id, received};
+use super::{Named, Received, Written, begin, db_now, lock_active, random_id, received};
 use crate::error::{Code, Failure};
 use crate::{CaseState, Category, Ground};
 
 /// A report as the route checked it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Report {
-    pub(crate) post_id: ContentId,
-    /// For a report of a comment, the comment, which stands under the post.
-    pub(crate) comment_id: Option<ContentId>,
+    pub(crate) named: Named,
     pub(crate) category: Category,
     pub(crate) ground: Ground,
     pub(crate) explanation: String,
@@ -22,10 +20,11 @@ pub(crate) struct Report {
     pub(crate) contact: Option<(String, String)>,
 }
 
-/// Takes the report of `reporter`: opens the case of the post or the
-/// comment it names, or joins its open one, and stores the report, or
-/// finds the reporter's earlier report in that case. A comment others
-/// cannot see under the post is refused as one that does not exist.
+/// Takes the report of `reporter`: opens the case of the content it names,
+/// or joins its open one, and stores the report, or finds the reporter's
+/// earlier report in that case. A comment others cannot see under the post
+/// is refused as one that does not exist, and so is a story that is not
+/// live.
 pub(crate) async fn report(
     pool: &PgPool,
     with: Reporting<'_>,
@@ -33,43 +32,47 @@ pub(crate) async fn report(
     report: &Report,
 ) -> Result<Written<Received>, Failure> {
     let mut tx = begin(pool).await?;
-    let content = match report.comment_id {
-        None => {
-            let Some(author) = with.posts.lock_post(&mut tx, &report.post_id).await? else {
+    let author = match report.named {
+        Named::Post(post_id) => {
+            let Some(author) = with.posts.lock_post(&mut tx, &post_id).await? else {
                 return Err(post_not_found());
             };
             if lock_active(&mut tx, with.standing, reporter, &[author]).await? {
                 return Err(post_not_found());
             }
-            Content {
-                author: Some(author),
-                post_id: report.post_id,
-                comment_id: None,
-            }
+            author
         }
-        Some(comment_id) => {
+        Named::Story(story_id) => {
+            let Some(author) = with.stories.lock_live(&mut tx, &story_id).await? else {
+                return Err(story_not_found());
+            };
+            if lock_active(&mut tx, with.standing, reporter, &[author]).await? {
+                return Err(story_not_found());
+            }
+            author
+        }
+        Named::Comment {
+            comment_id,
+            post_id,
+        } => {
             // What a comment names never changes, so it is read before the
             // locks; whether others still see it, again under them.
             let comment = with
                 .comments
                 .published_comment(&mut tx, &comment_id)
                 .await?
-                .filter(|comment| comment.post_id == report.post_id)
+                .filter(|comment| comment.post_id == post_id)
                 .ok_or_else(comment_not_visible)?;
             let post_author = with
                 .posts
-                .lock_post(&mut tx, &report.post_id)
+                .lock_post(&mut tx, &post_id)
                 .await?
                 .ok_or_else(comment_not_visible)?;
             let others = [comment.writer, post_author];
             if lock_active(&mut tx, with.standing, reporter, &others).await? {
                 return Err(comment_not_visible());
             }
-            Content {
-                author: Some(comment.writer),
-                post_id: report.post_id,
-                comment_id: Some(comment_id),
-            }
+            comment.writer
         }
     };
     let now = db_now(&mut tx).await?;
@@ -83,18 +86,19 @@ pub(crate) async fn report(
          RETURNING case_id",
     )
     .bind(&random_id()?[..])
-    .bind(content.kind().as_str())
-    .bind(content.author.map(|author| *author.as_bytes()))
-    .bind(&content.content_id().to_bytes()[..])
-    .bind(content.comment_id.map(|_| content.post_id.to_bytes()))
+    .bind(report.named.kind().as_str())
+    .bind(&author.as_bytes()[..])
+    .bind(&report.named.content_id().to_bytes()[..])
+    .bind(report.named.under())
     .bind(CaseState::Open.as_str())
     .bind(now)
     .fetch_one(&mut *tx)
     .await?;
     // A removal closes the open case under its row, so a report that waited
-    // for one would open a second case for a withheld comment. A post needs
-    // no second look: its id is locked.
-    if let Some(comment_id) = content.comment_id
+    // for one would open a second case for a withheld comment. A post and a
+    // story need no second look: the post's id and the story's row are
+    // locked.
+    if let Named::Comment { comment_id, .. } = report.named
         && with
             .comments
             .published_comment(&mut tx, &comment_id)
@@ -144,6 +148,10 @@ fn post_not_found() -> Failure {
     Failure::refuse(Code::PostNotFound, "No published post has this id.")
 }
 
+fn story_not_found() -> Failure {
+    Failure::refuse(Code::StoryNotFound, "No live story has this id.")
+}
+
 fn comment_not_visible() -> Failure {
     Failure::refuse(
         Code::CommentNotFound,
@@ -156,5 +164,6 @@ fn comment_not_visible() -> Failure {
 pub(crate) struct Reporting<'a> {
     pub(crate) posts: &'a dyn PublishedPosts,
     pub(crate) comments: &'a dyn PublishedComments,
+    pub(crate) stories: &'a dyn PublishedStories,
     pub(crate) standing: &'a dyn AccountStanding,
 }

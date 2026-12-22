@@ -8,18 +8,25 @@ use crate::{
     StartedBy,
 };
 
-/// A report of a post, or of a comment under a post.
+/// A report of a post, of a comment under a post, or of a story. It names
+/// a post by `post_id`, a comment by `post_id` and `comment_id`, and a story
+/// by `story_id` alone.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewReport {
     /// The post id, 66 lowercase hex digits, as the posts routes name a
     /// post: the post reported, or the post the reported comment stands
     /// under.
-    pub post_id: String,
+    #[serde(default)]
+    pub post_id: Option<String>,
     /// For a report of a comment only: the comment id, 66 lowercase hex
     /// digits, as the comments routes name a comment.
     #[serde(default)]
     pub comment_id: Option<String>,
+    /// For a report of a story: the story id, 66 lowercase hex digits, as
+    /// the stories routes name a story.
+    #[serde(default)]
+    pub story_id: Option<String>,
     /// What the report says is wrong.
     pub category: Category,
     /// Whether the reporter holds the post to be illegal or against the
@@ -58,16 +65,23 @@ pub struct ReportReceived {
 pub struct ContentRef {
     /// What kind of content.
     pub kind: ContentKind,
-    /// The account id of the post's author, or of the comment's writer, 32
+    /// The account id of the author of the post or the story, or of the
+    /// comment's writer, 32
     /// lowercase hex digits, or null once the hub deleted that account.
     pub author: Option<String>,
     /// The post id, 66 lowercase hex digits: the post, or the post the
     /// comment stands under. Read the post through `GET /posts/{post_id}`
     /// and the comment through `GET /moderation/cases/{case_id}/comment`.
-    pub post_id: String,
+    /// Absent for a story.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_id: Option<String>,
     /// For a comment only: the comment id, 66 lowercase hex digits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment_id: Option<String>,
+    /// For a story only: the story id, 66 lowercase hex digits. Read the
+    /// story through `GET /moderation/cases/{case_id}/story`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story_id: Option<String>,
 }
 
 /// An open case as the queue lists it.
@@ -148,13 +162,13 @@ pub enum CaseCommentState {
     Gone,
 }
 
-/// The key directory's answers a moderator needs to verify the comment,
-/// as the post's list serves them (section 9 of
-/// docs/protocol/comments.md).
+/// The key directory's answers a moderator needs to verify the comment or
+/// the story a case names, as the public reads serve them (section 9 of
+/// docs/protocol/comments.md and of docs/protocol/stories.md).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
-pub struct CaseCommentDirectory {
-    /// The key standing envelopes (structure type 49) of the device key
-    /// that signed the comment, in base64url without padding.
+pub struct CaseDirectory {
+    /// The key standing envelopes (structure type 49) of the device keys
+    /// that signed the content, in base64url without padding.
     pub key_standings: Vec<String>,
     /// The hub key certificate envelopes (structure type 48) of the hub
     /// media key that signed the record and of the hub directory key, in
@@ -185,7 +199,49 @@ pub struct CaseComment {
     /// published.
     pub published_at: Option<u64>,
     /// The directory answers to verify the comment, empty when gone.
-    pub directory: CaseCommentDirectory,
+    pub directory: CaseDirectory,
+}
+
+/// Whether the hub serves the story a case names now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CaseStoryState {
+    /// To everyone, until it ends.
+    Live,
+    /// To nobody: a moderator's removal withholds it until it ends.
+    Withheld,
+    /// To nobody: it ended. The hub keeps its signed bytes for the case, and
+    /// not the picture of an image story, whose storage ended with it.
+    Ended,
+    /// To nobody: the author or the account deletion removed it, or it ended
+    /// and its case needs it no more: 184 days have passed since the decision
+    /// and no complaint is open. A complaint after that finds no story. The
+    /// answer holds nothing of it.
+    Gone,
+}
+
+/// The story a case names, as the hub holds it now. The hub does not vouch
+/// for it: a client verifies the signatures, at the publication time in the
+/// record, since the story may have ended.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CaseStory {
+    /// The story's author, the `author` of the case, 32 lowercase hex
+    /// digits, or null once the hub deleted that account.
+    pub author: Option<String>,
+    /// Whether the hub serves the story now.
+    pub state: CaseStoryState,
+    /// The story envelope in base64url without padding, null when gone.
+    pub story: Option<String>,
+    /// The publication record in base64url without padding, null when gone.
+    pub record: Option<String>,
+    /// The manifest envelope of an image story in base64url without
+    /// padding, null for a text story, when gone, and once the author
+    /// deleted the manifest after the story's end.
+    pub manifest: Option<String>,
+    /// The content ids of the manifest's objects the hub delisted.
+    pub delisted: Vec<String>,
+    /// The directory answers to verify the story, empty when gone.
+    pub directory: CaseDirectory,
 }
 
 /// A case with its reports.
@@ -391,9 +447,10 @@ pub struct DecisionView {
     pub rule: Option<Category>,
     /// Whether the moderator chose to delist the removed post's media.
     pub delist_media: bool,
-    /// Whether the decision withheld the post: true for a removal of a
-    /// post the hub still held, false for no action and for a removal of
-    /// a post its author or the account deletion had removed before. A
+    /// Whether the decision withheld the content: true for a removal of
+    /// content the hub still held, false for no action, for a removal of
+    /// content its author or the account deletion had removed before, and
+    /// for one of a story that had ended. A
     /// removal that withheld nothing delisted nothing either.
     pub withheld: bool,
     /// The moderator's explanation.
@@ -473,9 +530,12 @@ pub struct StatementList {
     /// The statements about comments, newest first, each with a `content`
     /// of kind `comment`. Apart from `statements`, so that a client that
     /// knows only statements about posts shows none of them as one about a
-    /// post. The two lists together hold at most 50, and the cursor follows
-    /// the last of both.
+    /// post. The lists together hold at most 50, and the cursor follows
+    /// the last of all.
     pub comment_statements: Vec<Statement>,
+    /// The statements about stories, newest first, each with a `content` of
+    /// kind `story`, apart for the same reason and under the same bound.
+    pub story_statements: Vec<Statement>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
@@ -544,6 +604,20 @@ pub struct OwnReport {
     pub decision: Option<OwnReportDecision>,
 }
 
+/// A report of a story the caller sent, with the decision of its case.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OwnStoryReport {
+    /// The report id, 32 lowercase hex digits, as the confirmation gave
+    /// it.
+    pub report_id: String,
+    /// When the hub received the report, in seconds since the Unix epoch.
+    pub received_at: i64,
+    /// The story id the report named, 66 lowercase hex digits.
+    pub story_id: String,
+    /// The decision of the report's case, or null while the case is open.
+    pub decision: Option<OwnReportDecision>,
+}
+
 /// A page of the caller's reports.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OwnReportList {
@@ -551,9 +625,11 @@ pub struct OwnReportList {
     pub reports: Vec<OwnReport>,
     /// The reports of comments, newest first, each with `comment_id`.
     /// Apart from `reports`, so that a client that knows only reports of
-    /// posts shows none of them as a report of a post. The two lists
-    /// together hold at most 50, and the cursor follows the last of both.
+    /// posts shows none of them as a report of a post. The lists
+    /// together hold at most 50, and the cursor follows the last of all.
     pub comment_reports: Vec<OwnReport>,
+    /// The reports of stories, newest first, apart for the same reason.
+    pub story_reports: Vec<OwnStoryReport>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,

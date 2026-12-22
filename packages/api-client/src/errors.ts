@@ -640,6 +640,7 @@ export const moderationProblemCodes = [
   "reversal_not_built",
   "comment_not_found",
   "cannot_publish",
+  "story_not_found",
 ] as const;
 
 /**
