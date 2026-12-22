@@ -1,5 +1,10 @@
 {
   "platforms": ["apple", "android"],
-  "apple": { "modules": ["VaultModule"] },
-  "android": { "modules": ["ink.wolves.whitespace.vault.VaultModule"] }
+  "apple": { "modules": ["VaultModule", "SaveFileModule"] },
+  "android": {
+    "modules": [
+      "ink.wolves.whitespace.vault.VaultModule",
+      "ink.wolves.whitespace.vault.SaveFileModule"
+    ]
+  }
 }

@@ -567,7 +567,7 @@ export interface PublishOptions {
   /** The value as the store holds it now. */
   readonly pending: PendingPost;
   /** The bytes of the original with this content id, as the person picked them. */
-  readonly bytes: (contentId: string) => Promise<Uint8Array | Blob>;
+  readonly bytes: (contentId: string) => Promise<Uint8Array | Pick<Blob, "arrayBuffer">>;
   /**
    * Keeps each new value. The run calls it before its first request, to
    * take the value, and before every request that a new value describes,

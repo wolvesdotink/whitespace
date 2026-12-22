@@ -231,6 +231,7 @@ export class StoryDraftStore {
     } catch {
       prep = { ok: false, refusal: { kind: "undecodable" } };
     }
+    blob.release?.();
     // The text and the language may have changed meanwhile.
     const now = this.#draft;
     if (this.#stop.signal.aborted || now.kind !== "text") {

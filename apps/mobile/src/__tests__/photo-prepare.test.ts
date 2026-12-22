@@ -15,7 +15,7 @@ function encoder(
   const got: { mediaType: string; size: number }[] = [];
   const released: number[] = [];
   const encode: PhotoEncoder = async (source, mediaType, crop) => {
-    got.push({ mediaType, size: source.size });
+    got.push({ mediaType, size: source.length });
     const asked = crop(400, 300);
     const out = write(asked);
     return {

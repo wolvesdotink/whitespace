@@ -23,7 +23,7 @@ import {
 } from "react";
 import { useIntl } from "react-intl";
 import { AccessibilityInfo, AppState, Platform, StyleSheet, View } from "react-native";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Announcements } from "../components/Announcements";
 import { UnloadGuard } from "../compose/UnloadGuard";
 import { COSTS_PATH } from "../costs/routes";
@@ -201,6 +201,7 @@ function ThemedApp() {
  */
 function Navigation() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const { state } = useSession();
   const theme = useMemo(() => navigationTheme(colors), [colors]);
   // Onboarding replaces the tabs while this device can hold an account and
@@ -236,6 +237,17 @@ function Navigation() {
           withAccount={state.status === "signed_in"}
         />
       </View>
+      {/* Lists scroll to the top edge, so their text would run through the clock. */}
+      <View
+        style={{
+          position: "absolute",
+          top: 0,
+          width: "100%",
+          height: insets.top,
+          backgroundColor: colors.frame,
+          pointerEvents: "none",
+        }}
+      />
       {loading && <LoadingCover />}
       {state.status === "signed_in" && <Announcements api={state.api} />}
       {state.status === "signed_in" && <UnloadGuard api={state.api} />}

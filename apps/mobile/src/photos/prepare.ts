@@ -21,15 +21,25 @@ import {
   sniff,
 } from "./plan";
 
+/**
+ * What the app reads of a file: a `Blob` on the web, and the same calls over
+ * a file or memory on a phone, whose `Blob` takes no bytes.
+ */
+export type FileBytes = Pick<Blob, "size" | "arrayBuffer"> & {
+  slice(start: number, end: number): Pick<Blob, "arrayBuffer">;
+  /** Deletes the picker's own copy of the file, where it made one. */
+  release?(): void;
+};
+
 /** A file the person picked, as the platform's picker hands it over. */
-export type PickedPhoto = { readonly name: string; readonly blob: Blob };
+export type PickedPhoto = { readonly name: string; readonly blob: FileBytes };
 
 /**
  * A copy the platform's encoder wrote from decoded pixels: a JPEG of
  * `width` by `height`, with an address to draw it until `release`.
  */
 export type EncodedPhoto = {
-  readonly blob: Blob;
+  readonly blob: FileBytes;
   readonly width: number;
   readonly height: number;
   readonly uri: string;
@@ -41,11 +51,11 @@ export type EncodedPhoto = {
  * turn it, asks `crop` for the part to keep from the size it decoded, and
  * writes that part as a new JPEG (`PUBLISH_TYPE`) of `outWidth` by
  * `outHeight`, with no metadata of the source. Resolves `null` when it cannot decode or
- * encode. The web build's is in `webPhotos.ts`; the native builds have
- * none yet, and then the composer offers no photos.
+ * encode. The web build's is in `webPhotos.ts`, the phones' in
+ * `nativePhotos.ts`.
  */
 export type PhotoEncoder = (
-  source: Blob,
+  source: Uint8Array,
   mediaType: DecodedType,
   crop: (width: number, height: number) => Crop,
 ) => Promise<EncodedPhoto | null>;
@@ -60,7 +70,7 @@ export type PreparedPhoto = {
   readonly height: number;
   readonly aspect: AspectRatioCode;
   /** The bytes `publishPost` asks for by content id: the encoder's, never the picked file's. */
-  readonly blob: Blob;
+  readonly blob: FileBytes;
   readonly uri: string;
   readonly release: () => void;
 };
@@ -98,7 +108,7 @@ const HEAD_BYTES = 1024;
  * the photo's own shape when `aspect` is null, cropped around the centre.
  */
 export async function preparePhoto(
-  source: Blob,
+  source: FileBytes,
   aspect: AspectRatioCode | null,
   tools: PhotoTools,
 ): Promise<PhotoPrep> {
@@ -122,16 +132,12 @@ export async function preparePhoto(
     return { ok: false, refusal: { kind: "too_many_pixels" } };
   }
   const asked: { plan?: { readonly aspect: AspectRatioCode; readonly crop: Crop } } = {};
-  const encoded = await tools.encode(
-    new Blob([bytes], { type: kind.mediaType }),
-    kind.mediaType,
-    (width, height) => {
-      const frame = aspect ?? nearestAspect(width, height);
-      const crop = cropFor(width, height, frame);
-      asked.plan = { aspect: frame, crop };
-      return crop;
-    },
-  );
+  const encoded = await tools.encode(bytes, kind.mediaType, (width, height) => {
+    const frame = aspect ?? nearestAspect(width, height);
+    const crop = cropFor(width, height, frame);
+    asked.plan = { aspect: frame, crop };
+    return crop;
+  });
   if (encoded === null) return { ok: false, refusal: { kind: "undecodable" } };
   // The encoder must have asked for the crop and written exactly it, or
   // the block would state a frame the pixels do not have.

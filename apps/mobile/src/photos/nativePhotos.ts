@@ -1,0 +1,166 @@
+// The photo picker, the encoder and the image decoder of the iOS and Android
+// builds. All three work through files in the app's cache folder, which no
+// other app reads. Each file goes as soon as nothing needs it, and what a run
+// that ended early left behind goes at the next start (`clearImages`).
+
+import { headerSize } from "@whitespace/crypto/image-header";
+import type { ImageDecoder } from "@whitespace/crypto/web-decoder";
+import { Directory, File, Paths } from "expo-file-system";
+import { ImageManipulator, type ImageRef, SaveFormat } from "expo-image-manipulator";
+import {
+  launchImageLibraryAsync,
+  UIImagePickerPreferredAssetRepresentationMode,
+} from "expo-image-picker";
+import { PUBLISH_QUALITY } from "./plan";
+import type { FileBytes, PhotoEncoder, PickedPhoto } from "./prepare";
+
+const FOLDER = "whitespace-images";
+
+/** Deletes every image this app, its picker and its encoder keep in the cache folder. */
+export function clearImages(): void {
+  for (const name of [FOLDER, "ImagePicker", "ImageManipulator"]) {
+    const folder = new Directory(Paths.cache, name);
+    if (folder.exists) folder.delete();
+  }
+}
+
+let files = 0;
+
+function cacheFile(bytes: Uint8Array): File {
+  files += 1;
+  const file = new File(Paths.cache, FOLDER, `${files}`);
+  file.create({ intermediates: true, overwrite: true });
+  file.write(bytes);
+  return file;
+}
+
+function discard(file: File): void {
+  if (file.exists) file.delete();
+}
+
+/** A picked file, read from the disk when its bytes are needed: ten large ones do not fit in memory. */
+function onDisk(file: File): FileBytes {
+  return {
+    size: file.size,
+    arrayBuffer: () => file.arrayBuffer(),
+    slice: (start, end) => ({
+      arrayBuffer: async () => {
+        const handle = file.open();
+        try {
+          handle.offset = start;
+          return new Uint8Array(await handle.readBytes(end - start)).buffer;
+        } finally {
+          handle.close();
+        }
+      },
+    }),
+    release: () => discard(file),
+  };
+}
+
+/**
+ * The system's photo picker, which runs outside the app and hands over only
+ * the photos the person chose, so it needs no permission. iOS turns a HEIC
+ * photo into a JPEG, metadata included, which the encoder leaves out.
+ */
+export async function nativePickPhotos(multiple = true): Promise<readonly PickedPhoto[]> {
+  const picked = await launchImageLibraryAsync({
+    mediaTypes: ["images"],
+    allowsMultipleSelection: multiple,
+    orderedSelection: multiple,
+    preferredAssetRepresentationMode: UIImagePickerPreferredAssetRepresentationMode.Compatible,
+  });
+  return (picked.assets ?? []).map(({ uri, fileName }) => {
+    const file = new File(uri);
+    return { name: fileName ?? file.name, blob: onDisk(file) };
+  });
+}
+
+/**
+ * The most pixels a photo is decoded to: 56 MB in memory. A photo of 48 or
+ * 64 megapixels takes up to 256 MB in full, and once more for the crop, which
+ * ends the app on many phones. 14 megapixels still hold a crop of
+ * `PUBLISH_LONG_SIDE` in every frame of a photo of a camera's shape.
+ */
+const DECODE_PIXELS = 14_000_000;
+
+/** Decodes the image in `file`, turned by its orientation, to at most `pixels`. */
+function decode(file: File, stated: { width: number; height: number }, pixels: number) {
+  const scale = Math.sqrt(pixels / (stated.width * stated.height));
+  const side = Math.ceil(Math.max(stated.width, stated.height) * scale);
+  const limits = scale < 1 ? { maxWidth: side, maxHeight: side } : undefined;
+  return ImageManipulator.manipulate(file.uri, limits).renderAsync();
+}
+
+/**
+ * Writes the copy with the platform's JPEG encoder from the pixels of a
+ * bitmap, which has no place for the source's metadata.
+ */
+export const nativePhotoEncoder: PhotoEncoder = async (source, mediaType, crop) => {
+  const stated = headerSize(source, mediaType);
+  if (stated === null) return null;
+  const input = cacheFile(source);
+  const bitmaps: ImageRef[] = [];
+  try {
+    const decoded = await decode(input, stated, DECODE_PIXELS);
+    bitmaps.push(decoded);
+    const plan = crop(decoded.width, decoded.height);
+    const copy = await ImageManipulator.manipulate(decoded)
+      .crop({
+        originX: Math.floor(plan.x),
+        originY: Math.floor(plan.y),
+        width: Math.max(1, Math.floor(plan.width)),
+        height: Math.max(1, Math.floor(plan.height)),
+      })
+      .resize({ width: plan.outWidth, height: plan.outHeight })
+      .renderAsync();
+    bitmaps.push(copy);
+    const saved = await copy.saveAsync({ format: SaveFormat.JPEG, compress: PUBLISH_QUALITY });
+    const shown = new File(saved.uri);
+    // The bytes stay in memory: what is hashed is what is sent, whatever
+    // happens to the file, which only the preview draws.
+    const bytes = await shown.bytes();
+    const { width, height } = saved;
+    const release = () => discard(shown);
+    return { blob: inMemory(bytes), width, height, uri: shown.uri, release };
+  } catch {
+    return null;
+  } finally {
+    for (const bitmap of bitmaps) bitmap.release();
+    discard(input);
+  }
+};
+
+function inMemory(bytes: Uint8Array): FileBytes {
+  return {
+    size: bytes.length,
+    arrayBuffer: async () => new Uint8Array(bytes).buffer,
+    slice: (start, end) => inMemory(bytes.slice(start, end)),
+  };
+}
+
+/**
+ * Keeps verified bytes in a file for the screen, once the platform's decoder
+ * read them to a small bitmap. That shows whether the orientation turns the
+ * image; the size itself is the header's.
+ */
+export const nativeDecoder: ImageDecoder = async (bytes, mediaType) => {
+  const stated = headerSize(bytes, mediaType);
+  if (stated === null) return null;
+  const file = cacheFile(bytes);
+  try {
+    const small = await decode(file, stated, 64 * 64);
+    const turned = small.width > small.height !== stated.width > stated.height;
+    small.release();
+    return {
+      uri: file.uri,
+      width: turned ? stated.height : stated.width,
+      height: turned ? stated.width : stated.height,
+      bytes: bytes.length,
+      release: () => discard(file),
+    };
+  } catch {
+    discard(file);
+    return null;
+  }
+};

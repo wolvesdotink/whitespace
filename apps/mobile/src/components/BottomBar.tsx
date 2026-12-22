@@ -1,6 +1,6 @@
 import { SurfaceProvider, useTheme } from "@whitespace/ui";
 import type { ReactNode } from "react";
-import { View } from "react-native";
+import { KeyboardAvoidingView, Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 /**
@@ -14,8 +14,10 @@ export function BottomBar({ children, testID }: { children: ReactNode; testID?: 
   const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
   return (
     <SurfaceProvider surface="frame">
-      <View
+      <KeyboardAvoidingView
         testID={testID}
+        // iOS lays the keyboard over the screen; Android makes the screen smaller.
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={{
           backgroundColor: theme.colors.frame,
           paddingHorizontal: side,
@@ -36,7 +38,7 @@ export function BottomBar({ children, testID }: { children: ReactNode; testID?: 
         >
           {children}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </SurfaceProvider>
   );
 }

@@ -16,8 +16,14 @@ const ALLOWED: Record<string, readonly string[]> = {
   // The session wraps the client core's download for the account.
   downloadImage: ["session/controller.ts", "session/environment-types.ts", "images/read.ts"],
   // The environment provides the decoder; the session hands it to readImage.
-  decodeImage: ["session/environment.ts", "session/environment-types.ts", "session/controller.ts"],
+  decodeImage: [
+    "session/environment.ts",
+    "session/environment.native.ts",
+    "session/environment-types.ts",
+    "session/controller.ts",
+  ],
   webDecoder: ["session/environment.ts", "images/read.ts"],
+  nativeDecoder: ["session/environment.native.ts", "photos/nativePhotos.ts"],
   // The store is built with the session's read; the test world stands in for it.
   readImage: [
     "images/read.ts",

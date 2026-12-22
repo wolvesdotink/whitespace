@@ -176,6 +176,9 @@ export function Photo({
           <Image
             {...partID(testID, "bytes")}
             source={{ uri }}
+            // The caller owns the bytes and frees them; a phone would keep
+            // a copy of its own on the disk.
+            cachePolicy="memory"
             accessible={false}
             accessibilityLabel=""
             contentFit={fit}
