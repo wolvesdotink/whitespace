@@ -132,14 +132,25 @@ function unanswered(problem: Problem): boolean {
   }
 }
 
+/** Stops of a run that leave open whether the hub published the signed story. */
+function lostAnswer(reason: Waiting["reason"]): boolean {
+  return reason === "network" || reason === "unavailable" || reason === "unexpected";
+}
+
 /**
- * The draft after a run that returned `resumable`. A story sent before the
+ * The draft after a run that returned `resumable`; `lost` says whether the
+ * hub may have published the story with no answer. A story sent before the
  * person changed it stays unanswered until this one is signed.
  */
-function afterRun(draft: PhotoStory, resumable: ImageStoryResumable | null): PhotoStory {
+function afterRun(
+  draft: PhotoStory,
+  resumable: ImageStoryResumable | null,
+  lost: boolean,
+): PhotoStory {
   const next = { ...draft, resumable };
-  const earlier = draft.unanswered && !holdsSigned(draft);
-  return { ...next, unanswered: holdsSigned(next) || earlier };
+  const sameStory = holdsSigned(draft) === holdsSigned(next);
+  const open = draft.unanswered && sameStory;
+  return { ...next, unanswered: open || (lost && holdsSigned(next)) };
 }
 
 export class StoryDraftStore {
@@ -306,16 +317,17 @@ export class StoryDraftStore {
           this.#set({ ...withoutPhoto(draft), unanswered: false });
           return true;
         case "refused": {
-          // Settled: the next press makes a new story, as the sentence says.
           const { problem } = answer;
-          const next = problem.kind === "story_over" ? null : answer.resumable;
-          return this.#fail(afterRun(draft, next), problem);
+          // A story that is over is settled, and the next press makes a new one.
+          const keeps = problem.kind !== "story_over" && keepsStory(problem);
+          const next = keeps || !answer.resumable?.story ? answer.resumable : null;
+          return this.#fail(afterRun(draft, next, unanswered(problem)), problem);
         }
         case "retry": {
           const wait = autoWait(streak, answer.after);
           const dueAt = wait === null ? null : this.#clock.now() + wait;
           this.#set({
-            ...afterRun(draft, answer.resumable),
+            ...afterRun(draft, answer.resumable, lostAnswer(answer.reason)),
             status: { kind: "waiting", reason: answer.reason, dueAt },
           });
           if (wait === null) this.#announcer.say("compose.wait.stopped");

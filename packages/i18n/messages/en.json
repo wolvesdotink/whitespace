@@ -566,7 +566,7 @@
   "storyWriter.photo.shape": "This photo does not fit the frame of a story. Remove it and add another one.",
   "storyWriter.photo.no_room": "Your account has no room left for this photo. Delete older posts, then publish again.",
   "storyWriter.error.over": "Whitespace does not take this story any more. If it was published, you deleted it, or its 24 hours are over or end in a few minutes. Publishing again makes a new story.",
-  "storyWriter.mayBePublished": "This story may already be published: look under Stories on your profile, where you can delete it. Try again sends the same story and makes no second one.",
+  "storyWriter.mayBePublished": "This story may already be published: look under Stories on your profile, where you can delete it. Another try sends the same story and makes no second one.",
   "storyWriter.secondStory": "If the story you sent before went through, publishing now makes a second story.",
   "notifications.accountBody": "Notifications tell you when Whitespace decides something about your posts, your comments, your reports or your complaints.",
   "notifications.link": "Notifications",

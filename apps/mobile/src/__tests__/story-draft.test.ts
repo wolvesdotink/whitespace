@@ -79,6 +79,21 @@ it("goes on by itself with what the last run returned, and the hub holds one sto
   });
 });
 
+it("says that a story may be published only once a run of it had no answer", async () => {
+  const { store, memory, time, publish } = setup();
+  await store.addPhoto(hill);
+  const busy: ImageStoryStep = { kind: "retry", reason: "rate_limited", after: null, signed: true };
+  memory.imageStorySteps(busy, LOST, busy);
+  void publish();
+  await flush();
+  expect(store.getSnapshot().unanswered).toBe(false);
+  await time.advance(5_000);
+  expect(store.getSnapshot().unanswered).toBe(true);
+  // The hub's limit says nothing about the send before it.
+  await time.advance(10_000);
+  expect(store.getSnapshot().unanswered).toBe(true);
+});
+
 it("stops trying by itself after five runs, and a press starts the count again", async () => {
   const { store, memory, time, publish, said } = setup();
   await store.addPhoto(hill);
@@ -99,20 +114,22 @@ it("stops trying by itself after five runs, and a press starts the count again",
   expect(time.pending()).toEqual([5_000]);
 });
 
-it.each<[string, Problem, boolean, string | null]>([
-  ["a refusal the hub may have published under", { kind: "unexpected" }, true, "story-1"],
-  ["a refused picture", { kind: "story_photo", fault: "unreadable" }, false, "unsigned"],
-  ["a story that is over", { kind: "story_over" }, true, null],
+it.each<[string, Problem, boolean, string | null, boolean]>([
+  ["a failure the hub may have published under", { kind: "unexpected" }, true, "story-1", true],
+  ["a clock the hub refuses", { kind: "clock" }, true, "story-1", false],
+  ["a refused picture", { kind: "story_photo", fault: "unreadable" }, false, "unsigned", false],
+  ["a story that is over", { kind: "story_over" }, true, null, false],
+  ["a device the hub no longer accepts", { kind: "device_not_accepted" }, true, null, false],
 ])(
   "after %s, says why and gives the next press what it needs",
-  async (_, problem, signed, next) => {
+  async (_, problem, signed, next, unanswered) => {
     const { store, memory, given, publish } = setup();
     await store.addPhoto(hill);
     memory.imageStorySteps({ kind: "refused", problem, signed });
     expect(await publish()).toBe(false);
     expect(store.getSnapshot()).toMatchObject({
       status: { kind: "open", problem },
-      unanswered: next === "story-1",
+      unanswered,
     });
     await publish();
     expect(given()).toEqual([null, next]);
