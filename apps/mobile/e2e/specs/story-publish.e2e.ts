@@ -203,6 +203,7 @@ test("a person publishes a photo as a story, described, and another account sees
   await pick();
   await description.fill(HILLS);
   await expectDrawn(page, "story-preview", HILLS);
+  await writer.getByRole("checkbox", { name: text("storyWriter.advertising") }).click();
   await expectNoHorizontalOverflow(page, "story writer with a photo");
   await shoot(page, "story writer with a photo");
   await walkScreen(page, "story writer with a photo");
@@ -225,4 +226,5 @@ test("a person publishes a photo as a story, described, and another account sees
     .getByRole("link", { name: text("stories.open") })
     .click();
   await expectDrawn(reader.page, "story", HILLS);
+  await expect(reader.page.getByTestId("story-advertising")).toBeInViewport();
 });
