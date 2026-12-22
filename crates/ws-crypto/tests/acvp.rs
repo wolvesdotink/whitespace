@@ -13,6 +13,17 @@ use ws_crypto::{
     SigningContext, SigningKey, VerifyingKey,
 };
 
+/// ACVP vectors may carry an empty context, which `SigningContext::new`
+/// now refuses. Use `mls()` for the empty case.
+fn acvp_context(ctx: &Option<String>) -> SigningContext {
+    let bytes = hex(ctx);
+    if bytes.is_empty() {
+        SigningContext::mls()
+    } else {
+        SigningContext::new(leak(bytes))
+    }
+}
+
 // Tags from the table in the crate docs. Spelled out here so that a change
 // to the wire format breaks these tests.
 fn kem_tags(parameter_set: &str) -> (KemAlgorithm, u8, u8) {
@@ -120,7 +131,7 @@ fn ml_dsa_signature_verification() {
         for case in &group.tests {
             let expected = case.test_passed.expect("testPassed present");
             let key = VerifyingKey::from_bytes(&tagged(vk_tag, &hex(&case.pk))).expect("valid key");
-            let context = SigningContext::new(leak(hex(&case.context)));
+            let context = acvp_context(&case.context);
             let verified = Signature::from_bytes(&tagged(sig_tag, &hex(&case.signature)))
                 .and_then(|sig| key.verify(&context, &hex(&case.message), &sig));
             assert_eq!(
@@ -148,7 +159,7 @@ fn ml_dsa_generated_signatures_verify() {
             let key = VerifyingKey::from_bytes(&tagged(vk_tag, &hex(&case.pk))).expect("valid key");
             let sig = Signature::from_bytes(&tagged(sig_tag, &hex(&case.signature)))
                 .expect("valid signature encoding");
-            let context = SigningContext::new(leak(hex(&case.context)));
+            let context = acvp_context(&case.context);
             key.verify(&context, &hex(&case.message), &sig)
                 .unwrap_or_else(|e| panic!("tcId {}: {e}", case.tc_id));
             tally.cases += 1;

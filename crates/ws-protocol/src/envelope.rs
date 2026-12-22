@@ -41,8 +41,8 @@ pub const ENVELOPE_VERSION: u8 = 1;
 pub const ENVELOPE_HEADER_LEN: usize = 42;
 
 /// The signature parameter set of every storage structure, of every
-/// identity structure a device key signs, of posts and their publication
-/// records, of comments and their records, and of the answers the hub directory key signs. Structures
+/// identity structure a device key signs, of posts, stories and their
+/// publication records, of comments and their records, and of the answers the hub directory key signs. Structures
 /// that an account root key or the hub root key signs use ML-DSA-87, see
 /// [`StructureType::signature_algorithm`].
 pub const SIGNATURE_ALGORITHM: SignatureAlgorithm = SignatureAlgorithm::MlDsa65;
@@ -105,6 +105,8 @@ pub enum StructureType {
     /// A provider entry of the key directory, signed by the hub directory
     /// key. Code 51.
     ProviderEntry,
+    /// An MLS key certificate, signed by a device key. Code 19.
+    MlsKeyCertificate,
 }
 
 impl StructureType {
@@ -127,6 +129,7 @@ impl StructureType {
             Self::Comment => 64,
             Self::CommentRecord => 65,
             Self::HubKeyCertificate => 48,
+            Self::MlsKeyCertificate => 19,
             Self::KeyStanding => 49,
             Self::RootKeyStatement => 50,
             Self::ProviderEntry => 51,
@@ -163,6 +166,9 @@ impl StructureType {
             Self::KeyStanding => SigningContext::new(b"whitespace/directory/v1/key-standing"),
             Self::RootKeyStatement => SigningContext::new(b"whitespace/directory/v1/root-key"),
             Self::ProviderEntry => SigningContext::new(b"whitespace/directory/v1/provider"),
+            Self::MlsKeyCertificate => {
+                SigningContext::new(b"whitespace/identity/v1/messaging-key-certificate")
+            }
         }
     }
 
@@ -191,7 +197,8 @@ impl StructureType {
             | Self::CommentRecord
             | Self::KeyStanding
             | Self::RootKeyStatement
-            | Self::ProviderEntry => SIGNATURE_ALGORITHM,
+            | Self::ProviderEntry
+            | Self::MlsKeyCertificate => SIGNATURE_ALGORITHM,
         }
     }
 }
@@ -220,7 +227,7 @@ pub(crate) trait Codec: Sized {
 /// [`Post`], a [`Publication`], a [`Story`], a [`Comment`], a [`CommentRecord`], or one
 /// of the directory structures
 /// [`HubKeyCertificate`], [`KeyStanding`], [`RootKeyStatement`] and
-/// [`ProviderEntry`]. Other crates cannot implement it.
+/// [`ProviderEntry`], or an [`MlsKeyCertificate`]. Other crates cannot implement it.
 ///
 /// The trait gives no access to the payload codec, so a generic function
 /// cannot read the contents of an envelope it has not verified:
@@ -252,6 +259,7 @@ pub(crate) trait Codec: Sized {
 /// [`KeyStanding`]: crate::directory::KeyStanding
 /// [`RootKeyStatement`]: crate::directory::RootKeyStatement
 /// [`ProviderEntry`]: crate::directory::ProviderEntry
+/// [`MlsKeyCertificate`]: crate::identity::MlsKeyCertificate
 pub trait Structure: private::Sealed {
     /// The structure type in the envelope header.
     const STRUCTURE_TYPE: StructureType;
