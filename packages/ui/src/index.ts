@@ -34,6 +34,7 @@ export {
   textPostLayout,
 } from "./components/TextCard";
 export { TextField, type TextFieldProps } from "./components/TextField";
+export { TextLink } from "./components/TextLink";
 export { Icon, type IconProps } from "./icons/Icon";
 export { ICON_LIST, type IconName } from "./icons/icon-list";
 export { Logo, type LogoProps } from "./Logo";
