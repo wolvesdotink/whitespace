@@ -883,9 +883,9 @@ These are undecided. Each lists the constraints this document puts on the answer
 
 These are changes in other protocol documents that this document assumes but does not make. Each is a task for a separate change.
 
-1. **Identity protocol, section 6.** Type code 19 and the context string `whitespace/identity/v1/messaging-key-certificate` are already reserved. The identity protocol must add the MLS key certificate structure definition from section 5.2 of this document, or reference this document for it.
+1. **Identity protocol, section 6.** Done. The identity protocol references this document's section 5.2 for the MLS key certificate definition. The structure types table in identity section 7.3 lists code 19.
 
-2. **Identity protocol, `ws-crypto`.** Every non-MLS purpose MUST use a nonempty FIPS 204 context string. `SigningContext::new` currently accepts the empty context. It should refuse it, and a new constructor (such as `SigningContext::mls()`) should produce the empty context exclusively for MLS signing. Decision 0002, answer 7, already says this.
+2. **Identity protocol, `ws-crypto`.** Done. `SigningContext::new` refuses the empty context. `SigningContext::mls()` produces it exclusively for MLS signing.
 
 3. **Storage protocol, section 7.1.** Media type code 32 for `application/octet-stream` is not in the current table. The storage protocol must add it, or define a range for protocol extensions.
 
@@ -893,7 +893,7 @@ These are changes in other protocol documents that this document assumes but doe
 
 5. **Moderation protocol, section 5.** The moderation protocol (`docs/protocol/moderation.md`) reports one post or one comment, and `delist_media` in section 5 is tied to a post's manifest. Reports of messages are a new kind of report it must support: the reporter sends the plaintext, the opening key, the hub's tag and the tagged fields instead of a post id or comment id. The moderator computes the commitment and then checks the tag over it (section 12.4). Delisting of an encrypted attachment by content id requires that `delist_media` work without a manifest, which is a change to the moderation protocol. The moderation protocol must define what the reported person is told: the same statement of reasons as for a post, without revealing the reporter.
 
-6. **Identity protocol, section 7.3.** The structure types and context strings table should include code 19 with its full definition, once the MLS key certificate is finalized.
+6. **Identity protocol, section 7.3.** Done. The table lists code 19 with its signer, parameter set and context string.
 
 7. **`crates/ws-crypto`: keyed BLAKE3.** The franking commitment (section 12.2) uses BLAKE3 in keyed mode. `crates/ws-crypto` has no keyed BLAKE3 today. It must be added before the franking step (section 19, step 6).
 
