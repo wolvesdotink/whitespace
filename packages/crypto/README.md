@@ -149,6 +149,7 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `createViewerState(hubRootKey, clock?)` | An empty directory state for verifying posts. `clock` defaults to `systemClock`. |
 | `restoreViewerState(hubRootKey, stored, clock?)` | A stored viewer state. Only pass bytes from storage this device trusts (directory protocol section 10.4). A stored floor past `maxUnixSeconds` fails with `invalid_input`. |
 | `contentId(data)`, `contentIdText(data)` | The content id of bytes. |
+| `sha256Text(data)` | The SHA-256 of bytes, which is how the hub names a text of its terms. |
 | `postIdText(envelope)` | The post id of a post envelope. |
 | `hubAudience(hubRootKey)` | The audience of a hub. |
 | `checkPostDraft(draft)` | The first fault of a `PostDraft` with its block, or `null`: every check of `signManifest` and `signPost` that needs no key, so the app learns them before it uploads. |

@@ -331,7 +331,7 @@ export async function createAccount(
   checkHubKey(crypto, options.hubRootKey);
   await checkSlotFree(options.store);
   const unsigned = createApiClient({ baseUrl: options.baseUrl, ...transportOf(options) });
-  const terms = options.terms && (await acceptanceOf(options.terms));
+  const terms = options.terms && acceptanceOf(crypto, options.terms);
 
   const rootKey = crypto.generateRootKey();
   let held: Held;
@@ -427,10 +427,9 @@ async function findAccount(
 }
 
 /** The hub writes compact JSON, so writing the parsed text again gives the bytes it answered with. */
-async function acceptanceOf({ text, minimumAge }: AcceptedTerms): Promise<Acceptance> {
+function acceptanceOf(crypto: WhitespaceCrypto, { text, minimumAge }: AcceptedTerms): Acceptance {
   const body = new TextEncoder().encode(JSON.stringify(text));
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", body);
-  return { version: toHex(new Uint8Array(digest)), minimum_age: minimumAge };
+  return { version: crypto.sha256Text(body), minimum_age: minimumAge };
 }
 
 async function checkSlotFree(store: SecretStore): Promise<void> {

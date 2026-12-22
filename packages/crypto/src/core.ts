@@ -1560,6 +1560,11 @@ export class WhitespaceCrypto {
     return call(() => this.#module.contentIdText(data));
   }
 
+  /** The SHA-256 of `data`, 64 lowercase hex digits. */
+  sha256Text(data: Uint8Array): string {
+    return call(() => this.#module.sha256Text(data));
+  }
+
   /** The post id of a post envelope, 66 lowercase hex digits. */
   postIdText(envelope: Uint8Array): string {
     return call(() => this.#module.postIdText(envelope));
