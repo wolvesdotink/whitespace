@@ -91,7 +91,7 @@ export function postItem(
   switch (post.kind) {
     case "text": {
       const date = intl.formatDate(new Date(post.publishedAt * 1000), { dateStyle: "medium" });
-      const blocks = blocksOf(post.parts);
+      const blocks = blocksOf(post.parts, intl);
       // A post of text alone keeps the text card, which sets short text large.
       if (blocks.every((block) => block.kind === "text")) {
         return {
@@ -110,21 +110,22 @@ export function postItem(
         kind: "notice",
         text: intl.formatMessage({ id: "timeline.unverified" }),
       };
-    case "unsupported":
-      return {
-        id: post.id,
-        kind: "notice",
-        text: intl.formatMessage({ id: "timeline.unsupported" }),
-      };
   }
 }
 
 /** The parts of a post in order, with images that follow each other as one run. */
-function blocksOf(parts: readonly PostPart[]): TimelineBlock[] {
+function blocksOf(parts: readonly PostPart[], intl: IntlShape): TimelineBlock[] {
   const blocks: TimelineBlock[] = [];
   for (const part of parts) {
     if (part.kind === "text") {
       blocks.push({ kind: "text", text: part.text });
+      continue;
+    }
+    if (part.kind === "unsupported") {
+      blocks.push({
+        kind: "unsupported",
+        text: intl.formatMessage({ id: "timeline.unsupported" }),
+      });
       continue;
     }
     const last = blocks.at(-1);

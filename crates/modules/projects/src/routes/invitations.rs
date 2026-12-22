@@ -168,7 +168,7 @@ pub(super) async fn remove_project_invitation(
     invitations::remove(
         state.pool(),
         standing(&state)?,
-        &signed.caller().account(),
+        &signed.caller(),
         &project,
         &invitation,
     )

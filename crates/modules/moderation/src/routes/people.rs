@@ -136,7 +136,7 @@ fn statement_view(statement: store::Statement) -> Statement {
         law: law.map(str::to_owned),
         rule,
         explanation: decided.decision.explanation,
-        media_delisted: decided.decision.ruling.delists_media(),
+        media_delisted: decided.withheld && decided.decision.ruling.delists_media(),
         complaint: statement.complaint,
         reversed_at: statement.reversed_at,
     }

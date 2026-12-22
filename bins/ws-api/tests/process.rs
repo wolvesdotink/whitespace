@@ -252,7 +252,8 @@ fn http_get(addr: SocketAddr, path: &str) -> std::io::Result<u16> {
 
 #[sqlx::test(migrations = false)]
 async fn serves_until_sigterm_then_exits_cleanly(pool: PgPool) {
-    let mut server = Server::start(&database_url(&pool));
+    let texts = [("WS_API_LEGAL_TEXTS_DIR", common::LEGAL_TEXTS.to_owned())];
+    let mut server = Server::start_with(&database_url(&pool), KeyFiles::valid(), &texts);
     let listening = server.wait_for_log("listening");
     let addr: SocketAddr = listening["fields"]["addr"]
         .as_str()
@@ -265,6 +266,7 @@ async fn serves_until_sigterm_then_exits_cleanly(pool: PgPool) {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert_eq!(http_get(addr, "/healthz").ok(), Some(200));
+    assert_eq!(http_get(addr, "/legal/terms/en").ok(), Some(200));
 
     // The process migrated the database before it started serving.
     let migrated: bool = sqlx::query_scalar("SELECT to_regclass('ws_core.events') IS NOT NULL")
@@ -658,6 +660,10 @@ async fn enter_costs_refuses_a_database_not_at_its_version(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn the_hub_closes_the_cost_month_that_ended(pool: PgPool) {
     let mut server = Server::start(&database_url(&pool));
+    // This hub has no legal texts, which the operator learns from the log.
+    server.wait_for_log(
+        "this hub publishes no legal texts: set WS_API_LEGAL_TEXTS_DIR before it opens to people",
+    );
     let closed = server.wait_for_log("cost month closed");
     assert_eq!(closed["fields"]["accounts"], 0, "{closed}");
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM costs.month_accounts")

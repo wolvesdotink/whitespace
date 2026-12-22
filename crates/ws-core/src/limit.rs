@@ -137,6 +137,8 @@ classes! {
     MediaManifest = "media_manifest",
     /// The platform's public cost numbers.
     CostRead = "cost_read",
+    /// The operator's legal texts.
+    LegalRead = "legal_read",
     /// Sending and deleting comments. Each comment sent costs a review.
     CommentWrite = "comment_write",
     /// A post's author hiding a comment under the post and showing it
@@ -233,6 +235,7 @@ impl LimitClass {
             | LimitClass::PostRead
             | LimitClass::KeyDirectory
             | LimitClass::CostRead
+            | LimitClass::LegalRead
             | LimitClass::Staff
             | LimitClass::ProfileSearch
             | LimitClass::PaymentWebhook => false,
@@ -243,26 +246,29 @@ impl LimitClass {
     /// to a route of the class. The identity module's
     /// [`RequestVerifier`](crate::RequestVerifier) refuses every other one.
     ///
-    /// Reads are open, and so is `DELETE`, which takes back what the account
-    /// put there. A new class needs its answer here before it compiles.
+    /// Reads are open. A new class needs its answer here before it compiles.
+    /// A route that is open here and lets some requests reach others refuses
+    /// those itself, with
+    /// [`Caller::refuse_suspended`](crate::Caller::refuse_suspended).
     pub fn open_to_suspended(self, method: &Method) -> bool {
-        if matches!(*method, Method::GET | Method::HEAD | Method::DELETE) {
+        if matches!(*method, Method::GET | Method::HEAD) {
             return true;
         }
         match self {
             // What others see, what reaches them unasked, and what costs
-            // the hub storage or work for either.
+            // the hub storage or work for either. In these classes `DELETE`
+            // takes back what the account put there, or its membership.
             LimitClass::ProfileWrite
             | LimitClass::Follow
             | LimitClass::Like
             | LimitClass::PostWrite
-            | LimitClass::MediaGrant
             | LimitClass::MediaManifest
             | LimitClass::CommentWrite
+            | LimitClass::InvitationWrite => *method == Method::DELETE,
+            LimitClass::MediaGrant
             | LimitClass::OrganisationWrite
             | LimitClass::WebsiteCheck
             | LimitClass::ProjectWrite
-            | LimitClass::InvitationWrite
             | LimitClass::PaymentSetup
             | LimitClass::SupportWrite
             | LimitClass::GroupCreate
@@ -290,6 +296,7 @@ impl LimitClass {
             | LimitClass::PostRead
             | LimitClass::KeyDirectory
             | LimitClass::CostRead
+            | LimitClass::LegalRead
             | LimitClass::Staff
             | LimitClass::ProfileSearch
             | LimitClass::PaymentWebhook => true,

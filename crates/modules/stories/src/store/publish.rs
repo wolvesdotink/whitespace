@@ -106,7 +106,7 @@ async fn decide(
     }
     .filter(|receipt| !receipt.is_deleted());
     let signer = signed.signer_key_id();
-    let keys = lock_signers(conn, directory, hub, signer, receipt.as_ref()).await?;
+    let keys = lock_signers(conn, directory, hub, &account, signer, receipt.as_ref()).await?;
     let now = directory.hub_clock(conn).await?;
     let published_at = match &earlier {
         Some((_, stored_at, _)) => time_from_db(*stored_at)?,
@@ -185,7 +185,7 @@ async fn decide(
     Ok(Outcome::Published(record))
 }
 
-/// Locks the story's signing key `signer` and the one that signed the
+/// Locks for `caller` the story's signing key `signer` and the one that signed the
 /// manifest of `receipt`, shared, in ascending key id order, as an account
 /// deletion takes them. Returns the keys that can count, each with its
 /// account and standing: a key the hub has no record of, or that a hub key
@@ -194,6 +194,7 @@ async fn lock_signers(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
+    caller: &AccountId,
     signer: KeyId,
     receipt: Option<&ManifestReceipt>,
 ) -> Result<Vec<(VerifyingKey, AccountId, KeyStatus)>, Failure> {
@@ -204,7 +205,7 @@ async fn lock_signers(
     let hub_keys = hub.certified_hub_keys(&ids);
     let mut keys = Vec::with_capacity(ids.len());
     for id in &ids {
-        let Some(record) = directory.lock_publishing_key(conn, id).await? else {
+        let Some(record) = directory.lock_publishing_key(conn, caller, id).await? else {
             continue;
         };
         if hub_keys.contains(id) {

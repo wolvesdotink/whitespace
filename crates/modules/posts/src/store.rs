@@ -584,7 +584,9 @@ pub(crate) async fn publish(
     // account deletion of the identity module takes them exclusively.
     let mut standings = Vec::new();
     for key in check::signers(signed.signer_key_id(), receipt.as_ref()) {
-        let standing = directory.lock_publishing_key(&mut tx, &key).await?;
+        let standing = directory
+            .lock_publishing_key(&mut tx, &account, &key)
+            .await?;
         // A device key that a retained hub key certificate also names is
         // left out by a verifier (section 10.3 of
         // docs/protocol/directory.md, step 5), so the hub treats it as a

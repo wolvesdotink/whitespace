@@ -4,7 +4,7 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::HeaderValue;
 use sqlx::PgPool;
 use ws_core::{AppState, Caller, Problem, RequestVerifier, UnverifiedRequest, VerifyFuture};
 use ws_crypto::VerifyingKey;
@@ -17,10 +17,6 @@ use crate::clock::{Clock, SystemClock};
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::store;
-
-/// The problem code of a signed request that a suspended account may not
-/// send. The problem's `until` says when the suspension ends.
-pub const ACCOUNT_SUSPENDED: &str = "account_suspended";
 
 /// The identity module's [`RequestVerifier`]. Put it into the app state
 /// with [`AppState::with_request_verifier`](ws_core::AppState::with_request_verifier),
@@ -40,7 +36,7 @@ pub const ACCOUNT_SUSPENDED: &str = "account_suspended";
 ///    the key's lock held, check that the key still acts and record the
 ///    nonce.
 /// 5. Refuse a request of a suspended account with 403
-///    [`ACCOUNT_SUSPENDED`] and the end as `until`, unless its route is
+///    `account_suspended` and the end as `until`, unless its route is
 ///    open to suspended accounts. The nonce is spent all the same.
 ///
 /// Every other refusal is a problem with the error code of the specification and
@@ -118,18 +114,12 @@ impl IdentityVerifier {
 
         let verified = self.verify_with_key(&signature, &device_key, &account, &request)?;
         let suspended_until = store::accept_request(pool, &verified, &self.env).await?;
-        if let Some(until) = suspended_until
-            && !request.open_to_suspended
-        {
-            return Err(Problem::new(StatusCode::FORBIDDEN)
-                .with_code(ACCOUNT_SUSPENDED)
-                .with_detail(
-                    "A moderator suspended the account until the time in until. The statement \
-                     of reasons is at GET /moderation/statements.",
-                )
-                .with_until(until));
+        let caller =
+            Caller::new(verified.account(), verified.key_id()).with_suspension(suspended_until);
+        if !request.open_to_suspended {
+            caller.refuse_suspended()?;
         }
-        Ok(Caller::new(verified.account(), verified.key_id()))
+        Ok(caller)
     }
 
     /// Steps 1 to 7 of section 10.6 with `device_key` as the signer's key,

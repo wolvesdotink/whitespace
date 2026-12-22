@@ -371,6 +371,26 @@ async fn blocks_and_the_two_of_a_direct_chat_bound_who_joins(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_suspended_account_goes_on_with_its_chats_and_reaches_nobody_new(pool: PgPool) {
+    let site = site(pool).await;
+    let [mut alice, mut bob, carol, phone] = [1, 2, 3, 1].map(|n| site.device(account(n)));
+    group(&site, &mut alice, 7, &mut [&mut bob]).await;
+    open(&mut alice, 7);
+    let until = UnixTime::from_secs(START + 1);
+    site.others.world().suspended.insert(account(1), until);
+    let stranger = change(&mut alice, &[&carol], &[]);
+    let refused = commit(&site, &alice, 7, &stranger).await;
+    refused.assert_refused(403, "account_suspended");
+    let refused = site.fetch(&alice, account(3)).await;
+    refused.assert_refused(403, "account_suspended");
+    site.fetch(&alice, account(1)).await.assert(StatusCode::OK);
+    hub::drop_pending(&mut alice.client);
+    let own = change(&mut alice, &[&phone], &[]);
+    let added = commit(&site, &alice, 7, &own).await;
+    added.assert(StatusCode::OK);
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_revoked_device_and_a_deleted_account_neither_commit_nor_join(pool: PgPool) {
     let site = site(pool).await;
     let [mut alice, mut bob, tablet, erin] = [1, 2, 2, 5].map(|n| site.device(account(n)));
