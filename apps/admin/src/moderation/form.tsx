@@ -33,6 +33,9 @@ export interface Sending<B> {
   clear(): void;
   /** Closes the question, with `refusal` above the fields when it no longer fits the case. */
   back(refusal: AdminMessageId | null): void;
+  /** Empties the form after an answer; the form itself says where focus goes. */
+  reset(): void;
+  /** Sends one request at a time: a second call while one is out does nothing. */
   send(body: B, asked: boolean): Promise<void>;
   readonly question: RefObject<ComponentRef<typeof View> | null>;
   readonly button: RefObject<ComponentRef<typeof Pressable> | null>;
@@ -58,6 +61,8 @@ export function useSending<B, F, D>(
   const button = useRef<ComponentRef<typeof Pressable>>(null);
   // Set when the button that decides is to take focus once it shows again.
   const toButton = useRef(false);
+  // A second press can arrive before the disabled button is drawn.
+  const out = useRef(false);
   const abort = useRef(new AbortController());
   useEffect(() => () => abort.current.abort(), []);
   useEffect(() => {
@@ -67,8 +72,12 @@ export function useSending<B, F, D>(
   }, [stage]);
 
   const send = async (body: B, asked: boolean) => {
+    if (out.current) return;
+    out.current = true;
     setStage({ kind: "sending", body, asked });
-    const answer = await request(body, abort.current.signal);
+    const answer = await request(body, abort.current.signal).finally(() => {
+      out.current = false;
+    });
     if (abort.current.signal.aborted) return;
     if (answer.ok) return on.done(answer.data);
     const sent = await meaning(answer.error, body, abort.current.signal);
@@ -105,6 +114,7 @@ export function useSending<B, F, D>(
       toButton.current = true;
       setStage({ kind: "editing", refusal });
     },
+    reset: () => setStage({ kind: "editing", refusal: null }),
     send,
     question,
     button,

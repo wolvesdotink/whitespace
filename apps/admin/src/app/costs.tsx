@@ -52,6 +52,8 @@ function CostsForm({ client }: { client: StaffClient }) {
   const monthField = useRef<Input>(null);
   const correctsField = useRef<Input>(null);
   const amountField = useRef<Input>(null);
+  // The empty field that takes focus once its sentence stands under it.
+  const toField = useRef<Input>(null);
   const sending = useSending(
     (body: NewEntry, signal) => client.enterCosts([body], signal),
     sentOf,
@@ -61,7 +63,7 @@ function CostsForm({ client }: { client: StaffClient }) {
         announce(key);
         setSuccess(key);
         setDraft(EMPTY_DRAFT);
-        sending.back(null);
+        sending.reset();
       },
       first: () => {
         setErrors({ id: "costs.error.conflict" });
@@ -74,6 +76,12 @@ function CostsForm({ client }: { client: StaffClient }) {
   useEffect(() => {
     if (success !== null) webElement(idField.current)?.focus();
   }, [success]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the sentences are drawn
+  useEffect(() => {
+    webElement(toField.current)?.focus();
+    toField.current = null;
+  }, [errors]);
 
   const locked = sending.stage.kind !== "editing";
 
@@ -91,7 +99,7 @@ function CostsForm({ client }: { client: StaffClient }) {
     setErrors(Object.fromEntries(missing.map((field) => [field, "costs.required"])));
     if (first === undefined) return sending.ask(bodyOf(draft));
     const inputs = { id: idField, month: monthField, corrects: correctsField, amount: amountField };
-    webElement(inputs[first].current)?.focus();
+    toField.current = inputs[first].current;
   };
 
   const errorOf = (field: Field) => {

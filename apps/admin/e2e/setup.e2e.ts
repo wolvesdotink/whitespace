@@ -953,15 +953,25 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const costsHeld = new Promise<void>((resolve) => {
     releaseCosts = resolve;
   });
+  let costsSent = 0;
   await page.route("**/costs/entries", async (route) => {
-    if (route.request().method() === "POST") await costsHeld;
+    if (route.request().method() === "POST") {
+      costsSent += 1;
+      await costsHeld;
+    }
     await route.continue();
   });
-  await page.getByRole("button", { name: en["costs.confirm"] }).click();
+  // Two presses before the page draws the button as disabled send one request.
+  await page.getByRole("button", { name: en["costs.confirm"] }).evaluate((confirm) => {
+    if (!(confirm instanceof HTMLElement)) throw new Error("the button is no element");
+    confirm.click();
+    confirm.click();
+  });
   await expect(page.getByRole("button", { name: en["costs.sending"] })).toBeVisible();
   releaseCosts();
   await expectAnnounced(page, "announcement", en["costs.added"]);
   await expect(page.getByTestId("costs-success")).toHaveText(en["costs.added"]);
+  expect(costsSent).toBe(1);
   await page.unroute("**/costs/entries");
   // After an addition the form is empty for the next entry and the id field has focus.
   await expect(costsId).toHaveValue("");
