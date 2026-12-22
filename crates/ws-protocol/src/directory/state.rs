@@ -761,8 +761,9 @@ impl DirectoryState {
     /// [`Error::ClockWentBack`] if `now` is earlier than the clock floor,
     /// [`Error::Malformed`] for a record with unknown flags, without a
     /// role, with a bound but not the proof role, cut short in its bound,
-    /// or in the format before roles, then the envelope parse errors, [`Error::WrongStructureType`] and the
-    /// payload errors, [`Error::Malformed`] for an answer without a
+    /// or in the format before roles, then the envelope parse errors,
+    /// [`Error::WrongStructureType`], [`Error::UnsupportedAlgorithm`] and
+    /// the payload errors, [`Error::Malformed`] for an answer without a
     /// revocation, and the errors of steps 6 to 8 of section 11.3.
     pub fn restore_revocation(&mut self, bytes: &[u8], now: UnixTime) -> Result<(), Error> {
         self.advance(now)?;
