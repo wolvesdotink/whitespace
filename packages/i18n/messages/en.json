@@ -132,7 +132,7 @@
   "timeline.emptyTitle": "No posts yet",
   "timeline.emptyBody": "Your posts will show here, newest first.",
   "timeline.unverified": "This post could not be checked, so it is not shown.",
-  "timeline.unsupported": "This post has content this version cannot show yet.",
+  "timeline.unsupported": "This part of the post needs a newer version of the app: reload the page in a browser, or update the app on a phone.",
   "timeline.imageWithoutAlt": "An image without a description.",
   "account.title": "Your account",
   "account.body": "Signing out deletes this device's key and tells Whitespace to stop accepting it.",
