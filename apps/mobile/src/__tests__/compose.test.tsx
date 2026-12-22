@@ -102,6 +102,18 @@ it("sends the device's language unless the person changes it", async () => {
   expect(memory.prepared).toEqual([{ blocks: [{ kind: "text", text: RTL_TEXT }], language: "de" }]);
 });
 
+it("marks the post as advertising once the person says so", async () => {
+  const memory = memoryApi();
+  await renderCompose(memory.api);
+  const choice = screen.getByRole("checkbox", { name: en["compose.advertising"] });
+  expect(choice).not.toBeChecked();
+  await fireEvent.press(choice);
+  await fireEvent.changeText(field(), "New shoes.");
+  await fireEvent.press(post());
+  expect(await screen.findByText("profile screen")).toBeOnTheScreen();
+  expect(memory.world.posts.get(OWN)).toMatchObject([{ paidPartnership: true }]);
+});
+
 it("can leave the language out", async () => {
   const memory = memoryApi();
   await renderCompose(memory.api);

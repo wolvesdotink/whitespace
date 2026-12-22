@@ -58,6 +58,7 @@
 //! | [`accept_request`], [`record_revocation`] | | | one `FOR NO KEY UPDATE` | last | |
 //! | [`lock_key_standing`], [`lock_recorded_device`], for another module | | | one `FOR SHARE` | the caller's, last | |
 //! | [`lock_standing`], for another module | | `FOR SHARE`, in id order, before any lock of the caller | | the caller's, last | |
+//! | [`suspend`], for another module | | `FOR KEY SHARE`, after the caller's locks | every one `FOR NO KEY UPDATE`, in key id order | the caller's, last | |
 //! | [`lock_recorded_root_key`], for the directory module | | `FOR SHARE`, before any lock of the caller but the configuration row | | the caller's, last | |
 //! | [`delete_account`] | | `FOR UPDATE` | `FOR UPDATE`, in key id order | yes | updates it, last |
 //! | [`lock_for_export`] | first, an advisory lock | `FOR SHARE` | | | `FOR NO KEY UPDATE NOWAIT`, then the directory's configuration row shared, until the header is signed |
@@ -66,7 +67,9 @@
 //! two wait for each other in a cycle. Another module takes its own locks
 //! after [`lock_standing`] and before the clock, and never waits for an
 //! account or device key row while it holds one of its own that the
-//! deletion needs: the deletion needs none. After its account row, an
+//! deletion needs: the deletion needs none. [`suspend`] comes after a
+//! moderation decision's locks of content and case: who holds a key's row
+//! waits for none of these. After its account row, an
 //! export waits only for the directory's configuration row, and only
 //! while a start that activates holds it, which takes none of these rows
 //! (see [`lock_for_export`]): its `account_ids` lock is `NOWAIT`, and it
@@ -91,6 +94,7 @@
 //!   [`insert_device`] reads `retired_keys` after its insert.
 //! - A post is published under [`lock_key_standing`] of its key, so it
 //!   commits before the deletion takes the key's lock, or finds no key.
+//! - A suspension finds no account row, and records nothing.
 //! - What committed before the deletion, the deletion event's handlers see
 //!   and remove, because they start after the deletion committed.
 //!
@@ -1078,12 +1082,13 @@ pub(crate) async fn record_revocation(
 /// `wrong_signer` if the key no longer acts for the account, delete the
 /// key's expired replay records, and insert the replay record or refuse
 /// with `replayed`. The transaction commits also when it refuses, so the
-/// clock reading it acted on is stored.
+/// clock reading it acted on is stored. Returns when the account's
+/// suspension ends, if it is suspended.
 pub(crate) async fn accept_request(
     pool: &PgPool,
     request: &VerifiedRequest,
     env: &Env,
-) -> Result<(), Failure> {
+) -> Result<Option<UnixTime>, Failure> {
     hook!(env, RequestVerified);
     let mut tx = begin(pool).await?;
     let owner: Option<Vec<u8>> = sqlx::query_scalar(
@@ -1105,11 +1110,87 @@ pub(crate) async fn accept_request(
     } else {
         record_nonce(&mut tx, request, clock).await?
     };
+    let suspended = suspended_until(&mut tx, &request.account(), clock).await?;
     if outcome.is_ok() {
         hook!(env, RequestAccepted);
     }
     tx.commit().await?;
-    outcome
+    outcome.map(|()| suspended)
+}
+
+/// When the suspension of `account` ends, or `None` if none is in force at
+/// `clock`: of several, the last end counts. Read it after the lock on a key
+/// of the account, which [`suspend`] waits for.
+pub(crate) async fn suspended_until(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    clock: UnixTime,
+) -> Result<Option<UnixTime>, Failure> {
+    let ends_at: Option<i64> = sqlx::query_scalar(
+        "SELECT max(ends_at) FROM identity.suspensions WHERE account = $1 AND ends_at > $2",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(to_db(clock.as_secs())?)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(ends_at.map(from_db).transpose()?.map(UnixTime::from_secs))
+}
+
+/// Suspends `account` for the case `case_id` until `ends_at`, or returns
+/// false if the hub has no such account.
+///
+/// The lock on the account row waits for a deletion, but not for an export,
+/// which holds the row for as long as a download takes. The locks on the
+/// keys wait for every transaction that publishes under
+/// [`lock_key_standing`], and one that locks a key later sees the
+/// suspension. A key enrolled meanwhile is not locked: what it signs may be
+/// published until the decision commits.
+pub(crate) async fn suspend(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    case_id: [u8; 16],
+    ends_at: UnixTime,
+) -> Result<bool, Failure> {
+    let suspended = sqlx::query(
+        "INSERT INTO identity.suspensions (account, case_id, ends_at)
+         SELECT account, $2, $3 FROM identity.accounts WHERE account = $1 FOR KEY SHARE",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(&case_id[..])
+    .bind(to_db(ends_at.as_secs())?)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "SELECT 1 FROM identity.device_keys WHERE account = $1
+         ORDER BY key_id FOR NO KEY UPDATE",
+    )
+    .bind(&account.as_bytes()[..])
+    .execute(&mut *conn)
+    .await?;
+    Ok(suspended.rows_affected() == 1)
+}
+
+/// Ends the suspension for the case `case_id`, if there is one.
+pub(crate) async fn lift(conn: &mut PgConnection, case_id: [u8; 16]) -> Result<(), Failure> {
+    sqlx::query("DELETE FROM identity.suspensions WHERE case_id = $1")
+        .bind(&case_id[..])
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// The case and the end of each suspension of `account`, ended ones too.
+pub(crate) async fn suspensions(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Vec<(Vec<u8>, i64)>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT case_id, ends_at FROM identity.suspensions WHERE account = $1
+         ORDER BY ends_at, case_id",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_all(&mut *conn)
+    .await?)
 }
 
 /// Whether the key of `request`, whose `device_keys` row names `owner`,
@@ -1406,9 +1487,10 @@ async fn delete_locked(
     ] {
         sqlx::query(statement).bind(&keys).execute(&mut *tx).await?;
     }
-    // Device keys before the account: their foreign key to the account is
-    // checked at once, the account's to its creation key at commit.
+    // Suspensions and device keys before the account: their foreign key to
+    // the account is checked at once, the account's to its creation key at commit.
     for statement in [
+        "DELETE FROM identity.suspensions WHERE account = $1",
         "DELETE FROM identity.device_keys WHERE account = $1",
         "DELETE FROM identity.accounts WHERE account = $1",
         "UPDATE identity.account_ids SET issued_at = NULL WHERE account = $1",

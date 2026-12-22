@@ -77,9 +77,10 @@ async fn candidate_scans_return_every_eligible_time(pool: PgPool) {
         let clock = t(clock);
         let limit = TIMES.len() as u32 + 1;
         let objects: BTreeSet<ContentId> = store
-            .deletion_candidates(clock, limit)
+            .deletion_candidates(clock, None, limit)
             .await
             .unwrap()
+            .ended
             .into_iter()
             .collect();
         let expected: BTreeSet<ContentId> = (0..TIMES.len())
@@ -104,9 +105,10 @@ async fn candidate_scans_return_every_eligible_time(pool: PgPool) {
     // finite retain until has ended and every grant has expired, also the
     // grant that expires at the largest value.
     let at_max = store
-        .deletion_candidates(UnixTime::NEVER, 100)
+        .deletion_candidates(UnixTime::NEVER, None, 100)
         .await
-        .unwrap();
+        .unwrap()
+        .ended;
     assert!(at_max.contains(&content_id(TIMES.len() - 2)));
     assert!(!at_max.contains(&content_id(TIMES.len() - 1)));
     let at_max = store.removable_records(UnixTime::NEVER, 100).await.unwrap();
