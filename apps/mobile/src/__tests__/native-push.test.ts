@@ -9,6 +9,7 @@ import { nativePush } from "../push/nativePush";
 import type { PushMessage } from "../push/push";
 
 let pressed = false;
+let answer = (_address: string) => {};
 const events = new Map<string, () => void>();
 const mockModule = {
   addListener: (name: string, onEvent: () => void) => {
@@ -20,7 +21,10 @@ const mockModule = {
     pressed = false;
     return was;
   },
-  register: () => new Promise<string>(() => {}),
+  register: () =>
+    new Promise<string>((resolve) => {
+      answer = resolve;
+    }),
 };
 jest.mock("expo", () => ({ requireNativeModule: () => mockModule }));
 
@@ -36,12 +40,18 @@ it("hears of a press that started the app, once, and of each later one", () => {
   expect(heard).toHaveLength(2);
 });
 
-it("does not wait for ever for a service that gives no address", async () => {
+it("does not wait for ever for an address, and tells the app of a late one", async () => {
   jest.useFakeTimers();
-  const asked = nativePush().subscribe("", { title: "", body: "" });
+  const push = nativePush();
+  const heard: PushMessage[] = [];
+  push.listen((message) => heard.push(message));
+  const asked = push.subscribe("", { title: "", body: "" });
   jest.advanceTimersByTime(30_000);
   await expect(asked).rejects.toThrow("no answer");
   jest.useRealTimers();
+  answer("late");
+  await Promise.resolve();
+  expect(heard).toEqual(["subscription_changed"]);
 });
 
 it.each(["en", "de"] as const)("gives a phone the texts that the hub names, in %s", (language) => {

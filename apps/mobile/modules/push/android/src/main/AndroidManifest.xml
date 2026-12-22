@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <application>
     <service android:name=".PushService" android:exported="false">
@@ -7,7 +8,12 @@
       </intent-filter>
     </service>
     <meta-data android:name="firebase_messaging_installation_id_enabled" android:value="true" />
-    <!-- Nothing goes to Google before the person turned notifications on. -->
+    <!-- Nothing goes to Google before the person turned notifications on. The
+      provider would start Firebase with the app, which notes each such day. -->
+    <provider
+      android:name="com.google.firebase.provider.FirebaseInitProvider"
+      android:authorities="${applicationId}.firebaseinitprovider"
+      tools:node="remove" />
     <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
     <!-- The app shows them itself, not Google's services in its name. -->
     <meta-data
