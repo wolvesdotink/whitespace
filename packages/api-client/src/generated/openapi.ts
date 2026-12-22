@@ -910,6 +910,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/messaging/key-packages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your key package stock.
+         * @description Returns how many unused packages each of the caller's devices has.
+         */
+        get: operations["count_key_packages"];
+        put?: never;
+        /**
+         * Publish key packages.
+         * @description A device publishes a batch of key packages. The hub verifies each
+         *     against the seven checks of messaging section 6.1. One bad package
+         *     refuses the whole batch.
+         */
+        post: operations["publish_key_packages"];
+        /**
+         * Delete key packages.
+         * @description A device deletes its own packages: by id, or all when `ids` is
+         *     empty.
+         */
+        delete: operations["delete_key_packages"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/messaging/key-packages/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fetch key packages.
+         * @description Returns one key package per device of the target account, each
+         *     consumed atomically. A block in either direction, a missing or
+         *     deleted account, and an account with no packages all answer the
+         *     same empty list with 200.
+         */
+        get: operations["fetch_key_packages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/appeals": {
         parameters: {
             query?: never;
@@ -2918,6 +2972,11 @@ export interface components {
             /** @description The `before` of the next page, or null on the last page. */
             next_before?: string | null;
         };
+        /** @description The response of `GET /messaging/key-packages`. */
+        CountResponse: {
+            /** @description The stock of each device of the caller. */
+            devices: components["schemas"]["DeviceStockEntry"][];
+        };
         /** @description The caller's own counts. Nobody else can read them. */
         CountsView: {
             /**
@@ -3012,6 +3071,14 @@ export interface components {
              */
             withheld: boolean;
         };
+        /** @description The body of `DELETE /messaging/key-packages`. */
+        DeleteInput: {
+            /**
+             * @description The ids to delete, 32 hex digits each. If empty, deletes all
+             *     packages of the calling device.
+             */
+            ids?: string[];
+        };
         /** @description Where the deletion of an account stands. */
         DeletionView: {
             /** @description The account id, 32 lowercase hex digits. */
@@ -3046,6 +3113,18 @@ export interface components {
              *     the account and withholds its data from new origin reads.
              */
             deleted_at: number;
+        };
+        /** @description One device's stock in the count response. */
+        DeviceStockEntry: {
+            /** @description The device key id, 64 hex digits. */
+            device_key_id: string;
+            /** @description Whether the device has an unconsumed last-resort package. */
+            last_resort: boolean;
+            /**
+             * Format: int64
+             * @description How many unconsumed regular packages remain.
+             */
+            regular: number;
         };
         /** @description A device key of an account. */
         DeviceView: {
@@ -3181,6 +3260,18 @@ export interface components {
             posts: components["schemas"]["PostView"][];
             /** @description How the feed is sorted. */
             rule: components["schemas"]["Rule"];
+        };
+        /** @description The response of `GET /messaging/key-packages/{account}`. */
+        FetchResponse: {
+            /** @description One key package per device of the target account. */
+            key_packages: components["schemas"]["FetchedKeyPackageEntry"][];
+        };
+        /** @description One key package from a fetch. */
+        FetchedKeyPackageEntry: {
+            /** @description The MLS key package, base64url without padding. */
+            data: string;
+            /** @description The device key id of the device that published it, 64 hex digits. */
+            device_key_id: string;
         };
         /** @description Whether the caller follows an account. */
         FollowView: {
@@ -4377,6 +4468,23 @@ export interface components {
              */
             entry: string;
         };
+        /** @description The body of `POST /messaging/key-packages`. */
+        PublishInput: {
+            /** @description The key packages to publish, 1 to 20. */
+            key_packages: components["schemas"]["PublishKeyPackageEntry"][];
+        };
+        /** @description One key package in a publish request. */
+        PublishKeyPackageEntry: {
+            /** @description The MLS key package, base64url without padding. */
+            data: string;
+            /** @description Whether this is the last-resort package. */
+            last_resort?: boolean;
+        };
+        /** @description The response of `POST /messaging/key-packages`. */
+        PublishResponse: {
+            /** @description The packages that were stored. */
+            published: components["schemas"]["PublishedKeyPackage"][];
+        };
         /**
          * @description One published comment as a viewer verifies it: the envelope and the
          *     record, exactly as the hub stores them.
@@ -4394,6 +4502,13 @@ export interface components {
             published_at: number;
             /** @description The comment record, in base64url without padding. */
             record: string;
+        };
+        /** @description One published key package in the response. */
+        PublishedKeyPackage: {
+            /** @description The hub's id for this package, 32 hex digits. */
+            id: string;
+            /** @description Whether this is the last-resort package. */
+            last_resort: boolean;
         };
         /** @description A published post's id and its publication record. */
         PublishedView: {
@@ -7415,6 +7530,293 @@ export interface operations {
             };
             /** @description `hosted_storage_off`: the hub runs without hosted storage. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    count_key_packages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Counts per device. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CountResponse"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publish_key_packages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishInput"];
+            };
+        };
+        responses: {
+            /** @description Published. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishResponse"];
+                };
+            };
+            /** @description `malformed` or `batch_too_large`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `device_package_limit_reached` or `too_many_devices`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_key_package` naming which and why. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_package_publish`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_key_packages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteInput"];
+            };
+        };
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_package_publish`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    fetch_key_packages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The target account, 32 hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Key packages, possibly empty. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FetchResponse"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_package_fetch`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
