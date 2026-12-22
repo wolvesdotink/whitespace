@@ -643,9 +643,15 @@ fn parse_entry(index: usize, line: &NewEntry) -> Result<Sourced, Failure> {
             Entry::cost(id, currency, month, category, amount, note)
                 .map_err(|detail| refuse("amount", detail.to_owned()))?
         }
-        (None, _, _) => {
+        (None, Some(_), None) => {
             return Err(refuse(
                 "category",
+                "a cost names its month and category".to_owned(),
+            ));
+        }
+        (None, None, _) => {
+            return Err(refuse(
+                "month",
                 "a cost names its month and category".to_owned(),
             ));
         }
@@ -844,6 +850,29 @@ mod tests {
 
     /// Each kind of plan refusal gets the right code, pointer and a detail
     /// that holds neither an entry id nor an amount.
+    #[test]
+    fn a_cost_without_its_month_or_category_points_to_the_missing_member() {
+        let line = |month: Option<&str>, category: Option<&str>| NewEntry {
+            id: "a".to_owned(),
+            month: month.map(str::to_owned),
+            category: category.map(str::to_owned),
+            corrects: None,
+            amount: "1.00".to_owned(),
+            currency: "EUR".to_owned(),
+            note: None,
+        };
+        let pointer_of = |line: &NewEntry| match parse_entry(0, line) {
+            Err(Failure::RefusedEntry { pointer, .. }) => pointer,
+            other => panic!("expected a refused entry, got {other:?}"),
+        };
+        assert_eq!(
+            pointer_of(&line(Some("2024-11"), None)),
+            "/entries/0/category"
+        );
+        assert_eq!(pointer_of(&line(None, Some("other"))), "/entries/0/month");
+        assert_eq!(pointer_of(&line(None, None)), "/entries/0/month");
+    }
+
     #[test]
     fn each_refusal_kind_gets_its_code_and_pointer() {
         use crate::ledger::RefusalKind;
