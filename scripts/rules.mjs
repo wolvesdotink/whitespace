@@ -854,6 +854,7 @@ export const HOSTILE_CRATES = [
   "crates/modules/notifications",
   "crates/modules/organisations",
   "bins/ws-ops",
+  "bins/ws-conformance",
 ];
 
 /** The block every hostile crate's lib.rs carries, verbatim. */
