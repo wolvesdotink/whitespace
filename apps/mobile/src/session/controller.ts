@@ -21,7 +21,10 @@ import type {
   CreateAccountResult,
   OwnComment as CryptoOwnComment,
   DraftBlock,
+  DraftImage,
   ExportRequest,
+  ImageStoryResult,
+  ImageStoryResumable,
   MemoryPendingStore,
   PendingPost,
   ProviderAddresses,
@@ -37,6 +40,7 @@ import type {
   WhitespaceCrypto,
 } from "@whitespace/crypto";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
+import { problemOfImageStory } from "../compose/refusals";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
@@ -44,6 +48,7 @@ import {
   type PhotoEncoder,
   type PhotoPrep,
   type PickedPhoto,
+  type PreparedPhoto,
   preparePhoto,
 } from "../photos/prepare";
 import type { OpenedStorage } from "../stories/opened";
@@ -366,10 +371,35 @@ export type PublishRun = Pick<
 /** What `abandonPost` needs beyond what the session holds. */
 export type AbandonRun = Pick<AbandonOptions, "pending" | "save" | "signal">;
 
-/** Picking photos and writing the copies a post publishes, on a platform that can. */
+/** What a run of `publishImageStory` needs beyond what the session holds. */
+export type ImageStoryRun = {
+  /** The copy to publish, in the 9:16 frame. */
+  readonly photo: PreparedPhoto;
+  /** As the person typed it, as in `ComposedPhoto`. */
+  readonly altText: string;
+  readonly language: string | null;
+  /** What the run before of the same story returned, or null for a new story. */
+  readonly resumable: ImageStoryResumable | null;
+  readonly signal: AbortSignal;
+};
+
+/**
+ * How a run of `publishImageStory` ended: as the client core says, with a
+ * refusal as the problem it means, or `aborted` as the session ended.
+ */
+export type ImageStoryOutcome =
+  | Extract<ImageStoryResult, { kind: "published" | "retry" }>
+  | {
+      readonly kind: "refused";
+      readonly problem: Problem;
+      readonly resumable: ImageStoryResumable | null;
+    }
+  | { readonly kind: "aborted" };
+
+/** Picking photos and writing the copies a post or a story publishes, on a platform that can. */
 export type PhotoKit = {
-  /** The platform's picker: the files the person chose, in their order, or none. */
-  pick(): Promise<readonly PickedPhoto[]>;
+  /** The platform's picker, for one file with `multiple` false: the files chosen, in their order, or none. */
+  pick(multiple?: boolean): Promise<readonly PickedPhoto[]>;
   /** The copy of a picked file in the frame `aspect`, or in the nearest one (`preparePhoto`). */
   prepare(source: Blob, aspect: AspectRatioCode | null): Promise<PhotoPrep>;
 };
@@ -591,6 +621,12 @@ export interface AccountApi extends OrganisationsApi {
    * the hub refused as `story_stale` is never published: sign anew.
    */
   publishStory(story: SignedStory, signal: AbortSignal): Promise<Outcome<null>>;
+  /**
+   * Advances a photo story with this device's key (`publishImageStory` of
+   * `@whitespace/crypto`): upload, registration, publication. It never
+   * waits. The description goes through the text construction first.
+   */
+  publishImageStory(run: ImageStoryRun): Promise<ImageStoryOutcome>;
   /** Deletes one of the account's stories, by id. Deleting it twice is safe. */
   deleteStory(storyId: string): Promise<Outcome<null>>;
   /**
@@ -2095,6 +2131,35 @@ export class SessionController {
           ? { ok: true, value: null }
           : { ok: false, problem: problemOf(answer.error, "story") };
       },
+      publishImageStory: async ({ photo, altText, language, resumable, signal }) => {
+        const session = this.#session;
+        if (!live() || session === undefined || session.accountText !== account) {
+          return { kind: "aborted" };
+        }
+        const image = draftImage(env.core, { ...photo, altText });
+        if (image === null) {
+          return { kind: "refused", problem: { kind: "story_text", code: "too_long" }, resumable };
+        }
+        try {
+          const result = await env.core.publishImageStory({
+            crypto,
+            session,
+            client: hub,
+            fetch: env.fetch,
+            clock: this.#clock(env),
+            image,
+            bytes: async () => photo.blob,
+            ...(language !== null && { language }),
+            ...(resumable !== null && { resumable }),
+            signal,
+          });
+          if (result.kind !== "refused") return result;
+          const held = result.resumable.story !== null;
+          return { ...result, problem: problemOfImageStory(result.refusal.code, held) };
+        } catch {
+          return { kind: "refused", problem: { kind: "unexpected" }, resumable };
+        }
+      },
       deleteStory: async (storyId) => {
         const answer = await env.core.deleteStory({ client: hub, storyId });
         if (answer.ok) return { ok: true, value: null };
@@ -2271,31 +2336,16 @@ export class SessionController {
         return { ok: true, value: { total, ...page.value } };
       },
       preparePost: (post, from) => {
-        const encoder = new TextEncoder();
         const blocks: DraftBlock[] = [];
         for (const [index, photo] of post.photos.entries()) {
-          const altText = constructText(photo.altText);
-          // The format rule bounds an alt text to 65535 bytes of UTF-8, as a text.
-          if (encoder.encode(altText).length > MAX_TEXT_BYTES) {
-            return { ok: false, fault: { code: "too_long", block: index } };
-          }
-          blocks.push({
-            kind: "image",
-            image: {
-              contentId: env.core.fromHex(photo.contentId),
-              size: photo.size,
-              mediaType: photo.mediaType,
-              width: photo.width,
-              height: photo.height,
-              aspectRatio: photo.aspect,
-              ...(altText !== "" && { altText }),
-            },
-          });
+          const image = draftImage(env.core, photo);
+          if (image === null) return { ok: false, fault: { code: "too_long", block: index } };
+          blocks.push({ kind: "image", image });
         }
         const text = constructText(post.text);
         // The format rule bounds a text to 65535 bytes of UTF-8 (posts
         // protocol section 9.5); the core would refuse it as malformed.
-        if (encoder.encode(text).length > MAX_TEXT_BYTES) {
+        if (new TextEncoder().encode(text).length > MAX_TEXT_BYTES) {
           return { ok: false, fault: { code: "too_long", block: blocks.length } };
         }
         if (text !== "") blocks.push({ kind: "text", text });
@@ -3133,9 +3183,28 @@ function checkedProfile(
 /** The most bytes of UTF-8 one text block can hold (posts protocol section 9.5). */
 const MAX_TEXT_BYTES = 65_535;
 
+/**
+ * A photo as the client core takes it, with its description constructed,
+ * or null for one over the 65535 bytes of UTF-8 the format rule allows,
+ * as for a text.
+ */
+function draftImage(core: CryptoCore, photo: ComposedPhoto): DraftImage | null {
+  const altText = constructText(photo.altText);
+  if (new TextEncoder().encode(altText).length > MAX_TEXT_BYTES) return null;
+  return {
+    contentId: core.fromHex(photo.contentId),
+    size: photo.size,
+    mediaType: photo.mediaType,
+    width: photo.width,
+    height: photo.height,
+    aspectRatio: photo.aspect,
+    ...(altText !== "" && { altText }),
+  };
+}
+
 /** The platform's picker and encoder, with the content id of the client core. */
 function photoKit(
-  pick: () => Promise<readonly PickedPhoto[]>,
+  pick: PhotoKit["pick"],
   encode: PhotoEncoder,
   contentId: (bytes: Uint8Array) => string,
 ): PhotoKit {

@@ -4,6 +4,7 @@
 import type { ApiError, OrganisationProblemCode } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
 import { Platform } from "react-native";
+import type { PhotoFault } from "../compose/refusals";
 
 /** A profile field the hub can refuse, by its name in the request body. */
 export type ProfileField = "handle" | "display_name" | "bio";
@@ -214,6 +215,13 @@ export type Problem =
    * never publishes those bytes, so the app signs anew.
    */
   | { readonly kind: "story_stale" }
+  /**
+   * The hub takes the signed photo story no more: it was signed about a day
+   * ago, so it has ended if it was published, or the person deleted it.
+   */
+  | { readonly kind: "story_over" }
+  /** The hub or the provider did not take a story's photo, or has no room for it. */
+  | { readonly kind: "story_photo"; readonly fault: PhotoFault | "no_room" }
   /** The post's author turned comments off (409 `comments_closed`). Nothing was stored. */
   | { readonly kind: "comments_closed" }
   /**
@@ -536,6 +544,10 @@ export function messageOf(problem: Problem): {
       return storyTextMessage(problem.code);
     case "story_stale":
       return { id: "storyWriter.error.stale" };
+    case "story_over":
+      return { id: "storyWriter.error.over" };
+    case "story_photo":
+      return { id: `storyWriter.photo.${problem.fault}` };
     case "complaint_text":
       return { id: "complaint.error.text" };
     case "decision_gone":

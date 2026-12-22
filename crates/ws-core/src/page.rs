@@ -1,0 +1,139 @@
+//! Lists in pages, by keyset: a cursor holds the time and the id of the last
+//! row of a page, and the next page starts after it.
+
+use time::OffsetDateTime;
+
+use crate::request::query;
+use crate::{Failure, RefusalCode, SignedRequest, hex, parse_hex};
+
+/// How many entries a page holds when the request names no `limit`.
+pub const DEFAULT_PAGE_LIMIT: usize = 50;
+
+/// How many entries a page holds at most.
+pub const MAX_PAGE_LIMIT: usize = 100;
+
+/// The time and the id of a row, by which a list is ordered.
+pub type Position = (OffsetDateTime, [u8; 16]);
+
+/// One page of a list, and the cursor of the next page.
+#[derive(Debug, Clone)]
+pub struct Page<T> {
+    /// The rows of this page.
+    pub items: Vec<T>,
+    /// The cursor to read on, or `None` on the last page.
+    pub next: Option<String>,
+}
+
+impl<T> Page<T> {
+    /// The first `limit` of `rows`, with a cursor after the last of them
+    /// when there are more. Read [`one_more`] rows to know.
+    ///
+    /// `list` starts the cursors of this list, so that [`page_query`]
+    /// refuses the cursor of another.
+    pub fn new(
+        mut rows: Vec<T>,
+        limit: usize,
+        list: char,
+        position: impl Fn(&T) -> Position,
+    ) -> Self {
+        let more = rows.len() > limit;
+        rows.truncate(limit);
+        let next = rows
+            .last()
+            .filter(|_| more)
+            .map(|row| encode_cursor(list, position(row)));
+        Self { items: rows, next }
+    }
+}
+
+/// How many rows to read to know whether a page of `limit` has a next one.
+pub fn one_more(limit: usize) -> i64 {
+    i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1)
+}
+
+/// The position and the page size of a request for a page of `list`.
+/// Refuses any parameter but one `cursor` and one `limit`.
+pub fn page_query<C: RefusalCode>(
+    signed: &SignedRequest,
+    list: char,
+) -> Result<(Option<Position>, usize), Failure<C>> {
+    let [cursor, limit] = query(signed, [b"cursor", b"limit"])?;
+    let limit = match limit {
+        None => DEFAULT_PAGE_LIMIT,
+        Some(value) => parse_limit(value).ok_or(Failure::refuse(
+            C::INVALID_LIMIT,
+            "limit is a whole number from 1 to 100.",
+        ))?,
+    };
+    let position = cursor
+        .map(|value| {
+            decode_cursor(list, value)
+                .ok_or(Failure::refuse(C::INVALID_CURSOR, "cursor is malformed."))
+        })
+        .transpose()?;
+    Ok((position, limit))
+}
+
+fn parse_digits<T: std::str::FromStr>(text: &str) -> Option<T> {
+    // `parse` alone also takes a sign.
+    text.bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| text.parse().ok())?
+}
+
+fn parse_limit(value: &[u8]) -> Option<usize> {
+    let text = std::str::from_utf8(value).ok().filter(|t| t.len() <= 3)?;
+    parse_digits(text).filter(|limit| (1..=MAX_PAGE_LIMIT).contains(limit))
+}
+
+fn encode_cursor(list: char, (at, id): Position) -> String {
+    let micros = at.unix_timestamp_nanos().checked_div(1_000).unwrap_or(0);
+    format!("{list}{micros}:{}", hex(&id))
+}
+
+fn decode_cursor(list: char, value: &[u8]) -> Option<Position> {
+    let text = std::str::from_utf8(value).ok()?.strip_prefix(list)?;
+    let (micros, id) = text.split_once(':')?;
+    let nanos = i128::from(parse_digits::<i64>(micros)?).checked_mul(1_000)?;
+    let at = OffsetDateTime::from_unix_timestamp_nanos(nanos).ok()?;
+    Some((at, parse_hex(id.as_bytes())?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cursor_reads_back_only_as_one_of_its_list() {
+        let at = OffsetDateTime::from_unix_timestamp_nanos(1_781_524_800_000_100_000).unwrap();
+        let cursor = encode_cursor('m', (at, [7; 16]));
+        assert_eq!(decode_cursor('m', cursor.as_bytes()), Some((at, [7; 16])));
+        assert_eq!(decode_cursor('i', cursor.as_bytes()), None);
+        let id = "0".repeat(32);
+        for refused in [
+            String::new(),
+            "m1".to_owned(),
+            format!("m:{id}"),
+            format!("m-1:{id}"),
+            format!("m+1:{id}"),
+            format!("m1:{}", &id[1..]),
+            format!("m1:{}A", &id[1..]),
+            // Past the year 9999, and past the range of the number.
+            format!("m253402300800000000:{id}"),
+            format!("m9223372036854775807:{id}"),
+            format!("m18446744073709551615:{id}"),
+        ] {
+            assert_eq!(decode_cursor('m', refused.as_bytes()), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_limit_is_a_whole_number_from_1_to_100() {
+        for (value, limit) in [("1", Some(1)), ("100", Some(100)), ("050", Some(50))] {
+            assert_eq!(parse_limit(value.as_bytes()), limit, "{value}");
+        }
+        for refused in ["", "0", "101", "+5", "-1", "5 ", "0001"] {
+            assert_eq!(parse_limit(refused.as_bytes()), None, "{refused}");
+        }
+    }
+}

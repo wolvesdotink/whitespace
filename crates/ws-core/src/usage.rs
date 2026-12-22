@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use time::{Date, Month, OffsetDateTime};
 use ws_protocol::{AccountId, UnixTime};
 
-use crate::Event;
+use crate::{Event, hex, parse_hex};
 
 /// The most entries one event holds, account entries and platform entries
 /// together. [`UsageRecorded::batches`] splits larger reports.
@@ -272,28 +272,9 @@ pub fn parse_amount(text: &str) -> Option<u128> {
     text.parse().ok()
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// An account id written as 32 lowercase hex digits, or `None`.
 pub(crate) fn parse_account(text: &str) -> Option<AccountId> {
-    let bytes = text.as_bytes();
-    if bytes.len() != 32 {
-        return None;
-    }
-    let digit = |c: u8| match c {
-        b'0'..=b'9' | b'a'..=b'f' => char::from(c)
-            .to_digit(16)
-            .and_then(|d| u8::try_from(d).ok()),
-        _ => None,
-    };
-    let mut out = [0u8; 16];
-    let (pairs, _) = bytes.as_chunks::<2>();
-    for (byte, [high, low]) in out.iter_mut().zip(pairs) {
-        *byte = digit(*high)? << 4 | digit(*low)?;
-    }
-    Some(AccountId::from_bytes(out))
+    parse_hex(text.as_bytes()).map(AccountId::from_bytes)
 }
 
 #[cfg(test)]

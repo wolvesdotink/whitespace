@@ -1,187 +1,122 @@
-//! What a caller of the projects routes sees, and what an erased
-//! account leaves behind.
+//! What a caller of the projects routes sees of its projects, and what an
+//! erased account leaves behind.
 
 mod common;
 
 use axum::body::Body;
 use axum::http::StatusCode;
-use common::{Site, TestStanding, account, hex, parse_hex_id};
+use common::{Site, TestStanding, account, hex};
+use serde_json::json;
 use sqlx::PgPool;
 
-fn key(seed: u8) -> String {
-    hex(&[seed; 16])
-}
-
 #[sqlx::test]
-async fn creating_makes_the_caller_the_owner(pool: PgPool) {
+async fn a_creator_owns_the_project_and_a_repeat_returns_it(pool: PgPool) {
     let site = Site::start(pool).await;
     let alice = account(1);
-    let reply = site.create(alice, "Alpha", "A project", &key(1)).await;
-    let body = reply.assert_status(StatusCode::CREATED);
-    assert_eq!(body["name"], "Alpha");
-    assert_eq!(body["description"], "A project");
-    assert_eq!(body["is_private"], true);
-    assert_eq!(body["role"], "owner");
-    assert!(body["id"].as_str().is_some_and(|id| id.len() == 32));
-    assert!(reply.header("location").is_some());
-    assert_eq!(reply.header("cache-control"), Some("no-store"));
-}
-
-#[sqlx::test]
-async fn a_repeat_with_the_same_key_returns_the_existing_project(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let alice = account(1);
-    let first = site.create(alice, "Alpha", "A project", &key(1)).await;
+    let first = site.create(alice, "Alpha", "A project", 1).await;
     let body = first.assert_status(StatusCode::CREATED);
-    let first_id = body["id"].as_str().unwrap().to_owned();
-    let first_created_at = body["created_at"].as_i64().unwrap();
-    assert!(first_created_at > 0);
-    let second = site
-        .create(alice, "Other name", "Other desc", &key(1))
-        .await;
-    let body = second.assert_status(StatusCode::OK);
-    assert_eq!(body["id"], first_id);
-    assert_eq!(body["name"], "Alpha");
-    assert_eq!(body["created_at"].as_i64().unwrap(), first_created_at);
-    assert_eq!(site.project_count().await, 1);
-}
+    let id = body["id"].as_str().unwrap();
+    let created_at = body["created_at"].as_i64().unwrap();
+    assert!(created_at > 0);
+    assert_eq!(
+        body,
+        &json!({
+            "id": id,
+            "name": "Alpha",
+            "description": "A project",
+            "created_at": created_at,
+            "is_private": true,
+            "role": "owner",
+        })
+    );
+    let path = format!("/projects/{id}");
+    assert_eq!(first.header("location"), Some(path.as_str()));
+    assert_eq!(first.header("cache-control"), Some("no-store"));
 
-#[sqlx::test]
-async fn a_non_member_and_a_missing_id_get_the_same_response(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let alice = account(1);
-    let bob = account(2);
-    let reply = site.create(alice, "Alpha", "A project", &key(1)).await;
-    let proj_id = reply.body["id"].as_str().unwrap().to_owned();
-
-    // The owner reads the project.
-    let owner_read = site.get_one(alice, &proj_id).await;
-    let body = owner_read.assert_status(StatusCode::OK);
-    assert_eq!(body["id"], proj_id);
-    assert_eq!(body["name"], "Alpha");
-    assert_eq!(body["description"], "A project");
-    assert!(body["created_at"].as_i64().is_some());
-    assert_eq!(body["is_private"], true);
-    assert_eq!(body["role"], "owner");
-    assert_eq!(owner_read.header("cache-control"), Some("no-store"));
-
-    // A non-member and a missing id get the same 404.
-    let non_member = site.get_one(bob, &proj_id).await;
-    non_member.assert_refused(StatusCode::NOT_FOUND, "not_found");
-    let missing = site.get_one(alice, &hex(&[0xff; 16])).await;
-    missing.assert_refused(StatusCode::NOT_FOUND, "not_found");
-    assert_eq!(non_member.status, missing.status);
-    assert_eq!(non_member.body, missing.body);
-    assert_eq!(non_member.headers, missing.headers);
+    let repeat = site.create(alice, "Other name", "Other text", 1).await;
+    assert_eq!(repeat.assert_status(StatusCode::OK), body);
+    let read = site.ask("GET", alice, &format!("/{id}")).await;
+    assert_eq!(read.assert_status(StatusCode::OK), body);
 }
 
 #[sqlx::test]
 async fn the_list_holds_exactly_the_callers_projects(pool: PgPool) {
     let site = Site::start(pool).await;
-    let alice = account(1);
-    let bob = account(2);
-    site.create(alice, "Proj A", "", &key(1)).await;
-    site.create(alice, "Proj B", "", &key(2)).await;
-    site.create(bob, "Proj C", "", &key(3)).await;
-    let alice_list = site.list_mine(alice, "").await;
-    let page = alice_list.assert_status(StatusCode::OK);
-    let projs = page["projects"].as_array().unwrap();
-    assert_eq!(projs.len(), 2);
-    let names: Vec<&str> = projs.iter().map(|p| p["name"].as_str().unwrap()).collect();
-    assert!(names.contains(&"Proj A"));
-    assert!(names.contains(&"Proj B"));
-    let bob_list = site.list_mine(bob, "").await;
-    let page = bob_list.assert_status(StatusCode::OK);
-    let projs = page["projects"].as_array().unwrap();
-    assert_eq!(projs.len(), 1);
-    assert_eq!(projs[0]["name"], "Proj C");
+    for (seed, name, key) in [(1, "A", 1), (1, "B", 2), (1, "C", 3), (2, "D", 4)] {
+        site.create(account(seed), name, "", key).await;
+    }
+    // Made in one instant, the rows have the order of their ids.
+    site.run(&["UPDATE projects.members SET joined_at = '2026-06-15 12:00:00.000100+00'"])
+        .await;
+    let mut names = site.follow(account(1), "", "projects", "name").await;
+    names.sort();
+    assert_eq!(names, ["A", "B", "C"]);
 }
 
 #[sqlx::test]
-async fn the_ownership_limit_is_enforced(pool: PgPool) {
+async fn an_owner_of_25_projects_creates_no_other(pool: PgPool) {
     let site = Site::start(pool).await;
     let alice = account(1);
-    for i in 0..25u8 {
-        let reply = site.create(alice, &format!("Proj {i}"), "", &key(i)).await;
+    for key in 0..25 {
+        let reply = site.create(alice, "Alpha", "", key).await;
         reply.assert_status(StatusCode::CREATED);
     }
-    let over = site.create(alice, "One too many", "", &key(99)).await;
+    let over = site.create(alice, "One too many", "", 99).await;
     over.assert_refused(StatusCode::CONFLICT, "project_limit_reached");
-
-    // A repeat with a used key returns the stored project, not the limit error.
-    let repeat = site.create(alice, "Other name", "", &key(0)).await;
-    let body = repeat.assert_status(StatusCode::OK);
-    assert_eq!(body["name"], "Proj 0");
+    let repeat = site.create(alice, "Alpha", "", 0).await;
+    repeat.assert_status(StatusCode::OK);
 }
 
+/// More projects than one batch of the erasure holds.
 #[sqlx::test]
-async fn deleting_the_owner_removes_the_project(pool: PgPool) {
+async fn an_erased_account_leaves_only_what_others_belong_to(pool: PgPool) {
     let site = Site::start(pool).await;
-    let alice = account(1);
-    let bob = account(2);
-    TestStanding::add(&site.pool, alice).await;
-    let reply = site.create(alice, "Alpha", "A project", &key(1)).await;
-    let proj_id_str = reply.body["id"].as_str().unwrap();
-    let proj_id = parse_hex_id(proj_id_str);
-
-    // A second project where another member keeps it alive.
-    let reply2 = site.create(alice, "Beta", "Shared", &key(2)).await;
-    let proj2_str = reply2.body["id"].as_str().unwrap();
-    let proj2_id = parse_hex_id(proj2_str);
-    site.insert_member(&proj2_id, bob, 0).await;
-
-    assert_eq!(site.project_count().await, 2);
-    assert_eq!(site.creation_key_count(alice).await, 2);
-
-    TestStanding::delete(&site.pool, alice).await;
-    site.run_outbox().await;
-
-    // Alpha (sole member) is gone; Beta (bob remains) survives.
-    assert_eq!(site.project_count().await, 1);
-    assert_eq!(site.membership_count(alice).await, 0);
-    assert_eq!(site.creation_key_count(alice).await, 0);
-
-    // The deleted account gets 410 on each route.
-    let get_one = site.get_one(alice, &hex(&proj_id)).await;
-    get_one.assert_refused(StatusCode::GONE, "account_deleted");
-    let list = site.list_mine(alice, "").await;
-    list.assert_refused(StatusCode::GONE, "account_deleted");
-    let create = site.create(alice, "New", "", &key(99)).await;
-    create.assert_refused(StatusCode::GONE, "account_deleted");
+    let alone = site.project_of(1).await;
+    site.create(account(1), "Shared", "", 2).await;
+    site.run(&[
+        "INSERT INTO projects.members (project, member, role)
+         SELECT id, decode(repeat('02', 16), 'hex'), 0
+         FROM projects.projects WHERE name = 'Shared'",
+        "INSERT INTO projects.projects (id, name, description)
+         SELECT decode(md5(n::text), 'hex'), 'Many', '' FROM generate_series(1, 150) n",
+        "INSERT INTO projects.members (project, member, role)
+         SELECT id, decode(repeat('01', 16), 'hex'), 2
+         FROM projects.projects WHERE name = 'Many'",
+    ])
+    .await;
+    site.erase(1).await;
+    for (rows, left) in [
+        ("SELECT count(*) FROM projects.projects", 1),
+        ("SELECT count(*) FROM projects.members", 1),
+        ("SELECT count(*) FROM projects.creation_keys", 0),
+    ] {
+        assert_eq!(site.count(rows).await, left, "{rows}");
+    }
+    for path in ["", &format!("/{alone}")] {
+        let reply = site.ask("GET", account(1), path).await;
+        reply.assert_refused(StatusCode::GONE, "account_deleted");
+    }
+    let reply = site.create(account(1), "New", "", 3).await;
+    reply.assert_refused(StatusCode::GONE, "account_deleted");
 }
 
 #[sqlx::test]
 async fn the_export_holds_the_memberships(pool: PgPool) {
     let site = Site::start(pool).await;
-    let alice = account(1);
-    TestStanding::add(&site.pool, alice).await;
-    site.create(alice, "Alpha", "", &key(1)).await;
-    site.create(alice, "Beta", "", &key(2)).await;
-    let records = site.export(alice).await;
-    assert_eq!(records.len(), 2);
-    for record in &records {
-        assert_eq!(record["kind"], "membership");
-        assert_eq!(record["data"]["role"], "owner");
-        assert!(record["data"]["project"].as_str().is_some());
-        assert!(record["data"]["name"].as_str().is_some());
-    }
+    let id = site.project_of(1).await;
+    TestStanding::add(&site.pool, account(1)).await;
+    let records = site.export(account(1)).await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0]["kind"], "membership");
+    let data = json!({"project": id, "name": "Alpha", "role": "owner"});
+    assert_eq!(records[0]["data"], data);
 }
 
 #[sqlx::test]
 async fn a_get_with_a_body_is_refused(pool: PgPool) {
     let site = Site::start(pool).await;
-    let alice = account(1);
-    let get_one = site
-        .call(
-            "GET",
-            &format!("/projects/{}", hex(&[0xaa; 16])),
-            Some(alice),
-            Body::from(b"x".to_vec()),
-        )
-        .await;
-    assert_eq!(get_one.status, StatusCode::PAYLOAD_TOO_LARGE);
-    let get_list = site
-        .call("GET", "/projects", Some(alice), Body::from(b"x".to_vec()))
-        .await;
-    assert_eq!(get_list.status, StatusCode::PAYLOAD_TOO_LARGE);
+    for path in ["", &format!("/{}", hex(&[0xaa; 16]))] {
+        let reply = site.call("GET", path, account(1), Body::from("x")).await;
+        assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+    }
 }

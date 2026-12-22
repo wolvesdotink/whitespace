@@ -55,7 +55,7 @@ use ws_protocol::{AccountId, ContentId};
 use crate::error::{Code, Failure};
 use crate::{ContentKind, StartedBy};
 
-pub(crate) use accounts::{BATCH, export_complaints, export_page, unlink};
+pub(crate) use accounts::{BATCH, export_appeals, export_complaints, export_page, unlink};
 pub(crate) use appeals::appeal;
 pub(crate) use cases::{Position, queue, read_case, read_case_comment};
 pub(crate) use complaints::{
