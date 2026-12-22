@@ -8,8 +8,8 @@
 //! # Lock order
 //!
 //! 1. Account standings (shared, through `AccountStanding::lock_standing`).
-//! 2. Organisation rows: `FOR UPDATE` in invite and erasure, `FOR SHARE`
-//!    in accept.
+//! 2. Organisation rows: `FOR UPDATE` in invite, set-role, remove, leave
+//!    and erasure, `FOR SHARE` in accept.
 //! 3. Invitation rows: `FOR UPDATE` in accept, through the unique
 //!    constraint in invite, through delete in decline and withdraw.
 //!
