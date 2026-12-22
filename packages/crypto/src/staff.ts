@@ -262,7 +262,7 @@ export class StaffClient {
     if (!answer.ok) return { ok: false, error: answer.error };
     const { state, story, record, manifest, directory, delisted } = answer.data;
     const unshown = { ok: true, state, story: null, withoutManifest: false, delisted } as const;
-    if (state === "gone" || story == null || record == null || author === null) return unshown;
+    if (story == null || record == null || author === null) return unshown;
     addCertificates(viewer, directory.hub_key_certificates);
     const error = await pinAccount(options.directory, viewer, author, signal);
     if (error?.kind === "network") return { ok: false, error };
