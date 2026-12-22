@@ -38,13 +38,14 @@ public class VaultModule: Module {
     ).appendingPathComponent("vault", isDirectory: true)
     // Before the look at the folder: on a locked phone this throws, and
     // nothing is taken for a new installation.
-    let kept = try read("device")
+    var kept = try read("device")
     if kept == nil || !files.fileExists(atPath: folder.path) {
       try delete("device")
       try delete("root")
       if files.fileExists(atPath: folder.path) { try files.removeItem(at: folder) }
+      kept = nil
     }
-    let device = try read("device") ?? make("device")
+    let device = try kept ?? make("device")
     let root = try read("root") ?? make("root")
     try files.createDirectory(
       at: folder, withIntermediateDirectories: true,

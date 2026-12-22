@@ -4,11 +4,12 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
-import android.util.AtomicFile
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -47,21 +48,27 @@ class VaultModule : Module() {
 
   private fun unlock() {
     // Without the key that wrapped it, nothing in the folder opens again.
-    if (!store.containsAlias(alias("device")) || !wrapped("device").baseFile.exists()) {
+    if (!store.containsAlias(alias("device")) || !wrapped("device").exists()) {
       forget("device")
       forget("root")
       folder.deleteRecursively()
     }
     val device = read("device") ?: make("device")
-    val root = read("root") ?: make("root")
-    check(open(device, root, folder.path)) { "the native library refused the storage keys" }
-    device.fill(0)
-    root.fill(0)
+    try {
+      val root = read("root") ?: make("root")
+      try {
+        check(open(device, root, folder.path)) { "the native library refused the storage keys" }
+      } finally {
+        root.fill(0)
+      }
+    } finally {
+      device.fill(0)
+    }
   }
 
   private fun alias(name: String) = "whitespace.vault.$name"
 
-  private fun wrapped(name: String) = AtomicFile(File(folder, ".key-$name"))
+  private fun wrapped(name: String) = File(folder, ".key-$name")
 
   private fun forget(name: String) {
     store.deleteEntry(alias(name))
@@ -70,8 +77,8 @@ class VaultModule : Module() {
 
   private fun read(name: String): ByteArray? {
     val key = store.getKey(alias(name), null) as SecretKey? ?: return null
-    if (!wrapped(name).baseFile.exists()) return null
-    val bytes = wrapped(name).readFully()
+    if (!wrapped(name).exists()) return null
+    val bytes = wrapped(name).readBytes()
     val cipher = Cipher.getInstance(AES_GCM)
     cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, NONCE))
     return cipher.doFinal(bytes, NONCE, bytes.size - NONCE)
@@ -82,10 +89,15 @@ class VaultModule : Module() {
     val key = ByteArray(32).also { SecureRandom().nextBytes(it) }
     val cipher = Cipher.getInstance(AES_GCM)
     cipher.init(Cipher.ENCRYPT_MODE, wrappingKey(name))
-    val file = wrapped(name)
-    val out = file.startWrite()
-    out.write(cipher.iv + cipher.doFinal(key))
-    file.finishWrite(out)
+    // Written whole before it gets its name: half a wrapped key would never
+    // open. Not `AtomicFile`, which before Android 11 writes a new file in
+    // place. The folder's sync after the first file covers the new name.
+    val next = File(folder, ".key-$name.new")
+    FileOutputStream(next).use {
+      it.write(cipher.iv + cipher.doFinal(key))
+      it.fd.sync()
+    }
+    if (!next.renameTo(wrapped(name))) throw IOException("the $name key was not stored")
     return key
   }
 

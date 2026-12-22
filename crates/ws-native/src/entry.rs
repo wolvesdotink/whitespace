@@ -1,5 +1,7 @@
-//! The C symbols that hand over the storage keys and the folder. They are no
-//! part of the UniFFI interface, so JavaScript cannot call them.
+//! The C symbols that hand over the storage keys and the folder. The
+//! generated bindings leave them out, but a script that uses the player
+//! directly can still call them: see "What a script in the app reaches" in
+//! `packages/crypto/README.md`.
 
 #![expect(
     unsafe_code,
@@ -44,7 +46,8 @@ pub extern "system" fn Java_ink_wolves_whitespace_vault_VaultModule_open<'local>
     env.with_env(|env| -> jni::errors::Result<_> {
         let device = zeroize::Zeroizing::new(env.convert_byte_array(&device)?);
         let root = zeroize::Zeroizing::new(env.convert_byte_array(&root)?);
-        let (Some(device), Some(root)) = (device.first_chunk(), root.first_chunk()) else {
+        let (Ok(device), Ok(root)) = (device.as_slice().try_into(), root.as_slice().try_into())
+        else {
             return Ok(false);
         };
         crate::unlock(device, root, folder.try_to_string(env)?.into());
