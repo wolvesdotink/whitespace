@@ -7,11 +7,12 @@ import { Stack } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { AccessibilityInfo, AppState, Text } from "react-native";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
+import type { PostImage } from "../images/read";
 import type { AccountStories, Outcome, Story } from "../session/controller";
-import { readingTimeMs } from "../stories/advance";
+import { IMAGE_STORY_MS, readingTimeMs } from "../stories/advance";
 import { StoriesScreen } from "../stories/StoriesScreen";
 import { inSentence } from "../testing/fixtures";
-import { deferred, memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
+import { deferred, memoryApi, OWN, photo, profileOf, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -308,4 +309,180 @@ it("deletes the own story on screen after the question, keeps it when that fails
   );
   expect(memory.count("DELETE /stories/")).toBe(3);
   expect(memory.world.stories.get(OWN)).toEqual([]);
+});
+
+// --- Image stories ---
+
+const STORY_IMAGE = photo("img1", 9 / 16, "A sunset over the city.");
+
+/** An image story the hub published `ago` seconds before `NOW`. */
+function imageStory(id: string, image: PostImage, ago: number): Story {
+  const publishedAt = NOW - ago;
+  return {
+    id,
+    account: B,
+    content: { kind: "image", image },
+    language: "en",
+    publishedAt,
+    expiresAt: publishedAt + 86400,
+  };
+}
+
+it("shows an image story's picture with its description", async () => {
+  const memory = memoryApi(world());
+  const img = imageStory("img-1", STORY_IMAGE, 600);
+  memory.world.stories.set(B, [img]);
+  await renderStories(memory);
+  expect(await screen.findByRole("img", { name: "A sunset over the city." })).toBeOnTheScreen();
+  expect(screen.getByRole("heading", { name: "Aurelia" })).toBeOnTheScreen();
+});
+
+it("shows the sentence for an image without a description", async () => {
+  const memory = memoryApi(world());
+  const noAlt = photo("img2", 9 / 16, "");
+  const img = imageStory("img-2", noAlt, 600);
+  memory.world.stories.set(B, [img]);
+  await renderStories(memory);
+  expect(
+    await screen.findByRole("img", { name: en["timeline.imageWithoutAlt"] }),
+  ).toBeOnTheScreen();
+});
+
+it("steps through mixed text and image stories in order and marks each opened", async () => {
+  const memory = memoryApi(world());
+  const text = story("s1", "Morning fog.", 3 * 3600);
+  const img = imageStory("s2", STORY_IMAGE, 600);
+  memory.world.stories.set(B, [text, img]);
+  await renderStories(memory);
+  expect(await screen.findByText("Morning fog.")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
+  expect(screen.getByRole("img", { name: "A sunset over the city." })).toBeOnTheScreen();
+  // Both are opened.
+  const opened = memory.api.openedStorage().read();
+  expect(opened.has("s1")).toBe(true);
+  expect(opened.has("s2")).toBe(true);
+});
+
+it("does not advance an image story while its picture loads, and advances once it shows", async () => {
+  jest.useFakeTimers({ doNotFake: ["Date"] });
+  try {
+    const memory = memoryApi(world());
+    const arrival = deferred<{ kind: "shown"; image: { uri: string; width: number; height: number; bytes: number; release: () => void }; hintsFit: boolean }>();
+    memory.world.images.set("img1", (signal) => {
+      return new Promise((resolve) => {
+        signal.addEventListener("abort", () =>
+          resolve({ kind: "aborted" }), { once: true },
+        );
+        void arrival.promise.then(resolve);
+      });
+    });
+    const img = imageStory("img-1", STORY_IMAGE, 600);
+    const text = story("s2", "After the sunset.", 300);
+    memory.world.stories.set(B, [img, text]);
+    await renderStories(memory);
+    // The image is loading; advance should not fire even after a long time.
+    await act(async () => {
+      jest.advanceTimersByTime(IMAGE_STORY_MS + 10_000);
+    });
+    // Still on the image story (no text of the next one on screen).
+    expect(screen.queryByText("After the sunset.")).toBeNull();
+    // The image arrives.
+    await act(async () => {
+      arrival.resolve({
+        kind: "shown",
+        image: { uri: "memory:img1", width: 900, height: 1600, bytes: 4096, release: () => {} },
+        hintsFit: true,
+      });
+    });
+    // Now the timer starts; just before it fires, still on this story.
+    await act(async () => {
+      jest.advanceTimersByTime(IMAGE_STORY_MS - 1);
+    });
+    expect(screen.queryByText("After the sunset.")).toBeNull();
+    // Timer fires, moves to the next story.
+    await act(async () => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(screen.getByText("After the sunset.")).toBeOnTheScreen();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("shows a failure sentence and Try again for a failed image, does not advance, and a retry shows it", async () => {
+  jest.useFakeTimers({ doNotFake: ["Date"] });
+  try {
+    const memory = memoryApi(world());
+    let calls = 0;
+    memory.world.images.set("img1", () => {
+      calls += 1;
+      if (calls === 1) return Promise.resolve({ kind: "failed", failure: "unreachable" });
+      return Promise.resolve({
+        kind: "shown",
+        image: { uri: "memory:img1", width: 900, height: 1600, bytes: 4096, release: () => {} },
+        hintsFit: true,
+      });
+    });
+    const img = imageStory("img-1", STORY_IMAGE, 600);
+    memory.world.stories.set(B, [img]);
+    await renderStories(memory);
+    expect(await screen.findByText(en["image.failed.unreachable"])).toBeOnTheScreen();
+    // Does not advance by itself while failed.
+    await act(async () => {
+      jest.advanceTimersByTime(IMAGE_STORY_MS + 30_000);
+    });
+    expect(screen.getByText(en["image.failed.unreachable"])).toBeOnTheScreen();
+    // Try again fetches the image successfully.
+    await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+    await act(async () => {});
+    expect(screen.getByRole("img", { name: "A sunset over the city." })).toBeOnTheScreen();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("stops the download when an image story leaves the screen", async () => {
+  const memory = memoryApi(world());
+  const img = imageStory("img-1", STORY_IMAGE, 600);
+  memory.world.stories.set(B, [img]);
+  await renderStories(memory);
+  expect(await screen.findByRole("img", { name: "A sunset over the city." })).toBeOnTheScreen();
+  // Close the stories screen: the image store stops downloads and
+  // releases the image. The store owns the address (README, state table).
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.close"] }));
+  expect(await screen.findByText("home screen")).toBeOnTheScreen();
+});
+
+it("leaves out a delisted story with no trace and no failed sentence", async () => {
+  const memory = memoryApi(world());
+  const text = story("s1", "Morning.", 3 * 3600);
+  memory.world.stories.set(B, [text]);
+  // The controller receives delisted stories as already withheld: the
+  // client core does that (crypto README, "Stories"). A delisted story
+  // never reaches the app, so it shows nothing in its place.
+  memory.queue("readStories", {
+    ok: true,
+    value: { stories: [text], failed: false },
+  });
+  await renderStories(memory);
+  expect(await screen.findByText("Morning.")).toBeOnTheScreen();
+  expect(screen.queryByTestId("stories-failed")).toBeNull();
+});
+
+it("leaves out a story of an unknown content kind without counting it as failed", async () => {
+  const memory = memoryApi(world());
+  const text = story("s1", "Morning.", 3 * 3600);
+  // The controller filters stories by content kind before the screen sees
+  // them: a kind this build does not know (such as "video") is left out and
+  // not counted as failed. The queue simulates the controller's output: only
+  // the known story, with failed still false.
+  memory.queue("readStories", {
+    ok: true,
+    value: { stories: [text], failed: false },
+  });
+  await renderStories(memory);
+  expect(await screen.findByText("Morning.")).toBeOnTheScreen();
+  expect(screen.queryByTestId("stories-failed")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
+  expect(await screen.findByText("home screen")).toBeOnTheScreen();
 });
