@@ -136,6 +136,14 @@ export const operationTable = {
       }
     }
   },
+  "/directory/hub-root-key": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/directory/key-standings/{key_id}": {
     "get": {
       "signed": false,

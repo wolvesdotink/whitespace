@@ -19,8 +19,8 @@
 //!   the list of generations to delete, the delist list, the delist
 //!   cursor and the provider clock. Each method is one atomic step of the specification.
 //!   [`PgStateStore`] keeps them in Postgres.
-//! - [`KeySource`]: the hub grant key, standing in for the key directory
-//!   of section 12. [`HubKeys`] takes it from configuration.
+//! - [`KeySource`]: the hub grant keys of section 12. [`HubKeys`] takes
+//!   them from configuration.
 //! - [`ProviderOptions`]: which accounts the provider stores for and their
 //!   limits ([`UploadPolicy`]), and how a download watches whether its
 //!   object is still live ([`WatchTimings`]).
@@ -160,9 +160,7 @@ pub use backend::{FsBackend, FsClaim, FsFence};
 pub use clock::{ManualClock, OsClock, SystemClock};
 pub use error::{MeteringPart, ProviderError, Refusal, StorageError};
 pub use ids::{BackendId, GenerationId, UploadId};
-pub use keys::{
-    Cutoffs, DuplicateHubKey, HubGrantKey, HubKeys, KeySource, parse_grant_verifying_key,
-};
+pub use keys::{Cutoffs, DuplicateHubKey, HubKeys, KeySource, parse_grant_verifying_key};
 pub use meter::{
     MAX_SERVED_KEYS, METERING_SOURCE, Metered, ServedTotals, SinkError, SinkFuture, SinkTimedOut,
     UsageReport, UsageSink,

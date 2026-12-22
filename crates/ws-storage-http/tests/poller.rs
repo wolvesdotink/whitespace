@@ -496,9 +496,8 @@ async fn delist_page_vectors(pool: PgPool) {
 }
 
 /// A hub that reads the request and withholds the answer: the request
-/// times out and its TCP connection closes. The deadline over the body of
-/// an answer whose head arrived is tested in the source's own module, on
-/// paused time, where the test can tell that the body read had begun.
+/// times out and its TCP connection closes. `ws-fetch` tests the deadline
+/// over the body of an answer whose head arrived.
 #[sqlx::test(migrations = false)]
 async fn a_request_that_times_out_closes_its_connection(pool: PgPool) {
     use tokio::io::AsyncReadExt;
