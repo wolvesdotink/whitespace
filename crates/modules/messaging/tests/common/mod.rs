@@ -1,31 +1,34 @@
 //! The messaging module on a database from `sqlx::test`, stand-ins for the
-//! modules it asks, and devices that make real key packages.
+//! modules it asks, and devices that make real key packages and groups.
+
+#![allow(dead_code, reason = "each test target uses part of these helpers")]
+
+/// The MLS client of the tests of `ws-mls`.
+#[path = "../../../../ws-mls/tests/support/mod.rs"]
+pub mod mls;
 
 use std::collections::{HashMap, HashSet};
 use std::future::ready;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use openmls::prelude::KeyPackage;
-use openmls::prelude::tls_codec::Serialize as _;
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tower::ServiceExt as _;
 use ws_core::{
     AccountStanding, AppState, BlockCheck, Caller, DeviceKeyRecord, KeyDirectory, LookupError,
     LookupFuture, ModuleRegistry, Problem, RequestVerifier, Standing, UnverifiedRequest,
     VerifyFuture,
 };
-use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
-pub fn account(seed: u8) -> AccountId {
-    AccountId::from_bytes([seed; 16])
-}
+pub use mls::account;
+use mls::{CertifiedClient, hub, serialize_key_package};
 
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -41,6 +44,8 @@ pub struct World {
     pub deleted: HashSet<AccountId>,
     pub devices: HashMap<KeyId, DeviceKeyRecord>,
     pub blocks: HashSet<(AccountId, AccountId)>,
+    /// The hub clock, in seconds since the Unix epoch.
+    pub clock: u64,
 }
 
 impl Others {
@@ -71,19 +76,32 @@ impl RequestVerifier for Others {
 }
 
 impl AccountStanding for Others {
+    /// Takes the lock the identity module takes, which waits for a deletion:
+    /// see [`Site::lock_for_deletion`].
     fn lock_standing<'a>(
         &'a self,
-        _: &'a mut PgConnection,
+        conn: &'a mut PgConnection,
         accounts: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<Standing>> {
-        let world = self.world();
-        let known = |account: &_| world.devices.values().any(|d| d.account == *account);
-        let standing = |account| match (world.deleted.contains(account), known(account)) {
-            (true, _) => Standing::Deleted,
-            (false, true) => Standing::Active,
-            (false, false) => Standing::Unknown,
-        };
-        answer(accounts.iter().map(standing).collect())
+        Box::pin(async move {
+            let ids: Vec<_> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
+            sqlx::query(
+                "SELECT 1 FROM test_identity.accounts WHERE account = ANY($1) \
+                 ORDER BY account FOR SHARE",
+            )
+            .bind(&ids)
+            .execute(conn)
+            .await
+            .map_err(LookupError::Database)?;
+            let world = self.world();
+            let known = |account: &_| world.devices.values().any(|d| d.account == *account);
+            let standing = |account| match (world.deleted.contains(account), known(account)) {
+                (true, _) => Standing::Deleted,
+                (false, true) => Standing::Active,
+                (false, false) => Standing::Unknown,
+            };
+            Ok(accounts.iter().map(standing).collect())
+        })
     }
 
     fn deleted<'a>(
@@ -129,7 +147,7 @@ impl KeyDirectory for Others {
     }
 
     fn hub_clock<'a>(&'a self, _: &'a mut PgConnection) -> LookupFuture<'a, UnixTime> {
-        not_asked()
+        answer(UnixTime::from_secs(self.world().clock))
     }
 
     fn peek_hub_clock<'a>(&'a self, _: &'a mut PgConnection) -> LookupFuture<'a, UnixTime> {
@@ -148,23 +166,19 @@ impl KeyDirectory for Others {
 /// A device with a key the directory knows.
 pub struct Device {
     pub id: KeyId,
-    identity: ws_mls::MlsIdentity,
+    pub client: CertifiedClient,
 }
 
 impl Device {
     /// A new key package in base64url, with the lifetime OpenMLS gives it:
     /// 84 days.
     pub fn package(&self) -> String {
-        let provider = ws_mls::provider().expect("provider");
-        let (signer, credential) = (&self.identity.signer, self.identity.credential.clone());
-        let bundle = KeyPackage::builder()
-            .leaf_node_capabilities(ws_mls::capabilities())
-            .leaf_node_extensions(self.identity.leaf_extensions.clone())
-            .build(ws_mls::CIPHERSUITE, &provider, signer, credential)
-            .expect("key package");
-        let bytes = bundle.key_package().tls_serialize_detached();
-        URL_SAFE_NO_PAD.encode(bytes.expect("bytes"))
+        base64(&serialize_key_package(&self.client.key_package()))
     }
+}
+
+pub fn base64(bytes: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(bytes)
 }
 
 /// An answer with its body read.
@@ -176,6 +190,12 @@ pub struct Reply {
 }
 
 impl Reply {
+    #[track_caller]
+    pub fn assert(&self, status: StatusCode) -> &Self {
+        assert_eq!(self.status, status, "{:#}", self.body);
+        self
+    }
+
     #[track_caller]
     pub fn assert_refused(&self, status: u16, code: &str) {
         let found = (self.status.as_u16(), self.body["code"].as_str());
@@ -192,7 +212,9 @@ impl Reply {
 /// The module on a test database.
 pub struct Site {
     router: Router,
-    pool: PgPool,
+    registry: ModuleRegistry,
+    pub pool: PgPool,
+    pub state: AppState,
     pub others: Others,
 }
 
@@ -202,6 +224,12 @@ impl Site {
         let registered = registry.register(ws_messaging::Messaging);
         registered.expect("register");
         registry.migrate(&pool).await.expect("migrate");
+        // The rows that carry the locks: one for each `account(n)`.
+        let accounts = "CREATE SCHEMA test_identity; \
+             CREATE TABLE test_identity.accounts AS \
+             SELECT decode(repeat(lpad(to_hex(n), 2, '0'), 16), 'hex') AS account \
+             FROM generate_series(1, 9) n";
+        sqlx::raw_sql(accounts).execute(&pool).await.expect("rows");
         let others = Others::default();
         let state = AppState::new(pool.clone())
             .with_request_verifier(others.clone())
@@ -209,23 +237,22 @@ impl Site {
             .with_block_check(others.clone())
             .with_key_directory(others.clone());
         let (router, _) = registry.router().split_for_parts();
-        let router = router.with_state(state);
         Self {
-            router,
+            router: router.with_state(state.clone()),
+            registry,
             pool,
+            state,
             others,
         }
     }
 
     /// A new device of `account`, known to the directory.
     pub fn device(&self, account: AccountId) -> Device {
-        let key = SigningKey::generate(SignatureAlgorithm::MlDsa65).expect("random source");
-        let id = KeyId::of(key.verifying_key());
-        self.know(account, id, key.verifying_key().as_bytes().to_vec());
-        let certified_at = UnixTime::from_secs(1_700_000_000);
-        let identity = ws_mls::new_mls_identity(&key, account, certified_at);
-        let identity = identity.expect("identity");
-        Device { id, identity }
+        let client = CertifiedClient::new(account);
+        let id = hub::key_id(&client);
+        let key = client.device_key.verifying_key().as_bytes().to_vec();
+        self.know(account, id, key);
+        Device { id, client }
     }
 
     fn know(&self, account: AccountId, id: KeyId, key: Vec<u8>) {
@@ -271,11 +298,63 @@ impl Site {
         number.expect("a number")
     }
 
+    /// Begins the deletion of `account` as the identity module does: with
+    /// its row locked against everybody who holds the standing.
+    pub async fn lock_for_deletion(&self, account: AccountId) -> Transaction<'_, Postgres> {
+        let mut tx = self.pool.begin().await.expect("begin");
+        sqlx::query("SELECT 1 FROM test_identity.accounts WHERE account = $1 FOR UPDATE")
+            .bind(&account.as_bytes()[..])
+            .execute(&mut *tx)
+            .await
+            .expect("lock");
+        tx
+    }
+
+    /// Records the deletion and its event in `tx`, and commits it.
+    pub async fn delete(&self, mut tx: Transaction<'_, Postgres>, account: AccountId) {
+        ws_core::erase_account(&mut tx, &account)
+            .await
+            .expect("erase");
+        self.others.world().deleted.insert(account);
+        tx.commit().await.expect("commit");
+    }
+
+    /// Delivers `event`, and everything that waits, to the module.
+    pub async fn deliver(&self, event: &impl ws_core::Event) {
+        let mut tx = self.pool.begin().await.expect("begin");
+        ws_core::publish(&mut tx, event).await.expect("publish");
+        tx.commit().await.expect("commit");
+        let config = ws_core::DispatcherConfig::default();
+        let dispatcher = ws_core::Dispatcher::new(self.state.clone(), &self.registry, config);
+        let dispatcher = dispatcher.expect("dispatcher");
+        dispatcher.run_until_idle().await.expect("dispatch");
+        let open = "SELECT count(*) FROM ws_core.deliveries WHERE status <> 'done'";
+        assert_eq!(self.number(open).await, 0);
+    }
+
+    /// Waits until `count` transactions of this database wait for a lock.
+    pub async fn lock_waiters(&self, count: i64) {
+        let waiting = "SELECT count(DISTINCT l.pid) FROM pg_locks l \
+             JOIN pg_stat_activity a USING (pid) \
+             WHERE a.datname = current_database() AND NOT l.granted";
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while self.number(waiting).await < count {
+            assert!(Instant::now() < deadline, "nobody waits for a lock");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// A request to a key package route.
     pub async fn call(&self, method: &str, path: &str, caller: &Device, body: String) -> Reply {
+        let path = format!("/key-packages{path}");
+        self.request(method, &path, caller.id, body).await
+    }
+
+    pub async fn request(&self, method: &str, path: &str, caller: KeyId, body: String) -> Reply {
         let request = Request::builder()
             .method(method)
-            .uri(format!("/messaging/key-packages{path}"))
-            .header("whitespace-signature", hex(caller.id.as_bytes()))
+            .uri(format!("/messaging{path}"))
+            .header("whitespace-signature", hex(caller.as_bytes()))
             .body(Body::from(body))
             .expect("request");
         let response = self.router.clone().oneshot(request).await;

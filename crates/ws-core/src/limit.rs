@@ -158,6 +158,13 @@ classes! {
     KeyPackageFetch = "key_package_fetch",
     /// Setting up to receive money, which calls the payment provider.
     PaymentSetup = "payment_setup",
+    /// Creating MLS groups.
+    GroupCreate = "group_create",
+    /// Commits to an MLS group, and leaving one.
+    GroupCommit = "group_commit",
+    /// Reading and acknowledging a device's queue, and the tree for a welcome
+    /// in it.
+    MessageQueue = "message_queue",
     /// The payment provider's webhooks. They name no account, so only the
     /// client budget applies.
     PaymentWebhook = "payment_webhook",
@@ -199,7 +206,10 @@ impl LimitClass {
             | LimitClass::InvitationWrite
             | LimitClass::KeyPackagePublish
             | LimitClass::KeyPackageFetch
-            | LimitClass::PaymentSetup => true,
+            | LimitClass::PaymentSetup
+            | LimitClass::GroupCreate
+            | LimitClass::GroupCommit
+            | LimitClass::MessageQueue => true,
             LimitClass::Health
             | LimitClass::Other
             | LimitClass::Preflight
