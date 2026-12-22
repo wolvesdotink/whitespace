@@ -78,6 +78,12 @@ test.each([
     `Eine Entscheidung des Hubs hat die Medien des Falls ${R} delistet.`,
   ],
   [
+    "account_suspend",
+    A,
+    `A decision of member ${A} suspended the author of the content of case ${R}.`,
+    `Eine Entscheidung von Mitglied ${A} hat das Konto hinter dem Inhalt des Falls ${R} gesperrt.`,
+  ],
+  [
     "complaint_decide",
     A,
     `Member ${A} decided a complaint about case ${R}.`,

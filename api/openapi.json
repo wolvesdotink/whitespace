@@ -5557,7 +5557,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided before this case opened; the case stays open.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6427,6 +6427,192 @@
           }
         ],
         "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/notifications/push": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Whether the hub wakes the caller's device.",
+        "description": "Says which kinds of push target the hub takes, the key a browser needs\nto subscribe, and whether the device that signed has a target. A target\nends when its push service says so, so an app asks when it opens.",
+        "operationId": "read_push",
+        "responses": {
+          "200": {
+            "description": "What the hub takes and what this device has.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "put": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Register where the hub wakes the caller's device.",
+        "description": "For the device that signed, and no other. It replaces the target the\ndevice had, and takes the address from any other device that had it. It\nends when the device removes it, signs out or is revoked, when the\naccount is deleted, and when the push service says that it reaches\nnobody.",
+        "operationId": "register_push",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPushTarget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The hub wakes this device there."
+          },
+          "400": {
+            "description": "`malformed`: the body is not a push target, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`revoked`: the device was signed out meanwhile.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`push_kind_unavailable`: the hub sends no push of this kind. `push_address_refused`: the address is not one of a push service the hub sends to.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "push_target"
+      },
+      "delete": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Remove the target of the caller's device, so that the hub wakes it no\nmore.",
+        "description": "Answers 204 also when the device has none.",
+        "operationId": "remove_push",
+        "responses": {
+          "204": {
+            "description": "This device has no target."
+          },
+          "400": {
+            "description": "`malformed`: the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "push_target"
       }
     },
     "/organisations": {
@@ -17542,6 +17728,31 @@
         },
         "additionalProperties": false
       },
+      "NewPushTarget": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A browser.",
+            "required": [
+              "endpoint",
+              "kind"
+            ],
+            "properties": {
+              "endpoint": {
+                "type": "string",
+                "description": "The `endpoint` of the browser's push subscription, made with the\n`application_server_key` of this hub."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "web"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Where the push service of the caller's device reaches it. `kind` names\nthe service."
+      },
       "NewRemoval": {
         "type": "object",
         "description": "The removal a reversal of a reporter's complaint against no action\nmakes: what a decision of a case gives for `removed`.",
@@ -19152,6 +19363,36 @@
           "publication": {
             "type": "string",
             "description": "The publication record the hub media key signed, structure type 33,\nin base64url without padding. It states when the hub received and\npublished the post. A successful retry of the same post gets the\noriginal record."
+          }
+        }
+      },
+      "PushSettings": {
+        "type": "object",
+        "description": "What the hub can wake, and whether it wakes the caller's device.",
+        "required": [
+          "kinds"
+        ],
+        "properties": {
+          "application_server_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key a browser needs for its subscription, in base64url without\npadding, or null when the hub does not take `web`."
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The kinds of target the hub takes: `web`, or none."
+          },
+          "registered": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The kind of the target of the device that signed, or null without\none."
           }
         }
       },
