@@ -540,6 +540,17 @@ async fn a_rotated_key_ends_at_its_cut_offs_and_a_revoked_one_at_once(pool: PgPo
         assert!(!leases(keys, &next, 0));
         assert!(leases(keys, &hub.grant, 0));
     }
+
+    // Leaving out a stored certificate could bring a revoked key back.
+    sqlx::query("UPDATE node.hub_key_certificates SET envelope = '\\x00' WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let refused = NodeHubKeys::load(pool, &hub.base).await.err();
+    assert!(
+        matches!(refused, Some(HubKeysError::Corrupt(_))),
+        "{refused:?}"
+    );
 }
 
 #[sqlx::test(migrations = false)]
