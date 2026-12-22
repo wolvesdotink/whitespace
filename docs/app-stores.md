@@ -184,8 +184,8 @@ What stays:
 
 - The id of your account with the time of the deletion, and the ids of your devices' keys, without your account: for good.
 - Your handle, linked to no account: 30 days. After that somebody else can take it.
-- Reports, complaints and decisions, without your account, but with what was written in them, and with the name and email address of a report of illegal content: [how long]
-- Backups from before the deletion: [how long]
+- Reports, complaints and decisions, without your account, but with what was written in them: [how long]. The name and email address in a report of illegal content go 184 days after the last decision about it.
+- Backups from before the deletion, encrypted: at most 22 days.
 ```
 
 and for `contact.de.md`:
@@ -205,11 +205,11 @@ Was bleibt:
 
 - Die Kennung deines Kontos mit dem Zeitpunkt der Löschung und, ohne dein Konto, die Kennungen der Schlüssel deiner Geräte: für immer.
 - Dein Handle, mit keinem Konto verbunden: 30 Tage. Danach kann ihn jemand anderes nehmen.
-- Meldungen, Beschwerden und Entscheidungen, ohne dein Konto, aber mit dem, was darin geschrieben steht, und mit Name und E-Mail-Adresse einer Meldung rechtswidriger Inhalte: [wie lange]
-- Sicherungen von vor der Löschung: [wie lange]
+- Meldungen, Beschwerden und Entscheidungen, ohne dein Konto, aber mit dem, was darin geschrieben steht: [wie lange]. Name und E-Mail-Adresse in einer Meldung rechtswidriger Inhalte gehen 184 Tage nach der letzten Entscheidung darüber.
+- Sicherungen von vor der Löschung, verschlüsselt: höchstens 22 Tage.
 ```
 
-**Owner:** the two times in brackets. The hub sets no limit for either today. Where payments are on, their records stay too, and the page has to say so.
+**Owner:** the time in brackets. The hub sets no limit for these records today. The 184 days are the default of `WS_REPORTER_CONTACT_DAYS` and run on while a complaint is open; the 22 days are those of [deploy.md](deploy.md). Where payments are on, their records stay too, and the page has to say so.
 
 Somebody who lost the 24 words cannot sign the deletion. The operator then acts for them, with `ws-api --export-account` and `ws-api --delete-account`; `docs/deploy.md` describes both under "When somebody who cannot sign in asks". **Owner:** how the operator makes sure that the person asking is the one the account belongs to.
 
