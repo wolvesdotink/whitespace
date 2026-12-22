@@ -5,7 +5,6 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, within } from "expo-router/testing-library";
 import { SearchPeople } from "../people/SearchPeople";
-import { inSentence } from "../testing/fixtures";
 import { memoryApi, profileOf, type World } from "../testing/memoryApi";
 import { type Look, renderScreens } from "../testing/screens";
 

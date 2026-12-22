@@ -10,12 +10,12 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
 import { BylineView, type TimelineByline } from "../page/Timeline";
+import { checkHandle } from "../profile/rules";
 import type { AccountApi, PublicProfile } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
-import { checkHandle } from "../profile/rules";
+import { storesFor } from "../state/accountStores";
 import { handleOf } from "./resolvePage";
 import { pageHref } from "./routes";
-import { storesFor } from "../state/accountStores";
 
 type Sort = "newest" | "handle";
 
@@ -67,9 +67,7 @@ export function SearchPeople({ api }: { api: AccountApi }) {
       setActiveQuery(query);
     } else {
       setList((prev) =>
-        prev.kind === "done"
-          ? { ...prev, moreLoading: true, moreProblem: null }
-          : prev,
+        prev.kind === "done" ? { ...prev, moreLoading: true, moreProblem: null } : prev,
       );
     }
     const answer = await api.searchProfiles(query, sortOrder, cursor);
@@ -274,8 +272,10 @@ export function SearchPeople({ api }: { api: AccountApi }) {
             />
           )}
 
-          {list.kind === "done" && !list.moreLoading && list.moreProblem === null && (
-            list.result.nextCursor !== null ? (
+          {list.kind === "done" &&
+            !list.moreLoading &&
+            list.moreProblem === null &&
+            (list.result.nextCursor !== null ? (
               <PillButton
                 label={intl.formatMessage({ id: "search.showMore" })}
                 onPress={loadMore}
@@ -284,8 +284,7 @@ export function SearchPeople({ api }: { api: AccountApi }) {
               <Text tone="muted" testID="search-end">
                 {intl.formatMessage({ id: "search.end" })}
               </Text>
-            )
-          )}
+            ))}
         </View>
       )}
     </ActionScreen>
