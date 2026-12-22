@@ -39,7 +39,7 @@ use ws_protocol::{AccountId, ContentId, GrantId, MediaType, ObjectState, UnixTim
 
 pub use postgres::{
     AccountEnded, BackendBinding, ClaimMode, EndedGrant, Inventory, MIGRATIONS, PgStateStore,
-    SCHEMA, StateClaim, delist_content, end_account,
+    RenewedFuture, RenewedObjects, SCHEMA, StateClaim, delist_content, end_account,
 };
 
 use crate::{AccountLimits, AccountUsage, GenerationId, StorageError, SystemClock, UploadId};
@@ -570,8 +570,9 @@ pub trait StateStore: Send + Sync + 'static {
     /// the lease's account on each object, so that account pays for the
     /// bytes while the lease keeps them. An object that is no longer live
     /// at the reading is first deleted as the deletion decision does, so
-    /// the lease never brings it back and it is absent. A generation whose
-    /// file is missing is detached in the same step, as
+    /// the lease never brings it back and it is absent, except in a store
+    /// that keeps it for this lease, see [`PgStateStore::renewed_by`]. A
+    /// generation whose file is missing is detached in the same step, as
     /// [`detach_missing`](Self::detach_missing) does, and its object is
     /// absent. The states come back in the order of the lease's objects.
     fn accept_lease(
@@ -667,8 +668,10 @@ pub trait StateStore: Send + Sync + 'static {
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<u64, StorageError>> + Send;
 
-    /// Content ids whose retain until passed by `clock`, at most `limit`.
-    /// A hint for the sweep: the decision checks again under the lock.
+    /// Content ids whose retain until passed by `clock`, at most `limit`,
+    /// without those a hub in the same process still renews a lease for,
+    /// see [`PgStateStore::renewed_by`]. The decision checks the retain
+    /// until again under the lock.
     fn deletion_candidates(
         &self,
         clock: UnixTime,

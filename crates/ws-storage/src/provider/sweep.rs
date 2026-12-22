@@ -36,7 +36,9 @@ where
     K: KeySource,
     C: SystemClock,
 {
-    /// Runs the deletion decision for every object that is no longer live,
+    /// Runs the deletion decision for every object that is no longer live
+    /// and does not wait for a hub in the same process to renew it (see
+    /// [`PgStateStore::renewed_by`](crate::PgStateStore::renewed_by)),
     /// deletes the bytes of every generation on the list, removes the
     /// grant records whose grants have expired, removes the account holds
     /// that passed, removes the revocations whose grants have expired,

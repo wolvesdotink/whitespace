@@ -5,9 +5,14 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use common::*;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use ws_protocol::{ContentId, ObjectState, UnixTime};
+use ws_storage::{
+    PgStateStore, Provider, ProviderOptions, RenewedFuture, StateStore, UploadPolicy,
+};
 
 #[sqlx::test(migrations = false)]
 async fn the_whole_life_of_a_story_object(pool: PgPool) {
@@ -224,4 +229,66 @@ async fn generations_that_cannot_be_deleted_do_not_hold_up_the_others(pool: PgPo
             .await,
         300
     );
+}
+
+/// Stands in for a hub that renews every object but one.
+fn all_but_the_deleted<'c>(_: &'c mut PgConnection, ids: &'c [ContentId]) -> RenewedFuture<'c> {
+    Box::pin(async move {
+        let deleted = ContentId::of(b"deleted");
+        Ok(ids.iter().copied().filter(|id| *id != deleted).collect())
+    })
+}
+
+/// More objects wait than one batch holds, and all ended earlier.
+#[sqlx::test(migrations = false)]
+async fn objects_that_wait_for_a_renewal_hide_no_deleted_one(pool: PgPool) {
+    let store = PgStateStore::new(pool.clone()).renewed_by(all_but_the_deleted);
+    store.migrate().await.unwrap();
+    let deleted = ContentId::of(b"deleted");
+    let waiting = (0..10_u8).map(|i| ContentId::of(&[i]));
+    for (ended, id) in (T0..).zip(waiting.chain([deleted])) {
+        sqlx::query("INSERT INTO storage.objects (content_id, retain_until) VALUES ($1, $2)")
+            .bind(id.to_bytes().to_vec())
+            .bind(i64::try_from(ended).unwrap() + i64::MIN)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let ended = store.deletion_candidates(t(T0 + 1000), 3).await.unwrap();
+    assert_eq!(ended, vec![deleted]);
+}
+
+/// Another account uploads the bytes of an object that waits, and a late
+/// lease of its own fills its byte limit before the upload ends.
+#[sqlx::test(migrations = false)]
+async fn an_upload_of_the_same_bytes_does_not_end_an_object_that_waits(pool: PgPool) {
+    const OTHER: [u8; 16] = [9; 16];
+    let setup: Setup = Arc::new(|p: Parts| {
+        let options = ProviderOptions {
+            uploads: UploadPolicy::new().max_stored_bytes(150),
+            ..ProviderOptions::default()
+        };
+        let store = p.store.renewed_by(all_but_the_deleted);
+        Provider::with_options(p.id, p.backend, store, p.keys, p.clock, options)
+            .expect("the backend is free")
+    });
+    let f = Fixture::with_setup(pool, setup).await;
+    let (shared, own) = (object(1, 100), object(2, 100));
+    let id = f.put(&shared).await;
+    let grant = |bytes: &[u8]| f.grant_with(GrantSpec::new(&f, bytes).account(OTHER));
+    let own_id = f.upload(&grant(&own), &own).await.unwrap().content_id;
+    f.clock.set(t(T0 + 86_400));
+
+    let mut upload = f
+        .provider
+        .start_upload(&grant(&shared), None)
+        .await
+        .unwrap();
+    upload.write(&shared).await.unwrap();
+    let until = t(T0 + 2 * 86_400);
+    let late = f.lease_for(OTHER, f.now(), &[own_id], until, f.provider_id, &f.hub);
+    assert_eq!(f.accept(&late).await.unwrap(), [ObjectState::Present]);
+    upload.finish().await.unwrap();
+    let late = f.lease(&[id], until);
+    assert_eq!(f.accept(&late).await.unwrap(), [ObjectState::Present]);
 }

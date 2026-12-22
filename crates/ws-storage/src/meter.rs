@@ -29,6 +29,10 @@
 //! - A hold that ended and that the sweep removed before the step, or
 //!   that the ending of an account removed, is not charged for its time in
 //!   the interval: at most one interval of its bytes too.
+//! - An object that ended and waits for a late renewal
+//!   ([`PgStateStore::renewed_by`](crate::PgStateStore::renewed_by)) has no
+//!   live hold: nobody is charged for it until the renewal, and the
+//!   platform total misses its bytes.
 //! - No second is charged twice, and none is lost to a crash: the cursor
 //!   and the usage commit together.
 //! - After a downtime, the hub runs one step before restart recovery and
