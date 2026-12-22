@@ -225,6 +225,12 @@ export type CommentsPage = {
   /** Whether the page held comments that did not verify, which are left out. */
   readonly failed: boolean;
   readonly nextCursor: string | null;
+  /**
+   * Whether the post's author turned comments off. `true` on every page of
+   * the public list while comments are off; left out otherwise and on the
+   * hidden list.
+   */
+  readonly closed?: boolean;
 };
 
 /**
@@ -468,6 +474,12 @@ export interface AccountApi {
    * and it is out of the list asked about either way.
    */
   setCommentHidden(commentId: string, hidden: boolean): Promise<Outcome<"done" | "gone">>;
+  /**
+   * Turns comments off for one of this account's posts, or on again.
+   * Doing it twice is safe. A post the hub no longer holds as this
+   * account's answers `"gone"`.
+   */
+  setCommentsClosed(postId: string, closed: boolean): Promise<Outcome<"done" | "gone">>;
   /**
    * Signs a comment on the post `postId` with this device's key. The text
    * goes through the text construction of the posts protocol first, and
@@ -2093,6 +2105,14 @@ export class SessionController {
         }
         return { ok: false, problem: problemOf(answer.error, "signed") };
       },
+      setCommentsClosed: async (postId, closed) => {
+        const answer = await env.core.setCommentsClosed({ client: hub, postId, closed });
+        if (answer.ok) return { ok: true, value: "done" };
+        if (answer.error.kind === "problem" && answer.error.is("post_not_found")) {
+          return { ok: true, value: "gone" };
+        }
+        return { ok: false, problem: problemOf(answer.error, "signed") };
+      },
       signComment: (postId, text, language) => {
         const session = this.#session;
         if (!live() || session === undefined || session.accountText !== account) {
@@ -2449,6 +2469,7 @@ export class SessionController {
           comments,
           failed: page.failed > 0 || comments.length < page.comments.length,
           nextCursor: page.nextCursor,
+          ...(page.closed === true && { closed: true }),
         },
       };
     } catch {
