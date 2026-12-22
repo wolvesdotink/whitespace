@@ -585,7 +585,8 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
 /// 7. `unreviewed_extension` for a comment with any extension. Then the
 ///    publish rule: `invalid_characters`, `not_normalized`,
 ///    `invalid_format`, `cluster_too_long`, `too_long` above 2000
-///    grapheme clusters or 10000 bytes. Then `too_many_waiting` if the
+///    grapheme clusters or 10000 bytes. Then `comments_closed` if the
+///    post's author turned comments off. Then `too_many_waiting` if the
 ///    caller has 20 comments waiting for review; a replacement counts.
 /// 8. With `replaces`: `comment_not_found` if the caller has no comment
 ///    of that id, `not_replaceable` unless it was sent back or is
@@ -652,7 +653,9 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
                            `replaces` is neither sent back nor unreviewable, or answers \
                            another post. `too_many_waiting`: the caller has 20 comments \
                            waiting for review; nothing is stored, and the caller can delete \
-                           one or wait until one is reviewed.",
+                           one or wait until one is reviewed. `comments_closed`: the post's \
+                           author turned comments off for the post; nothing is stored and no \
+                           review runs.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1437,10 +1440,10 @@ async fn close_comments(
 
 /// Turn comments on again for one of the caller's posts.
 ///
-/// The post's author accepts new comments under the post again. Comments
-/// that waited for review while comments were off become due again.
-/// Idempotent: 204 also when comments are already on. The same 404 as for
-/// turning them off.
+/// The post's author accepts new comments under the post again. The
+/// review takes up comments that waited while comments were off again
+/// within an hour of the reopening. Idempotent: 204 also when comments
+/// are already on. The same 404 as for turning them off.
 #[utoipa::path(
     delete,
     path = "/by-post/{post_id}/closed",

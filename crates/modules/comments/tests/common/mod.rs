@@ -1171,7 +1171,8 @@ impl Site {
         sqlx::query_scalar(
             "SELECT (SELECT count(*) FROM comments.comments
                      WHERE account = $1 OR post_account = $1)
-                  + (SELECT count(*) FROM comments.commented_posts WHERE post_account = $1)",
+                  + (SELECT count(*) FROM comments.commented_posts WHERE post_account = $1)
+                  + (SELECT count(*) FROM comments.closed_posts WHERE post_account = $1)",
         )
         .bind(&account.as_bytes()[..])
         .fetch_one(&self.pool)
@@ -1183,7 +1184,8 @@ impl Site {
     pub async fn rows_of_post(&self, post: ContentId) -> i64 {
         sqlx::query_scalar(
             "SELECT (SELECT count(*) FROM comments.comments WHERE post_id = $1)
-                  + (SELECT count(*) FROM comments.commented_posts WHERE post_id = $1)",
+                  + (SELECT count(*) FROM comments.commented_posts WHERE post_id = $1)
+                  + (SELECT count(*) FROM comments.closed_posts WHERE post_id = $1)",
         )
         .bind(post.to_bytes().to_vec())
         .fetch_one(&self.pool)

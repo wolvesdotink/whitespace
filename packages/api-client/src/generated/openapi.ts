@@ -53,10 +53,10 @@ export interface paths {
         post?: never;
         /**
          * Turn comments on again for one of the caller's posts.
-         * @description The post's author accepts new comments under the post again. Comments
-         *     that waited for review while comments were off become due again.
-         *     Idempotent: 204 also when comments are already on. The same 404 as for
-         *     turning them off.
+         * @description The post's author accepts new comments under the post again. The
+         *     review takes up comments that waited while comments were off again
+         *     within an hour of the reopening. Idempotent: 204 also when comments
+         *     are already on. The same 404 as for turning them off.
          */
         delete: operations["open_comments"];
         options?: never;
@@ -175,7 +175,8 @@ export interface paths {
          *     7. `unreviewed_extension` for a comment with any extension. Then the
          *        publish rule: `invalid_characters`, `not_normalized`,
          *        `invalid_format`, `cluster_too_long`, `too_long` above 2000
-         *        grapheme clusters or 10000 bytes. Then `too_many_waiting` if the
+         *        grapheme clusters or 10000 bytes. Then `comments_closed` if the
+         *        post's author turned comments off. Then `too_many_waiting` if the
          *        caller has 20 comments waiting for review; a replacement counts.
          *     8. With `replaces`: `comment_not_found` if the caller has no comment
          *        of that id, `not_replaceable` unless it was sent back or is
@@ -4776,7 +4777,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed. */
+            /** @description `comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed. `comments_closed`: the post's author turned comments off for the post; nothing is stored and no review runs. */
             409: {
                 headers: {
                     [name: string]: unknown;

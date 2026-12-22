@@ -156,7 +156,8 @@ impl Code {
     /// comment that verifies but breaks the publish rule is 422, and so is
     /// a created at ahead of the hub clock, and a comment with an extension.
     /// A comment id the writer deleted, a replacement the hub's records
-    /// rule out and a writer with too many waiting comments are 409. An unknown
+    /// rule out, a writer with too many waiting comments and a post whose
+    /// comments are off are 409. An unknown
     /// post or comment is 404. A request for a deleted account is 410.
     pub const fn status(self) -> StatusCode {
         match self {

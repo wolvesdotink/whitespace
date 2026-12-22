@@ -23,28 +23,34 @@
 //! 2. the standing of the accounts it acts for, shared, through
 //!    [`AccountStanding::lock_standing`], which an account deletion takes
 //!    exclusively;
-//! 3. the directory's configuration row, shared, through
+//! 3. the switch lock of the post, an advisory lock of class
+//!    [`SWITCH_LOCK_CLASS`]: exclusive for a close or open, shared for a
+//!    send or a verdict, so that after a close answers 204 no send or
+//!    verdict that read "open" before the close can still commit;
+//! 4. the directory's configuration row, shared, through
 //!    [`HubDirectory::check_configuration`], for a send, which signs;
-//! 4. the writer's sending lock, an advisory lock of class
+//! 5. the writer's sending lock, an advisory lock of class
 //!    [`WRITER_LOCK_CLASS`], for a send;
-//! 5. rows of `comments`, with `SELECT ... FOR UPDATE` or by inserting
+//! 6. rows of `comments`, with `SELECT ... FOR UPDATE` or by inserting
 //!    them;
-//! 6. the signing key's record, shared, through
+//! 7. the signing key's record, shared, through
 //!    [`KeyDirectory::lock_device_key`], which a revocation takes
 //!    exclusively;
-//! 7. the post's row of `commented_posts`, for a publication;
-//! 8. the hub clock row, through [`KeyDirectory::hub_clock_at_least`] or
+//! 8. the post's row of `commented_posts`, for a publication;
+//! 9. the hub clock row, through [`KeyDirectory::hub_clock_at_least`] or
 //!    [`KeyDirectory::hub_clock`].
 //!
 //! | Transaction | Locks |
 //! |---|---|
-//! | [`send`] | 1; 2 writer and post's account; 3; 4; 5 the comment it replaces, then its own row by inserting it; 6; 8 |
-//! | [`apply`] of a verdict | 1; 2 writer and post's account; 5; 7 for a pass; 8 for a pass |
-//! | [`claim`], [`fail`], [`defer`] in the review | 5, with `SKIP LOCKED` for a claim |
+//! | [`send`] | 1; 2 writer and post's account; 3 shared; 4; 5; 6 the comment it replaces, then its own row by inserting it; 7; 9 |
+//! | [`apply`] of a verdict | 1; 2 writer and post's account; 3 shared; 6; 8 for a pass; 9 for a pass |
+//! | [`close_comments`] | 1; 2 the author; 3 exclusive |
+//! | [`open_comments`] | 1; 2 the author; 3 exclusive |
+//! | [`claim`], [`fail`], [`defer`] in the review | 6, with `SKIP LOCKED` for a claim |
 //! | [`record_health`] in the review | the row of its minute, by inserting or updating it |
-//! | [`delete`] | 2 the writer; 5 |
-//! | [`set_hidden`] | 2 the post's author; 5 |
-//! | [`withhold`] and [`lift`], in a moderation decision | 5, before the decision's own locks |
+//! | [`delete`] | 2 the writer; 6 |
+//! | [`set_hidden`] | 2 the post's author; 6 |
+//! | [`withhold`] and [`lift`], in a moderation decision | 6, before the decision's own locks |
 //! | [`held`], in a moderator's read of a case | nothing |
 //! | [`erase`], [`remove_post`], one batch | the rows they delete, nothing else |
 //!
@@ -55,9 +61,11 @@
 //! None of them takes a lock of this module, but for the moderation
 //! module's decision of a removal or of a complaint, which takes a
 //! comment's row through [`withhold`] or [`lift`] while it holds no other
-//! lock, and after it only locks of
-//! its own schema, which no transaction here takes. So every chain of
-//! waits goes forward in the order above and never closes into a cycle.
+//! lock, and after it only locks of its own schema, which no transaction
+//! here takes. The switch lock (3) sits between the post id and the
+//! directory, so it goes forward in every transaction that takes it. So
+//! every chain of waits goes forward in the order above and never closes
+//! into a cycle.
 //!
 //! The receipt time comes from [`KeyDirectory::peek_hub_clock`], which
 //! holds no lock, and the send stores a reading at least as late with
@@ -234,14 +242,14 @@ pub(crate) enum Applied {
     /// The comment was no longer waiting: another review decided first,
     /// or the writer deleted it. Nothing changed.
     Gone,
-    /// The post or an account is deleted. The comment stays waiting until
-    /// a deletion handler removes it, and the review asks again only
-    /// after [`MAX_REVIEW_DELAY`].
+    /// The post or an account is deleted, or comments are closed for the
+    /// post. The comment stays waiting until the cause is gone, and the
+    /// review asks again only after [`MAX_REVIEW_DELAY`].
     Deferred,
 }
 
 /// How long, in seconds, the review leaves a comment whose writer, post or
-/// post's account is deleted, until the deletion's handler removes it.
+/// post's account is deleted, or whose post's comments are closed.
 pub(crate) const MAX_REVIEW_DELAY: u64 = 3600;
 
 /// Begins a writing transaction at `READ COMMITTED`, see the module docs.
@@ -458,7 +466,8 @@ pub(crate) struct Collaborators<'a> {
 ///    if it is deleted, else its state.
 /// 7. No extension: `unreviewed_extension`. The reviewer reads only the
 ///    text and its language, so the hub publishes nothing else.
-///    Then the publish rule. Then the writer's waiting comments: with
+///    Then the publish rule. Then `comments_closed` if the post's author
+///    turned comments off. Then the writer's waiting comments: with
 ///    [`MAX_WAITING`](crate::review::MAX_WAITING) of them,
 ///    `too_many_waiting`.
 /// 8. With `replaces`: that comment must be the caller's
@@ -539,6 +548,7 @@ pub(crate) async fn send(
         .contents()
         .check_publishable()
         .map_err(Failure::publish)?;
+    lock_switch_shared(&mut tx, &post_id).await?;
     if is_closed(&mut tx, &post_id).await? {
         return Err(Failure::refuse(
             Code::CommentsClosed,
@@ -613,6 +623,40 @@ pub(crate) async fn send(
 /// The class of the advisory lock a send takes for its writer, see
 /// [`lock_writer`].
 pub(crate) const WRITER_LOCK_CLASS: i32 = 0x636d_7473;
+
+/// The first key of the advisory lock that orders a close or open of a
+/// post's comments against a send or a verdict under the same post. See
+/// [`lock_switch`] and [`lock_switch_shared`]. Two post ids whose first
+/// four bytes collide only wait for each other for a moment; nothing
+/// else depends on the lock.
+const SWITCH_LOCK_CLASS: i32 = 0x636d_7377;
+
+/// The second key of the switch lock: the first four bytes of the post
+/// id, as for [`lock_writer`].
+fn switch_key(post_id: &ContentId) -> i32 {
+    let bytes = post_id.to_bytes();
+    i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+
+/// Takes the switch lock of `post_id` exclusively, for a close or open.
+async fn lock_switch(conn: &mut PgConnection, post_id: &ContentId) -> Result<(), Failure> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(SWITCH_LOCK_CLASS)
+        .bind(switch_key(post_id))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// Takes the switch lock of `post_id` shared, for a send or a verdict.
+async fn lock_switch_shared(conn: &mut PgConnection, post_id: &ContentId) -> Result<(), Failure> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1, $2)")
+        .bind(SWITCH_LOCK_CLASS)
+        .bind(switch_key(post_id))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
 
 /// Takes the writer's sending lock for the rest of the transaction: an
 /// advisory lock of class [`WRITER_LOCK_CLASS`] keyed by the first four
@@ -1237,6 +1281,8 @@ pub(crate) async fn apply(
             standings.contains(&Standing::Deleted)
         }
     };
+    lock_switch_shared(&mut tx, &due.post_id).await?;
+    let closed = !gone && is_closed(&mut tx, &due.post_id).await?;
     let row: Option<(String, i64)> = sqlx::query_as(
         "SELECT state, received_at FROM comments.comments WHERE comment_id = $1 FOR UPDATE",
     )
@@ -1249,7 +1295,7 @@ pub(crate) async fn apply(
     if State::from_db(&state)? != State::Waiting {
         return Ok(Applied::Gone);
     }
-    if gone {
+    if gone || closed {
         let now = directory.peek_hub_clock(&mut tx).await?;
         sqlx::query("UPDATE comments.comments SET review_after = $2 WHERE comment_id = $1")
             .bind(&due.comment_id.to_bytes()[..])
@@ -1409,8 +1455,8 @@ pub(crate) async fn record_health(
 }
 
 /// Puts off the review of `due` until `until`, if it still waits, without
-/// counting a failure: its writer, post or post's account is deleted, the
-/// reviewer never sees it, and a deletion handler removes it.
+/// counting a failure: its writer, post or post's account is deleted, or
+/// comments are closed for the post.
 pub(crate) async fn defer(pool: &PgPool, due: &Due, until: UnixTime) -> Result<(), Failure> {
     sqlx::query(
         "UPDATE comments.comments SET review_after = $2
@@ -1467,8 +1513,9 @@ pub(crate) async fn is_closed(
 }
 
 /// Turns comments off for `post_id` of `author`. Converges: 204 also when
-/// they are already off. Refuses with `comment_not_found` for a post of
-/// another account, and `post_not_found` for a post the hub does not serve.
+/// they are already off. Refuses with `post_not_found` for a post of
+/// another account or one the hub does not serve, and with
+/// `account_deleted` for a deleted caller on any post.
 pub(crate) async fn close_comments(
     pool: &PgPool,
     posts: &dyn PublishedPosts,
@@ -1477,21 +1524,20 @@ pub(crate) async fn close_comments(
     post_id: &ContentId,
 ) -> Result<(), Failure> {
     let mut tx = begin(pool).await?;
+    let post_author = posts
+        .lock_post(&mut tx, post_id)
+        .await?
+        .ok_or_else(post_not_found)?;
     let standings = standing
         .lock_standing(&mut tx, std::slice::from_ref(author))
         .await?;
     if standings.first() == Some(&Standing::Deleted) {
         return Err(account_deleted());
     }
-    let accounts = posts
-        .post_accounts(&mut tx, std::slice::from_ref(post_id))
-        .await?;
-    let Some((_, post_author)) = accounts.first() else {
-        return Err(post_not_found());
-    };
-    if post_author != author {
+    if post_author != *author {
         return Err(post_not_found());
     }
+    lock_switch(&mut tx, post_id).await?;
     sqlx::query(
         "INSERT INTO comments.closed_posts (post_id, post_account) VALUES ($1, $2)
          ON CONFLICT (post_id) DO NOTHING",
@@ -1514,21 +1560,20 @@ pub(crate) async fn open_comments(
     post_id: &ContentId,
 ) -> Result<(), Failure> {
     let mut tx = begin(pool).await?;
+    let post_author = posts
+        .lock_post(&mut tx, post_id)
+        .await?
+        .ok_or_else(post_not_found)?;
     let standings = standing
         .lock_standing(&mut tx, std::slice::from_ref(author))
         .await?;
     if standings.first() == Some(&Standing::Deleted) {
         return Err(account_deleted());
     }
-    let accounts = posts
-        .post_accounts(&mut tx, std::slice::from_ref(post_id))
-        .await?;
-    let Some((_, post_author)) = accounts.first() else {
-        return Err(post_not_found());
-    };
-    if post_author != author {
+    if post_author != *author {
         return Err(post_not_found());
     }
+    lock_switch(&mut tx, post_id).await?;
     sqlx::query("DELETE FROM comments.closed_posts WHERE post_id = $1")
         .bind(&post_id.to_bytes()[..])
         .execute(&mut *tx)
@@ -1679,13 +1724,11 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
              SELECT comment_id FROM comments.comments WHERE post_account = $1 LIMIT $2)",
         "DELETE FROM comments.commented_posts WHERE post_id IN (
              SELECT post_id FROM comments.commented_posts WHERE post_account = $1 LIMIT $2)",
+        "DELETE FROM comments.closed_posts WHERE post_id IN (
+             SELECT post_id FROM comments.closed_posts WHERE post_account = $1 LIMIT $2)",
     ] {
         delete_in_batches(pool, sql, id).await?;
     }
-    sqlx::query("DELETE FROM comments.closed_posts WHERE post_account = $1")
-        .bind(id)
-        .execute(pool)
-        .await?;
     Ok(())
 }
 

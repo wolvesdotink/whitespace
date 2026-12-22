@@ -687,6 +687,12 @@ async fn the_comments_module_stores_nothing_about_reads(pool: PgPool) {
         .fetch_all(&site.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
+        let closed: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+            "SELECT post_id, post_account FROM comments.closed_posts ORDER BY post_id",
+        )
+        .fetch_all(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
         let health: Vec<(i64, i64, i64)> = sqlx::query_as(
             "SELECT minute, verdicts, failures FROM comments.reviewer_health ORDER BY minute",
         )
@@ -697,7 +703,7 @@ async fn the_comments_module_stores_nothing_about_reads(pool: PgPool) {
             .fetch_one(&site.pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        (rows, posts, health, events)
+        (rows, posts, closed, health, events)
     };
     let before = snapshot(site.clone()).await;
     for caller in [
