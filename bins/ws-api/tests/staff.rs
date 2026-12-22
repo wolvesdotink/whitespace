@@ -685,10 +685,17 @@ async fn finance_enters_costs_and_the_public_read_shows_them(pool: PgPool) {
     let log_entry = costs_entries[0];
     assert_eq!(log_entry["actor"], json!(finance_id));
     assert_eq!(log_entry["resource"], json!("00"));
-    let log_text = serde_json::to_string(log_entry).unwrap_or_default();
-    assert!(
-        !log_text.contains("182"),
-        "no amount in the log: {log_text}"
+    // The entry has these members and no other, so it has no place for an
+    // amount or a note. Searching its text for their digits would fail
+    // whenever the time or the hash happens to hold them.
+    let mut members: Vec<&str> = log_entry
+        .as_object()
+        .map(|o| o.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    members.sort_unstable();
+    assert_eq!(
+        members,
+        ["action", "actor", "at", "hash", "resource", "seq"],
+        "{log_entry}"
     );
-    assert!(!log_text.contains("4711"), "no note in the log: {log_text}");
 }

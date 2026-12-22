@@ -4333,6 +4333,7 @@ dependencies = [
  "ws-media",
  "ws-moderation",
  "ws-notifications",
+ "ws-organisations",
  "ws-posts",
  "ws-process",
  "ws-profiles",
@@ -4359,6 +4360,23 @@ dependencies = [
  "ws-core",
  "ws-crypto",
  "ws-protocol",
+]
+
+[[package]]
+name = "ws-conformance"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "ws-crypto",
+ "ws-protocol",
+ "ws-storage",
+ "ws-storage-http",
 ]
 
 [[package]]
@@ -4619,6 +4637,28 @@ dependencies = [
  "ws-protocol",
  "ws-staff",
  "zeroize",
+]
+
+[[package]]
+name = "ws-organisations"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "getrandom 0.4.4",
+ "icu_properties",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "time",
+ "tokio",
+ "tower",
+ "tracing",
+ "unicode-normalization",
+ "unicode-segmentation",
+ "utoipa",
+ "utoipa-axum",
+ "ws-core",
+ "ws-protocol",
 ]
 
 [[package]]

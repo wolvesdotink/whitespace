@@ -657,6 +657,28 @@ export const notificationProblemCodes = ["malformed", "invalid_cursor"] as const
 export type NotificationProblemCode = (typeof notificationProblemCodes)[number];
 
 /**
+ * Every `code` the hub's organisations module sends, in the order of
+ * `crates/modules/organisations/src/error.rs`, checked against it by a test.
+ */
+export const organisationProblemCodes = [
+  "malformed",
+  "invalid_cursor",
+  "invalid_limit",
+  "name_too_short",
+  "name_too_long",
+  "name_bad_characters",
+  "description_too_long",
+  "description_bad_characters",
+  "too_many_line_breaks",
+  "organisation_limit_reached",
+  "not_found",
+  "account_deleted",
+] as const;
+
+/** A `code` of the organisations module, for `/organisations/...`. */
+export type OrganisationProblemCode = (typeof organisationProblemCodes)[number];
+
+/**
  * The code of `problem` if it is one of `codes`, otherwise null: a code
  * this client does not know, such as one a newer hub sends, or none.
  */
