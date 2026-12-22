@@ -16,9 +16,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_protocol::post::{AspectRatio, ImageBlock};
 use ws_protocol::story::{Story, StoryContent};
-use ws_protocol::{
-    ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId, UnixTime,
-};
+use ws_protocol::{ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId, UnixTime};
 
 fn image_content(manifest_id: ContentId, photo_id: ContentId) -> StoryContent {
     let image = ImageBlock::new(photo_id, AspectRatio::Portrait9x16, "A lake at dawn.")
@@ -56,11 +54,7 @@ async fn live(setup: &Setup, device: &Device) -> Value {
 
 /// Registers a manifest with an expiry time for a story, returning its id
 /// and the content id of the photo.
-async fn story_manifest(
-    setup: &Setup,
-    device: &Device,
-    photo: &[u8],
-) -> (ContentId, ContentId) {
+async fn story_manifest(setup: &Setup, device: &Device, photo: &[u8]) -> (ContentId, ContentId) {
     let photo_id = ContentId::of(photo);
     let (grant_b64, _) = grant(setup, device, photo).await;
     let envelope = URL_SAFE_NO_PAD
@@ -71,18 +65,15 @@ async fn story_manifest(
     use axum::body::Body;
     use axum::http::{Request, header};
     use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
-    let upload = Request::post(format!(
-        "{}/v1/uploads",
-        ws_api::config::STORAGE_PATH
-    ))
-    .header(
-        GRANT_HEADER,
-        encode_grant_header(&envelope).unwrap_or_else(|err| panic!("{err}")),
-    )
-    .header(header::CONTENT_TYPE, "application/octet-stream")
-    .header(header::CONTENT_LENGTH, photo.len())
-    .body(Body::from(photo.to_vec()))
-    .unwrap_or_else(|err| panic!("{err}"));
+    let upload = Request::post(format!("{}/v1/uploads", ws_api::config::STORAGE_PATH))
+        .header(
+            GRANT_HEADER,
+            encode_grant_header(&envelope).unwrap_or_else(|err| panic!("{err}")),
+        )
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CONTENT_LENGTH, photo.len())
+        .body(Body::from(photo.to_vec()))
+        .unwrap_or_else(|err| panic!("{err}"));
     let reply = setup.send(upload).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
 
@@ -102,12 +93,9 @@ async fn story_manifest(
         .and_then(|m| m.sign(&device.key))
         .unwrap_or_else(|err| panic!("{err}"));
     let manifest_id = ContentId::of(manifest.as_bytes());
-    let body =
-        json!({ "manifest": URL_SAFE_NO_PAD.encode(manifest.as_bytes()) }).to_string();
+    let body = json!({ "manifest": URL_SAFE_NO_PAD.encode(manifest.as_bytes()) }).to_string();
     let path = format!("/media/manifests/{}", manifest_id.to_text());
-    let reply = setup
-        .send(setup.signed(device, "PUT", &path, &body))
-        .await;
+    let reply = setup.send(setup.signed(device, "PUT", &path, &body)).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
     (manifest_id, photo_id)
 }
@@ -141,7 +129,9 @@ async fn an_image_story_is_published_and_served_with_its_manifest(pool: PgPool) 
 
     // The read serves the manifest envelope, display hints and delisted.
     let page = live(&setup, &quill).await;
-    let stories = page["stories"].as_array().unwrap_or_else(|| panic!("no stories"));
+    let stories = page["stories"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no stories"));
     assert_eq!(stories.len(), 1);
     let story = &stories[0];
     assert_eq!(story["story_id"], id(&envelope));
@@ -175,8 +165,17 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
     let (lasting_id, _) = {
         let photo2 = png(22090, 3);
         let photo2_id = ContentId::of(&photo2);
-        let id = upload_and_register(&setup, &quill, &grant(&setup, &quill, &photo2).await.0, &photo2).await;
-        (ContentId::from_text(&id).unwrap_or_else(|e| panic!("{e}")), photo2_id)
+        let id = upload_and_register(
+            &setup,
+            &quill,
+            &grant(&setup, &quill, &photo2).await.0,
+            &photo2,
+        )
+        .await;
+        (
+            ContentId::from_text(&id).unwrap_or_else(|e| panic!("{e}")),
+            photo2_id,
+        )
     };
 
     // A manifest of another account.
@@ -192,9 +191,14 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
         use axum::body::Body;
         use axum::http::{Request, header};
         use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
-        let envelope = URL_SAFE_NO_PAD.decode(&grant_b64).unwrap_or_else(|err| panic!("{err}"));
+        let envelope = URL_SAFE_NO_PAD
+            .decode(&grant_b64)
+            .unwrap_or_else(|err| panic!("{err}"));
         let upload = Request::post(format!("{}/v1/uploads", ws_api::config::STORAGE_PATH))
-            .header(GRANT_HEADER, encode_grant_header(&envelope).unwrap_or_else(|err| panic!("{err}")))
+            .header(
+                GRANT_HEADER,
+                encode_grant_header(&envelope).unwrap_or_else(|err| panic!("{err}")),
+            )
             .header(header::CONTENT_TYPE, "application/octet-stream")
             .header(header::CONTENT_LENGTH, square.len())
             .body(Body::from(square.to_vec()))
@@ -203,8 +207,14 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
         assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
 
         let now = common::devices::now();
-        let entry = ObjectEntry::new(square_id, u64::try_from(square.len()).unwrap_or(0), MediaType::Png, ObjectRole::Original, vec![ProviderId::from_bytes(storage::PROVIDER)])
-            .unwrap_or_else(|err| panic!("{err}"));
+        let entry = ObjectEntry::new(
+            square_id,
+            u64::try_from(square.len()).unwrap_or(0),
+            MediaType::Png,
+            ObjectRole::Original,
+            vec![ProviderId::from_bytes(storage::PROVIDER)],
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
         let manifest = Manifest::new(quill.account, now, vec![entry])
             .and_then(|m| m.with_expiry(UnixTime::from_secs(now.as_secs() + 86400)))
             .and_then(|m| m.sign(&quill.key))
@@ -228,9 +238,14 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
         use axum::http::{Request, header};
         use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
         for (g, bytes) in [(&grant_a, &photo_a), (&grant_b, &photo_b)] {
-            let envelope = URL_SAFE_NO_PAD.decode(g).unwrap_or_else(|err| panic!("{err}"));
+            let envelope = URL_SAFE_NO_PAD
+                .decode(g)
+                .unwrap_or_else(|err| panic!("{err}"));
             let upload = Request::post(format!("{}/v1/uploads", ws_api::config::STORAGE_PATH))
-                .header(GRANT_HEADER, encode_grant_header(&envelope).unwrap_or_else(|err| panic!("{err}")))
+                .header(
+                    GRANT_HEADER,
+                    encode_grant_header(&envelope).unwrap_or_else(|err| panic!("{err}")),
+                )
                 .header(header::CONTENT_TYPE, "application/octet-stream")
                 .header(header::CONTENT_LENGTH, bytes.len())
                 .body(Body::from(bytes.to_vec()))
@@ -241,8 +256,22 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
 
         let now = common::devices::now();
         let entries = vec![
-            ObjectEntry::new(ContentId::of(&photo_a), u64::try_from(photo_a.len()).unwrap_or(0), MediaType::Png, ObjectRole::Original, vec![ProviderId::from_bytes(storage::PROVIDER)]).unwrap_or_else(|err| panic!("{err}")),
-            ObjectEntry::new(ContentId::of(&photo_b), u64::try_from(photo_b.len()).unwrap_or(0), MediaType::Png, ObjectRole::Original, vec![ProviderId::from_bytes(storage::PROVIDER)]).unwrap_or_else(|err| panic!("{err}")),
+            ObjectEntry::new(
+                ContentId::of(&photo_a),
+                u64::try_from(photo_a.len()).unwrap_or(0),
+                MediaType::Png,
+                ObjectRole::Original,
+                vec![ProviderId::from_bytes(storage::PROVIDER)],
+            )
+            .unwrap_or_else(|err| panic!("{err}")),
+            ObjectEntry::new(
+                ContentId::of(&photo_b),
+                u64::try_from(photo_b.len()).unwrap_or(0),
+                MediaType::Png,
+                ObjectRole::Original,
+                vec![ProviderId::from_bytes(storage::PROVIDER)],
+            )
+            .unwrap_or_else(|err| panic!("{err}")),
         ];
         let manifest = Manifest::new(quill.account, now, entries)
             .and_then(|m| m.with_expiry(UnixTime::from_secs(now.as_secs() + 86400)))
@@ -268,7 +297,10 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
             {
                 let image = ImageBlock::new(ContentId::of(b"photo"), AspectRatio::Portrait9x16, "")
                     .unwrap_or_else(|err| panic!("{err}"));
-                StoryContent::Image { manifest: lasting_id, image }
+                StoryContent::Image {
+                    manifest: lasting_id,
+                    image,
+                }
             },
             StatusCode::UNPROCESSABLE_ENTITY,
             "lasting_manifest",
@@ -284,7 +316,10 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
             {
                 let image = ImageBlock::new(square_photo_id, AspectRatio::Portrait9x16, "")
                     .unwrap_or_else(|err| panic!("{err}"));
-                StoryContent::Image { manifest: square_manifest_id, image }
+                StoryContent::Image {
+                    manifest: square_manifest_id,
+                    image,
+                }
             },
             StatusCode::UNPROCESSABLE_ENTITY,
             "aspect_mismatch",
@@ -310,5 +345,10 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
     // The good case still passes.
     let good = sign_story(&quill, at, image_content(manifest_id, photo_id));
     let reply = put(&setup, &quill, &good).await;
-    assert_eq!(reply.status, StatusCode::CREATED, "the good case: {:?}", reply.body);
+    assert_eq!(
+        reply.status,
+        StatusCode::CREATED,
+        "the good case: {:?}",
+        reply.body
+    );
 }
