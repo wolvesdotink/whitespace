@@ -156,6 +156,16 @@ impl Quota {
         }
     }
 
+    /// This quota with one part in `parts` of its requests, at least one, in
+    /// the same period.
+    #[must_use]
+    pub fn part(self, parts: u32) -> Self {
+        Self {
+            requests: self.requests.checked_div(parts).unwrap_or(0).max(1),
+            per_secs: self.per_secs,
+        }
+    }
+
     const fn of(requests: u32, per_secs: u32) -> Self {
         Self { requests, per_secs }
     }
@@ -197,7 +207,7 @@ pub struct RateLimits {
     pub trusted_proxy_hops: u8,
     /// `WS_API_RATE_LIMIT_MAX_KEYS`: the most keys each of the two tables,
     /// clients and accounts, tracks. A key is one class for one client or
-    /// account. See [`crate::rate_limit::Table`] for what happens when a
+    /// account, or one group an account sends messages to. See [`crate::rate_limit::Table`] for what happens when a
     /// table is full.
     pub max_keys: usize,
     classes: [ClassLimits; LimitClass::COUNT],
@@ -300,6 +310,7 @@ pub fn class_var(class: LimitClass) -> &'static str {
         LimitClass::PaymentSetup => "WS_API_RATE_LIMIT_PAYMENT_SETUP",
         LimitClass::GroupCreate => "WS_API_RATE_LIMIT_GROUP_CREATE",
         LimitClass::GroupCommit => "WS_API_RATE_LIMIT_GROUP_COMMIT",
+        LimitClass::MessageSend => "WS_API_RATE_LIMIT_MESSAGE_SEND",
         LimitClass::MessageQueue => "WS_API_RATE_LIMIT_MESSAGE_QUEUE",
         LimitClass::PaymentWebhook => "WS_API_RATE_LIMIT_PAYMENT_WEBHOOK",
     }
@@ -344,6 +355,7 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
         LimitClass::PaymentSetup => (SIGNED, Some(Quota::of(10, 600))),
         LimitClass::GroupCreate => (SIGNED, Some(Quota::of(10, 3600))),
         LimitClass::GroupCommit => (SIGNED, Some(Quota::of(10, 60))),
+        LimitClass::MessageSend => (SIGNED, Some(Quota::of(300, 60))),
         LimitClass::MessageQueue => (SIGNED, Some(Quota::of(240, 60))),
         LimitClass::PaymentWebhook => (Some(Quota::of(6000, 60)), None),
     };

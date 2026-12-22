@@ -27,6 +27,8 @@ pub enum Code {
     DirectChatFull,
     /// An account cannot be brought into the group.
     NotReachable,
+    /// The device missed entries of the group.
+    FellBehind,
     /// No welcome with this number waits in the queue of the device.
     WelcomeNotFound,
 }
@@ -43,6 +45,7 @@ impl Code {
             Self::TooManyDevices => "too_many_devices",
             Self::DirectChatFull => "direct_chat_full",
             Self::NotReachable => "not_reachable",
+            Self::FellBehind => "fell_behind",
             Self::WelcomeNotFound => "welcome_not_found",
         }
     }
@@ -55,9 +58,10 @@ impl Code {
             Self::InvalidKeyPackage => StatusCode::UNPROCESSABLE_ENTITY,
             Self::NotReachable => StatusCode::FORBIDDEN,
             Self::WelcomeNotFound => StatusCode::NOT_FOUND,
-            Self::DevicePackageLimitReached | Self::TooManyDevices | Self::DirectChatFull => {
-                StatusCode::CONFLICT
-            }
+            Self::DevicePackageLimitReached
+            | Self::TooManyDevices
+            | Self::DirectChatFull
+            | Self::FellBehind => StatusCode::CONFLICT,
         }
     }
 }
@@ -107,7 +111,7 @@ fn refusal(error: HubError) -> (StatusCode, &'static str) {
             StatusCode::FORBIDDEN,
             "The device is not a member of the group.",
         ),
-        HubError::EpochConflict | HubError::FutureEpoch => (
+        HubError::EpochConflict | HubError::StaleEpoch | HubError::FutureEpoch => (
             StatusCode::CONFLICT,
             "The group is at another epoch. Read the queue and decide again.",
         ),

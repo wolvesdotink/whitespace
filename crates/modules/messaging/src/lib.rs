@@ -3,9 +3,9 @@
 //!
 //! A device publishes key packages, and the hub hands one per device of an
 //! account to a fetcher. A device creates a group and changes it by commits.
-//! The hub checks each, orders them, and puts them into the queues of the
-//! devices, which read and acknowledge them. These are build step 3 and a
-//! part of build step 5 of the messaging protocol (section 19 of
+//! The hub checks each, orders them with the messages that devices send, and
+//! puts them into the queues of the devices, which read and acknowledge them.
+//! These are build steps 3 and 5 of the messaging protocol (section 19 of
 //! `docs/protocol/messaging.md`). The README lists the routes, the codes,
 //! the lock order and the decisions.
 
@@ -35,6 +35,7 @@ mod error;
 mod export;
 mod group_routes;
 mod groups;
+mod messages;
 mod queues;
 mod routes;
 mod store;
@@ -90,6 +91,11 @@ impl Module for Messaging {
             ),
             Migration::new(4, "trees", include_str!("../migrations/0004_trees.sql")),
             Migration::new(5, "leaving", include_str!("../migrations/0005_leaving.sql")),
+            Migration::new(
+                6,
+                "messages",
+                include_str!("../migrations/0006_messages.sql"),
+            ),
         ]
     }
 

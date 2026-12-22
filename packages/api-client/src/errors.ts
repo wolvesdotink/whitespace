@@ -403,6 +403,7 @@ export const mediaProblemCodes = [
   "storage_full",
   "manifest_deleted",
   "manifest_not_found",
+  "not_found",
   "manifest_in_use",
   "hosted_storage_off",
   "unavailable",
@@ -641,6 +642,7 @@ export const moderationProblemCodes = [
   "comment_not_found",
   "cannot_publish",
   "story_not_found",
+  "profile_not_found",
 ] as const;
 
 /**
@@ -745,6 +747,7 @@ export const messagingProblemCodes = [
   "too_many_devices",
   "direct_chat_full",
   "not_reachable",
+  "fell_behind",
   "welcome_not_found",
   "over_limit",
   "epoch_conflict",

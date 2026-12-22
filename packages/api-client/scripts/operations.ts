@@ -27,6 +27,18 @@ function fail(where: string, what: string): never {
 }
 
 /**
+ * The spec without the routes under `/storage/`. A storage provider calls
+ * those, never an app, and their answers are in formats of the storage
+ * protocol that this client does not read.
+ */
+export function forApps(spec: JsonObject): JsonObject {
+  const paths = member(spec, "paths");
+  if (!isObject(paths)) fail("paths", "missing");
+  const kept = Object.entries(paths).filter(([path]) => !path.startsWith("/storage/"));
+  return { ...spec, paths: Object.fromEntries(kept) };
+}
+
+/**
  * Whether an operation needs a `Whitespace-Signature` header. The operation's
  * own `security` wins over the top-level one, as OpenAPI says. Only "no
  * security" and "exactly the signature scheme" are understood. Anything else,
