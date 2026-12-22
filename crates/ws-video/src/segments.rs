@@ -1,4 +1,4 @@
-//! The segments of a video: which samples each holds, when they play, and the
+//! The segments of a file: which samples each holds, when they play, and the
 //! boxes before them.
 //!
 //! [`plan`] is a function of the parsed file alone, so a file that does not fit
@@ -9,12 +9,15 @@ use std::io::{self, Write};
 use crate::copy::{copy_bytes, rescale};
 use crate::error::{Limit, Refusal};
 use crate::moov::{boxed, initialisation, leaf, owner, words};
-use crate::parse::{Movie, Sample, Track};
+use crate::parse::{Codec, Movie, Sample};
 use crate::{MAX_OBJECTS, MAX_SEGMENT_BYTES, VideoInput, playlist};
 
-/// How long a segment is at most, rounded to a second as a target duration
-/// counts it, unless the next sync sample comes later.
-const AIM_SECS: u64 = 6;
+/// How long a segment of a video is at most, rounded to a second as a target
+/// duration counts it, unless the next sync sample comes later.
+const VIDEO_AIM_SECS: u64 = 6;
+
+/// The same for sound alone, of which 30 seconds are about half a megabyte.
+const AUDIO_AIM_SECS: u64 = 30;
 
 /// The objects that are no media segment: the initialisation segment and the
 /// two playlists.
@@ -37,7 +40,8 @@ const UNPLANNED: Refusal = Refusal::Malformed("the segments do not fit the sampl
 /// What one media segment holds.
 #[derive(Clone, Copy)]
 pub(crate) struct Segment {
-    /// How many video and how many audio samples.
+    /// How many samples of the first track, and how many of the sound of a
+    /// video.
     counts: [usize; 2],
     /// How many bytes these have together.
     payload: u64,
@@ -61,68 +65,73 @@ impl Segment {
         head.saturating_add(self.payload)
     }
 
-    /// This segment and the next one in one, unless that is too much.
-    fn with(&self, next: &Self) -> Option<Self> {
-        let ([video, audio], [more_video, more_audio]) = (self.counts, next.counts);
+    /// This segment and the next one in one, unless that is too much or
+    /// longer than `aim` seconds.
+    fn with(&self, next: &Self, aim: u64) -> Option<Self> {
+        let ([main, sound], [more_main, more_sound]) = (self.counts, next.counts);
         let both = Self {
             counts: [
-                video.saturating_add(more_video),
-                audio.saturating_add(more_audio),
+                main.saturating_add(more_main),
+                sound.saturating_add(more_sound),
             ],
             payload: self.payload.saturating_add(next.payload),
             micros: self.micros.saturating_add(next.micros),
         };
-        (both.bytes() <= MAX_SEGMENT_BYTES && playlist::seconds(both.micros) <= AIM_SECS)
-            .then_some(both)
+        (both.bytes() <= MAX_SEGMENT_BYTES && playlist::seconds(both.micros) <= aim).then_some(both)
     }
 }
 
 /// How a file becomes segments.
 pub(crate) struct Cut {
     pub segments: Vec<Segment>,
-    /// How far into the first segment the edit list starts the video.
+    /// How far into the first segment the edit list starts the first track.
     pub skipped_micros: u64,
-    /// The time in the segments at which the first sample of the video and of
-    /// the audio is decoded, in ticks of its track.
+    /// The time in the segments at which the first sample of each track is
+    /// decoded, in ticks of the track.
     zeros: [u64; 2],
 }
 
 /// Puts as many groups of pictures as fit into each segment, with the sound
-/// that starts while they are shown.
+/// that starts while they are shown. Where sound is all there is, each frame
+/// of it is a group.
 pub(crate) fn plan(movie: &Movie) -> Result<Cut, Refusal> {
-    let video = &movie.video.0;
-    let audio = movie.audio.as_ref().map(|(track, _)| track);
-    let zeros @ [video_zero, audio_zero] = zeros(movie, audio);
+    let main = &movie.main;
+    let sound = movie.sound.as_ref();
+    let aim = match main.codec {
+        Codec::Picture(_) => VIDEO_AIM_SECS,
+        Codec::Sound(_) => AUDIO_AIM_SECS,
+    };
+    let zeros @ [main_zero, sound_zero] = zeros(movie);
     let micros = |ticks, timescale| rescale(ticks, timescale, 1_000_000, false);
 
-    // Pictures from before the edit come first, or sound that plays while the
+    // Samples from before the edit come first, or sound that plays while the
     // video still waits.
-    let shown = video.samples.iter().map(Sample::shown).min().unwrap_or(0);
-    let early = i64::from(video.edit.start).saturating_sub(shown).max(0);
-    let early = micros(early.unsigned_abs(), video.played.timescale);
-    let late = audio.map_or(0, |audio| video.edit.wait.saturating_sub(audio.edit.wait));
+    let shown = main.samples.iter().map(Sample::shown).min().unwrap_or(0);
+    let early = i64::from(main.edit.start).saturating_sub(shown).max(0);
+    let early = micros(early.unsigned_abs(), main.played.timescale);
+    let late = sound.map_or(0, |sound| main.edit.wait.saturating_sub(sound.edit.wait));
     let late = micros(late, movie.timescale);
 
     let mut segments = Vec::<Segment>::new();
-    let mut unheard = audio.map_or(&[][..], |track| &track.samples);
+    let mut unheard = sound.map_or(&[][..], |track| &track.samples);
     let mut played = 0;
-    let mut groups = video.samples.chunk_by(|_, next| !next.sync).peekable();
+    let mut groups = main.samples.chunk_by(|_, next| !next.sync).peekable();
     while let Some(group) = groups.next() {
         let next = groups.peek().and_then(|group| group.first());
-        let heard = match (next, audio) {
-            (Some(next), Some(audio)) => unheard.partition_point(|sample| {
+        let heard = match (next, sound) {
+            (Some(next), Some(track)) => unheard.partition_point(|sample| {
                 // Two times of two timescales, each times the other timescale.
-                let sound = i128::from(audio_zero).saturating_add(sample.time.into());
-                let picture = i128::from(video_zero).saturating_add(next.shown().into());
-                sound.saturating_mul(video.played.timescale.into())
-                    < picture.saturating_mul(audio.played.timescale.into())
+                let sound = i128::from(sound_zero).saturating_add(sample.time.into());
+                let picture = i128::from(main_zero).saturating_add(next.shown().into());
+                sound.saturating_mul(main.played.timescale.into())
+                    < picture.saturating_mul(track.played.timescale.into())
             }),
             _ => unheard.len(),
         };
         let (sound, rest) = unheard.split_at_checked(heard).ok_or(UNPLANNED)?;
         unheard = rest;
         let end = group.last().map_or(0, Sample::end).unsigned_abs();
-        let end = micros(end, video.played.timescale).saturating_add(late.saturating_sub(early));
+        let end = micros(end, main.played.timescale).saturating_add(late.saturating_sub(early));
         let group = Segment {
             counts: [group.len(), sound.len()],
             payload: payload(group).saturating_add(payload(sound)),
@@ -133,7 +142,7 @@ pub(crate) fn plan(movie: &Movie) -> Result<Cut, Refusal> {
             return Err(Refusal::OverLimit(Limit::SyncGap));
         }
         if let Some(last) = segments.last_mut()
-            && let Some(both) = last.with(&group)
+            && let Some(both) = last.with(&group, aim)
         {
             *last = both;
             continue;
@@ -153,8 +162,8 @@ pub(crate) fn plan(movie: &Movie) -> Result<Cut, Refusal> {
 /// Puts the edit lists into the times of the samples: each track starts so
 /// much later or earlier that sound and picture are in step without them.
 /// Whole seconds, which every timescale holds exactly, keep both above 0.
-fn zeros(movie: &Movie, audio: Option<&Track>) -> [u64; 2] {
-    let tracks = [Some(&movie.video.0), audio];
+fn zeros(movie: &Movie) -> [u64; 2] {
+    let tracks = [Some(&movie.main), movie.sound.as_ref()];
     let times = tracks.map(|track| {
         track.map_or((0, 0, 1), |track| {
             let timescale = track.played.timescale;
@@ -177,13 +186,14 @@ fn payload(samples: &[Sample]) -> u64 {
 }
 
 /// What an [`Object`] is. In a derivation the segments have the role HLS
-/// segment and media type 16, the playlists the role HLS playlist and media
-/// type 19 (storage sections 7.1 and 7.2).
+/// segment and media type 16, or 20 if the original is an audio file, the
+/// playlists the role HLS playlist and media type 19 (storage sections 7.1 and
+/// 7.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ObjectKind {
     /// What a decoder needs before the first media segment.
     InitialisationSegment,
-    /// A few seconds of picture and sound.
+    /// A few seconds of picture and sound, or of sound.
     MediaSegment,
     /// The list of the segments.
     MediaPlaylist,
@@ -191,7 +201,7 @@ pub enum ObjectKind {
     MultivariantPlaylist,
 }
 
-/// An object of a repackaged video. Its samples are not in memory: each call
+/// An object of a repackaged file. Its samples are not in memory: each call
 /// of [`Object::write_to`] reads them from the input.
 pub struct Object<'a, I: ?Sized> {
     kind: ObjectKind,
@@ -248,12 +258,10 @@ pub(crate) fn write<I: VideoInput + ?Sized>(
     };
     let start = initialisation(movie, original)?;
     let start = give(whole(ObjectKind::InitialisationSegment, start))?;
+    let sound = movie.sound.as_ref();
     let mut left = [
-        &movie.video.0.samples[..],
-        movie
-            .audio
-            .as_ref()
-            .map_or(&[], |(track, _)| &track.samples),
+        &movie.main.samples[..],
+        sound.map_or(&[], |track| &track.samples),
     ];
     let mut ids = Vec::new();
     for (number, segment) in (1..).zip(&cut.segments) {

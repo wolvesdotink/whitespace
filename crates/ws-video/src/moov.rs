@@ -7,7 +7,7 @@
 
 use crate::copy::Chunk;
 use crate::error::{Limit, Refusal};
-use crate::parse::{Format, Kind, Movie, Sample, Sound, Track};
+use crate::parse::{Codec, Format, Kind, Movie, Sample, Sound, Track};
 use crate::{H264Profile, Rotation};
 
 /// 1 as a 16.16 fixed-point number.
@@ -74,31 +74,11 @@ pub(crate) fn owner(original: &[u8; 33]) -> Result<Vec<u8>, Refusal> {
 }
 
 fn moov(movie: &Movie, places: Option<Places<'_>>) -> Result<Vec<u8>, Refusal> {
-    let (video, picture) = &movie.video;
-    let size = track_size(&picture.format);
-    let look = Look {
-        number: 1,
-        handler: *b"vide",
-        header: leaf(b"vmhd", &[1, 0, 0])?,
-        volume: 0,
-        matrix: matrix(picture.rotation, size),
-        size,
-        entry: avc1(&picture.format)?,
-    };
-    let mut traks = trak(video, &look, places)?;
-    let (mut longest, mut next_track) = (duration(video)?, 2);
-    if let Some((audio, sound)) = &movie.audio {
-        let look = Look {
-            number: 2,
-            handler: *b"soun",
-            header: leaf(b"smhd", &[0, 0])?,
-            volume: 0x0100_0000,
-            matrix: matrix(Rotation::None, [0, 0]),
-            size: [0, 0],
-            entry: mp4a(sound)?,
-        };
-        traks.extend(trak(audio, &look, places)?);
-        (longest, next_track) = (longest.max(duration(audio)?), 3);
+    let (mut traks, mut longest, mut next_track) = (Vec::new(), 0, 1);
+    for track in movie.tracks() {
+        traks.extend(trak(track, &look(next_track, &track.codec)?, places)?);
+        longest = longest.max(duration(track)?);
+        next_track = next_track.saturating_add(1);
     }
     let mut mvex = Vec::new();
     if places.is_none() {
@@ -117,6 +97,32 @@ fn moov(movie: &Movie, places: Option<Places<'_>>) -> Result<Vec<u8>, Refusal> {
     ];
     let mvhd = leaf(b"mvhd", &mvhd.concat())?;
     boxed(b"moov", &[&mvhd, &traks, &mvex])
+}
+
+fn look(number: u32, codec: &Codec) -> Result<Look, Refusal> {
+    Ok(match codec {
+        Codec::Picture(picture) => {
+            let size = track_size(&picture.format);
+            Look {
+                number,
+                handler: *b"vide",
+                header: leaf(b"vmhd", &[1, 0, 0])?,
+                volume: 0,
+                matrix: matrix(picture.rotation, size),
+                size,
+                entry: avc1(&picture.format)?,
+            }
+        }
+        Codec::Sound(sound) => Look {
+            number,
+            handler: *b"soun",
+            header: leaf(b"smhd", &[0, 0])?,
+            volume: 0x0100_0000,
+            matrix: matrix(Rotation::None, [0, 0]),
+            size: [0, 0],
+            entry: mp4a(sound)?,
+        },
+    })
 }
 
 fn trak(track: &Track, look: &Look, places: Option<Places<'_>>) -> Result<Vec<u8>, Refusal> {

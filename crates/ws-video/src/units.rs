@@ -1,5 +1,5 @@
-//! The units inside the video samples, and which of them the clean copy
-//! holds.
+//! What the samples hold, and what of it the clean copy does: units in those
+//! of the video, elements in the frames of the sound.
 //!
 //! One walk serves the first pass, which only learns the sizes, and the
 //! second, which writes. The hub runs the first pass on a file it judges.
@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use crate::VideoInput;
 use crate::error::{Limit, Refusal};
-use crate::parse::{Format, Picture, Sample, Track, read_at};
+use crate::parse::{Codec, Movie, Sample, Sound, read_at};
 
 /// The longest unit that is read whole. `avcC` states the length of a
 /// parameter set in 16 bits, so a longer one equals none of its sets.
@@ -18,6 +18,10 @@ const MAX_UNIT_BYTES: u64 = 0xFFFF;
 /// How many bytes to read at least: enough for the few short units that come
 /// before the slice of a picture, so that most samples take one read.
 const WINDOW_BYTES: usize = 512;
+
+/// The most bytes of a frame of AAC for each of its channels: 6,144 bits, what
+/// a decoder has room for.
+const FRAME_BYTES: u64 = 768;
 
 const UNITS: Refusal = Refusal::Malformed("the units do not fill their sample");
 
@@ -29,22 +33,32 @@ pub(crate) enum Kept<'a> {
     Written(&'a [u8]),
 }
 
-/// Walks every video sample and corrects what the tables said of it: how many
-/// bytes the copy holds, and whether decoding can start there. Returns whether
-/// anything differed.
+/// Walks every sample and corrects what the tables said of those of the video:
+/// how many bytes the copy holds, and whether decoding can start there. Returns
+/// whether the copy differs in anything. It reads forwards, whatever the order
+/// of the tracks.
 ///
-/// The filter changed a sample exactly if the size differs. What stays is
-/// copied, or written with no more escapes than it needs. Leaving out a
-/// payload takes at least two bytes, and lets at most one new escape in.
+/// The filter changed a sample of the video exactly if the size differs. What
+/// stays is copied, or written with no more escapes than it needs. Leaving out
+/// a payload takes at least two bytes, and lets at most one new escape in.
 pub(crate) fn filter(
     input: &(impl VideoInput + ?Sized),
-    (track, picture): &mut (Track, Picture),
+    movie: &mut Movie,
 ) -> Result<bool, Refusal> {
-    let mut walk = Walk::new(input, &picture.format);
+    let mut samples = Vec::new();
+    let Movie { main, sound, .. } = movie;
+    let codec = &main.codec;
+    let mut walk = Walk::new(input, codec);
+    samples.extend(main.samples.iter_mut().map(|sample| (codec, sample)));
+    if let Some(track) = sound {
+        let codec = &track.codec;
+        samples.extend(track.samples.iter_mut().map(|sample| (codec, sample)));
+        samples.sort_by_key(|(_, sample)| sample.at);
+    }
     let mut differs = false;
-    for sample in &mut track.samples {
+    for (codec, sample) in samples {
         let mut size = 0u64;
-        let sync = walk.sample(sample, |kept| {
+        let walked = walk.sample(codec, sample, |kept| {
             size = size.saturating_add(match kept {
                 Kept::Source(range) => range.end.saturating_sub(range.start),
                 Kept::Written(bytes) => u64::try_from(bytes.len()).unwrap_or(u64::MAX),
@@ -52,13 +66,21 @@ pub(crate) fn filter(
             Ok(())
         })?;
         let size = u32::try_from(size).map_err(|_| UNITS)?;
-        differs |= (size, sync) != (sample.size, sample.sync);
-        (sample.size, sample.sync) = (size, sync);
+        differs |= walked.blanked || (size, walked.sync) != (sample.size, sample.sync);
+        (sample.size, sample.sync) = (size, walked.sync);
     }
     Ok(differs)
 }
 
-/// The walk over the samples of one track.
+/// What the walk learned of a sample.
+pub(crate) struct Walked {
+    /// Whether decoding can start there.
+    sync: bool,
+    /// Whether elements of a frame of sound were blanked.
+    blanked: bool,
+}
+
+/// The walk over the samples of a file.
 pub(crate) struct Walk<'a, I: ?Sized> {
     window: Window<'a, I>,
     /// How many bytes the length before a unit has.
@@ -68,8 +90,17 @@ pub(crate) struct Walk<'a, I: ?Sized> {
 }
 
 impl<'a, I: VideoInput + ?Sized> Walk<'a, I> {
-    pub fn new(input: &'a I, format: &'a Format) -> Self {
-        let sets = format.sequence_sets.iter().chain(&format.picture_sets);
+    /// `main` is how the first track of the file is decoded.
+    pub fn new(input: &'a I, main: &'a Codec) -> Self {
+        let (prefix, sets) = match main {
+            Codec::Picture(picture) => {
+                let format = &picture.format;
+                let sets = format.sequence_sets.iter().chain(&format.picture_sets);
+                let sets = sets.map(Vec::as_slice).collect();
+                (format.length_size.saturating_add(1), sets)
+            }
+            Codec::Sound(_) => (0, HashSet::new()),
+        };
         Self {
             window: Window {
                 input,
@@ -78,22 +109,64 @@ impl<'a, I: VideoInput + ?Sized> Walk<'a, I> {
                 at: 0,
                 end: 0,
             },
-            prefix: format.length_size.saturating_add(1),
-            sets: sets.map(Vec::as_slice).collect(),
+            prefix,
+            sets,
         }
     }
 
-    /// Gives `keep` the pieces of a sample that stay, in order. Returns
-    /// whether decoding can start at the sample: all its slices are those of
-    /// an instantaneous refresh.
+    /// Gives `keep` the pieces of a sample that stay, in order.
     pub fn sample(
         &mut self,
+        codec: &Codec,
         sample: &Sample,
+        keep: impl FnMut(Kept<'_>) -> Result<(), Refusal>,
+    ) -> Result<Walked, Refusal> {
+        self.window.open(sample.source());
+        Ok(match codec {
+            Codec::Picture(_) => Walked {
+                sync: self.picture(keep)?,
+                blanked: false,
+            },
+            Codec::Sound(sound) => Walked {
+                sync: true,
+                blanked: self.frame(sound, sample, keep)?,
+            },
+        })
+    }
+
+    /// Reads a frame of sound, blanks what stands before the sound in it, and
+    /// returns whether there was anything to blank.
+    fn frame(
+        &mut self,
+        sound: &Sound,
+        sample: &Sample,
+        mut keep: impl FnMut(Kept<'_>) -> Result<(), Refusal>,
+    ) -> Result<bool, Refusal> {
+        let most = FRAME_BYTES.saturating_mul(sound.info.channels.into());
+        let size = usize::try_from(sample.source_size)
+            .ok()
+            .filter(|_| u64::from(sample.source_size) <= most)
+            .ok_or(Refusal::OverLimit(Limit::UnitSize))?;
+        let frame = self.window.peek(size)?;
+        let mut blank = frame.to_vec();
+        blank_front(&mut blank)?;
+        let differs = frame != blank;
+        if differs {
+            keep(Kept::Written(&blank))?;
+        } else {
+            keep(Kept::Source(sample.source()))?;
+        }
+        Ok(differs)
+    }
+
+    /// Reads a sample of the video. Returns whether decoding can start there:
+    /// all its slices are those of an instantaneous refresh.
+    fn picture(
+        &mut self,
         mut keep: impl FnMut(Kept<'_>) -> Result<(), Refusal>,
     ) -> Result<bool, Refusal> {
         let prefix = usize::from(self.prefix);
         let (mut slices, mut refreshes) = (0u32, 0u32);
-        self.window.open(sample.source());
         while self.window.at < self.window.end {
             let [length @ .., header] = self.window.peek(prefix.saturating_add(1))? else {
                 return Err(UNITS);
@@ -265,4 +338,76 @@ fn escape(header: u8, bytes: &[u8]) -> Vec<u8> {
         unit.push(*byte);
     }
     unit
+}
+
+/// Writes zeros over what the elements before the sound of a frame hold: fill
+/// elements, where an encoder writes its name, and data stream elements. Their
+/// lengths stay, so nothing behind them moves. A frame of one or two channels
+/// starts with no other element.
+fn blank_front(frame: &mut [u8]) -> Result<(), Refusal> {
+    let mut at = 0usize;
+    loop {
+        let kind = number(frame, &mut at, 3)?;
+        let bytes = match kind {
+            // One channel, a pair of channels, or the end.
+            0 | 1 | 7 => return Ok(()),
+            4 => {
+                number(frame, &mut at, 4)?; // which stream
+                let aligned = number(frame, &mut at, 1)? == 1;
+                let mut bytes = number(frame, &mut at, 8)?;
+                if bytes == 0xFF {
+                    bytes = bytes.saturating_add(number(frame, &mut at, 8)?);
+                }
+                if aligned {
+                    let to_byte = at.next_multiple_of(8).saturating_sub(at);
+                    blank(frame, &mut at, to_byte)?;
+                }
+                bytes
+            }
+            6 => {
+                let mut bytes = number(frame, &mut at, 4)?;
+                if bytes == 15 {
+                    bytes = number(frame, &mut at, 8)?.saturating_add(14);
+                }
+                bytes
+            }
+            _ => {
+                return Err(Refusal::UnsupportedAudio(
+                    "a frame with an element of other channels",
+                ));
+            }
+        };
+        blank(frame, &mut at, bytes.saturating_mul(8))?;
+    }
+}
+
+const FRAME: Refusal = Refusal::Malformed("the elements do not fit their frame");
+
+/// Which byte the bit `at` is in, and its mask there.
+fn bit(at: usize) -> Result<(usize, u8), Refusal> {
+    let shift = u32::try_from(at % 8).ok();
+    let mask = shift.and_then(|shift| 0x80u8.checked_shr(shift));
+    Ok((at / 8, mask.ok_or(FRAME)?))
+}
+
+/// Reads this many bits at `at`, the highest first, and moves past them.
+fn number(frame: &[u8], at: &mut usize, bits: usize) -> Result<usize, Refusal> {
+    let mut number = 0;
+    for _ in 0..bits {
+        let (byte, mask) = bit(*at)?;
+        let set = frame.get(byte).ok_or(FRAME)? & mask != 0;
+        number = number << 1 | usize::from(set);
+        *at = at.saturating_add(1);
+    }
+    Ok(number)
+}
+
+/// Sets this many bits at `at` to 0, and moves past them.
+fn blank(frame: &mut [u8], at: &mut usize, bits: usize) -> Result<(), Refusal> {
+    for _ in 0..bits {
+        let (byte, mask) = bit(*at)?;
+        *frame.get_mut(byte).ok_or(FRAME)? &= !mask;
+        *at = at.saturating_add(1);
+    }
+    Ok(())
 }

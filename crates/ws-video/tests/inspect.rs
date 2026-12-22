@@ -10,7 +10,7 @@ use mp4::{
 use proptest::prelude::*;
 use ws_video::{
     ColourDesc, H264Profile, Limit, MAX_FILE_BYTES, MAX_MOOV_BYTES, POST_MAX_DURATION_SECS,
-    Refusal, Rotation, STORY_MAX_DURATION_SECS, VideoDesc, VideoInput, describe, inspect,
+    Refusal, Rotation, STORY_MAX_DURATION_SECS, VideoDesc, VideoInput, audio, describe, inspect,
     repackage,
 };
 
@@ -556,25 +556,38 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 2048, ..ProptestConfig::default() })]
 
     /// Changes one to four bytes of the boxes before `mdat`, in a recording
-    /// and in a clean copy, or anywhere in a file of small units. No entry
-    /// point panics, `inspect` describes what it accepts as `describe` does,
-    /// it accepts every copy, and what it accepts can be repackaged.
+    /// and in a clean copy, or anywhere in a file of small units or of sound
+    /// alone. No entry point panics, `inspect` describes what it accepts as
+    /// `describe` does, it accepts every copy, and what it accepts can be
+    /// repackaged.
     #[test]
     fn a_changed_file_gives_a_description_or_a_refusal(
         changes in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..5),
-        which in 0..3usize,
+        which in 0..4usize,
     ) {
-        static FILES: LazyLock<[Vec<u8>; 3]> = LazyLock::new(|| {
+        static FILES: LazyLock<[Vec<u8>; 4]> = LazyLock::new(|| {
             let good = fixture("good.mp4");
             let payloads = sei(&[(0, &[0, 0]), (5, b"mark"), (6, &[0])]);
             let sample = [unit(&[9, 0xF0]), payloads, unit(&[0x65, 1])].concat();
             let small = resampled(&clean(&fixture("no_audio.mp4"), |_| ()), |_, _| sample.clone());
-            [clean(&good, |_| ()), good, small]
+            let mut sound = Vec::new();
+            audio::clean_copy(&fixture("sound.m4a"), &mut sound).unwrap();
+            [clean(&good, |_| ()), good, small, sound]
         });
         let mut file = FILES[which].clone();
-        let end = if which == 2 { file.len() } else { Node::file(&file).mdat_start() };
+        let end = if which >= 2 { file.len() } else { Node::file(&file).mdat_start() };
         for (at, value) in changes {
             file[at.index(end)] = value;
+        }
+        let described = audio::describe(&file);
+        if let Ok(accepted) = audio::inspect(&file) {
+            prop_assert_eq!(&described, &Ok(accepted));
+            prop_assert_eq!(audio::repackage(&file, &[1; 33], |_| Ok([1; 33])), described);
+        }
+        let mut copy = Vec::new();
+        match audio::clean_copy(&file, &mut copy) {
+            Ok(desc) => prop_assert_eq!(audio::inspect(&copy), Ok(desc)),
+            Err(refusal) => prop_assert_ne!(refusal, Refusal::NotACleanCopy),
         }
         let described = describe(&file);
         if let Ok(accepted) = inspect(&file, POST_MAX_DURATION_SECS) {

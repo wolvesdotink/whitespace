@@ -40,6 +40,16 @@ ffmpeg -y -f lavfi -i testsrc=duration=1:size=320x240:rate=30 \
   -c:v libx264 -profile:v high -level 3.1 -pix_fmt yuv420p \
   -c:a aac -b:a 64k -shortest with_udta.mp4
 
+# sound.m4a holds what a person or a tool may write beside the sound: names, a
+# comment, a place, a cover, and the encoder's name in the first frame.
+ffmpeg -y -f lavfi -i color=size=16x16:duration=0.04 -frames:v 1 "$TMP/cover.png"
+ffmpeg -y -f lavfi -i sine=duration=1:frequency=440:sample_rate=48000 \
+  -i "$TMP/cover.png" -map 0 -map 1 \
+  -c:a aac -b:a 64k -ac 2 -c:v copy -disposition:v attached_pic \
+  -metadata title="a marked title" -metadata comment="a marked comment" \
+  -metadata artist="a marked name" -metadata location="+52.5+013.4/" \
+  sound.m4a
+
 ffmpeg -y -f lavfi -i testsrc=duration=1:size=320x240:rate=30 \
   -c:v libx264 -profile:v high -pix_fmt yuv420p \
   -movflags +frag_keyframe+empty_moov fragmented.mp4
@@ -284,6 +294,6 @@ done
 
 echo ""
 echo "Fixtures:"
-ls -la *.mp4 *.mov 2>/dev/null
+ls -la *.mp4 *.mov *.m4a 2>/dev/null
 echo ""
 du -sh .

@@ -2,7 +2,7 @@
 
 Reads untrusted MP4 and QuickTime files for the Whitespace hub, writes the clean copy a device uploads, and repackages it for streaming. [Decision record 0004](../../docs/decisions/0004-video-and-audio.md) says why.
 
-The crate answers a description of the file or a refusal with a code. It decodes no frame and nothing calls it yet. It is steps 1 to 3 and 7 of the video pipeline: read the box tree and judge the file, write it anew without what the parser does not know, filter the units inside the video samples, and cut the file into segments with playlists.
+The crate answers a description of the file or a refusal with a code. It decodes no frame and nothing calls it yet. It is steps 1 to 3, 7 and 8 of the pipeline: read the box tree and judge the file, write it anew without what the parser does not know, filter what the samples hold, and cut the file into segments with playlists, for a video and for a file of sound alone.
 
 ## Four entry points
 
@@ -13,6 +13,8 @@ The crate answers a description of the file or a refusal with a code. It decodes
 
 All share one reader.
 
+The module `audio` has the same four for a file of sound alone, such as an `.m4a`, without a limit on the duration. The caller says which of the two a file is meant to be. As audio, a track of pictures is one of another kind: `audio::clean_copy` leaves it out, as it does covers, chapters and names, and `audio::inspect` refuses it. So the sound of a video can become an audio file, and the hub never takes a video for one. What follows holds for both where it does not name one.
+
 ## The clean copy
 
 The file is `ftyp`, `moov`, `mdat`, in this order. Every field is a constant or follows from what the parser read. The same input gives the same bytes, and the copy of a copy is that copy.
@@ -21,17 +23,17 @@ The file is `ftyp`, `moov`, `mdat`, in this order. Every field is a constant or 
 |---|---|
 | Movie | timescale |
 | Track | timescale, language (three letters, else `und`), rotation, edit list |
-| Samples | durations, composition offsets, the bytes of the sound, and of the video the units that stay |
+| Samples | durations, composition offsets, the bytes of the sound but for what stands before it in a frame, and of the video the units that stay |
 | `avc1` | width, height, the parameter sets, profile, constraint flags, level, the size of the length before a unit, `colr`, `pasp` |
 | `mp4a` | the AudioSpecificConfig, and the rate and channels in it |
 
-The sizes and the sync samples of the video follow from its units. What does not follow from these has one value: the brands `isom`, `avc1` and `mp42` with version 0, times of 0, empty names, a `dref` to this file, no bitrate in `esds`, and the standard's value in each reserved or predefined field. The video track is 1 and the audio track 2. `tkhd` states the coded size, stretched by `pasp`, and the matrix moves the turned picture back to the corner.
+The sizes and the sync samples of the video follow from its units. What does not follow from these has one value: the brands `isom`, `avc1` and `mp42` with version 0, times of 0, empty names, a `dref` to this file, no bitrate in `esds`, and the standard's value in each reserved or predefined field. The first track is 1, the sound of a video 2. `tkhd` states the coded size, stretched by `pasp`, and the matrix moves the turned picture back to the corner.
 
 **What an edit cuts away.** Each track is cut by its own edit list. The copy ends with the last sample in decoding order that is shown before the end of the edit. It starts with the last sync sample shown at or before the start of the edit; for sound, one frame earlier, which an AAC decoder needs for the first frame heard.
 
 **What remains of the part that was cut away.** From that sync sample to the start of the edit, the pictures stay in the file, and so do pictures shown after the end that a picture before the end may need (B-frames follow the picture they refer to). A person who trims a recording uploads these too, and viewers can see them ("The segments and the playlists"). `inspect` allows one second of it before the start; a file that needs more is refused. An app that wants none of it encodes the ends of a trimmed recording again.
 
-**How `inspect` knows a clean copy.** It plans the copy of the file it reads and compares the file with it, byte by byte up to the first sample. The plan of a copy is that copy, so this holds for every copy, and the chunks and the length of the file are part of it. Then it walks the units of the video samples with the code that filters them, and refuses a file of which that would change a sample.
+**How `inspect` knows a clean copy.** It plans the copy of the file it reads and compares the file with it, byte by byte up to the first sample. The plan of a copy is that copy, so this holds for every copy, and the chunks and the length of the file are part of it. Then it walks the samples with the code that filters them, and refuses a file of which that would change a sample.
 
 ## Inside the video samples
 
@@ -49,6 +51,21 @@ An SEI unit loses its emulation prevention bytes before its payloads are read an
 
 **Sync samples.** A sample is a sync sample if all its slices are of type 5, whatever `stss` says, and `inspect` refuses an `stss` that says otherwise. x264 through ffmpeg shows why `stss` cannot be believed: it also names pictures of an open group and of an intra refresh, whose slices are of type 1, and a player that starts there shows broken pictures at first. Such a file stays playable, but has fewer places to start from, so it can go over the limit from one sync sample to the next. The walk comes before the cut of the edit list, which starts at a sync sample; so a sample that is cut away can still refuse the file.
 
+## Inside the frames of sound
+
+A sample is one raw data block of AAC: a row of elements, each after three bits that say its kind, up to an end mark. Only the elements of the channels are sound.
+
+| Element | Before the sound | After it |
+|---|---|---|
+| Fill (6), data stream (4) | what it holds becomes zeros; its length stays | stays, unread |
+| Program config (5), which may hold a comment | a refusal | stays, unread |
+| Coupling channel (2), bass channel (3) | a refusal: mono and stereo have none | stays, unread |
+| One channel (0), a pair (1), end (7) | the walk stops here | |
+
+ffmpeg writes its name and version into a fill element at the start of the first frame and of every 256th, and the zeros take their place.
+
+**What stays.** Whatever follows the first element of a channel: fill and data stream elements there, and bytes after the end mark. An encoder pads with them, one with spectral band replication puts its data there, and any tool could write text. Where the sound ends shows only after its Huffman codes are decoded, which needs the code books and band tables of the standard, the larger part of a decoder. Decision 38 says why it is not here.
+
 ## The segments and the playlists
 
 `repackage` copies the samples as they are into new boxes. The objects come in this order: the initialisation segment, the media segments, the media playlist, the multivariant playlist, which names the media playlist and is where a player starts. The same file gives the same objects.
@@ -59,13 +76,15 @@ An SEI unit loses its emulation prevention bytes before its payloads are read an
 
 **A media segment** is that `free`, one `moof` and one `mdat`, with the video samples first and then the sound that starts while these pictures are shown. It starts at a sync sample. It takes as many groups of pictures as fit into 6 seconds, rounded as a target duration is, and into 32 MiB. A group that is longer than that is a segment of its own, and the target duration follows the longest segment.
 
+**Sound alone** goes the same way, each frame a group of its own, and its segments last up to 30 seconds. The multivariant playlist states the codec and no resolution. The encoder's first frame is what `EXT-X-START` skips.
+
 **Time.** The initialisation segment has no edit list. Instead each track starts so much earlier or later that sound and picture are in step. Both are moved by the same number of whole seconds where a track would else start before 0.
 
 - The durations in the playlist are those between the sync samples, and add up to the duration in the description. If the video waits while the sound plays, the first segment lasts that much longer.
 - Pictures from before the start of the edit are in the first segment. `EXT-X-START` asks the player to start after them, and nothing makes it do so. Some of them show at a normal start where the video waits behind the sound, since the player then starts with the sound, and in a player that counts from the first decoding time (hls.js, about two pictures). Whoever seeks back or fetches the first segment sees them all.
 - Sound may last up to a second longer than the last segment says, as in the file.
 
-**What fits.** At most 2,048 objects, so 2,045 media segments, each at most 32 MiB with its boxes. A post always stays far below that number; without the caller's limit on the duration, 100 minutes always fit, whatever the sync samples. The largest file is that of `inspect`, 1 GiB. What can fail is a long way from one sync sample to the next: at 25 Mbit/s, one every 10 seconds fits. `clean_copy` and `inspect` plan the segments too, so the device refuses such a file before the upload, and `repackage` before the first object.
+**What fits.** At most 2,048 objects, so 2,045 media segments, each at most 32 MiB with its boxes. Sound alone stays far below both: `moov` is full first, after more than five hours at 44,100 or 48,000 Hz. A video of a post always stays far below that number; without the caller's limit on the duration, 100 minutes always fit, whatever the sync samples. The largest file is that of `inspect`, 1 GiB. What can fail is a long way from one sync sample to the next: at 25 Mbit/s, one every 10 seconds fits. `clean_copy` and `inspect` plan the segments too, so the device refuses such a file before the upload, and `repackage` before the first object.
 
 ## What it checks
 
@@ -83,17 +102,17 @@ An SEI unit loses its emulation prevention bytes before its payloads are read an
 | `avc1` | `avcC` | `colr`, `pasp` |
 | `mp4a` | one of `esds` and `wave` with `esds` | |
 
-Every leaf holds its fields and no byte more. Inside `moov` a box states its size in 32 bits; only a box of the file itself may use a 64-bit size or the size 0. Of a track that is neither video nor audio only the handler is read.
+Every leaf holds its fields and no byte more. Inside `moov` a box states its size in 32 bits; only a box of the file itself may use a 64-bit size or the size 0. Of a track that is neither video nor audio only the handler is read, and of a track of pictures in an audio file too.
 
 **Sample tables.** One function reads the rows of every table and refuses a count that does not fill the box exactly; a count never sizes an allocation. The `stsc` runs start at chunk 1 and increase, with at least one sample per chunk and entry 1. `stts` and `ctts` count as many samples as `stsz`. Each sample lies in a chunk, each chunk in `mdat`, and the chunks of a track follow each other without overlap. `stss` starts at sample 1 and increases. The result is one row a sample. A track has at most 1,048,576 samples, because the copy lists the size of each in 4 bytes of `moov`. `ctts` offsets are read as signed numbers in version 0 too, as QuickTime files hold them.
 
-**Durations.** No stated duration may be zero: `mvhd`, and in each track `tkhd`, `mdhd`, the `stts` sum and each edit. For `inspect`, each of them is within the limit, and each is at most one second away from the `stts` sum of the video track, which is the duration the description gives. An edit list holds no edit, one media edit, or an empty edit and a media edit, at rate 1; `inspect` counts what an edit skips at the start as a difference too, so it may skip at most one second, and an empty edit may last at most one second.
+**Durations.** No stated duration may be zero: `mvhd`, and in each track `tkhd`, `mdhd`, the `stts` sum and each edit. For `inspect`, each of them is within the limit, and each is at most one second away from the `stts` sum of the video track, which is the duration the description gives; for an audio file, of its track. An edit list holds no edit, one media edit, or an empty edit and a media edit, at rate 1; `inspect` counts what an edit skips at the start as a difference too, so it may skip at most one second, and an empty edit may last at most one second.
 
 **Rotation.** The `tkhd` matrix is one of the four right-angle rotations, and the `mvhd` matrix, which turns every track, turns nothing.
 
 **Video.** Each sequence parameter set in `avcC` must state the profile, constraint flags and level of `avcC` and, after cropping, the width and height of `avc1`. It must be progressive, 8-bit and 4:2:0. The emulation prevention bytes come out of the whole set before anything of it is read, as decoders do it. `inspect` refuses the colour codes of high dynamic range (transfer 16 and 18), which `describe` reports.
 
-**Audio.** The sample rate and channels come from the `AudioSpecificConfig`, and `mp4a` must state the same or 0. Its 16 bits cannot hold 88,200 and 96,000 Hz, so for these its rate is not compared. The config is two bytes: AAC-LC, a rate from the table, one or two channels, the three `GASpecificConfig` bits zero. The three bytes `56 E5 00`, which say that there is no SBR, may follow.
+**Audio.** The sample rate and channels come from the `AudioSpecificConfig`, and `mp4a` must state the same or 0. Its 16 bits cannot hold 88,200 and 96,000 Hz, so for these its rate is not compared. The config is two bytes: AAC-LC, a rate from the table, one or two channels, the three `GASpecificConfig` bits zero. The three bytes `56 E5 00`, which say that there is no SBR, may follow. A frame has at most 768 bytes a channel.
 
 ## Limits
 
@@ -101,16 +120,19 @@ Every leaf holds its fields and no byte more. Inside `moov` a box states its siz
 |---|---|
 | File size | 1 GiB |
 | `moov` | 4 MiB (both entry points) |
-| Duration | the caller's: 600 seconds for a post, 60 for a story |
+| Duration of a video | the caller's: 600 seconds for a post, 60 for a story |
 | Longer and shorter side | 1920 and 1080 pixels |
-| Average bitrate: the whole file over the shorter of the video track's `mdhd` duration and `stts` sum | 25 Mbit/s |
+| Average bitrate: the whole file over the shorter of the `mdhd` duration and the `stts` sum of the first track | 25 Mbit/s |
 | A segment: from one sync sample to the next, or to the end, with the sound and the boxes | 32 MiB |
-| Objects of a repackaged video | 2,048 |
+| Objects of a repackaged file | 2,048 |
 | An SEI unit or a parameter set in a sample | 65,535 bytes |
+| A frame of sound | 768 bytes a channel |
 
 ## What it accepts
 
 H.264 Baseline, Main or High profile at 8 bits and 4:2:0, progressive only, with optional AAC-LC audio (mono or stereo), in MP4 or QuickTime. One video track and at most one audio track.
+
+As audio: one track of AAC-LC at any rate of its table from 7,350 to 96,000 Hz, mono or stereo, in the same containers. Voice recorders of phones and the common tools export that. HE-AAC, xHE-AAC, Apple Lossless and more than two channels are refused as `unsupported_audio`, MP3, WAV, FLAC and Ogg files as no MP4 at all. The app can tell a person to export as AAC in an M4A file.
 
 ## Refusals
 
@@ -118,18 +140,19 @@ H.264 Baseline, Main or High profile at 8 bits and 4:2:0, progressive only, with
 |---|---|
 | `io_error` | Could not read the input, write the copy or store an object |
 | `truncated` | The file ends before the box structure does |
-| `malformed` | A structural fault: bad box size, missing required box, duplicate box, trailing bytes, tables that disagree, a zero duration, bad SPS or ESDS, dimension mismatch; for `clean_copy` and `inspect` also a sample whose units or payloads do not fill it, without a slice, or with a parameter set that `avcC` does not hold; for `clean_copy` also an edit that shows no sample; for `clean_copy` and `inspect` also durations that disagree |
-| `over_limit` | File size, duration, bitrate, sync gap, dimensions or moov size exceeded; for `clean_copy` and `inspect` also a time that 32 bits cannot hold, a unit that is too long to be read whole and a video of too many segments |
+| `malformed` | A structural fault: bad box size, missing required box, duplicate box, trailing bytes, tables that disagree, a zero duration, bad SPS or ESDS, dimension mismatch; for `clean_copy` and `inspect` also a sample whose units or payloads do not fill it, without a slice, or with a parameter set that `avcC` does not hold, and a frame of sound that ends within an element; for `clean_copy` also an edit that shows no sample; for `clean_copy` and `inspect` also durations that disagree |
+| `over_limit` | File size, duration, bitrate, sync gap, dimensions or moov size exceeded; for `clean_copy` and `inspect` also a time that 32 bits cannot hold, a unit or a frame of sound that is too long, and a video of too many segments |
 | `fragmented` | `moof` at the top level or `mvex` inside `moov` |
-| `no_video_track` | No track with handler type `vide` |
+| `no_video_track` | No track with handler type `vide` in a video |
+| `no_audio_track` | No track with handler type `soun` in an audio file |
 | `multiple_video_tracks` | More than one video track (`clean_copy` and `inspect`) |
 | `multiple_audio_tracks` | More than one audio track (`clean_copy` and `inspect`) |
-| `disallowed_track` | A track that is not video or audio (inspect only) |
+| `disallowed_track` | A track that is not video or audio, or in an audio file one that is not audio (inspect only) |
 | `unsupported_codec` | The video sample entry is not `avc1` |
 | `unsupported_profile` | Not Baseline, Main or High, or not 8-bit, or not 4:2:0, or interlaced, or a parameter set with another profile or level than `avcC`; for `inspect` also high dynamic range |
 | `unsupported_rotation` | The `tkhd` matrix is not a right-angle rotation, or the `mvhd` matrix is not the identity |
 | `unsupported_edit_list` | The edit list is outside the accepted pattern or the media rate is not 1 |
-| `unsupported_audio` | The audio is not AAC-LC, or its config or descriptor flags have another shape than the accepted one |
+| `unsupported_audio` | The audio is not AAC-LC, or its config or descriptor flags have another shape than the accepted one; for `clean_copy` and `inspect` also a frame that starts with an element of other channels |
 | `non_allowlist_boxes` | Boxes outside the allowlist are present (inspect only) |
 | `not_a_clean_copy` | The file differs from what `clean_copy` writes (inspect only) |
 
@@ -141,11 +164,11 @@ The parser reads through `VideoInput`, a trait with `read_at` and `len`. Impleme
 
 The parser reads the headers of the file's boxes and, once, `moov` into memory (bounded by `MAX_MOOV_BYTES`, 4 MiB). `inspect` then reads the bytes before the samples a second time, to compare them.
 
-In the video samples `inspect` reads from the header of a unit 512 bytes, or what is left of the sample, and only what of an SEI unit or a parameter set lies beyond. It skips the rest of a slice. That is one read for a sample whose last unit starts within its first 512 bytes, as in a picture of one slice with little before it, and never more than one for each sample and one for each 512 bytes of the file. It reads no sound.
+In the video samples `inspect` reads from the header of a unit 512 bytes, or what is left of the sample, and only what of an SEI unit or a parameter set lies beyond. It skips the rest of a slice. That is one read for a sample whose last unit starts within its first 512 bytes, as in a picture of one slice with little before it, and never more than one for each sample and one for each 512 bytes of the file. It reads each frame of sound once and whole, between the video samples in the order of the file.
 
-`clean_copy` walks the video samples the same way, keeps only their sizes, and then reads what it copies in pieces of at most 64 KiB. It walks a second time through the samples that change. `repackage` reads as `inspect` does, and then for each `write_to` the samples of that object in the same pieces.
+`clean_copy` walks the samples the same way, keeps only their sizes, and then reads what it copies in pieces of at most 64 KiB. It walks a second time through the sound and the video samples that change. `repackage` reads as `inspect` does, and then for each `write_to` the samples of that object in the same pieces.
 
-Memory is bounded by the sample tables: a row of 40 bytes a sample, the planned `moov`, that buffer, and one unit of at most 65,535 bytes. `repackage` adds 16 bytes for each sample of the segment at hand and 33 for each object. The moov of a ten-minute, 60-fps video with one AAC-LC audio track holds sample tables of about 1.5 MiB:
+Memory is bounded by the sample tables: a row of 40 bytes a sample, 16 more during the walk, the planned `moov`, that buffer, and one unit of at most 65,535 bytes. `repackage` adds 16 bytes for each sample of the segment at hand and 33 for each object. The moov of a ten-minute, 60-fps video with one AAC-LC audio track holds sample tables of about 1.5 MiB:
 
 - Video (36,000 samples): stts 288 KB + ctts 288 KB + stss 1.2 KB + stsc 432 KB + stsz 144 KB + stco 144 KB = about 1.3 MiB
 - Audio (25,900 frames at 44.1 kHz / 1024): stts ~24 B + stsz 103 KB + stco 103 KB = about 207 KB
@@ -231,6 +254,16 @@ The test fixtures under `tests/fixtures/` are committed. The script `make_fixtur
 
 36. **It does so in `free`, before `moof` and after the `ftyp` of the initialisation segment.** ISO base media lets the box stand anywhere and says that its content means nothing. Rejected: `uuid`, whose type some players look up; a field of `styp` or `mvhd`, which would claim something else; and a box after `mdat`, which the bytes would have to follow the samples for.
 
+37. **An audio file has functions of its own.** The caller knows from the signed media type what a file must be, and gets a description without the fields of a picture. Rejected: one `inspect` that answers either, where a caller who forgets to look publishes a video as sound.
+
+38. **What stands before the sound of a frame is blanked, and what follows stays.** That removes the name the most used encoder writes, by reading a few bits. Rejected: decoding the Huffman codes to reach the end of each frame, a large parser on hostile bytes that would still leave room to hide data in the sound itself; the step that brings a decoder for the waveform can filter the rest. Rejected too: refusing such a file, which refuses what ffmpeg writes; and cutting the elements out, which moves the bits of all that follows and breaks elements that start at a whole byte.
+
+39. **A segment of sound lasts 30 seconds.** Its size is that of a few seconds of video. Rejected: 6 seconds, five times the requests, uploads and leases for the same sound.
+
+40. **The size of `moov` bounds the length of an audio file.** Its tables are read into memory whole. Rejected: a larger `moov` for audio, whose rows take ten times its size in memory.
+
+41. **A frame holds at most 6,144 bits a channel.** That is the room the standard gives a decoder. Rejected: no limit, which would let one frame be as large as the file.
+
 ## Rules taken from memory of a standard
 
 These rules come from memory of ISO/IEC 14496-12, 14496-15, 14496-3 and the H.264 specification. They could not be checked against the standard's text:
@@ -253,6 +286,7 @@ These rules come from memory of ISO/IEC 14496-12, 14496-15, 14496-3 and the H.26
 - Transformation matrix: 3x3 in 16.16 and 2.30 fixed-point, with the move to the corner in its last row
 - The values of reserved and predefined fields that the copy writes, the flags of `tkhd`, `vmhd` and `url `, volume and rate, and the brands a file with H.264 and `esds` states
 - The language code: three letters of 5 bits each, `und` for none
+- AAC raw data blocks: the eight elements, the fields before the bytes of a fill and of a data stream element, that a decoder passes over zeros in both, and 6,144 bits a channel as the most a block has. Frames of ffmpeg's encoder were looked at
 - Decoding: nothing after an instantaneous refresh picture refers to one before it, and an AAC-LC frame needs only the frame before it
 - `dref` structure: full box, entry count, entries with self-contained flag
 - That a reader passes over `free` wherever it stands, before a `moof` too
@@ -264,8 +298,9 @@ These rules come from memory of ISO/IEC 14496-12, 14496-15, 14496-3 and the H.26
 ## Not here yet
 
 - What the units that stay hold: a kept SEI payload, a delimiter and a slice can carry any bytes, and only the type and the length are read
-- Fill and data stream elements inside the AAC frames, where an encoder can write its name
+- What follows the sound in an AAC frame, see "Inside the frames of sound"
 - The fields that go into the copy without being judged: the content of picture parameter sets, of a sequence parameter set after its cropping, of `pasp`, the timescales, and whether the length before a unit has a size the standard allows
-- Audio-only files (step 8)
-- Real phone recordings: the fixtures are synthetic. Short, impersonal clips from current iOS and Android stock cameras must be tested before this is used in production
+- A waveform
+- Real phone recordings: the fixtures are synthetic. Short, impersonal clips from current iOS and Android stock cameras must be tested before this is used in production. For audio nobody has tried yet: a voice memo of an iPhone and of a Samsung and a Pixel phone, a song bought or encoded with Apple Music, exports of GarageBand and Audacity, a file of an encoder based on fdk-aac, and an audiobook with chapters
+- Playing the segments of sound in AVPlayer and ExoPlayer: ffmpeg and Media Source Extensions in Chrome were tried
 - A fuzz target

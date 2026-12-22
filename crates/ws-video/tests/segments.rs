@@ -4,8 +4,8 @@ mod mp4;
 
 use mp4::{Node, clean, copied, edited, fixture, refresh, resampled, samples, unit, word, words};
 use ws_video::{
-    Limit, MAX_OBJECTS, MAX_SEGMENT_BYTES, ObjectKind, POST_MAX_DURATION_SECS, Refusal, clean_copy,
-    describe, repackage,
+    Limit, MAX_OBJECTS, MAX_SEGMENT_BYTES, Object, ObjectKind, POST_MAX_DURATION_SECS, Refusal,
+    audio, clean_copy, describe, repackage,
 };
 
 type Edit = fn(&mut Node);
@@ -34,7 +34,23 @@ impl Package {
 
     fn of(file: &[u8], original: &[u8; 33]) -> Self {
         let mut objects = Vec::new();
-        let desc = repackage(file, original, POST_MAX_DURATION_SECS, |object| {
+        let store = Self::store(&mut objects);
+        let desc = repackage(file, original, POST_MAX_DURATION_SECS, store);
+        assert_eq!(desc, describe(file));
+        Self(objects)
+    }
+
+    fn of_sound(file: &[u8]) -> Self {
+        let mut objects = Vec::new();
+        let desc = audio::repackage(file, &ORIGINAL, Self::store(&mut objects));
+        assert_eq!(desc, audio::describe(file));
+        Self(objects)
+    }
+
+    fn store(
+        objects: &mut Vec<(String, ObjectKind, Vec<u8>)>,
+    ) -> impl FnMut(&Object<'_, [u8]>) -> std::io::Result<[u8; 33]> {
+        |object| {
             let mut bytes = Vec::new();
             object.write_to(&mut bytes)?;
             assert_eq!(bytes.len() as u64, object.size());
@@ -42,9 +58,7 @@ impl Package {
             let text = id.map(|byte| format!("{byte:02x}")).concat();
             objects.push((text, object.kind(), bytes));
             Ok(id)
-        });
-        assert_eq!(desc, describe(file));
-        Self(objects)
+        }
     }
 
     fn all(&self, kind: ObjectKind) -> Vec<&[u8]> {
@@ -293,7 +307,7 @@ fn the_playlists_and_through_their_ids_every_byte_stay_the_same() {
 #EXT-X-VERSION:6
 #EXT-X-INDEPENDENT-SEGMENTS
 #EXT-X-STREAM-INF:BANDWIDTH=13640,AVERAGE-BANDWIDTH=12334,CODECS=\"avc1.64000d,mp4a.40.2\",RESOLUTION=320x360,CLOSED-CAPTIONS=NONE
-01000000000000000000000000000000000000000000000000bd97c2a9578c293e
+010000000000000000000000000000000000000000000000005eb551f8687dcc02
 ";
     assert_eq!(turned.text(ObjectKind::MultivariantPlaylist), expected);
     let expected = "\
@@ -304,7 +318,7 @@ fn the_playlists_and_through_their_ids_every_byte_stay_the_same() {
 #EXT-X-PLAYLIST-TYPE:VOD
 #EXT-X-MAP:URI=\"01000000000000000000000000000000000000000000000000d29a912f54985896\"
 #EXTINF:6.000000,
-0100000000000000000000000000000000000000000000000055cd798ec27d1ab2
+010000000000000000000000000000000000000000000000000fa6a64ab69b865a
 #EXTINF:4.000000,
 01000000000000000000000000000000000000000000000000ac8c784cdf9d6ab0
 #EXT-X-ENDLIST
@@ -332,6 +346,33 @@ fn the_playlists_and_through_their_ids_every_byte_stay_the_same() {
         let playlist = silent.text(ObjectKind::MultivariantPlaylist);
         assert!(playlist.contains(rates), "{playlist}");
     }
+}
+
+#[test]
+fn sound_alone_streams_in_segments_of_half_a_minute() {
+    // 48 frames of 1024 ticks, 480 a second in place of 48,000.
+    let source = edited(&fixture("sound.m4a"), |f| {
+        f.at("trak").remove(b"edts");
+        for times in ["mvhd", "mdhd"] {
+            let clock = word(&f.at(times).data, 12) / 100;
+            f.at(times).put(12, clock);
+        }
+    });
+    let mut copy = Vec::new();
+    audio::clean_copy(&source, &mut copy).unwrap();
+    let package = Package::of_sound(&copy);
+    let segments = package.all(ObjectKind::MediaSegment);
+    let segments: Vec<_> = segments.iter().map(|bytes| fragment(bytes, 1)).collect();
+    let mut played = segments.concat();
+    let zero = played[0].decoded;
+    played.iter_mut().for_each(|frame| frame.decoded -= zero);
+    assert!(played == listed(&copy, "trak"));
+    let durations = package.checked(ObjectKind::MediaPlaylist).join(" ");
+    assert_eq!(durations, "29.866666 29.866667 29.866667 12.800000");
+    package.checked(ObjectKind::MultivariantPlaylist);
+    let playlist = package.text(ObjectKind::MultivariantPlaylist);
+    let rendition = "#EXT-X-STREAM-INF:BANDWIDTH=783,AVERAGE-BANDWIDTH=682,CODECS=\"mp4a.40.2\"";
+    assert_eq!(playlist.lines().nth(3), Some(rendition));
 }
 
 #[test]
