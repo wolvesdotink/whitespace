@@ -1041,6 +1041,9 @@ pub(crate) async fn register(
     if let Some(manifest) = &precheck {
         check::locations(manifest, &hosted.storage.provider_id())?;
         scan_objects(&hub, account, manifest).await?;
+        let story = manifest.expires_at().is_some();
+        hub.check_videos(account, story, &videos_of(manifest))
+            .await?;
     }
 
     // Step 2. The account's standing, shared, before the lease: a
@@ -1303,8 +1306,7 @@ enum Scanned {
 ///
 /// A video or a file of sound is served, for this, only if the account holds
 /// it, since its verdict comes from bytes that nobody else need know of. It
-/// is not scanned here: the hub looks up its verdict before it scans an
-/// image, and answers `scan_pending` while there is none.
+/// is not scanned here: [`Hub::check_videos`] looks up its verdict.
 async fn scan_objects(
     hub: &Hub<'_>,
     account: AccountId,
@@ -1312,16 +1314,11 @@ async fn scan_objects(
 ) -> Result<(), Failure> {
     let Hub { pool, hosted, .. } = *hub;
     let mut images = Vec::new();
-    let mut videos = Vec::new();
     let mut unsupported = Vec::new();
     for entry in manifest.objects() {
         match scan::scanned_type(entry.media_type()) {
             Some(image) => images.push((entry, image)),
-            None if VIDEO_TYPES.contains(&entry.media_type())
-                && entry.role() == ObjectRole::Original =>
-            {
-                videos.push((entry.id(), entry.media_type()));
-            }
+            None if is_video(entry) => {}
             None => unsupported.push(entry.id()),
         }
     }
@@ -1345,8 +1342,6 @@ async fn scan_objects(
         }
     }
     unserved.refuse()?;
-    hub.check_videos(account, manifest.expires_at().is_some(), &videos)
-        .await?;
     let mut refused = Vec::new();
     for (entry, image) in images {
         match scan_object(pool, hosted, account, entry, image).await? {
@@ -1590,6 +1585,16 @@ pub(crate) async fn keep_verdict(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// Whether `entry` is an original the hub scans as a video or a file of sound.
+fn is_video(entry: &ObjectEntry) -> bool {
+    VIDEO_TYPES.contains(&entry.media_type()) && entry.role() == ObjectRole::Original
+}
+
+fn videos_of(manifest: &Manifest) -> Vec<(ContentId, MediaType)> {
+    let videos = manifest.objects().iter().filter(|entry| is_video(entry));
+    videos.map(|e| (e.id(), e.media_type())).collect()
 }
 
 /// Whether an object `manifest_id` lists has no accepted verdict, and so

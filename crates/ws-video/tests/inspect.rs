@@ -140,6 +140,8 @@ const NOTED: Refusal = Refusal::NonAllowlistBoxes;
 
 #[rustfmt::skip]
 const REFUSED: &[(&str, Refusal, Edit)] = &[
+    ("pixels too narrow to show", Refusal::Malformed("pixels of an impossible shape"), |f| set(f, "pasp", &[1, 0xFFFF])),
+    ("pixels too wide to show", Refusal::Malformed("pixels of an impossible shape"), |f| set(f, "pasp", &[0xFFFF, 1])),
     // The sample tables.
     ("empty stsc", NO_RUN, |f| set(f, "stsc", &[0, 0])),
     ("stsc from chunk 2", NO_RUN, |f| set(f, "stsc", &[0, 1, 2, 1, 1])),

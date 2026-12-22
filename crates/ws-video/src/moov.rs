@@ -283,8 +283,7 @@ fn track_size(format: &Format) -> [u32; 2] {
     let [width, height] = [format.width, format.height].map(|side| side << 16);
     let stretched = format.spacing.and_then(|[across, down]| {
         let width = u64::from(width).saturating_mul(across.into());
-        let width = u32::try_from(width.checked_div(down.into())?).ok();
-        width.filter(|width| *width > 0)
+        u32::try_from(width.checked_div(down.into())?).ok()
     });
     [stretched.unwrap_or(width), height]
 }

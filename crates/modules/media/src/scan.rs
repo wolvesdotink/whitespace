@@ -261,7 +261,7 @@ pub(crate) const fn detail(code: Code) -> &'static str {
         Code::ScanPending => {
             "The hub has not finished these files. Wait and ask again; upload nothing again."
         }
-        Code::ScanFailed => "The hub could not check these files. Report them once more.",
+        Code::ScanFailed => "The hub could not check these files. Send this once more.",
         Code::VideoTooLong => {
             "These files are too long: a video for a post has at most 10 minutes, one for a \
              story 60 seconds."

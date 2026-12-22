@@ -96,11 +96,13 @@ pub enum Code {
     /// request ran.
     AccountDeleted,
     /// `delisted`: the hub delisted the content id (section 16 of the
-    /// storage protocol), so it issues no grant for it. The provider's
+    /// storage protocol), so it issues no grant for it and accepts no
+    /// manifest that names it as a video or a file of sound. The provider's
     /// code for an upload of a delisted content id.
     Delisted,
     /// `media_type_not_supported`: an entry has a media type the hub does
-    /// not scan yet, which is every type but JPEG, PNG and WebP. With
+    /// not scan yet, which is every type but JPEG, PNG, WebP, MP4 and audio
+    /// MP4. With
     /// `objects`.
     MediaTypeNotSupported,
     /// `image_type_mismatch`: the bytes are not an image of the type the

@@ -221,6 +221,11 @@ impl Hub<'_> {
     /// Refuses `videos` of `account` unless each has a good verdict, and one
     /// for a story is short enough. Records a scan of one the hub knows
     /// nothing of.
+    ///
+    /// A scan that stopped because the original was gone starts again at once
+    /// if the account holds it now. Any other stop is answered once: the
+    /// caller mends the cause and sends the manifest again, which starts a
+    /// new scan.
     pub(super) async fn check_videos(
         &self,
         account: AccountId,
@@ -228,9 +233,18 @@ impl Hub<'_> {
         videos: &[(ContentId, MediaType)],
     ) -> Result<(), Failure> {
         const STORY_MS: i64 = ws_video::STORY_MAX_DURATION_SECS as i64 * 1000;
+        let ids: Vec<ContentId> = videos.iter().map(|(id, _)| *id).collect();
+        refuse_delisted(self.pool, &ids).await?;
         let (mut refused, mut pending) = (Vec::new(), Vec::new());
         for &(id, media_type) in videos {
-            let kept = self.kept_scan(&account, id, media_type).await?;
+            let mut kept = self.kept_scan(&account, id, media_type).await?;
+            if matches!(
+                kept,
+                Some((ScanState::Stopped, Some(Code::ObjectsMissing), _))
+            ) {
+                let held = self.hosted.storage.held_size(account, id).await;
+                kept = kept.filter(|_| !matches!(held, Ok(Some(_))));
+            }
             let Some((state, code, duration_ms)) = kept else {
                 self.queue_scan(account, id, media_type, false).await?;
                 pending.push((Code::ScanPending, id));
@@ -244,6 +258,9 @@ impl Hub<'_> {
                 ScanState::Accepted if long => refused.push((Code::VideoTooLong, id)),
                 ScanState::Accepted => {}
                 ScanState::Refused | ScanState::Stopped => {
+                    if state == ScanState::Stopped {
+                        self.forget_stopped(&account, id, media_type).await?;
+                    }
                     refused.push((code.unwrap_or(Code::ScanFailed), id));
                 }
             }
@@ -252,10 +269,31 @@ impl Hub<'_> {
         refuse_first(&refused)
     }
 
+    /// Removes the stopped scan of `id` that `account` asked for.
+    async fn forget_stopped(
+        &self,
+        account: &AccountId,
+        id: ContentId,
+        media_type: MediaType,
+    ) -> Result<(), Failure> {
+        sqlx::query(
+            "DELETE FROM media.video_scans
+             WHERE content_id = $1 AND media_type = $2 AND parser = $3 AND account = $4
+               AND state = 'stopped'",
+        )
+        .bind(&id.to_bytes()[..])
+        .bind(i32::from(media_type.code()))
+        .bind(PARSER)
+        .bind(&account.as_bytes()[..])
+        .execute(self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Attaches to the accepted manifest `manifest_id` of `account` what the
     /// hub derived from each of its videos, where nothing is attached yet. If
     /// the provider no longer holds that, the scan runs again and the answer
-    /// is `scan_pending`.
+    /// is `scan_pending`. A video that was delisted meanwhile gets nothing.
     pub(crate) async fn attach_videos(
         &self,
         signer: Option<&dyn DerivationSigner>,
@@ -265,9 +303,11 @@ impl Hub<'_> {
     ) -> Result<(), Failure> {
         let mut conn = self.pool.acquire().await?;
         let rows: Vec<(Vec<u8>, i32)> = sqlx::query_as(
-            "SELECT content_id, media_type FROM media.manifest_objects
-             WHERE manifest_id = $1 AND source IS NULL AND derivation IS NULL
-               AND media_type IN (16, 20) ORDER BY position",
+            "SELECT content_id, media_type FROM media.manifest_objects o
+             WHERE manifest_id = $1 AND role = 1 AND derivation IS NULL
+               AND media_type IN (16, 20) AND NOT EXISTS
+                   (SELECT 1 FROM media.delisted d WHERE d.content_id = o.content_id)
+             ORDER BY position",
         )
         .bind(&manifest_id.to_bytes()[..])
         .fetch_all(&mut *conn)
@@ -278,6 +318,7 @@ impl Hub<'_> {
         let now = self.directory.peek_hub_clock(&mut conn).await?;
         drop(conn);
         if receipt.expires_at.is_some_and(|at| at <= now) {
+            super::persist_clock(self.pool, self.directory, now).await?;
             return Ok(());
         }
         let signer = signer.ok_or(Failure::Internal("the app has no signer of derivations"))?;
@@ -303,9 +344,10 @@ impl Hub<'_> {
                     self.queue_scan(account, id, media_type, true).await?;
                     pending.push((Code::ScanPending, id));
                 }
-                // Deleted meanwhile: the receipt is still the answer.
+                // Deleted or delisted meanwhile: the receipt is still the
+                // answer.
                 Err(Failure::Refused {
-                    code: Code::ManifestNotFound,
+                    code: Code::ManifestNotFound | Code::Delisted,
                     ..
                 }) => {}
                 Err(failure) => return Err(failure),

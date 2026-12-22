@@ -517,7 +517,8 @@ async fn post_grant(
                            the key acts for another account than the manifest names, or its \
                            revocation is recorded at or before the receipt time. \
                            `bad_signature`: the signature does not verify. `wrong_account`: the \
-                           manifest names another account than the request.",
+                           manifest names another account than the request. `delisted`: the hub \
+                           delisted a video or a file of sound in it.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -576,7 +577,7 @@ async fn post_grant(
             description = "`hosted_storage_off`: the hub runs without hosted storage. \
                            `unavailable`: the hosted provider is not ready, with `Retry-After`. \
                            `scan_failed`: the hub gave up the scan of the videos in `objects`; \
-                           report them again.",
+                           send the manifest again for a new one.",
             body = Problem,
             content_type = "application/problem+json",
             headers(("Retry-After" = String, description = "With `unavailable`: seconds to wait before asking again.")),

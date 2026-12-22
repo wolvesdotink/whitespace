@@ -2421,9 +2421,44 @@ async fn a_scan_stores_nothing_after_a_deletion_or_a_delisting(pool: PgPool) {
     assert_eq!(world.count(scans).await, 0);
 }
 
+/// The registration says once why a scan stopped, and the next one starts it
+/// again. One that stopped because the bytes were gone starts at once, since
+/// they are there now. A delisted video is not scanned.
+#[sqlx::test(migrations = false)]
+async fn a_registration_starts_a_stopped_scan_again(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let bytes = clean_copy("good.mp4");
+    let id = world.report(&quill, &bytes).await;
+    let envelope = quill.manifest_with(&[original(&bytes, MediaType::Mp4)], START, None);
+
+    world
+        .sql("UPDATE media.video_scans SET state = 'stopped', code = 'storage_full'")
+        .await;
+    let full = world.site.register(&quill, &envelope).await;
+    full.assert_refused_objects(StatusCode::CONFLICT, "storage_full", &[id]);
+    let again = world.site.register(&quill, &envelope).await;
+    again.assert_refused_objects(StatusCode::CONFLICT, "scan_pending", &[id]);
+
+    world
+        .sql("UPDATE media.video_scans SET state = 'stopped', code = 'objects_missing'")
+        .await;
+    let back = world.site.register(&quill, &envelope).await;
+    back.assert_refused_objects(StatusCode::CONFLICT, "scan_pending", &[id]);
+    assert!(world.scan().await);
+
+    world.sql(DELIST).await;
+    let delisted = world.site.register(&quill, &envelope).await;
+    delisted.assert_refused(StatusCode::FORBIDDEN, "delisted");
+}
+
+/// Delists every video a scan names, before the provider hears of it.
+const DELIST: &str =
+    "INSERT INTO media.delisted (content_id) SELECT content_id FROM media.video_scans";
+
 /// A story holds a video of at most a minute. Its segments may be gone when
 /// it registers: the hub makes them again, and the same story, by then too old
-/// to be a new one, gets them.
+/// to be a new one, gets them. Delisted meanwhile, it gets its receipt alone.
 #[sqlx::test(migrations = false)]
 async fn a_story_gets_the_segments_that_were_gone(pool: PgPool) {
     let world = World::new(pool).await;
@@ -2454,6 +2489,11 @@ async fn a_story_gets_the_segments_that_were_gone(pool: PgPool) {
         world.video(&quill, "GET", id).await,
         json!(["waiting", null])
     );
+    world.sql(DELIST).await;
+    let delisted = world.site.register(&quill, &story).await;
+    delisted.assert_status(StatusCode::OK);
+    world.sql("DELETE FROM media.delisted").await;
+
     assert!(world.scan().await);
     world.set_clock(HOLD_ENDS + 400).await;
     world
