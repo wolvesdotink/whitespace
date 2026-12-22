@@ -1,12 +1,14 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Notice, Panel, Text, useTheme } from "@whitespace/ui";
+import { excerptOf, Notice, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { isolate } from "../i18n/isolate";
 import { PostMenu } from "../profile/PostMenu";
 import type { AccountApi, OwnComments as Own, OwnComment } from "../session/controller";
 import type { Problem } from "../session/problems";
+import type { CommentMode } from "./CommentWriter";
 
 /** The account's own comments under a post that are not published, as the hub last listed them. */
 export type OwnCommentsState =
@@ -30,6 +32,11 @@ const REASONS: Record<NonNullable<OwnComment["reason"]>, MessageId> = {
   threat: "comments.reason.threat",
   sexual_remark: "comments.reason.sexual_remark",
 };
+
+/** The start of a comment's text, for a screen reader name. */
+function commentLabel(text: string): string {
+  return excerptOf(text.replace(/\s+/g, " "), 40);
+}
 
 /**
  * The own comments under `post` that are not published. The screen owns
@@ -74,20 +81,26 @@ export function useOwnComments(api: AccountApi, post: string, signal: AbortSigna
 /**
  * The own comments that others do not see, under a heading, each with its
  * state in words and, for one sent back or held, the reason's sentence.
- * Each has the menu that deletes it. When the hub listed own comments that
- * did not open on this device, a sentence says so, without a number.
+ * Each has the menu that deletes it. A comment in the state `rephrase` or
+ * `unreviewable` offers a control beside its menu to write it in other
+ * words or send it again; the comment being replaced shows a sentence in
+ * place of that control. When the hub listed own comments that did not
+ * open on this device, a sentence says so, without a number.
  */
 export function OwnComments({
   state,
   retry,
   onDelete,
+  mode,
 }: {
   state: OwnCommentsState;
   retry: () => void;
   onDelete: (id: string) => Promise<{ ok: true } | { ok: false; problem: Problem }>;
+  mode: CommentMode;
 }) {
   const intl = useIntl();
   const theme = useTheme();
+  const isSending = mode.sending.kind === "sending";
   switch (state.kind) {
     case "loading":
       return null;
@@ -112,29 +125,60 @@ export function OwnComments({
               text={intl.formatMessage({ id: "comments.ownFailed" })}
             />
           )}
-          {state.comments.map((comment) => (
-            <Panel key={comment.id} gap="sm" testID="own-comment">
-              <View
-                style={{
-                  flexDirection: "row",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  gap: theme.space.sm,
-                }}
-              >
-                <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
-                  <Text variant="caption" tone="muted">
-                    {intl.formatMessage({ id: STATES[comment.state] })}
-                  </Text>
+          {state.comments.map((comment) => {
+            const isReplacing = mode.replacing?.id === comment.id;
+            const canReplace =
+              !isReplacing && (comment.state === "rephrase" || comment.state === "unreviewable");
+            return (
+              <Panel key={comment.id} gap="sm" testID="own-comment">
+                <View
+                  style={{
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    gap: theme.space.sm,
+                  }}
+                >
+                  <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
+                    <Text variant="caption" tone="muted">
+                      {intl.formatMessage({ id: STATES[comment.state] })}
+                    </Text>
+                  </View>
+                  {isReplacing && (
+                    <Text variant="caption" tone="muted" testID="replacing-mark">
+                      {intl.formatMessage({ id: "comments.replacingMark" })}
+                    </Text>
+                  )}
+                  {canReplace && (
+                    <PillButton
+                      testID="replace-comment"
+                      label={intl.formatMessage({
+                        id: comment.state === "rephrase" ? "comments.rephrase" : "comments.resend",
+                      })}
+                      {...(commentLabel(comment.text) !== "" && {
+                        name: intl.formatMessage(
+                          {
+                            id:
+                              comment.state === "rephrase"
+                                ? "comments.rephraseName"
+                                : "comments.resendName",
+                          },
+                          { text: isolate(commentLabel(comment.text)) },
+                        ),
+                      })}
+                      disabled={isSending}
+                      onPress={() => mode.replace(comment)}
+                    />
+                  )}
+                  <PostMenu subject="comment" onDelete={() => onDelete(comment.id)} />
                 </View>
-                <PostMenu subject="comment" onDelete={() => onDelete(comment.id)} />
-              </View>
-              {comment.reason !== null && (
-                <Text>{intl.formatMessage({ id: REASONS[comment.reason] })}</Text>
-              )}
-              <Text variant="body">{comment.text}</Text>
-            </Panel>
-          ))}
+                {comment.reason !== null && (
+                  <Text>{intl.formatMessage({ id: REASONS[comment.reason] })}</Text>
+                )}
+                <Text variant="body">{comment.text}</Text>
+              </Panel>
+            );
+          })}
         </View>
       );
   }

@@ -4137,7 +4137,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications.",
-        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. Today three kinds,\n`post_removed`, `report_decided` and `comment_removed`. Pass `cursor` from the last page\nfor the next. Pass `newer_than`, the highest `id` the device has shown, to get only the\nnewer ones. The hub keeps no record of what the caller read, and\nreading writes nothing.",
+        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. Today four kinds,\n`post_removed`, `report_decided`, `comment_removed` and\n`complaint_decided`. Pass `cursor` from the last page\nfor the next. Pass `newer_than`, the highest `id` the device has shown, to get only the\nnewer ones. The hub keeps no record of what the caller read, and\nreading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -7549,6 +7549,26 @@
                 "type": "string",
                 "enum": [
                   "comment_removed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A moderator decided one of the caller's complaints. The outcome\nand the reasons are on the complaint with this `complaint_id` in\nthe caller's statements or reports.",
+            "required": [
+              "complaint_id",
+              "kind"
+            ],
+            "properties": {
+              "complaint_id": {
+                "type": "string",
+                "description": "The complaint id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "complaint_decided"
                 ]
               }
             }
