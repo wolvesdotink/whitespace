@@ -26,7 +26,7 @@ import { expectAnnounced } from "../../mobile/e2e/support/live";
 import { showScheme } from "../../mobile/e2e/support/scheme";
 import { stored } from "../../mobile/e2e/support/storage";
 import type { Kind } from "../src/moderation/words";
-import { type Admin, expect, test } from "./fixtures";
+import { expect, test } from "./fixtures";
 
 const intl = createIntl({ locale: "en", timeZone: "UTC", messages: en });
 /** An English message about content of `kind`, as the case screen says it. */
@@ -102,17 +102,6 @@ async function checkStep(
 }
 
 const heading = (page: Page, text: string) => page.getByRole("heading", { name: text, level: 1 });
-
-/** Makes a key in the page and enrols it as a moderator's. Answers the staff id to type in. */
-async function enrolModerator(page: Page, admin: Admin): Promise<string> {
-  await page.goto("/");
-  await page.getByRole("button", { name: en["key.make"] }).click();
-  await expect(heading(page, en["staff_id.title"])).toBeVisible();
-  const publicKey = (await page.getByTestId("public-key").textContent()) ?? "";
-  const enrolled = await admin.owner.enrol(publicKey, ["moderator"]);
-  if (!enrolled.ok) throw new Error(enrolled.error.message);
-  return enrolled.data.staff;
-}
 
 test("a staff member sets up a device, sees what the role allows, and forgets the device", async ({
   page,
@@ -547,7 +536,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     `button "${en["decide.ground_guideline"]}"`,
     `textbox "${of("post", "decide.law")}"`,
     `checkbox "${of("post", "decide.delist")}"`,
-    `checkbox "${en["decide.suspend"]}"`,
+    `checkbox "${of("post", "decide.suspend")}"`,
     `textbox "${en["decide.explanation"]}"`,
     `button "${en["decide.submit"]}"`,
     `button "${en["forget.ask"]}"`,
@@ -1219,7 +1208,12 @@ test("an answer that arrives after the device was forgotten signs nobody in and 
   page,
   admin,
 }) => {
-  const staffId = await enrolModerator(page, admin);
+  await page.goto("/");
+  await page.getByRole("button", { name: en["key.make"] }).click();
+  await expect(heading(page, en["staff_id.title"])).toBeVisible();
+  const publicKey = (await page.getByTestId("public-key").textContent()) ?? "";
+  const enrolled = await admin.owner.enrol(publicKey, ["moderator"]);
+  if (!enrolled.ok) throw new Error(enrolled.error.message);
 
   // The hub's answer to the sign-in is held until the device is forgotten.
   let release = () => {};
@@ -1233,7 +1227,7 @@ test("an answer that arrives after the device was forgotten signs nobody in and 
   const answered = page.waitForResponse(
     (response) => response.request().method() === "GET" && response.url().endsWith("/staff/me"),
   );
-  await page.getByRole("textbox", { name: en["staff_id.label"] }).fill(staffId);
+  await page.getByRole("textbox", { name: en["staff_id.label"] }).fill(enrolled.data.staff);
   await page.getByRole("button", { name: en["staff_id.submit"] }).click();
   await page.getByRole("button", { name: en["forget.ask"] }).click();
   await page.getByRole("button", { name: en["forget.confirm"] }).click();
@@ -1250,20 +1244,25 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   admin,
   shoot,
 }) => {
-  const staffId = await enrolModerator(page, admin);
-  await page.getByRole("textbox", { name: en["staff_id.label"] }).fill(staffId);
+  await page.goto("/");
+  await page.getByRole("button", { name: en["key.make"] }).click();
+  await expect(heading(page, en["staff_id.title"])).toBeVisible();
+  const publicKey = (await page.getByTestId("public-key").textContent()) ?? "";
+  const enrolled = await admin.owner.enrol(publicKey, ["moderator"]);
+  if (!enrolled.ok) throw new Error(enrolled.error.message);
+  await page.getByRole("textbox", { name: en["staff_id.label"] }).fill(enrolled.data.staff);
   await page.getByRole("button", { name: en["staff_id.submit"] }).click();
   await expect(heading(page, en["home.title"])).toBeVisible();
 
   const notice = { explanation: "It calls for violence.", name: "A", email: "a@example.org" };
   const lawField = page.getByRole("textbox", { name: of("post", "decide.law") });
   const why = page.getByRole("textbox", { name: en["decide.explanation"] });
-  const suspend = page.getByRole("checkbox", { name: en["decide.suspend"] });
+  const suspend = page.getByRole("checkbox", { name: of("post", "decide.suspend") });
   const days = page.getByRole("textbox", { name: en["decide.suspend_number"] });
   const decide = page.getByRole("button", { name: en["decide.submit"] });
   const confirm = page.getByRole("button", { name: en["decide.confirm"] });
   const question = page.getByText(en["decide.question_once"], { exact: false });
-  /** Opens the case and fills in a removal as illegal, up to the suspension. */
+  /** Opens the case and fills in a removal as illegal with a suspension, but for its days. */
   const fillRemoval = async (caseId: string, text: string) => {
     await page.goto(`/moderation/${caseId}`);
     await expect(page.getByTestId("post-text")).toHaveText(text);
@@ -1273,41 +1272,40 @@ test("a moderator suspends the author of a second illegal post, once, also when 
     await lawField.fill("Section 130");
     await why.fill("The post calls for violence.");
     await expect(suspend).not.toBeChecked();
+    await suspend.click();
   };
 
   // The author has no warning yet: the hub refuses, and the form keeps what it holds.
   const first = await admin.report("A first illegal post.", notice);
   await fillRemoval(first.caseId, "A first illegal post.");
-  await suspend.click();
   await page.getByRole("button", { name: "90 days", exact: true }).click();
   await expect(days).toHaveValue("90");
   await days.fill("9");
   await checkStep(page, "suspension form", shoot);
   await decide.click();
-  await expect(question).toContainText("Also suspend the author's account for 9 days, until ");
+  await expect(question).toContainText("the account of the post's author for 9 days, until ");
   await checkStep(page, "suspension question", shoot);
   await confirm.click();
-  await expect(page.getByText(en["decide.no_prior_warning"])).toBeVisible();
+  await expect(page.getByText(of("post", "decide.no_prior_warning"))).toBeVisible();
+  const without = page.getByRole("button", { name: en["decide.without_suspension"] });
+  await expect(without).toBeFocused();
   await expect(lawField).toHaveValue("Section 130");
   await expect(why).toHaveValue("The post calls for violence.");
   await checkStep(page, "suspension without a warning", shoot);
-  await page.getByRole("button", { name: en["decide.without_suspension"] }).click();
-  await expect(question).toHaveText(
-    `${of("post", "decide.question_illegal")} ${en["decide.question_once"]}`,
-  );
+  await without.click();
+  await expect(question).not.toContainText("suspend");
   await confirm.click();
   await expectAnnounced(page, "announcement", en["decide.done"]);
 
   // The second post's removal suspends. The hub records it, and its answer is lost.
   const second = await first.again("A second illegal post.");
   await fillRemoval(second.caseId, "A second illegal post.");
-  await suspend.click();
   await days.fill("9");
   await decide.click();
   const decision = `**/moderation/cases/${second.caseId}/decision`;
-  let sentUntil: unknown;
+  let until = 0;
   await page.route(decision, async (route) => {
-    sentUntil = route.request().postDataJSON().suspend_until;
+    until = route.request().postDataJSON().suspend_until * 1000;
     await route.fetch();
     await route.abort();
   });
@@ -1316,15 +1314,11 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   await page.unroute(decision);
   await page.getByRole("button", { name: en["decide.retry"] }).click();
   await expectAnnounced(page, "announcement", en["decide.done"]);
-  const held = await admin.owner.readCase(second.caseId);
-  if (!held.ok) throw new Error(held.error.message);
-  const until = held.data.decision?.suspended_until ?? 0;
-  expect(until).toBe(sentUntil);
-  const suspended = intl.formatMessage({ id: "case.suspended" }, { until: until * 1000 });
+  const suspended = intl.formatMessage({ id: "case.suspended" }, { kind: "post", until });
   await expect(page.getByText(suspended)).toBeVisible();
   await checkStep(page, "suspended author's case", shoot);
   const log = await admin.owner.log();
   if (!log.ok) throw new Error(log.error.message);
   const suspensions = log.data.entries.filter(({ action }) => action === "account_suspend");
-  expect(suspensions).toMatchObject([{ actor: staffId, resource: second.caseId }]);
+  expect(suspensions).toMatchObject([{ actor: enrolled.data.staff, resource: second.caseId }]);
 });

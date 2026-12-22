@@ -139,7 +139,8 @@ function RemovedProfile({
 
 /**
  * The content a statement is about: a comment's text, or a post's text and
- * the alt texts of its images, never the images.
+ * the alt texts of its images, never the images, with a sentence in the
+ * place of each part this version cannot show.
  */
 function RemovedContent({
   content,
@@ -182,8 +183,6 @@ function RemovedContent({
   switch (shown.kind) {
     case "unverified":
       return <Text>{intl.formatMessage({ id: "timeline.unverified" })}</Text>;
-    case "unsupported":
-      return <Text>{intl.formatMessage({ id: "timeline.unsupported" })}</Text>;
     case "text":
       break;
   }
@@ -200,12 +199,14 @@ function RemovedContent({
         ) : (
           // biome-ignore lint/suspicious/noArrayIndexKey: a post never changes, so its parts keep their places.
           <Text key={index} tone="muted">
-            {part.image.altText === ""
-              ? intl.formatMessage({ id: "statements.imageNoAlt" })
-              : intl.formatMessage(
-                  { id: "statements.image" },
-                  { alt: isolate(part.image.altText) },
-                )}
+            {part.kind === "unsupported"
+              ? intl.formatMessage({ id: "timeline.unsupported" })
+              : part.image.altText === ""
+                ? intl.formatMessage({ id: "statements.imageNoAlt" })
+                : intl.formatMessage(
+                    { id: "statements.image" },
+                    { alt: isolate(part.image.altText) },
+                  )}
           </Text>
         ),
       )}

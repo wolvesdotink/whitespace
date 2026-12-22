@@ -28,7 +28,7 @@ import {
   unseenOf,
 } from "./decision";
 import { Choice, SendControls, useSending } from "./form";
-import { type Decision, FIELD_LABELS, plain, type Shown, saysOther } from "./words";
+import { type Decision, FIELD_LABELS, type Kind, plain, type Shown, saysOther } from "./words";
 
 export function DecisionForm({
   client,
@@ -80,14 +80,15 @@ export function DecisionForm({
     errors.includes(field) ? t(FIELD_ERRORS[field], { kind }) : undefined;
   const unseen = unseenOf(t, content);
   const { outcome } = draft;
+  const suspends = outcome === "removed" && draft.ground === "illegal" && hasAuthor;
   const wayOut = (refusal: AdminMessageId) => {
-    if (refusal !== "decide.no_prior_warning") return {};
+    if (refusal !== "decide.no_prior_warning") return null;
     const without = { ...draft, suspend: false };
     const onPress = () => {
       setDraft(without);
       ask(without);
     };
-    return { action: { label: t("decide.without_suspension"), onPress } };
+    return { label: t("decide.without_suspension"), onPress };
   };
   return (
     <>
@@ -101,7 +102,7 @@ export function DecisionForm({
             options={outcomes.map((value) => ({
               value,
               label: t(`decide.outcome_${value}`, { kind }),
-              hint: outcomeHintOf(t, value, content),
+              hint: outcomeHintOf(t, value, content, suspends),
             }))}
             chosen={outcome}
             onChoose={(value) => change({ outcome: value }, "outcome")}
@@ -117,8 +118,9 @@ export function DecisionForm({
               locked={locked}
             />
           )}
-          {outcome === "removed" && draft.ground === "illegal" && hasAuthor && (
+          {suspends && (
             <Suspension
+              kind={kind}
               draft={draft}
               change={(next) => change(next, "suspend_until")}
               error={errorOf("suspend_until")}
@@ -161,11 +163,13 @@ export function DecisionForm({
  * under it is counted from now, and the question counts it again.
  */
 function Suspension({
+  kind,
   draft,
   change,
   error,
   locked,
 }: {
+  kind: Kind;
   draft: Draft;
   change: (next: Partial<Draft>) => void;
   error: string | undefined;
@@ -179,7 +183,7 @@ function Suspension({
     <View style={{ gap: theme.space.md }}>
       <View style={{ gap: theme.space.xs }}>
         <Checkbox
-          label={t("decide.suspend")}
+          label={t("decide.suspend", { kind })}
           checked={draft.suspend}
           onChange={(suspend) => change({ suspend })}
           disabled={locked}

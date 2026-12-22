@@ -2904,6 +2904,69 @@
         "x-whitespace-limit-class": "account_creation"
       }
     },
+    "/legal/{document}/{language}": {
+      "get": {
+        "tags": [
+          "legal"
+        ],
+        "summary": "A legal text of the operator.",
+        "description": "The legal notice, the privacy statement, the terms, the community\nguidelines or the contact points, in the language asked for, or in the\nother one where the operator publishes only that. The same for every\ncaller, without a signature. A hub publishes all five or none.",
+        "operationId": "legal_text",
+        "parameters": [
+          {
+            "name": "document",
+            "in": "path",
+            "description": "Which text.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LegalDocument"
+            }
+          },
+          {
+            "name": "language",
+            "in": "path",
+            "description": "The reader's language.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LegalLanguage"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The text. `Cache-Control: public, max-age=300`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalText"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`no_legal_texts`: the operator of this hub publishes none. Without a code: there is no such document or language.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `legal_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "legal_read"
+      }
+    },
     "/media/grants": {
       "post": {
         "tags": [
@@ -5494,7 +5557,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided before this case opened; the case stays open.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5803,7 +5866,7 @@
           "moderation"
         ],
         "summary": "Complain about a decision.",
-        "description": "The author of content a decision withheld contests it by the `case_id`\nof its statement of reasons; a reporter contests the decision of their\nreport's case by the `report_id`. The hub takes a complaint at any\ntime after the decision. The answer is the complainant's confirmation.\nComplaining again about the same decision answers the first complaint\nand changes nothing. Staff who moderate read the complaint with the\ncase, nobody else learns of it, and a moderator decides it once; the\ncomplainant reads the outcome in `complaint`.",
+        "description": "The author of a decision's content contests it by the `case_id` of its\nstatement of reasons; a reporter contests the decision of their\nreport's case by the `report_id`. The hub takes a complaint at any\ntime after the decision. The answer is the complainant's confirmation.\nComplaining again about the same decision answers the first complaint\nand changes nothing. Staff who moderate read the complaint with the\ncase, nobody else learns of it, and a moderator decides it once; the\ncomplainant reads the outcome in `complaint`.",
         "operationId": "post_complaint",
         "requestBody": {
           "content": {
@@ -6225,7 +6288,7 @@
           "moderation"
         ],
         "summary": "The statements of reasons about the caller's own content.",
-        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe caller's profile, or that suspended the caller until\n`suspended_until`, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words it removed. A\nstatement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
+        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment or a story,\none from the caller's profile, or one that suspended the caller until\n`suspended_until`, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words the case is about,\nand which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
         "operationId": "list_statements",
         "parameters": [
           {
@@ -16560,6 +16623,111 @@
           }
         }
       },
+      "LegalBlock": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "heading"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "subheading"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "runs",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "paragraph"
+                ]
+              },
+              "runs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LegalRun"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "items",
+              "kind"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LegalRun"
+                  }
+                }
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "list"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "A part of a text. All of it is plain text and none of it markup."
+      },
+      "LegalDocument": {
+        "type": "string",
+        "description": "A document every operator owes its readers.",
+        "enum": [
+          "legal-notice",
+          "privacy",
+          "terms",
+          "guidelines",
+          "contact"
+        ]
+      },
+      "LegalLanguage": {
+        "type": "string",
+        "description": "A language the app ships.",
+        "enum": [
+          "en",
+          "de"
+        ]
+      },
       "LegalNotice": {
         "type": "object",
         "description": "Who answers for an organisation, in its owner's words. The body of\n`PUT /organisations/{id}/legal-notice`.",
@@ -16580,6 +16748,52 @@
           "entity": {
             "type": "string",
             "description": "The name of the legal entity: one line, 1 to 300 grapheme clusters."
+          }
+        }
+      },
+      "LegalRun": {
+        "type": "object",
+        "description": "A stretch of text, which keeps its line breaks.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "href": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the text links to, an `https://`, `mailto:` or `tel:` address,\nor null for text that is no link."
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "LegalText": {
+        "type": "object",
+        "description": "One document in one language.",
+        "required": [
+          "language",
+          "applies_from",
+          "blocks"
+        ],
+        "properties": {
+          "applies_from": {
+            "type": "string",
+            "description": "The day from which the text applies, `YYYY-MM-DD`, as the operator\nwrote it.",
+            "example": "2027-01-01"
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegalBlock"
+            },
+            "description": "The text, in order. Never empty."
+          },
+          "language": {
+            "$ref": "#/components/schemas/LegalLanguage",
+            "description": "The language of this text: the other one than asked for, where the\noperator publishes the document in that one only."
           }
         }
       },
@@ -17206,7 +17420,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "For the ground `illegal` only: also suspend the content's author\nuntil this time, in seconds since the Unix epoch, 1 to 184 days from\nnow. Only an author with an earlier removal of illegal content that\nstands and was decided before this case opened can be suspended.\nAbsent or null means no suspension."
+            "description": "For the ground `illegal` only: also suspend the content's author\nuntil this time, in seconds since the Unix epoch, 1 to 184 days from\nnow. Only an author with an earlier removal of illegal content that\nstands and was decided at or before the opening of this case can be suspended.\nAbsent or null means no suspension."
           }
         },
         "additionalProperties": false
@@ -19607,7 +19821,7 @@
           },
           "content": {
             "$ref": "#/components/schemas/ContentRef",
-            "description": "The content the decision restricts."
+            "description": "The content the decision is about."
           },
           "decided_at": {
             "type": "integer",
@@ -19646,7 +19860,7 @@
           },
           "media_delisted": {
             "type": "boolean",
-            "description": "Whether the decision delisted the post's media: the hub issues no\ngrant for the bytes, in any post, and its provider stops serving\nthem and never stores them again. Always false for a comment and a\nprofile, which have no media."
+            "description": "Whether the decision delisted the post's media: the hub issues no\ngrant for the bytes, in any post, and its provider stops serving\nthem and never stores them again. Always false for a comment and a\nprofile, which have no media, and for a post or a story that was gone\nbefore the decision."
           },
           "outcome": {
             "$ref": "#/components/schemas/Outcome",
@@ -19703,7 +19917,7 @@
             "items": {
               "$ref": "#/components/schemas/ProfileField"
             },
-            "description": "For a profile only: the fields whose words the decision removed.\nAbsent when it removed none."
+            "description": "For a profile only: the fields whose words the decision removed.\nAbsent when it removed none, because the profile said other words in\neach of them by then."
           }
         }
       },
@@ -20198,7 +20412,7 @@
         "type": "apiKey",
         "in": "header",
         "name": "Whitespace-Signature",
-        "description": "A request signed by a device key, as section 10 of docs/protocol/identity.md defines: base64url without padding of the signature block. The signature covers the method, the path, the canonical query, the BLAKE3 hash of the body, the account, the key id, the time, a nonce and the hub's audience. A refused signature gets 401 with a problem whose code says why. While a moderator's suspension of the account runs, a request that publishes, follows or uploads gets 403 `account_suspended` with its end in `until`."
+        "description": "A request signed by a device key, as section 10 of docs/protocol/identity.md defines: base64url without padding of the signature block. The signature covers the method, the path, the canonical query, the BLAKE3 hash of the body, the account, the key id, the time, a nonce and the hub's audience. A refused signature gets 401 with a problem whose code says why. While a moderator's suspension of the account runs, a request that publishes, follows, uploads or otherwise reaches other people gets 403 `account_suspended` with its end in `until`."
       }
     }
   },
@@ -20206,6 +20420,10 @@
     {
       "name": "health",
       "description": "Liveness and readiness probes."
+    },
+    {
+      "name": "legal",
+      "description": "The operator's legal texts: legal notice, privacy statement, terms, community guidelines and contact points."
     },
     {
       "name": "identity",

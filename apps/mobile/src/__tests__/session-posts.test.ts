@@ -5,7 +5,7 @@
 // posts signed from test seeds, as they are or changed, so it can lie.
 
 import * as core from "@whitespace/crypto";
-import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
+import { loadCrypto, type PostBlock, ViewerState, type WhitespaceCrypto } from "@whitespace/crypto";
 import { readReportsPage } from "../reports/reports";
 import { type AccountApi, OWN_COMMENTS_PAGES, type SessionState } from "../session/controller";
 import { storesFor } from "../state/accountStores";
@@ -67,6 +67,23 @@ async function signedIn({
   if (state.status !== "signed_in") throw new Error(`expected signed_in, got ${state.status}`);
   return { hub, controller, api: state.api };
 }
+
+/** A block as the client core gives one it cannot show. */
+const NO_BLOCK: PostBlock = {
+  kind: "unsupported",
+  typeCode: 0,
+  text: null,
+  imageOriginal: null,
+  aspectRatio: null,
+  altText: null,
+  imageSize: null,
+  imageMediaType: null,
+  imageLocations: [],
+};
+
+const some = (block: PostBlock | undefined) => (block === undefined ? [] : [block]);
+
+afterEach(() => jest.restoreAllMocks());
 
 const rootKeyRequests = (hub: FakeHub, account: string) =>
   hub.requests.filter((r) => r.path === `/directory/accounts/${account}/root-key`).length;
@@ -181,6 +198,44 @@ describe("posts of other accounts", () => {
       ok: true,
       value: { posts: [{ id: IMAGE_POST_ID, kind: "unverified" }] },
     });
+  });
+
+  it("keep the place of each run of blocks the app cannot show, and of a post of nothing else", async () => {
+    // The fixture signs text and an image. This client core answers as for
+    // a verified post with these blocks around them.
+    let blocks = (signed: readonly PostBlock[]): readonly PostBlock[] => signed;
+    const verify = ViewerState.prototype.verifyPost;
+    jest.spyOn(ViewerState.prototype, "verifyPost").mockImplementation(function (
+      this: ViewerState,
+      input,
+    ) {
+      const post = verify.call(this, input);
+      return { ...post, blocks: blocks(post.blocks) };
+    });
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    hub.pages.set("feed", signedPage({ entries: ["image"] }));
+    const parts = async () => {
+      const feed = await api.readFeed(null);
+      const post = feed.ok ? feed.value.posts[0] : undefined;
+      return post?.kind === "text" && post.author === AUTHOR ? post.parts : null;
+    };
+    const video = { ...NO_BLOCK, typeCode: 3 };
+    const later = { ...NO_BLOCK, typeCode: 9 };
+    const text = { kind: "text", text: IMAGE_TEXT };
+    const image = { kind: "image", image: expect.objectContaining({ altText: IMAGE_ALT }) };
+    const card = { kind: "unsupported" };
+
+    blocks = ([words, photo]) => [later, ...some(words), video, later, ...some(photo), later];
+    expect(await parts()).toEqual([card, text, card, image, card]);
+    blocks = () => [video, later];
+    expect(await parts()).toEqual([card]);
+    // Posts protocol section 10.2: an image of a media type nobody here knows.
+    blocks = ([words, photo]) => [
+      ...some(words),
+      ...some(photo).map((block) => ({ ...block, imageMediaType: null })),
+    ];
+    expect(await parts()).toEqual([text, card]);
   });
 
   it("keep the root key pinned when the hub states another one later in the session", async () => {

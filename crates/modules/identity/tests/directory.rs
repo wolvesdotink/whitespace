@@ -7,9 +7,9 @@ mod common;
 use axum::http::StatusCode;
 use common::*;
 use sqlx::PgPool;
-use ws_core::{AccountSuspension, KeyDirectory};
+use ws_core::{AccountSuspension, KeyDirectory, LookupError};
 use ws_identity::IdentityDirectory;
-use ws_protocol::{KeyId, UnixTime};
+use ws_protocol::{AccountId, KeyId, UnixTime};
 
 async fn begin(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
     let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
@@ -134,15 +134,16 @@ async fn a_revocation_waits_for_a_shared_lock_and_dates_r_after_its_clock_readin
 }
 
 /// A publication that locked its key before the decision commits before it.
+/// A later one fails, unless the key is not of the account that sends it.
 #[sqlx::test(migrations = false)]
-async fn a_suspension_waits_for_a_publication_and_goes_with_the_account(pool: PgPool) {
+async fn a_suspension_waits_for_a_publication_and_shows_to_no_stranger(pool: PgPool) {
     let hub = Hub::start(pool.clone()).await;
     let directory = IdentityDirectory::with_clock(hub.clock.clone());
     let account = hub.create_account().await;
     let device = key_id(&account.device);
     let mut publisher = begin(&pool).await;
-    let locked = directory.lock_publishing_key(&mut publisher, &device).await;
-    assert!(matches!(locked, Ok(Some(_))), "{locked:?}");
+    let locked = directory.lock_publishing_key(&mut publisher, &account.id, &device);
+    assert!(matches!(locked.await, Ok(Some(_))));
 
     let mut decision = begin(&pool).await;
     let until = UnixTime::from_secs(T0 + 86_400);
@@ -155,6 +156,14 @@ async fn a_suspension_waits_for_a_publication_and_goes_with_the_account(pool: Pg
     );
     assert!(matches!(suspended, Ok(true)), "{suspended:?}");
     assert!(published.is_ok() && decision.commit().await.is_ok());
+
+    let mut later = begin(&pool).await;
+    let own = directory.lock_publishing_key(&mut later, &account.id, &device);
+    assert!(matches!(own.await, Err(LookupError::Busy)));
+    let stranger = AccountId::from_bytes([9; 16]);
+    let seen = directory.lock_publishing_key(&mut later, &stranger, &device);
+    assert!(matches!(seen.await, Ok(Some(_))));
+    drop(later);
 
     let deleted = hub.delete_account(&account).await;
     deleted.assert_status(StatusCode::ACCEPTED);

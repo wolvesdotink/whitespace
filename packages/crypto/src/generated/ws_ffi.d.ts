@@ -126,6 +126,23 @@ export class ObjectCheck {
 }
 
 /**
+ * Why a text is not a recovery phrase.
+ */
+export class PhraseFault {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * `wrong_word`, `wrong_count` or `wrong_checksum`.
+     */
+    readonly kind: string;
+    /**
+     * Where the first wrong word stands, from 1.
+     */
+    readonly position: number | undefined;
+}
+
+/**
  * One block of a verified post.
  */
 export class PostBlock {
@@ -210,6 +227,11 @@ export class RootKey {
      */
     exportForDeviceStorage(): Uint8Array;
     /**
+     * The root key of a recovery phrase. Throws the [`PhraseFault`]. The
+     * buffer is wiped.
+     */
+    static fromPhrase(phrase: string): RootKey;
+    /**
      * Generates a new root key.
      */
     static generate(): RootKey;
@@ -217,6 +239,11 @@ export class RootKey {
      * The key id.
      */
     keyId(): Uint8Array;
+    /**
+     * The recovery phrase, in ASCII. Bytes, because the glue would free a
+     * returned string without wiping it.
+     */
+    phrase(): Uint8Array;
     /**
      * The body of `POST /identity/reservations`.
      */
@@ -794,6 +821,7 @@ export interface InitOutput {
     readonly __wbg_draftfault_free: (a: number, b: number) => void;
     readonly __wbg_exportrequest_free: (a: number, b: number) => void;
     readonly __wbg_objectcheck_free: (a: number, b: number) => void;
+    readonly __wbg_phrasefault_free: (a: number, b: number) => void;
     readonly __wbg_postblock_free: (a: number, b: number) => void;
     readonly __wbg_postdraft_free: (a: number, b: number) => void;
     readonly __wbg_rootkey_free: (a: number, b: number) => void;
@@ -835,6 +863,8 @@ export interface InitOutput {
     readonly objectcheck_new: (a: number, b: number, c: number) => [number, number, number];
     readonly objectcheck_received: (a: number) => number;
     readonly objectcheck_update: (a: number, b: number, c: number) => [number, number];
+    readonly phrasefault_kind: (a: number) => [number, number];
+    readonly phrasefault_position: (a: number) => number;
     readonly postIdText: (a: number, b: number) => [number, number, number, number];
     readonly postblock_altText: (a: number) => [number, number];
     readonly postblock_aspectRatio: (a: number) => number;
@@ -851,8 +881,10 @@ export interface InitOutput {
     readonly rootkey_certifyDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly rootkey_deleteAccount: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly rootkey_exportForDeviceStorage: (a: number) => any;
+    readonly rootkey_fromPhrase: (a: number, b: number) => [number, number, number];
     readonly rootkey_generate: () => [number, number, number];
     readonly rootkey_keyId: (a: number) => [number, number];
+    readonly rootkey_phrase: (a: number) => any;
     readonly rootkey_reservationBody: (a: number) => [number, number];
     readonly rootkey_restore: (a: number, b: number) => [number, number, number];
     readonly rootkey_revokeDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];

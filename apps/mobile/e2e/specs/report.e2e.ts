@@ -192,10 +192,12 @@ test("a person reports the story on screen, comes back to it, and reads its remo
   expect(await publishStory({ client: author.client, story })).toEqual({ ok: true });
   await signedInAccount(page);
   await openApp(page, `/account-stories/${author.account}`);
-  const sent = recordHubRequests(page);
   const report = page.getByRole("button", {
     name: text("report.openStoryName", { name: isolated(profile.name) }),
   });
+  // Once it shows, the reads that verify the story are done.
+  await expect(report).toBeVisible();
+  const sent = recordHubRequests(page);
   const question = page.getByTestId("confirm");
   const form = page.getByTestId("report");
   const fill = async () => {

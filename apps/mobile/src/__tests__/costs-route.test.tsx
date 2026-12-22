@@ -7,6 +7,7 @@ import { router } from "expo-router";
 import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
 import type { PropsWithChildren } from "react";
 import { COSTS_PATH } from "../costs/routes";
+import { legalHref } from "../legal/routes";
 import { storedSeen } from "../notifications/seen";
 import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
@@ -84,4 +85,10 @@ it("opens by its address while the session loads, and shows the months again wit
   expect(await screen.findByTestId("cost-month-2026-11")).toBeOnTheScreen();
   expect(screen.queryByTestId("session-loading")).toBeNull();
   expect(reads).toHaveLength(1);
+
+  // The other public pages need no session either.
+  globals.fetch = () => Promise.reject(new TypeError("connection reset"));
+  await act(() => router.push(legalHref("contact")));
+  expect(await screen.findByRole("heading", { name: en["legal.contact"] })).toBeOnTheScreen();
+  expect(screen.queryByTestId("session-loading")).toBeNull();
 });

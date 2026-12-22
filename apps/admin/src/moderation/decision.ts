@@ -146,9 +146,16 @@ export function caseOutcomesFor(startedBy: string, kind: string | null = null): 
  * What an outcome does, where its name does not say it: for an appeal's
  * outcomes, for the removal of a story, which takes nothing down once the
  * story ended, and for the removal of a profile, which hides the parts
- * chosen and leaves the account.
+ * chosen and leaves the account. Where the removal of a story leaves its
+ * author without a statement, `suspends`, whether the form offers the
+ * suspension now, adds that one brings a statement.
  */
-export function outcomeHintOf(t: Format, outcome: Outcome, content: Shown): string | null {
+export function outcomeHintOf(
+  t: Format,
+  outcome: Outcome,
+  content: Shown,
+  suspends: boolean,
+): string | null {
   if (outcome === "appeal_upheld" || outcome === "appeal_rejected") {
     return t(`decide.outcome_${outcome}_hint`);
   }
@@ -161,7 +168,7 @@ export function outcomeHintOf(t: Format, outcome: Outcome, content: Shown): stri
   if (content.kind !== "story") return null;
   const { shown } = content;
   const state = shown === null ? "loading" : "state" in shown ? shown.state : shown.kind;
-  return t("decide.outcome_removed_story_hint", { state });
+  return t("decide.outcome_removed_story_hint", { state, suspend: suspends ? "yes" : "no" });
 }
 
 /**
@@ -292,7 +299,7 @@ export function questionOf(t: Format, body: NewDecision, kind: Kind, days: strin
   const suspension =
     body.suspend_until == null
       ? ""
-      : ` ${t("decide.question_suspend", { days: Number(days), until: body.suspend_until * 1000 })}`;
+      : ` ${t("decide.question_suspend", { kind, days: Number(days), until: body.suspend_until * 1000 })}`;
   return `${decision}${parts}${suspension} ${t("decide.question_once")}`;
 }
 

@@ -10,7 +10,7 @@ import type { Post, Statement, WithheldComment } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { StatementsScreen } from "../statements/StatementsScreen";
 import { RULES, statementText } from "../statements/sentences";
-import { memoryApi, OWN, photo, refused, textPost } from "../testing/memoryApi";
+import { imagePost, memoryApi, OWN, photo, refused, textPost } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -319,6 +319,12 @@ describe("the page", () => {
         en["statements.delisted"],
       ],
       ["c1"],
+    ],
+    [
+      "with a part this version cannot show",
+      imagePost(POST, OWN, ["Look at this.", { kind: "unsupported" }], DECIDED - 60),
+      ["Look at this.", en["timeline.unsupported"]],
+      [],
     ],
   ])("shows a statement whose post is %s, with the redress", async (_, post, shown, delisted) => {
     const postId = post?.id ?? POST;

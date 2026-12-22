@@ -803,6 +803,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/legal/{document}/{language}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A legal text of the operator.
+         * @description The legal notice, the privacy statement, the terms, the community
+         *     guidelines or the contact points, in the language asked for, or in the
+         *     other one where the operator publishes only that. The same for every
+         *     caller, without a signature. A hub publishes all five or none.
+         */
+        get: operations["legal_text"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/media/grants": {
         parameters: {
             query?: never;
@@ -1473,8 +1496,8 @@ export interface paths {
         put?: never;
         /**
          * Complain about a decision.
-         * @description The author of content a decision withheld contests it by the `case_id`
-         *     of its statement of reasons; a reporter contests the decision of their
+         * @description The author of a decision's content contests it by the `case_id` of its
+         *     statement of reasons; a reporter contests the decision of their
          *     report's case by the `report_id`. The hub takes a complaint at any
          *     time after the decision. The answer is the complainant's confirmation.
          *     Complaining again about the same decision answers the first complaint
@@ -1586,11 +1609,11 @@ export interface paths {
         /**
          * The statements of reasons about the caller's own content.
          * @description Each decision of a moderator that restricts content the caller wrote,
-         *     newest first: today a removal that withheld a post, a comment, a story or
-         *     the caller's profile, or that suspended the caller until
+         *     newest first: today a removal that withheld a post, a comment or a story,
+         *     one from the caller's profile, or one that suspended the caller until
          *     `suspended_until`, the statements about each kind but posts in a list of
-         *     their own. A statement about a profile gives the words it removed. A
-         *     statement says which content, what was decided, how far it reaches
+         *     their own. A statement about a profile gives the words the case is about,
+         *     and which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches
          *     and until when, when, what started the case and that a person decided, the
          *     ground with the law or the guideline rule, the moderator's explanation,
          *     whether the media of the post or the story was delisted, and whether the
@@ -4492,6 +4515,34 @@ export interface components {
              */
             proposals: string[];
         };
+        /** @description A part of a text. All of it is plain text and none of it markup. */
+        LegalBlock: {
+            /** @enum {string} */
+            kind: "heading";
+            text: string;
+        } | {
+            /** @enum {string} */
+            kind: "subheading";
+            text: string;
+        } | {
+            /** @enum {string} */
+            kind: "paragraph";
+            runs: components["schemas"]["LegalRun"][];
+        } | {
+            items: components["schemas"]["LegalRun"][][];
+            /** @enum {string} */
+            kind: "list";
+        };
+        /**
+         * @description A document every operator owes its readers.
+         * @enum {string}
+         */
+        LegalDocument: "legal-notice" | "privacy" | "terms" | "guidelines" | "contact";
+        /**
+         * @description A language the app ships.
+         * @enum {string}
+         */
+        LegalLanguage: "en" | "de";
         /**
          * @description Who answers for an organisation, in its owner's words. The body of
          *     `PUT /organisations/{id}/legal-notice`.
@@ -4509,6 +4560,31 @@ export interface components {
             contact: string;
             /** @description The name of the legal entity: one line, 1 to 300 grapheme clusters. */
             entity: string;
+        };
+        /** @description A stretch of text, which keeps its line breaks. */
+        LegalRun: {
+            /**
+             * @description Where the text links to, an `https://`, `mailto:` or `tel:` address,
+             *     or null for text that is no link.
+             */
+            href?: string | null;
+            text: string;
+        };
+        /** @description One document in one language. */
+        LegalText: {
+            /**
+             * @description The day from which the text applies, `YYYY-MM-DD`, as the operator
+             *     wrote it.
+             * @example 2027-01-01
+             */
+            applies_from: string;
+            /** @description The text, in order. Never empty. */
+            blocks: components["schemas"]["LegalBlock"][];
+            /**
+             * @description The language of this text: the other one than asked for, where the
+             *     operator publishes the document in that one only.
+             */
+            language: components["schemas"]["LegalLanguage"];
         };
         /** @description Whether the caller likes a post. */
         LikeView: {
@@ -4863,7 +4939,7 @@ export interface components {
              * @description For the ground `illegal` only: also suspend the content's author
              *     until this time, in seconds since the Unix epoch, 1 to 184 days from
              *     now. Only an author with an earlier removal of illegal content that
-             *     stands and was decided before this case opened can be suspended.
+             *     stands and was decided at or before the opening of this case can be suspended.
              *     Absent or null means no suspension.
              */
             suspend_until?: number | null;
@@ -6227,7 +6303,7 @@ export interface components {
             case_id: string;
             /** @description Whether the platform takes a complaint about the decision. */
             complaint: components["schemas"]["Complaint"];
-            /** @description The content the decision restricts. */
+            /** @description The content the decision is about. */
             content: components["schemas"]["ContentRef"];
             /**
              * Format: int64
@@ -6256,7 +6332,8 @@ export interface components {
              * @description Whether the decision delisted the post's media: the hub issues no
              *     grant for the bytes, in any post, and its provider stops serving
              *     them and never stores them again. Always false for a comment and a
-             *     profile, which have no media.
+             *     profile, which have no media, and for a post or a story that was gone
+             *     before the decision.
              */
             media_delisted: boolean;
             /** @description What was decided. */
@@ -6286,7 +6363,8 @@ export interface components {
             suspended_until?: number | null;
             /**
              * @description For a profile only: the fields whose words the decision removed.
-             *     Absent when it removed none.
+             *     Absent when it removed none, because the profile said other words in
+             *     each of them by then.
              */
             withheld_fields?: components["schemas"]["ProfileField"][];
         };
@@ -8816,6 +8894,49 @@ export interface operations {
             };
         };
     };
+    legal_text: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Which text. */
+                document: components["schemas"]["LegalDocument"];
+                /** @description The reader's language. */
+                language: components["schemas"]["LegalLanguage"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The text. `Cache-Control: public, max-age=300`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegalText"];
+                };
+            };
+            /** @description `no_legal_texts`: the operator of this hub publishes none. Without a code: there is no such document or language. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `legal_read`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     post_grant: {
         parameters: {
             query?: never;
@@ -10843,7 +10964,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided before this case opened; the case stays open. */
+            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open. */
             409: {
                 headers: {
                     [name: string]: unknown;

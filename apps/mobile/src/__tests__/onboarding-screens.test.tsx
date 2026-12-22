@@ -20,6 +20,11 @@ import type { AccountApi, OwnProfile, ProfileInput } from "../session/controller
 import { messageOf, type Problem } from "../session/problems";
 import { memoryApi } from "../testing/memoryApi";
 
+// The welcome screen reads the operator's terms, which `legal.test.tsx` covers.
+jest.mock("../legal/useLegalText", () => ({
+  useLegalText: () => ({ state: { kind: "none" }, retry: () => {} }),
+}));
+
 const LONG_NAME = "Aurelia Konstanze Quellenberg-Wintersonne von Hagedorn-Linde";
 const RTL_NAME = "נועה ברקת";
 

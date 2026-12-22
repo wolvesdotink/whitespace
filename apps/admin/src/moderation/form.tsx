@@ -5,7 +5,7 @@
 
 import type { ApiError, ApiFailure } from "@whitespace/api-client";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
-import { Notice, type NoticeProps, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
+import { Notice, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
 import { type ComponentRef, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { type Pressable, View } from "react-native";
 import { useDevice } from "../device/DeviceProvider";
@@ -39,6 +39,8 @@ export interface Sending<B> {
   send(body: B, asked: boolean): Promise<void>;
   readonly question: RefObject<ComponentRef<typeof View> | null>;
   readonly button: RefObject<ComponentRef<typeof Pressable> | null>;
+  /** The button of a refusal's way out, which takes focus in place of `button` while it shows. */
+  readonly wayOut: RefObject<ComponentRef<typeof Pressable> | null>;
 }
 
 export function useSending<B, F, D>(
@@ -59,6 +61,7 @@ export function useSending<B, F, D>(
   const [stage, setStage] = useState<Stage<B>>({ kind: "editing", refusal: null });
   const question = useRef<ComponentRef<typeof View>>(null);
   const button = useRef<ComponentRef<typeof Pressable>>(null);
+  const wayOut = useRef<ComponentRef<typeof Pressable>>(null);
   // Set when the button that decides is to take focus once it shows again.
   const toButton = useRef(false);
   // A second press can arrive before the disabled button is drawn.
@@ -67,7 +70,7 @@ export function useSending<B, F, D>(
   useEffect(() => () => abort.current.abort(), []);
   useEffect(() => {
     if (stage.kind === "asking") webElement(question.current)?.focus();
-    else if (toButton.current) webElement(button.current)?.focus();
+    else if (toButton.current) webElement(wayOut.current ?? button.current)?.focus();
     toButton.current = false;
   }, [stage]);
 
@@ -118,6 +121,7 @@ export function useSending<B, F, D>(
     send,
     question,
     button,
+    wayOut,
   };
 }
 
@@ -148,7 +152,7 @@ export function SendControls<B>({
   question: (body: B) => string;
   words: SendWords;
   values: Record<string, string>;
-  wayOut?: (refusal: AdminMessageId) => Pick<NoticeProps, "action">;
+  wayOut?: (refusal: AdminMessageId) => { label: string; onPress: () => void } | null;
   name?: (label: string) => string;
   /** Checks the form and calls `sending.ask` with its body. */
   onSubmit: () => void;
@@ -158,11 +162,16 @@ export function SendControls<B>({
   const { stage } = sending;
   const kept = stage.kind === "lost" || (stage.kind === "sending" && !stage.asked);
   const button = (label: string) => ({ label, name: name(label) });
+  const refusal = stage.kind === "editing" || stage.kind === "lost" ? stage.refusal : null;
+  const way = refusal === null ? null : wayOut?.(refusal);
   return (
     <>
       {kept && <Notice text={t(words.lost)} />}
-      {(stage.kind === "editing" || stage.kind === "lost") && stage.refusal !== null && (
-        <Notice text={t(stage.refusal, values)} {...wayOut?.(stage.refusal)} />
+      {refusal !== null && (
+        <Notice
+          text={t(refusal, values)}
+          {...(way != null && { action: { ...way, ref: sending.wayOut } })}
+        />
       )}
       {stage.kind === "asking" || (stage.kind === "sending" && stage.asked) ? (
         <View style={{ gap: theme.space.md }}>

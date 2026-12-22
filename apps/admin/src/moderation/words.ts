@@ -392,7 +392,7 @@ export function decisionNotes(
   if (kept.length > 0) notes.push(["case.fields_kept", fieldValues(t, kept)]);
   if (decision.suspended_until != null) {
     const until = decision.suspended_until * 1000;
-    notes.push([reversed ? "case.suspension_reversed" : "case.suspended", { until }]);
+    notes.push([reversed ? "case.suspension_reversed" : "case.suspended", { kind, until }]);
   }
   return notes;
 }

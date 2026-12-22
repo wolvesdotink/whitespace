@@ -112,13 +112,14 @@ impl KeyDirectory for IdentityDirectory {
     fn lock_publishing_key<'a>(
         &'a self,
         conn: &'a mut PgConnection,
+        caller: &'a AccountId,
         key_id: &'a KeyId,
     ) -> LookupFuture<'a, Option<DeviceKeyRecord>> {
         Box::pin(async move {
             let standing = self.lock_device_key(&mut *conn, key_id).await?;
-            if let Some(record) = &standing {
+            if standing.as_ref().is_some_and(|key| key.account == *caller) {
                 let now = self.peek_hub_clock(&mut *conn).await?;
-                let until = store::suspended_until(conn, &record.account, now).await;
+                let until = store::suspended_until(conn, caller, now).await;
                 if until.map_err(lookup_error)?.is_some() {
                     return Err(LookupError::Busy);
                 }

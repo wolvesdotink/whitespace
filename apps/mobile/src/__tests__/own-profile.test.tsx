@@ -18,7 +18,7 @@ import type {
   Post,
   PostsPage,
 } from "../session/controller";
-import { memoryApi } from "../testing/memoryApi";
+import { imagePost, memoryApi } from "../testing/memoryApi";
 
 // Fixture content lives only in tests. Every name is made up.
 const LONG_NAME = "Aurelia Konstanze Quellenberg-Wintersonne von Hagedorn-Linde";
@@ -291,7 +291,7 @@ describe("the timeline", () => {
             posts: [
               text("p2", "Second post", 1_800_000_100),
               { id: "p1", kind: "unverified" },
-              { id: "p0", kind: "unsupported", author: "a".repeat(32) },
+              imagePost("p0", "a".repeat(32), [{ kind: "unsupported" }], 1_800_000_000),
             ],
             nextCursor: null,
           },
@@ -301,7 +301,7 @@ describe("the timeline", () => {
     await renderProfile(api);
     expect(await screen.findByText("Second post")).toBeOnTheScreen();
     const texts = screen
-      .getAllByText(/Second post|could not be checked|cannot show yet/)
+      .getAllByText(/Second post|could not be checked|needs a newer version/)
       .map((node) => (node.props as { children?: unknown }).children);
     expect(texts).toEqual(["Second post", en["timeline.unverified"], en["timeline.unsupported"]]);
   });

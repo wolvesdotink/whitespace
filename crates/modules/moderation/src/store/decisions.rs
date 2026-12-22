@@ -382,7 +382,7 @@ const SUSPENSION_SECS: std::ops::RangeInclusive<u64> = 86_400..=184 * 86_400;
 /// staff log. Refuses an end outside [`SUSPENSION_SECS`] from the hub clock
 /// and an author whose account is gone, and with `no_prior_warning` an
 /// author without an earlier removal of illegal content that stands and was
-/// decided before this case opened. That removal's statement of reasons was
+/// decided at or before the opening of this case. That removal's statement of reasons was
 /// the warning: reports that lay in the queue with it are none.
 async fn suspend_author(
     tx: &mut Transaction<'static, Postgres>,
