@@ -25,7 +25,7 @@ pub enum PhraseFault {
         /// Where the first such word stands, from 1.
         position: u32,
     },
-    /// Every word is in the list, and there are not 24 of them.
+    /// There are not 24 words. Those before the 25th are all in the list.
     WrongCount,
     /// 24 words of the list whose checksum does not fit, so at least one
     /// is another word than the phrase has, or two are swapped.

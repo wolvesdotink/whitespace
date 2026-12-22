@@ -1047,7 +1047,13 @@ async function submit(
     const record = await currentRecord(store, held.parsed.info.id);
     const { error } = created;
     if (!("account" in body) && error instanceof ApiProblem && error.is("account_deleted")) {
-      await discardPendingAccount(store, record);
+      const gone = await rewrite(store, record, ({ info }) =>
+        info.state === "pending" || info.state === "acknowledged"
+          ? { write: null }
+          : { done: null },
+      );
+      // Another call finished this sign-in, so its record stands.
+      if (gone !== "removed") throw new AccountRecordChangedError();
       return { ok: false, step: "deleted", error };
     }
     const outcome = firstAttempt && !seen.reachedFetch ? "not_sent" : "unknown";
