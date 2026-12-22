@@ -170,9 +170,9 @@ async function axNodes(page: Page): Promise<AxNode[]> {
  * Tabs through every stop of the screen until focus comes back to the first
  * one. Call it once the screen shows all its controls. It checks that:
  *
- * - every enabled control the accessibility tree reports was reached; the
- *   tabs of a tab list count as one control, since the list is one stop
- *   and the arrow keys move within it;
+ * - every enabled control the accessibility tree reports before the walk,
+ *   and still after it, was reached; the tabs of a tab list count as one
+ *   control, since the list is one stop and the arrow keys move within it;
  * - focus shows at every stop: a drawn outline or a box shadow that the
  *   element does not have unfocused.
  *
@@ -197,7 +197,12 @@ export async function walkScreen(page: Page, screen: string, limit = 300): Promi
     stops.push(node);
   }
   const reached = new Set(stops.map(key));
-  const missed = [...expected].filter(([id]) => !reached.has(id)).map(([, label]) => label);
+  // A list that reads its next page as the walk nears its end takes its
+  // "Show more" button away: only a control that is still there was missed.
+  const left = new Set((await axNodes(page)).filter((node) => node.control).map(key));
+  const missed = [...expected]
+    .filter(([id]) => left.has(id) && !reached.has(id))
+    .map(([, label]) => label);
   expect(missed, `controls on ${screen} that Tab never reached`).toEqual([]);
   return stops.map((node) => node.label);
 }
