@@ -71,6 +71,12 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     "notifications.unknown",
     [],
   ],
+  [
+    "a decided complaint without its id",
+    { kind: "complaint_decided", complaint_id: "" },
+    "notifications.unknown",
+    [],
+  ],
   ["a notification that says nothing of what it is about", null, "notifications.unknown", []],
 ])("an entry for %s says what its kind and members allow", (_, about, sentence, hrefs) => {
   const words = notificationSentence(notification(1, about));

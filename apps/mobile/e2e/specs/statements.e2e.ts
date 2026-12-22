@@ -264,6 +264,7 @@ test("the author reads why a moderator removed their post, with the redress and 
   await expect(
     decided.getByText(text("notifications.complaintDecided"), { exact: true }),
   ).toBeVisible();
+  await expect(decided.getByRole("link", { name: text("reports.link") })).toBeVisible();
   await decided.getByRole("link", { name: text("statements.link") }).click();
   await expect(page.getByTestId("statement")).toBeVisible();
 
