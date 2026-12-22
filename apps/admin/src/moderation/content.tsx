@@ -1,6 +1,7 @@
 // What a case names, on the case screen: the reads of its post, its
-// comment and its story, each verified, and the panels that show them. Their strings are
-// other people's words, shown as plain text and kept in state only.
+// comment and its story, each verified, and of its profile, which nothing
+// signs, and the panels that show them. Their strings are other people's
+// words, shown as plain text and kept in state only.
 
 import { type ApiClient, createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
@@ -31,9 +32,13 @@ import {
   closed,
   commentSentence,
   commentShown,
+  type ProfileShown,
+  type ProfileWords,
   plain,
   postNotice,
   postParts,
+  profileSentence,
+  profileShown,
   reversedOf,
   type StoryShown,
   storySentence,
@@ -201,7 +206,7 @@ export function ReportedPost({
   );
 }
 
-/** What shows of what a comment's or a story's case names, and how to read it again after a failed read. */
+/** What shows of what a comment's, a story's or a profile's case names, and how to read it again after a failed read. */
 interface CaseRead<S> {
   /** `null` while the read runs, as is `open`. */
   readonly shown: S | null;
@@ -210,8 +215,8 @@ interface CaseRead<S> {
 }
 
 /**
- * What the case `view` names, through a staff read of the hub, signed, and
- * verified as the case's; nothing is read for a `view` of `null`. It is
+ * What the case `view` names, through a staff read of the hub, signed, and,
+ * for signed content, verified as the case's; nothing is read for a `view` of `null`. It is
  * read when the case opens, again after a complaint's reversal
  * (`reversed`), which serves the content again or removes it, and on "Try
  * again" after a failed read. The hub writes each read to the staff log as
@@ -280,6 +285,18 @@ export function useStory(
         directory: client,
       }),
     ),
+  );
+}
+
+/** The reported profile of `view`, a profile case, as `useCaseRead` reads it. */
+export function useProfile(
+  staff: StaffClient,
+  hub: Hub,
+  view: CaseView | null,
+  reversed: boolean,
+): CaseRead<ProfileShown> {
+  return useCaseRead(hub, view, reversed, async ({ case_id }, { signal }) =>
+    profileShown(await staff.caseProfile(case_id, signal)),
   );
 }
 
@@ -398,6 +415,72 @@ export function ReportedStory({
           />
         )}
       </Panel>
+    </>
+  );
+}
+
+/**
+ * The reported profile as the hub's staff read gave it: the words the case
+ * is about, whether the profile shows, and what it says now when that
+ * differs; or why it shows none.
+ */
+export function ReportedProfile({
+  view,
+  profile,
+}: {
+  view: CaseView;
+  profile: CaseRead<ProfileShown>;
+}) {
+  const t = useText();
+  const { shown } = profile;
+  return (
+    <>
+      <Text variant="title" level={2}>
+        {t("case.profile")}
+      </Text>
+      <Panel>
+        <Text>{t("case.account", { account: authorOf(view.content) })}</Text>
+        {shown === null && <Text>{t("loading")}</Text>}
+        {shown?.kind === "profile" && (
+          <>
+            <Words words={shown.reported} />
+            <Text>{t(...profileSentence(shown))}</Text>
+            {shown.changed !== null && (
+              <>
+                <Notice text={t("case.profile_changed")} />
+                <Text variant="title" level={3}>
+                  {t("case.profile_now")}
+                </Text>
+                <Words words={shown.changed} />
+              </>
+            )}
+          </>
+        )}
+        {shown !== null && shown.kind !== "profile" && (
+          <Notice
+            text={t(...profileSentence(shown))}
+            {...(shown.kind === "failed" && {
+              action: { label: t("moderation.retry"), onPress: profile.retry },
+            })}
+          />
+        )}
+      </Panel>
+    </>
+  );
+}
+
+/** A profile's words, each under its label. A profile without a bio says so, so nobody looks for one. */
+function Words({ words }: { words: ProfileWords }) {
+  const t = useText();
+  return (
+    <>
+      <Quoted label={t("case.profile_handle")} text={words.handle} />
+      <Quoted label={t("case.profile_name")} text={words.display_name} />
+      {words.bio == null ? (
+        <Text>{t("case.profile_no_bio")}</Text>
+      ) : (
+        <Quoted label={t("case.profile_bio")} text={words.bio} />
+      )}
     </>
   );
 }

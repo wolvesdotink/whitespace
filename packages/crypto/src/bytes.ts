@@ -19,7 +19,7 @@ export function fromHex(text: string): Uint8Array {
 }
 
 /** Base64 or base64url, with or without padding, to bytes. */
-export function fromBase64(text: string): Uint8Array {
+export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
   const standard = text.replace(/-/g, "+").replace(/_/g, "/");
   const binary = atob(standard.padEnd(Math.ceil(standard.length / 4) * 4, "="));
   const bytes = new Uint8Array(binary.length);

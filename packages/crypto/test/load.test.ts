@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { copyRefusals } from "../src/cleanCopyJob.ts";
 import { wasmBase64, wasmSha256 } from "../src/generated/wasm.ts";
 import { errorCodes, fromBase64, loadCrypto } from "../src/index.ts";
 
@@ -16,10 +17,13 @@ test("the error codes match the module's", async () => {
   expect(crypto.moduleErrorCodes()).toEqual([...errorCodes]);
 });
 
-test("the error codes match crates/ws-ffi/src/error.rs", () => {
-  const source = readFileSync(join(__dirname, "../../../crates/ws-ffi/src/error.rs"), "utf8");
+test.each([
+  ["error.rs", errorCodes],
+  ["clean.rs", copyRefusals],
+])("the codes match crates/ws-ffi/src/%s", (file, codes) => {
+  const source = readFileSync(join(__dirname, "../../../crates/ws-ffi/src", file), "utf8");
   const declared = [...source.matchAll(/^\s+[A-Z][A-Za-z]+ => "([a-z_]+)",$/gm)].map((m) => m[1]);
-  expect(declared).toEqual([...errorCodes]);
+  expect(declared).toEqual([...codes]);
 });
 
 test("the embedded module has the hash its header names", () => {
