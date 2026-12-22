@@ -300,6 +300,22 @@ impl ViewerState {
         Ok(changes.map(|c| c.as_bytes().to_vec()).collect())
     }
 
+    /// The signed at of the verified change that replaced `root_key` as the
+    /// root key of `account`, or `None` if the pin shows no such change.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+    /// 16 bytes.
+    pub fn root_key_replaced_at(&self, account: &[u8], root_key: &[u8]) -> Result<Option<u64>> {
+        let account = encoding::account(account)?;
+        let inner = self.lock();
+        let changes = inner.state.pins().chain(&account).map(|c| c.changes());
+        let mut changes = changes.unwrap_or_default().iter().map(|c| c.contents());
+        let replaced = changes.find(|c| c.old_root_key().as_bytes() == root_key);
+        Ok(replaced.map(|c| c.fields().signed_at.as_secs()))
+    }
+
     /// Verifies a key standing answer (directory section 11.3) and keeps
     /// it as revocation evidence if it carries a revocation. Returns when
     /// the hub recorded the key's certificate, or `None` if the answer does

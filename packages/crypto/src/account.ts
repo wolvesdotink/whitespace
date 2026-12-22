@@ -24,7 +24,7 @@ import {
   unixSeconds,
   type WhitespaceCrypto,
 } from "./core.ts";
-import { addCertificates } from "./directory.ts";
+import { addCertificates, pinServedRootKey } from "./directory.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
 import type { SecretStore } from "./store.ts";
 
@@ -232,6 +232,11 @@ export type SignInResult =
    */
   | { readonly ok: false; readonly step: "no_account" }
   /**
+   * The phrase was the account's until a newer one replaced it, as the root
+   * key change says that both phrases signed. `at` is when they signed it.
+   */
+  | { readonly ok: false; readonly step: "replaced"; readonly at: number }
+  /**
    * The hub's signed statement does not confirm the account it named:
    * another hub answers at `baseUrl`, the device clock is wrong, or the
    * statement names another root key. `code` is what failed.
@@ -417,11 +422,9 @@ async function findAccount(
   try {
     addCertificates(viewer, keys.data.certificates);
     viewer.pinOwnRootKey(id, rootKey.verifyingKey);
-    // Without the root key changes the hub serves: they would lead from a
-    // replaced phrase to the current root key, and a replaced phrase signs
-    // nobody in.
-    viewer.pinRootKey(id, fromBase64(statement.data.statement), []);
-    return id;
+    pinServedRootKey(viewer, id, statement.data);
+    const at = viewer.rootKeyReplacedAt(id, rootKey.verifyingKey);
+    return at === null ? id : { ok: false, step: "replaced", at };
   } catch (error: unknown) {
     if (!(error instanceof CryptoError)) throw error;
     return { ok: false, step: "unverified", code: error.code };

@@ -2459,6 +2459,30 @@ export class ViewerState {
         return v2;
     }
     /**
+     * When the change that replaced the root key was signed, if one did.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} root_key
+     * @returns {number | undefined}
+     */
+    rootKeyReplacedAt(account, root_key) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(root_key, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_rootKeyReplacedAt(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        return ret[0] === 0 ? undefined : ret[1];
+    }
+    /**
      * Verifies a published comment.
      * @param {Uint8Array | number[]} record
      * @param {Uint8Array | number[]} comment

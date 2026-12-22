@@ -539,7 +539,9 @@ async fn reserve(
 ///
 /// For a device that signs in with the recovery phrase, which gives the
 /// root key and nothing else (section 6.3 of the identity protocol). A
-/// root key has at most one account.
+/// root key has at most one account. One that a root key change replaced
+/// still finds its account, and the changes that the key directory serves
+/// for it say so.
 ///
 /// Not signed: the device has no key yet, and a root key is public. A root
 /// key that no account has and that of a deleted account get the same
@@ -550,7 +552,7 @@ async fn reserve(
     tag = "identity",
     request_body = AccountLookup,
     responses(
-        (status = 200, description = "The account of the root key.", body = FoundAccount),
+        (status = 200, description = "The account whose root key it is, or was.", body = FoundAccount),
         (
             status = 400,
             description = "`malformed`: the body or key does not parse. \

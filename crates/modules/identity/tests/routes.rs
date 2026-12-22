@@ -108,7 +108,7 @@ async fn a_root_key_names_its_one_account_until_the_account_is_deleted(pool: PgP
     hub.reserve(&stranger).await;
     assert_eq!(find(&stranger).await.body, nobody.body);
 
-    let account = hub.create_account().await;
+    let mut account = hub.create_account().await;
     let found = find(&account.root).await;
     let found = found.assert_status(StatusCode::OK);
     assert_eq!(found, &json!({"account": account.hex()}));
@@ -122,11 +122,24 @@ async fn a_root_key_names_its_one_account_until_the_account_is_deleted(pool: PgP
         .assert_refused(CONFLICT, "account_exists");
     assert_eq!(find(&account.root).await.body, *found);
 
+    // A replaced one still finds it, and both find nothing once it is deleted.
+    let new_root = root_key();
+    let change = hub.root_key_change(&account, &new_root, None, &[&account.device], &[]);
+    let changed = hub
+        .change_root_key(&account, &change, &account.device)
+        .await;
+    changed.assert_status(StatusCode::CREATED);
+    let replaced = std::mem::replace(&mut account.root, new_root);
+    for root in [&replaced, &account.root] {
+        assert_eq!(find(root).await.body, *found);
+    }
     hub.delete_account(&account)
         .await
         .assert_status(StatusCode::ACCEPTED);
-    let deleted = find(&account.root).await;
-    assert_eq!((deleted.status, &deleted.body), (NOT_FOUND, &nobody.body));
+    for root in [&replaced, &account.root] {
+        let deleted = find(root).await;
+        assert_eq!((deleted.status, &deleted.body), (NOT_FOUND, &nobody.body));
+    }
 }
 
 // POST /identity/accounts

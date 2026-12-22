@@ -1254,6 +1254,12 @@ export class ViewerState {
     return call(() => this.#state.rootKeyChanges(account));
   }
 
+  /** When the change that replaced `rootKey` was signed, or `null` if the pin shows none. */
+  rootKeyReplacedAt(account: Uint8Array, rootKey: Uint8Array): UnixSeconds | null {
+    const at = call(() => this.#state.rootKeyReplacedAt(account, rootKey));
+    return at === undefined ? null : unixSeconds(at);
+  }
+
   /**
    * Checks a key standing answer and keeps any revocation it carries.
    * Returns when the hub recorded the key's certificate, or `null` if the

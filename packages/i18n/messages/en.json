@@ -71,6 +71,7 @@
   "signIn.error.wrong_count": "A recovery phrase has exactly 24 words. Check whether a word is missing or there twice.",
   "signIn.error.wrong_checksum": "Together these words are no recovery phrase: at least one is wrong or in the wrong place. Compare them with your note, one by one.",
   "signIn.error.no_account": "Whitespace has no account with these words. Compare them with your note, one by one, and check that it is the right note. Whitespace gives the same answer for a deleted account.",
+  "signIn.error.replaced": "These words were replaced on {date, date, long} and no longer open your account. You need the newer 24 words, so look for the note from that day. If you did not replace them, someone else had your words.",
   "signIn.error.other_root_key": "These words do not belong to this account. Check that you have the right note.",
   "signIn.error.unverified": "The app could not check that the answer came from Whitespace, so it stopped. Set the date and time of this device right, then try again.",
   "signIn.error.deleted": "Whitespace answered that this account was deleted, so nobody can sign in to it. You can create a new account.",

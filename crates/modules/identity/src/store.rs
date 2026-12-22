@@ -449,14 +449,16 @@ pub(crate) async fn root_key<'e>(
     )
 }
 
-/// The account whose current root key is `root_key`, if there is one. The
-/// unique index `accounts_root_key` lets there be no second.
+/// The account whose root key is `root_key`, or was until a change replaced
+/// it. There is one at most: the hub refuses a replaced root key as a new one.
 pub(crate) async fn account_of_root_key<'e>(
     executor: impl sqlx::PgExecutor<'e>,
     root_key: &[u8],
 ) -> Result<Option<AccountId>, Failure> {
     let account: Option<Vec<u8>> = sqlx::query_scalar(
-        "SELECT account FROM identity.accounts WHERE sha256(root_key) = sha256($1)",
+        "SELECT account FROM identity.accounts WHERE sha256(root_key) = sha256($1)
+         UNION ALL
+         SELECT account FROM identity.root_key_changes WHERE replaced_root_key = sha256($1)",
     )
     .bind(root_key)
     .fetch_optional(executor)
@@ -1756,7 +1758,6 @@ async fn check_change(
     if account_of_root_key(&mut *conn, new_root_key)
         .await?
         .is_some()
-        || was_replaced(conn, new_root_key).await?
     {
         return refuse(
             Code::RootKeyInUse,

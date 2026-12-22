@@ -201,7 +201,7 @@ test.each([
   );
   const change = served.ok ? toHex(fromBase64(served.data.changes[0] ?? "")) : "";
   expect(change).toContain(await deviceId(laptop));
-  expect(await signIn(phrase)).toBe("no_account");
+  expect(await signIn(phrase)).toBe("replaced");
   expect(await signIn(next)).toBeInstanceOf(MemorySecretStore);
 
   // The kept device learns of it, and from then on knows the new phrase.

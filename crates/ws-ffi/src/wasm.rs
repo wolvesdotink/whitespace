@@ -949,6 +949,13 @@ impl ViewerState {
         Ok(changes.iter().map(|c| c.as_slice().into()).collect())
     }
 
+    /// When the change that replaced the root key was signed, if one did.
+    #[wasm_bindgen(js_name = rootKeyReplacedAt)]
+    pub fn root_key_replaced_at(&self, account: &[u8], root_key: &[u8]) -> JsResult<Option<f64>> {
+        let at = self.0.root_key_replaced_at(account, root_key);
+        wrap(at)?.map(number).transpose()
+    }
+
     /// When the hub recorded the device key, if the key standing answer says
     /// that it acts for the account.
     #[wasm_bindgen(js_name = verifyStanding)]

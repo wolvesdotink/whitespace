@@ -5,7 +5,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react-native
 import { MESSAGES } from "@whitespace/i18n";
 import { palettes, ThemeProvider } from "@whitespace/ui";
 import type { ReactElement } from "react";
-import { IntlProvider } from "react-intl";
+import { createIntl, IntlProvider } from "react-intl";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { KeepPhrase } from "../onboarding/KeepPhrase";
 import { Damaged, Pending, SignedOut, StoreFailed, Welcome } from "../onboarding/OnboardingScreens";
@@ -271,6 +271,7 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
       { kind: "phrase", fault: { kind: "wrong_count" } },
       { kind: "phrase", fault: { kind: "wrong_checksum" } },
       { kind: "sign_in", why: "no_account" },
+      { kind: "phrase_replaced", at: Date.UTC(2026, 11, 22, 12) / 1000 },
       { kind: "sign_in", why: "unverified" },
       { kind: "sign_in", why: "deleted" },
       { kind: "unreachable" },
@@ -286,14 +287,14 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
     for (next of problems) {
       await fireEvent.press(screen.getByRole("button", { name: m["signIn.submit"] }));
       const { id, values } = messageOf(next);
-      const text = m[id].replace("{number}", String(values?.["number"]));
+      const text = createIntl({ locale, messages: m }).formatMessage({ id }, values);
       said.push([screen.getAllByText(text).length, phrase.props["aria-invalid"]]);
     }
     const [atWords, below] = [
       [1, true],
       [1, false],
     ];
-    expect(said).toEqual([atWords, atWords, atWords, atWords, below, below, below]);
+    expect(said).toEqual([atWords, atWords, atWords, atWords, atWords, below, below, below]);
     // A failed try keeps what was typed.
     expect(phrase).toHaveProp("value", "words");
   });

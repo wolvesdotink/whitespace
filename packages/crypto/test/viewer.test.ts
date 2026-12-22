@@ -220,7 +220,7 @@ test("a replaced phrase signs nobody in", async () => {
     clock: fixed,
     phrase: crypto.restoreRootKey(f.storedRootKey).phrase(),
   });
-  expect(result).toEqual({ ok: false, step: "unverified", code: "root_key_changed" });
+  expect(result).toEqual({ ok: false, step: "replaced", at: f.now - 60 });
 });
 
 test("a reader follows the root key changes the hub serves with the statement", async () => {

@@ -2004,7 +2004,7 @@
           "identity"
         ],
         "summary": "Find the account of a root key.",
-        "description": "For a device that signs in with the recovery phrase, which gives the\nroot key and nothing else (section 6.3 of the identity protocol). A\nroot key has at most one account.\n\nNot signed: the device has no key yet, and a root key is public. A root\nkey that no account has and that of a deleted account get the same\nanswer.",
+        "description": "For a device that signs in with the recovery phrase, which gives the\nroot key and nothing else (section 6.3 of the identity protocol). A\nroot key has at most one account. One that a root key change replaced\nstill finds its account, and the changes that the key directory serves\nfor it say so.\n\nNot signed: the device has no key yet, and a root key is public. A root\nkey that no account has and that of a deleted account get the same\nanswer.",
         "operationId": "find_account",
         "requestBody": {
           "content": {
@@ -2018,7 +2018,7 @@
         },
         "responses": {
           "200": {
-            "description": "The account of the root key.",
+            "description": "The account whose root key it is, or was.",
             "content": {
               "application/json": {
                 "schema": {

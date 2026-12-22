@@ -71,6 +71,7 @@
   "signIn.error.wrong_count": "Eine Wiederherstellungsphrase hat genau 24 Wörter. Prüfe, ob ein Wort fehlt oder doppelt ist.",
   "signIn.error.wrong_checksum": "Zusammen ergeben diese Wörter keine Wiederherstellungsphrase: Mindestens eines ist falsch oder steht an der falschen Stelle. Vergleiche sie einzeln mit deiner Notiz.",
   "signIn.error.no_account": "Whitespace hat kein Konto mit diesen Wörtern. Vergleiche sie einzeln mit deiner Notiz und prüfe, ob es die richtige Notiz ist. Bei einem gelöschten Konto antwortet Whitespace genauso.",
+  "signIn.error.replaced": "Diese Wörter wurden am {date, date, long} ersetzt und öffnen dein Konto nicht mehr. Du brauchst die neueren 24 Wörter, such also die Notiz von diesem Tag. Wenn du sie nicht ersetzt hast, hatte jemand anderes deine Wörter.",
   "signIn.error.other_root_key": "Diese Wörter gehören nicht zu diesem Konto. Prüfe, ob du die richtige Notiz hast.",
   "signIn.error.unverified": "Die App konnte nicht prüfen, ob die Antwort von Whitespace kam, und hat deshalb abgebrochen. Stell Datum und Uhrzeit dieses Geräts richtig und versuche es noch einmal.",
   "signIn.error.deleted": "Whitespace hat geantwortet, dass dieses Konto gelöscht wurde. Niemand kann sich mehr dabei anmelden. Du kannst ein neues Konto anlegen.",

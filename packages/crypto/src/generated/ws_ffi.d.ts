@@ -737,6 +737,10 @@ export class ViewerState {
      */
     rootKeyChanges(account: Uint8Array | number[]): Uint8Array[];
     /**
+     * When the change that replaced the root key was signed, if one did.
+     */
+    rootKeyReplacedAt(account: Uint8Array | number[], root_key: Uint8Array | number[]): number | undefined;
+    /**
      * Verifies a published comment.
      */
     verifyComment(record: Uint8Array | number[], comment: Uint8Array | number[], standings: Uint8Array[], requested_post: Uint8Array | number[], system_time: number): VerifiedComment;
@@ -998,6 +1002,7 @@ export interface InitOutput {
     readonly viewerstate_pinnedRootKey: (a: number, b: number, c: number) => [number, number, number, number];
     readonly viewerstate_restore: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly viewerstate_rootKeyChanges: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly viewerstate_rootKeyReplacedAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly viewerstate_verifyComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly viewerstate_verifyProviderEntry: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
