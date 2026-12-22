@@ -14,7 +14,7 @@ import { LikeControl, useLatest, useShownPosts } from "../page/LikeControl";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
 import { Timeline } from "../page/Timeline";
-import { ReportLink } from "../report/ReportLink";
+import { ReportLink, ReportPageLink } from "../report/ReportLink";
 import type { AccountApi, Post, PublicProfile } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
@@ -22,7 +22,7 @@ import { StoriesLink } from "../stories/StoriesLink";
 import { BlockControl } from "./BlockControl";
 import { FollowControl } from "./FollowControl";
 import { type PageTarget, resolvePage } from "./resolvePage";
-import { pageHref } from "./routes";
+import { pageHref, reportProfileHref } from "./routes";
 import { useLeave } from "./useLeave";
 
 type PageState = { readonly kind: "loading" } | PageTarget;
@@ -292,6 +292,13 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
           name={name}
           api={api}
         />
+        {!own && (
+          <ReportPageLink
+            href={reportProfileHref(profile.account)}
+            labels="reportProfile"
+            name={author}
+          />
+        )}
       </BottomBar>
     </View>
   );
