@@ -7,8 +7,8 @@
 //! depends on TLS for it:
 //!
 //! - [`HubKeyCertificate`]: the hub root key, which ships with the app and
-//!   with the storage node, certifies a hub working key: the grant key,
-//!   the media key or the directory key. A verifier merges every
+//!   which a storage node learns by its key id, certifies a hub working
+//!   key: the grant key, the media key or the directory key. A verifier merges every
 //!   certificate it verifies into a [`HubKeyring`].
 //! - [`KeyStanding`]: the hub directory key states, for one device key,
 //!   its certificate exactly as recorded, when the hub recorded it, and

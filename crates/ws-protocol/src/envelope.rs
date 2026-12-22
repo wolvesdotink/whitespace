@@ -486,6 +486,22 @@ pub(crate) fn read_unverified<T: Structure + Codec>(signed: &Signed<T>) -> Resul
     T::read_payload(signed.payload()?)
 }
 
+#[expect(
+    private_bounds,
+    reason = "the payload codec stays internal, as for the sealed Structure"
+)]
+impl<T: Structure + Codec> Signed<T> {
+    /// Why a verifier refuses the envelope when it holds no usable key with
+    /// the signer's key id: [`Error::WrongSigner`], unless a check that
+    /// comes before the signer's in section 6.2 of the storage protocol
+    /// fails.
+    pub fn refusal_without_key(&self) -> Error {
+        open_with(self, Err(Error::WrongSigner))
+            .err()
+            .unwrap_or(Error::WrongSigner)
+    }
+}
+
 impl<T> Clone for Signed<T> {
     fn clone(&self) -> Self {
         Self {

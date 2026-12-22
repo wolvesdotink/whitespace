@@ -182,10 +182,8 @@ impl Limits {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HubConfig {
     /// The hub's API base URL, `{hub}` in section 7.1 of the binding, such
-    /// as `http://127.0.0.1:8080`. [`HttpDelistSource`](crate::HttpDelistSource)
-    /// speaks plain HTTP only; no security property depends on TLS, and a
-    /// host that wants it puts a proxy in front or brings its own
-    /// [`DelistSource`](crate::DelistSource).
+    /// as `https://hub.example`, or `http://127.0.0.1:8080` for one on this
+    /// machine. See [`HttpDelistSource`](crate::HttpDelistSource).
     pub base: String,
     /// The poll timings.
     pub timings: PollTimings,

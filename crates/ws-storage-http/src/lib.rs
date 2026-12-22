@@ -171,14 +171,14 @@ where
     C: SystemClock,
 {
     /// The API of `provider` with `config`. With a hub in `config`, the
-    /// delist poller asks it over plain HTTP through [`HttpDelistSource`].
+    /// delist poller asks it through [`HttpDelistSource`].
     /// The hub keys the poller verifies pages with are the provider's own
     /// key source.
     ///
     /// # Errors
     ///
-    /// [`ConfigError`] for a value out of range or a hub base that is not
-    /// an `http` URL.
+    /// [`ConfigError`] for a value out of range or a hub base that
+    /// [`HttpDelistSource::new`] refuses.
     pub fn new(provider: Provider<B, S, K, C>, config: Config) -> Result<Self, ConfigError> {
         let source = match &config.hub {
             Some(hub) => Some(Arc::new(HttpDelistSource::new(

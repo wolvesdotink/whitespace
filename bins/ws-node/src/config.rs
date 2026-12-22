@@ -6,26 +6,34 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ws_process::config::{CommonConfig, ConfigError, Vars};
-use ws_protocol::UnixTime;
-use ws_storage::{
-    Cutoffs, DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, HubKeys, parse_grant_verifying_key,
-};
+use ws_storage::{DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS};
 use ws_storage_http::{HubConfig, Limits, PollTimings};
 
 const ADDR: &str = "WS_NODE_ADDR";
 const DIR: &str = "WS_NODE_DIR";
-const REMOVED_PROVIDER_ID: &str = "WS_NODE_PROVIDER_ID";
+/// Settings of earlier versions, each with what took its place. A node that
+/// ignored one would run otherwise than its operator thinks.
+const REMOVED: [(&str, &str); 4] = [
+    (
+        "WS_NODE_PROVIDER_ID",
+        "was removed. The provider id now follows from the node's identity key. Use ws-node \
+         --print-provider-id to see it",
+    ),
+    ("WS_NODE_HUB_GRANT_KEY", GRANT_KEYS_REMOVED),
+    ("WS_NODE_RETIRED_GRANT_KEY", GRANT_KEYS_REMOVED),
+    ("WS_NODE_GRANT_KEY_ROTATED_AT", GRANT_KEYS_REMOVED),
+];
+const GRANT_KEYS_REMOVED: &str = "was removed. The node reads the hub's keys from the hub that \
+                                  ws-node --connect names. Unset it, start the node and run \
+                                  that command";
 const HUB_BASE: &str = "WS_NODE_HUB_BASE";
-const HUB_GRANT_KEY: &str = "WS_NODE_HUB_GRANT_KEY";
-const RETIRED_GRANT_KEY: &str = "WS_NODE_RETIRED_GRANT_KEY";
-const GRANT_KEY_ROTATED_AT: &str = "WS_NODE_GRANT_KEY_ROTATED_AT";
 const SWEEP_INTERVAL: &str = "WS_NODE_SWEEP_INTERVAL_SECS";
 const MAX_ACCOUNT_BYTES: &str = "WS_NODE_MAX_ACCOUNT_BYTES";
 const MAX_UPLOADS: &str = "WS_NODE_MAX_UPLOADS";
 const POLL_INTERVAL: &str = "WS_NODE_POLL_INTERVAL_SECS";
 
 /// Names of every required setting, for error messages.
-const REQUIRED: [&str; 3] = [DIR, HUB_BASE, HUB_GRANT_KEY];
+const REQUIRED: [&str; 2] = [DIR, HUB_BASE];
 
 /// The settings.
 #[derive(Debug, Clone)]
@@ -36,9 +44,7 @@ pub struct Config {
     pub addr: SocketAddr,
     /// `WS_NODE_DIR`: the directory the filesystem backend uses.
     pub dir: PathBuf,
-    /// The hub grant keys the provider verifies with.
-    pub hub_keys: HubKeys,
-    /// The hub to poll for delist pages.
+    /// The hub to read keys and delist pages from.
     pub hub: HubConfig,
     /// How often the provider sweeps.
     pub sweep_interval: Duration,
@@ -62,13 +68,9 @@ impl Config {
     /// The first setting that is missing or wrong. No error holds a secret.
     pub fn from_vars(vars: &Vars<'_>) -> Result<Self, ConfigError> {
         let common = CommonConfig::from_vars(vars)?;
-        if vars.get(REMOVED_PROVIDER_ID).is_some() {
-            return Err(ConfigError {
-                var: REMOVED_PROVIDER_ID,
-                reason: "was removed. The provider id now follows from the node's identity key. \
-                         Use ws-node --print-provider-id to see it"
-                    .to_owned(),
-            });
+        if let Some((var, reason)) = REMOVED.into_iter().find(|(var, _)| vars.get(var).is_some()) {
+            let reason = reason.to_owned();
+            return Err(ConfigError { var, reason });
         }
         let addr = vars.parse(ADDR, Self::DEFAULT_ADDR, |value| {
             value
@@ -77,7 +79,6 @@ impl Config {
         })?;
         let dir = PathBuf::from(required(vars, DIR)?);
         let hub_base = parse_hub_base(vars)?;
-        let hub_keys = parse_hub_keys(vars)?;
         let sweep_interval = Duration::from_secs(vars.integer(SWEEP_INTERVAL, 300, 1..=600)?);
         let max_account_bytes =
             vars.integer(MAX_ACCOUNT_BYTES, DEFAULT_MAX_STORED_BYTES, 1..=1 << 50)?;
@@ -94,7 +95,6 @@ impl Config {
             common,
             addr,
             dir,
-            hub_keys,
             hub,
             sweep_interval,
             max_account_bytes,
@@ -111,66 +111,15 @@ fn required(vars: &Vars<'_>, name: &'static str) -> Result<String, ConfigError> 
     })
 }
 
-/// Validates the hub base URL: it must be a plain `http://` URL with a host,
-/// as `HttpDelistSource::new` checks. The delist poller asks it over plain
-/// HTTP because delist pages are signed: a local proxy reaches a hub behind
-/// TLS.
+/// The hub's base URL, if [`HubClient`](ws_fetch::HubClient) takes it.
 fn parse_hub_base(vars: &Vars<'_>) -> Result<String, ConfigError> {
     let url = required(vars, HUB_BASE)?;
-    ws_storage_http::HttpDelistSource::new(&url, Duration::from_secs(1)).map_err(|_| {
-        ConfigError {
-            var: HUB_BASE,
-            reason: "is not an http:// URL with a host. The delist poll uses plain HTTP; a \
-                     proxy in front reaches a hub behind TLS"
-                .to_owned(),
-        }
+    ws_fetch::HubClient::new(&url).map_err(|error| ConfigError {
+        var: HUB_BASE,
+        reason: format!(
+            "cannot be used ({error}). Give an https:// URL without a slash at the end, or \
+             http:// with a loopback address such as 127.0.0.1 for a hub on this machine"
+        ),
     })?;
     Ok(url)
-}
-
-fn parse_hub_keys(vars: &Vars<'_>) -> Result<HubKeys, ConfigError> {
-    let text = required(vars, HUB_GRANT_KEY)?;
-    let current = parse_grant_verifying_key(&text).ok_or_else(|| ConfigError {
-        var: HUB_GRANT_KEY,
-        reason: "is not an ML-DSA-65 verifying key in base64url without padding".to_owned(),
-    })?;
-    let keys = HubKeys::new(current);
-    let retired_text = vars.get(RETIRED_GRANT_KEY);
-    let rotated_text = vars.get(GRANT_KEY_ROTATED_AT);
-    match (retired_text, rotated_text) {
-        (None, None) => Ok(keys),
-        (Some(_), None) => Err(ConfigError {
-            var: GRANT_KEY_ROTATED_AT,
-            reason: format!("is not set, but {RETIRED_GRANT_KEY} is. Set both or neither"),
-        }),
-        (None, Some(_)) => Err(ConfigError {
-            var: RETIRED_GRANT_KEY,
-            reason: format!("is not set, but {GRANT_KEY_ROTATED_AT} is. Set both or neither"),
-        }),
-        (Some(key_text), Some(time_text)) => {
-            let retired_key = parse_grant_verifying_key(&key_text).ok_or_else(|| ConfigError {
-                var: RETIRED_GRANT_KEY,
-                reason: "is not an ML-DSA-65 verifying key in base64url without padding".to_owned(),
-            })?;
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.as_secs());
-            let rotated_at = time_text
-                .parse::<u64>()
-                .ok()
-                .filter(|at| *at <= now)
-                .ok_or_else(|| ConfigError {
-                    var: GRANT_KEY_ROTATED_AT,
-                    reason: "is not a time in seconds since the Unix epoch that has passed"
-                        .to_owned(),
-                })?;
-            let rotated_at = UnixTime::from_secs(rotated_at);
-            let cutoffs = Cutoffs::after_rotation(rotated_at, UnixTime::NEVER);
-            keys.with_retired(retired_key, rotated_at, cutoffs)
-                .map_err(|_| ConfigError {
-                    var: RETIRED_GRANT_KEY,
-                    reason: format!("is the same key as {HUB_GRANT_KEY}. Use a different key"),
-                })
-        }
-    }
 }

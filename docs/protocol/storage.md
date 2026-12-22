@@ -936,7 +936,7 @@ The directory MUST meet these requirements:
 - Every answer is authenticated by signatures that a verifier checks, not by TLS.
 - Device keys are certified by the account's ML-DSA-87 root key. A verifier can check the chain itself, by section 8 of the identity protocol.
 - Viewers learn an account's root key in a way the hub cannot silently replace: for example key transparency, or pinning the root key of accounts a viewer follows. Without this, the hub can add a device key and sign manifests in a creator's name.
-- The hub keys are certified by a hub root key that ships with the app and with `ws-node`, so a key rotation needs no app update.
+- The hub keys are certified by a hub root key that ships with the app and that a `ws-node` learns by the key id its operator gives it, so a key rotation needs no app update and nothing from the operator.
 - Answers carry a time, so a verifier can bound how stale its knowledge of a revocation is.
 
 Rotation and revocation, as this protocol needs them:
