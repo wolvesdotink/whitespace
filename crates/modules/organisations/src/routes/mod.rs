@@ -1,6 +1,6 @@
 //! The HTTP routes of the organisations module, mounted under `/organisations`.
 //!
-//! Every route is signed. Someone who may not know that an organisation exists
+//! Every route but the search is signed. Someone who may not know that an organisation exists
 //! gets the answer for an id that does not exist.
 
 mod bodies;

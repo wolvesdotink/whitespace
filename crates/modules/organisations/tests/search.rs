@@ -16,9 +16,11 @@ async fn search(site: &Site, query: &str) -> Reply {
     site.send(request.unwrap()).await
 }
 
-/// Verifies every organisation, each for a website of its own.
+/// Verifies every organisation, each for a website of its own and later than
+/// the one before it by name.
 const VERIFY: &str = "INSERT INTO organisations.verified_websites
-     SELECT 'https://' || lower(split_part(name, ' ', 1)) || '.example', id
+     SELECT 'https://' || lower(split_part(name, ' ', 1)) || '.example', id,
+            to_timestamp(row_number() OVER (ORDER BY name))
      FROM organisations.organisations";
 
 #[sqlx::test]
@@ -61,21 +63,17 @@ async fn a_search_matches_the_start_of_every_word_and_reads_on(pool: PgPool) {
         ("w%C3%9C", vec!["Würth"]),
         ("oss", vec![]),
         ("!!", vec![]),
-        ("moss'%20%7C%20w:*", vec!["Moss North", "Mossy Works"]),
+        ("moss'%20%7C%20w:*", vec!["Mossy Works", "Moss North"]),
     ] {
         let reply = search(&site, &format!("q={query}")).await;
-        let mut found = reply.column("organisations", "name");
-        found.sort_unstable();
-        assert_eq!(found, names, "{query}");
+        assert_eq!(reply.column("organisations", "name"), names, "{query}");
     }
 
     let first = search(&site, "q=moss&limit=1").await;
     let cursor = first.body["next_cursor"].as_str().unwrap();
     let second = search(&site, &format!("q=moss&limit=1&cursor={cursor}")).await;
-    assert_ne!(
-        first.column("organisations", "name"),
-        second.column("organisations", "name")
-    );
+    assert_eq!(first.column("organisations", "name"), ["Mossy Works"]);
+    assert_eq!(second.column("organisations", "name"), ["Moss North"]);
     assert!(second.body["next_cursor"].is_null());
 
     for (query, code) in [

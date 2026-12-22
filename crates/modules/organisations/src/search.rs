@@ -26,7 +26,13 @@ pub(crate) async fn search(
     let words = name_tsquery(&mut conn, text)
         .await?
         .map_err(refused_search)?;
-    // An empty tsquery matches nothing. MATERIALIZED makes the index of the
+    if words.is_empty() {
+        return Ok(Page {
+            items: Vec::new(),
+            next: None,
+        });
+    }
+    // MATERIALIZED makes the index of the
     // names come first: Postgres takes every word prefix for a common one and
     // would else read all verified organisations for a name that nobody has.
     let rows: Vec<Match> = sqlx::query_as(
