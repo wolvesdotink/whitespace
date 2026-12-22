@@ -32,6 +32,7 @@ import ProjectScreen from "../app/project/[project]";
 import RecoveryPhraseScreen from "../app/recovery-phrase";
 import ReportScreen from "../app/report/[post]";
 import ReportStoryScreen from "../app/report/story/[story]";
+import OpenReportScreen from "../app/report-content";
 import ReportsScreen from "../app/reports";
 import SignInScreen from "../app/sign-in-with-phrase";
 import AccountPageScreen from "../app/u/[handle]";
@@ -58,6 +59,7 @@ export const ROUTES = {
   "hidden-comments/[post]": HiddenCommentsScreen,
   "report/[post]": ReportScreen,
   "report/story/[story]": ReportStoryScreen,
+  "report-content": OpenReportScreen,
   "account-stories/[account]": StoriesScreen,
   "your-organisations": OrganisationsScreen,
   "new-organisation": NewOrganisationScreen,
