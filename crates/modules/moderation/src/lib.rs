@@ -18,7 +18,9 @@
 //! [`ws_core::PublishedComments::withhold`], or the story through
 //! [`ws_core::PublishedStories::withhold`], or the profile through
 //! [`ws_core::PublishedProfiles::withhold`], in the decision's
-//! transaction.
+//! transaction. There a removal of illegal content can also suspend the
+//! author for a time, through [`ws_core::AccountSuspension::suspend`], with
+//! the event [`ws_core::AccountSuspended`].
 //!
 //! Nobody else learns that a post was reported, by whom or how often: the
 //! reporter's answer names only their own report, and the staff routes
@@ -192,8 +194,8 @@ closed_set! {
 }
 
 closed_set! {
-    /// What a moderator decided. Suspending and closing accounts are later
-    /// changes, which add outcomes.
+    /// What a moderator decided of the content. Suspending the author is a
+    /// part of a removal. Closing accounts is a later change.
     Outcome {
         /// The content stays as it is.
         NoAction = "no_action",
@@ -406,6 +408,11 @@ impl Module for Moderation {
                 13,
                 "cases of profiles",
                 include_str!("../migrations/0013_profile_cases.sql"),
+            ),
+            Migration::new(
+                14,
+                "decisions that suspend",
+                include_str!("../migrations/0014_suspensions.sql"),
             ),
         ]
     }

@@ -45,6 +45,8 @@ pub(crate) enum Subject {
     StoryRemoved([u8; 16]),
     /// A decision in the case with this id removed the account's profile.
     ProfileRemoved([u8; 16]),
+    /// A decision in the case with this id suspended the account.
+    AccountSuspended([u8; 16]),
 }
 
 impl Subject {
@@ -56,6 +58,7 @@ impl Subject {
             Self::ComplaintDecided(_) => "complaint_decided",
             Self::StoryRemoved(_) => "story_removed",
             Self::ProfileRemoved(_) => "profile_removed",
+            Self::AccountSuspended(_) => "account_suspended",
         }
     }
 
@@ -66,7 +69,8 @@ impl Subject {
             | Self::CommentRemoved(id)
             | Self::ComplaintDecided(id)
             | Self::StoryRemoved(id)
-            | Self::ProfileRemoved(id) => id,
+            | Self::ProfileRemoved(id)
+            | Self::AccountSuspended(id) => id,
         }
     }
 
@@ -78,6 +82,7 @@ impl Subject {
             "complaint_decided" => Self::ComplaintDecided,
             "story_removed" => Self::StoryRemoved,
             "profile_removed" => Self::ProfileRemoved,
+            "account_suspended" => Self::AccountSuspended,
             _ => return Err(Failure::Internal("a stored kind is unknown")),
         };
         <[u8; 16]>::try_from(id)
@@ -204,15 +209,20 @@ pub(crate) async fn export_page(
 }
 
 /// Removes every notification of `account`, at most [`KEPT`] rows, and the
-/// push targets of its devices. A second run finds nothing.
+/// push targets of its devices, locked in device order like every step that
+/// takes several. A second run finds nothing.
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     sqlx::query("DELETE FROM notifications.notifications WHERE account = $1")
         .bind(account.as_bytes().as_slice())
         .execute(pool)
         .await?;
-    sqlx::query("DELETE FROM notifications.push_targets WHERE account = $1")
-        .bind(account.as_bytes().as_slice())
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "DELETE FROM notifications.push_targets WHERE device = ANY(ARRAY(
+             SELECT device FROM notifications.push_targets
+             WHERE account = $1 ORDER BY device FOR UPDATE))",
+    )
+    .bind(account.as_bytes().as_slice())
+    .execute(pool)
+    .await?;
     Ok(())
 }

@@ -12,7 +12,9 @@
 //! ([`ws_core::CommentRemoved`]) writes it. [`About::StoryRemoved`] and
 //! `moderation.story_removed` ([`ws_core::StoryRemoved`]) do so for a story,
 //! [`About::ProfileRemoved`] and `moderation.profile_removed`
-//! ([`ws_core::ProfileRemoved`]) for the account's profile.
+//! ([`ws_core::ProfileRemoved`]) for the account's profile, and
+//! [`About::AccountSuspended`] and `moderation.account_suspended`
+//! ([`ws_core::AccountSuspended`]) for a decision that suspended the account.
 //! [`About::ReportDecided`] says that a moderator decided the case of one
 //! of the account's reports and names the report, whose decision the
 //! account reads at `GET /moderation/reports`; the handler of
@@ -70,8 +72,8 @@ use std::sync::Arc;
 
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, CommentRemoved, ComplaintDecided, Migration, Module, PostRemoved,
-    ProfileRemoved, ReportDecided, StoryRemoved, Subscription, Task,
+    AccountExport, AccountSuspended, AppState, CommentRemoved, ComplaintDecided, Migration, Module,
+    PostRemoved, ProfileRemoved, ReportDecided, StoryRemoved, Subscription, Task,
 };
 
 pub use push::{NewPushTarget, PushSettings, wake_due};
@@ -127,6 +129,11 @@ impl Module for Notifications {
                 include_str!("../migrations/0006_profile_removed.sql"),
             ),
             Migration::new(
+                7,
+                "account_suspended",
+                include_str!("../migrations/0007_account_suspended.sql"),
+            ),
+            Migration::new(
                 8,
                 "push_targets",
                 include_str!("../migrations/0008_push_targets.sql"),
@@ -146,6 +153,7 @@ impl Module for Notifications {
             events::notify::<ComplaintDecided>("notify_complaint_decided"),
             events::notify::<StoryRemoved>("notify_story_removed"),
             events::notify::<ProfileRemoved>("notify_profile_removed"),
+            events::notify::<AccountSuspended>("notify_account_suspended"),
             events::wake_on_changed_keys(),
             events::end_target_on_revocation(),
             events::erase_on_deletion(),

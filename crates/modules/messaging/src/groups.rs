@@ -273,6 +273,9 @@ pub async fn commit(
     let (revision, stored) = load(state, &group, caller.key_id()).await?;
     let base = move |_: &DeviceKeyAnswer<'_>| HubGroup::from_bytes(&stored);
     let checked = check(state, caller, base, sent, now).await?;
+    if !checked.change.new_accounts.is_empty() {
+        caller.refuse_suspended()?;
+    }
     let mut tx = begin(state, caller, &checked.change.added).await?;
     let direct = lock_at(&mut tx, &group, revision).await?;
     sqlx::query(

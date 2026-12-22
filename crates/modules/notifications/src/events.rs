@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use tracing::warn;
 use ws_core::{
-    AccountDeleted, AccountExport, AccountKeysChanged, AccountStanding, AppState, BlockCheck,
-    CommentRemoved, ComplaintDecided, Delivery, DeviceRevoked, Event, ExportError, ExportFuture,
-    ExportSink, HandlerError, PostRemoved, ProfileRemoved, ReportDecided, StoryRemoved,
-    Subscription,
+    AccountDeleted, AccountExport, AccountKeysChanged, AccountStanding, AccountSuspended, AppState,
+    BlockCheck, CommentRemoved, ComplaintDecided, Delivery, DeviceRevoked, Event, ExportError,
+    ExportFuture, ExportSink, HandlerError, PostRemoved, ProfileRemoved, ReportDecided,
+    StoryRemoved, Subscription,
 };
 use ws_protocol::AccountId;
 
@@ -57,6 +57,13 @@ impl Notice for ProfileRemoved {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let account = self.accounts().into_iter().next()?;
         Some((account, Subject::ProfileRemoved(self.case()?)))
+    }
+}
+
+impl Notice for AccountSuspended {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let account = self.accounts().into_iter().next()?;
+        Some((account, Subject::AccountSuspended(self.case()?)))
     }
 }
 
@@ -111,7 +118,8 @@ impl<E: Notice> Event for Raw<E> {
 /// `moderation.post_removed`, `moderation.comment_removed`,
 /// `moderation.story_removed` and `moderation.profile_removed` exist only if a decision withheld the
 /// content, so a removal of
-/// content its author had deleted makes none.
+/// content its author had deleted makes none. `moderation.account_suspended`
+/// comes beside it for a decision that also suspended the author.
 /// `moderation.report_decided` comes once for each report of a decided
 /// case that still names its reporter.
 /// `moderation.complaint_decided` comes once per complaint whose
