@@ -20,13 +20,15 @@ use ws_core::{
     AccountStanding, AppState, KeyDirectory, LimitClass, Problem, SignedRequest, limited,
 };
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
-use ws_protocol::{ContentId, ProviderId, SignedManifest};
+use ws_protocol::{ContentId, MediaType, ProviderId, SignedManifest};
 
+use crate::derivation::hub;
 use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::hosted::HostedMedia;
 use crate::store::{self, GrantRequest, Outcome, Receipt};
 use crate::text;
+use crate::video::{ScanState, VIDEO_TYPES};
 
 /// The largest body the module reads: the JSON of a registration with the
 /// largest envelope the protocol allows, in base64url, and room for the
@@ -54,6 +56,8 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             routes!(put_manifest, delete_manifest),
         ))
         .routes(limited(LimitClass::AccountRead, routes!(get_manifest)))
+        .routes(limited(LimitClass::MediaManifest, routes!(put_scan)))
+        .routes(limited(LimitClass::AccountRead, routes!(get_scan)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
         .layer(Extension(Shared { env }))
@@ -197,6 +201,20 @@ pub struct ManifestView {
     /// order of the originals. The member is absent if it derived nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub derivations: Vec<DerivationView>,
+}
+
+/// Where the scan of a video or a file of sound stands.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ScanView {
+    /// The content id of the original, 66 lowercase hex digits.
+    pub content_id: String,
+    /// The media type code it is scanned as.
+    pub media_type: u16,
+    /// Where the scan stands.
+    pub state: ScanState,
+    /// Why the hub refused the file or stopped: a problem code of this
+    /// module. Null for the other states.
+    pub code: Option<String>,
 }
 
 /// What the hub derived from an original of a manifest.
@@ -832,6 +850,144 @@ async fn delete_manifest(
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The path parameters of a scan, as [`PathParam`].
+type ScanPath = Result<Path<(String, String)>, PathRejection>;
+
+/// The object a scan request is about, with its media type if the caller's
+/// account holds it.
+async fn scan_target(
+    state: &AppState,
+    path: ScanPath,
+    signed: &SignedRequest,
+) -> Result<(ContentId, Option<MediaType>), Failure> {
+    let parsed = path.ok().and_then(|Path((media_type, id))| {
+        Some((media_type.parse().ok()?, text::parse_content_id(&id)?))
+    });
+    let (code, id): (u16, ContentId) = parsed.ok_or_else(|| {
+        malformed("The path takes a media type code and a content id of 66 lowercase hex digits.")
+    })?;
+    no_query(signed.query_pairs())?;
+    no_body(signed.body())?;
+    let hosted = hosted(state)?;
+    let known = VIDEO_TYPES.into_iter().find(|known| known.code() == code);
+    let media_type = known.ok_or(Failure::refuse(
+        Code::MediaTypeNotSupported,
+        "The hub scans the media types 16 and 20 on request.",
+    ))?;
+    let held = hosted.storage.held_size(signed.caller().account(), id);
+    let held = held.await.map_err(store::storage)?;
+    Ok((id, held.map(|_| media_type)))
+}
+
+async fn scan_view(
+    state: &AppState,
+    signed: &SignedRequest,
+    (id, held): (ContentId, Option<MediaType>),
+) -> Result<Json<ScanView>, Failure> {
+    let not_found = Failure::refuse(
+        Code::ScanNotFound,
+        "The hub knows of no scan of this object for your account. Report it once it is uploaded.",
+    );
+    let Some(media_type) = held else {
+        return Err(not_found);
+    };
+    let account = signed.caller().account();
+    let kept = hub(state)?.kept_scan(&account, id, media_type).await?;
+    Ok(Json(view_of(id, media_type, kept.ok_or(not_found)?)))
+}
+
+fn view_of(
+    id: ContentId,
+    media_type: MediaType,
+    (state, code): (ScanState, Option<Code>),
+) -> ScanView {
+    ScanView {
+        content_id: id.to_text(),
+        media_type: media_type.code(),
+        state,
+        code: code.map(|code| code.as_str().to_owned()),
+    }
+}
+
+/// Report an uploaded video or file of sound.
+///
+/// The app calls this once the original is at the hosted provider, and then
+/// reads the scan until it ends. The hub checks the file in the background as
+/// a clean copy, and stores what a player streams, which counts to the account
+/// for the six hours of an upload.
+///
+/// Reporting again changes nothing while a scan waits or has a verdict, and
+/// starts a stopped one again. Any account but one that holds the object at
+/// the provider gets the answer for an object nobody uploaded.
+#[utoipa::path(
+    put,
+    path = "/scans/{media_type}/{content_id}",
+    tag = "media",
+    params(
+        ("media_type" = u16, Path, description = "The media type code the manifest will give: 16 for a video, 20 for a file of sound."),
+        ("content_id" = String, Path, description = "The content id of the original, 66 lowercase hex digits."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "Where the scan stands.", body = ScanView),
+        (status = 400, description = "`malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`objects_missing`: the account holds no such object at the hosted provider. Upload it first.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`: the hub deleted the caller's account while the request ran.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is larger than any body this module reads.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`media_type_not_supported`: another media type than 16 and 20.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn put_scan(
+    State(state): State<AppState>,
+    path: ScanPath,
+    signed: SignedRequest,
+) -> Result<Json<ScanView>, Failure> {
+    let (id, held) = scan_target(&state, path, &signed).await?;
+    let media_type = held.ok_or_else(|| {
+        let detail = "Your account holds no such object at the hosted provider. Upload it first.";
+        Failure::about(Code::ObjectsMissing, detail, vec![id])
+    })?;
+    let account = signed.caller().account();
+    let kept = hub(&state)?.queue_scan(account, id, media_type).await?;
+    Ok(Json(view_of(id, media_type, kept)))
+}
+
+/// Read where the scan of a video or a file of sound stands.
+///
+/// `waiting`: ask again in a few seconds. `accepted`: the hub takes the file.
+/// `refused`: never these bytes; `code` starts with `video_`. `stopped`: no
+/// verdict; `code` says why, such as `storage_full` or `scan_failed`, and a new
+/// report starts the scan again.
+#[utoipa::path(
+    get,
+    path = "/scans/{media_type}/{content_id}",
+    tag = "media",
+    params(
+        ("media_type" = u16, Path, description = "The media type code of the report."),
+        ("content_id" = String, Path, description = "The content id of the original, 66 lowercase hex digits."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "Where the scan stands.", body = ScanView),
+        (status = 400, description = "`malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`scan_not_found`: the account holds no such object, or nobody reported it, or what stopped the scan was another account's. Report it.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is larger than any body this module reads.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`media_type_not_supported`: another media type than 16 and 20.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn get_scan(
+    State(state): State<AppState>,
+    path: ScanPath,
+    signed: SignedRequest,
+) -> Result<Json<ScanView>, Failure> {
+    let target = scan_target(&state, path, &signed).await?;
+    scan_view(&state, &signed, target).await
 }
 
 /// The media type of a delist page.

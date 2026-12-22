@@ -1,6 +1,7 @@
 //! The interface to the objects the hub derives from an original, such as
 //! the segments and playlists of a video (sections 7.2 and 9.2 of
-//! `docs/protocol/storage.md`), for the job that makes them.
+//! `docs/protocol/storage.md`), for the job in `video.rs` that
+//! makes them.
 //!
 //! The job stores each object with [`store_derived`], in any order, and
 //! then records all of them with [`attach_derivation`]. Both may run any
@@ -215,7 +216,7 @@ pub async fn attach_derivation(
         .await?)
 }
 
-fn hub(state: &AppState) -> Result<Hub<'_>, Failure> {
+pub(crate) fn hub(state: &AppState) -> Result<Hub<'_>, Failure> {
     Ok(Hub {
         pool: state.pool(),
         directory: state
