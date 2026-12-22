@@ -1,8 +1,8 @@
 //! The routes of a writer: sending a comment, what the writer gets while
-//! it waits, reading and listing its own comments, and deleting them. And
-//! the routes of a post's author: hiding a comment, showing it again, and
-//! listing what it hid. The collaborators are the stand-ins of
-//! `tests/common`.
+//! it waits, reading and listing its own comments, and deleting them. The
+//! routes of a post's author: hiding a comment, showing it again, listing
+//! what it hid, and turning comments off for a post and on again. The
+//! collaborators are the stand-ins of `tests/common`.
 
 mod common;
 
@@ -325,6 +325,16 @@ async fn a_deleted_writer_is_refused_before_its_key_is_checked(pool: sqlx::PgPoo
     site.mine(ada.account, "")
         .await
         .assert_refused(StatusCode::GONE, "account_deleted");
+    // The switch answers the same on a post the hub holds and on one it
+    // does not, so it tells a deleted caller nothing about a post.
+    for any in [post, common::post("no such post")] {
+        site.close(ada.account, any)
+            .await
+            .assert_refused(StatusCode::GONE, "account_deleted");
+        site.open(ada.account, any)
+            .await
+            .assert_refused(StatusCode::GONE, "account_deleted");
+    }
 }
 
 #[sqlx::test(migrations = false)]
@@ -943,4 +953,160 @@ async fn a_withheld_comment_answers_as_deleted_but_to_its_writer_until_its_case_
             .await
             .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
     }
+}
+
+// Closing comments for a post.
+
+#[sqlx::test(migrations = false)]
+async fn closing_and_opening_comments(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let p = post("a photo");
+    let author = account(9);
+    site.publish_post(p, author).await;
+    let ada = site.writer(account(1), 1).await;
+    site.add_account(account(2)).await;
+
+    // Only the author can switch; another account and an unknown post get 404.
+    site.close(account(2), p)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    site.open(account(2), p)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    site.close(author, post("no such post"))
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+
+    // The list says comments are open.
+    assert_eq!(
+        site.page(p, "")
+            .await
+            .assert_status(StatusCode::OK)
+            .get("closed"),
+        None
+    );
+
+    // Publish a comment, then close.
+    let published = ada.comment(p, "Published before the switch.");
+    site.comment(ada.account, &published)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    site.review().await;
+    let ids = site.page(p, "").await.comment_ids();
+    assert_eq!(ids.len(), 1);
+
+    site.close(author, p)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    // Idempotent.
+    site.close(author, p)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    // The list says closed, and published comments stay.
+    let reply = site.page(p, "").await;
+    let body = reply.assert_status(StatusCode::OK);
+    assert_eq!(body["closed"], true);
+    assert_eq!(reply.comment_ids(), ids);
+
+    // A send under a closed post is refused and costs no review.
+    let before = site.reviewer.texts().len();
+    let refused = ada.comment(p, "Great work!");
+    site.comment(ada.account, &refused)
+        .await
+        .assert_refused(StatusCode::CONFLICT, "comments_closed");
+    assert_eq!(site.reviewer.texts().len(), before);
+    site.review().await;
+    assert_eq!(site.reviewer.texts().len(), before);
+
+    // Open again (idempotent), the list says open, and new comments go through.
+    site.open(author, p)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    site.open(author, p)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(
+        site.page(p, "")
+            .await
+            .assert_status(StatusCode::OK)
+            .get("closed"),
+        None
+    );
+    let after = ada.comment(p, "Now accepted.");
+    site.comment(ada.account, &after)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    site.review().await;
+    assert_eq!(site.page(p, "").await.comment_ids().len(), 2);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_waiting_comment_is_deferred_while_comments_are_off(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let p = post("a photo");
+    let author = account(9);
+    site.publish_post(p, author).await;
+    let ada = site.writer(account(1), 1).await;
+
+    // Send a comment while comments are open.
+    let envelope = ada.comment(p, "Looks good.");
+    site.comment(ada.account, &envelope)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+
+    // Close before the review runs.
+    site.close(author, p)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    // The review defers it: the reviewer is never asked.
+    let round = site.review().await;
+    assert_eq!(round.decided, 0);
+    assert!(site.reviewer.texts().is_empty());
+    assert_eq!(site.state_of(ada.account, &envelope).await, "waiting");
+    assert!(site.page(p, "").await.comment_ids().is_empty());
+
+    // Open comments and advance past the deferral, then review: it publishes.
+    site.open(author, p)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    site.set_time(START + 3601).await;
+    site.review().await;
+    assert_eq!(site.state_of(ada.account, &envelope).await, "published");
+    assert_eq!(site.page(p, "").await.comment_ids().len(), 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_verdict_under_a_closed_post_defers_the_comment(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let p = post("a photo");
+    let author = account(9);
+    site.publish_post(p, author).await;
+    let ada = site.writer(account(1), 1).await;
+
+    // Send a comment, let the reviewer hold it at the gate.
+    let envelope = ada.comment(p, "slow good comment");
+    site.comment(ada.account, &envelope)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    let mut gate = site.reviewer.slow_gate();
+
+    // Start the review in a background task; it claims the comment and
+    // asks the reviewer, which waits at the gate.
+    let state = site.state.clone();
+    let review = tokio::spawn(async move { ws_comments::review_round(&state).await });
+    gate.arrival().await;
+
+    // The reviewer holds the comment. Close comments now.
+    site.close(author, p)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    // Let the reviewer answer. apply sees the post is closed and defers.
+    gate.open();
+    let round = review.await.unwrap().unwrap();
+    assert_eq!(round.decided, 0);
+    assert_eq!(round.unchanged, 1);
+    assert_eq!(site.state_of(ada.account, &envelope).await, "waiting");
+    assert!(site.page(p, "").await.comment_ids().is_empty());
 }

@@ -487,6 +487,7 @@ export const commentProblemCodes = [
   "comment_deleted",
   "not_replaceable",
   "too_many_waiting",
+  "comments_closed",
   "comment_not_found",
   "post_not_found",
   "invalid_cursor",
@@ -592,6 +593,26 @@ export const storyProblemCodes = [
 
 /** A `code` of the stories module, for `/stories/...`. */
 export type StoryProblemCode = (typeof storyProblemCodes)[number];
+
+/**
+ * Every `code` the hub's costs module sends, in the order of
+ * `crates/modules/costs/src/error.rs`, checked against it by a test.
+ */
+export const costProblemCodes = [
+  "malformed",
+  "invalid_day",
+  "invalid_limit",
+  "invalid_month",
+  "account_deleted",
+  "invalid_entry",
+  "entry_conflict",
+] as const;
+
+/**
+ * A `code` of the costs module, for `/costs/...`. The staff route
+ * `POST /costs/entries` also answers the first five of `staffProblemCodes`.
+ */
+export type CostProblemCode = (typeof costProblemCodes)[number];
 
 /**
  * Every `code` the hub's moderation module sends, in the order of

@@ -11,7 +11,7 @@
 //! |---|---|---|
 //! | `state = 'waiting'` | The comment is in the queue | a send inserts it; a verdict ([`store::apply`]), the last failure ([`store::fail`]), a deletion by the writer and the erasure handlers take it out |
 //! | `received_at` | When the hub received the comment; the review reads it for the hour before it gives up | a send |
-//! | `review_after` | The hub clock time before which no loop asks the reviewer: the comment is due from then on, and the queue's order is the order comments became due | a send (the receipt time); a claim ([`store::claim`], now plus [`LEASE`]); a failure (now plus the back-off); a deferral for a deleted writer, post or post's account (now plus an hour) |
+//! | `review_after` | The hub clock time before which no loop asks the reviewer: the comment is due from then on, and the queue's order is the order comments became due | a send (the receipt time); a claim ([`store::claim`], now plus [`LEASE`]); a failure (now plus the back-off); a deferral for a deleted writer, post or post's account, or a closed post (now plus an hour) |
 //! | `failed_reviews` | Every failed review of the comment, counted or not; it sets the back-off ([`back_off`]), and a review of a comment with none is a first review | a failure, by the loop that holds the claim |
 //! | `counted_failures` | The failures that count against the comment: those that came while the reviewer was healthy | a failure, by the loop that holds the claim |
 //! | `comments.reviewer_health`, one row per minute of the hub clock | How many first reviews gave a verdict and how many failed in that minute, over every loop | every round adds its first reviews in one statement, which deletes the rows older than [`HEALTH_WINDOW_MINUTES`] ([`store::record_health`]) |
@@ -95,8 +95,10 @@
 //! - Without a reviewer in the app state, the task has nothing to run, and
 //!   every comment waits. Nothing is published unreviewed.
 //!
-//! A comment whose writer, post or post's account is deleted never goes
-//! to the reviewer. It waits until the deletion's handler removes it.
+//! A comment whose writer, post or post's account is deleted, or whose
+//! post's comments are closed, never goes to the reviewer. A deleted
+//! writer, post or account waits until the deletion handler removes it;
+//! a closed post waits until comments reopen.
 
 use std::fmt;
 use std::time::Duration;
@@ -222,8 +224,8 @@ pub struct Round {
     /// queue as `unreviewable`.
     pub unreviewable: usize,
     /// Comments left as they were: another review decided first, the
-    /// writer deleted them, or their writer, post or post's account is
-    /// deleted.
+    /// writer deleted them, their writer, post or post's account is
+    /// deleted, or their post's comments are closed.
     pub unchanged: usize,
 }
 
