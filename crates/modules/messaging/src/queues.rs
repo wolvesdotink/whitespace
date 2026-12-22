@@ -2,10 +2,11 @@
 //!
 //! A message that several devices get is stored once, and each queue holds
 //! an entry that points to it. Whoever writes or removes entries holds the
-//! row of the queue, so the numbers and the times of a queue only rise.
+//! row of the queue, so the numbers and the times of a queue only rise, and
+//! what the row says about its size holds.
 
 use sqlx::PgConnection;
-use ws_core::{AppState, KeyDirectory};
+use ws_core::{AppState, Caller, KeyDirectory};
 use ws_protocol::{AccountId, KeyId};
 
 use crate::error::Failure;
@@ -17,11 +18,17 @@ const RETENTION_SECS: i64 = 30 * 24 * 3600;
 /// Most entries of one answer, and the bytes after which it takes no more.
 const PAGE_ENTRIES: i64 = 100;
 const PAGE_BYTES: i64 = 2 * 1024 * 1024;
+/// Most entries of a queue, and the most bytes of their data (messaging
+/// section 13.2).
+const QUEUE_ENTRIES: i64 = 10_000;
+const QUEUE_BYTES: i64 = 100 * 1024 * 1024;
 
 /// What an entry holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
+    /// An application message.
+    Message,
     /// A commit that leads the group to its next epoch.
     Commit,
     /// A proposal by which an account leaves.
@@ -35,7 +42,8 @@ pub enum EntryKind {
 }
 
 impl EntryKind {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
+        Self::Message,
         Self::Commit,
         Self::Leave,
         Self::Welcome,
@@ -45,11 +53,22 @@ impl EntryKind {
 
     const fn as_str(self) -> &'static str {
         match self {
+            Self::Message => "message",
             Self::Commit => "commit",
             Self::Leave => "leave",
             Self::Welcome => "welcome",
             Self::DeviceRevoked => "device_revoked",
             Self::AccountDeleted => "account_deleted",
+        }
+    }
+
+    /// Whether a full queue drops the entry. A welcome is the way back into a
+    /// group, and a notice makes a device remove somebody who still holds the
+    /// keys, so both always get in.
+    const fn needs_room(self) -> bool {
+        match self {
+            Self::Message | Self::Commit | Self::Leave => true,
+            Self::Welcome | Self::DeviceRevoked | Self::AccountDeleted => false,
         }
     }
 }
@@ -85,44 +104,64 @@ pub async fn lock_all(
     Ok(())
 }
 
-/// The devices that get what `group` receives, without those in `except`. A
-/// revoked one among them loses its queue in the end.
+/// The devices that get an entry of this `kind` that `group` receives,
+/// without those in `except`. An account that left gets no message (messaging
+/// section 7.8). A revoked device among them loses its queue in the end.
 pub async fn recipients(
     conn: &mut PgConnection,
     group: &[u8],
+    kind: EntryKind,
     except: &[Vec<u8>],
 ) -> Result<Vec<Vec<u8>>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT device_key_id FROM messaging.members \
-         WHERE group_id = $1 AND NOT fell_behind AND NOT device_key_id = ANY($2)",
+         WHERE group_id = $1 AND NOT fell_behind AND NOT device_key_id = ANY($2) \
+             AND NOT (leaving AND $3)",
     )
     .bind(group)
     .bind(except)
+    .bind(kind == EntryKind::Message)
     .fetch_all(conn)
     .await
 }
 
 /// Puts `data`, an MLS message or the id a notice names, into the queue of
 /// each device in `to`, whose rows the caller holds. A welcome brings the
-/// `tree` of its epoch, which goes with it (messaging section 8.6). Returns the id of the message, for [`stamp`].
+/// `tree` of its epoch, which goes with it (messaging section 8.6), and a
+/// message its `sender`. Returns the id of the message, for [`stamp`].
+///
+/// A full queue drops the entry, and its device falls behind in the group. A
+/// device that this commit takes off the group has no row left that could say
+/// so, and it gets the commit: nothing else would tell it.
 pub async fn put(
     conn: &mut PgConnection,
     group: &[u8],
     kind: EntryKind,
     data: &[u8],
     tree: Option<&[u8]>,
+    sender: Option<Caller>,
     to: &[Vec<u8>],
 ) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
         "WITH message AS (
-             INSERT INTO messaging.messages (group_id, kind, data, tree)
-             VALUES ($1, $2, $3, $5) RETURNING id
+             INSERT INTO messaging.messages
+                 (group_id, kind, data, tree, sender_account, sender_device)
+             VALUES ($1, $2, $3, $5, $6, $7) RETURNING id
          ), taken AS (
-             UPDATE messaging.queues SET last_number = last_number + 1
-             WHERE device_key_id = ANY($4) RETURNING device_key_id, last_number
+             UPDATE messaging.queues q SET last_number = last_number + 1,
+                 waiting = waiting + 1, waiting_bytes = waiting_bytes + octet_length($3)
+             WHERE device_key_id = ANY($4) AND (
+                 NOT $8 OR (waiting < $9 AND waiting_bytes + octet_length($3) <= $10)
+                 OR NOT EXISTS (SELECT 1 FROM messaging.members m
+                     WHERE m.group_id = $1 AND m.device_key_id = q.device_key_id))
+             RETURNING device_key_id, last_number
          ), put AS (
              INSERT INTO messaging.entries (device_key_id, number, message_id)
              SELECT device_key_id, last_number, id FROM taken, message
+         ), dropped AS (
+             UPDATE messaging.members SET fell_behind = TRUE
+             WHERE group_id = $1 AND $8 AND device_key_id = ANY($4)
+                 AND device_key_id NOT IN (SELECT device_key_id FROM taken)
          )
          SELECT id FROM message",
     )
@@ -131,6 +170,11 @@ pub async fn put(
     .bind(data)
     .bind(to)
     .bind(tree)
+    .bind(sender.map(|sender| sender.account().as_bytes().to_vec()))
+    .bind(sender.map(|sender| sender.key_id().as_bytes().to_vec()))
+    .bind(kind.needs_room())
+    .bind(QUEUE_ENTRIES)
+    .bind(QUEUE_BYTES)
     .fetch_one(conn)
     .await
 }
@@ -179,10 +223,19 @@ pub async fn remove(
     welcomes_of: Option<&[u8]>,
 ) -> Result<(), Failure> {
     let ids: Vec<i64> = sqlx::query_scalar(
-        "DELETE FROM messaging.entries e USING messaging.messages m \
-         WHERE m.id = e.message_id AND e.device_key_id = ANY($1) AND e.number <= $2 \
-             AND ($3::bytea IS NULL OR (m.group_id = $3 AND m.kind = 'welcome')) \
-         RETURNING e.message_id",
+        "WITH gone AS (
+             DELETE FROM messaging.entries e USING messaging.messages m
+             WHERE m.id = e.message_id AND e.device_key_id = ANY($1) AND e.number <= $2
+                 AND ($3::bytea IS NULL OR (m.group_id = $3 AND m.kind = 'welcome'))
+             RETURNING e.device_key_id, e.message_id, octet_length(m.data) AS bytes
+         ), room AS (
+             UPDATE messaging.queues q
+             SET waiting = waiting - g.entries, waiting_bytes = waiting_bytes - g.bytes
+             FROM (SELECT device_key_id, count(*) AS entries, sum(bytes) AS bytes
+                   FROM gone GROUP BY device_key_id) g
+             WHERE q.device_key_id = g.device_key_id
+         )
+         SELECT message_id FROM gone",
     )
     .bind(devices)
     .bind(up_to)
@@ -201,7 +254,15 @@ async fn lock(conn: &mut PgConnection, device: &[u8]) -> Result<(), sqlx::Error>
     Ok(())
 }
 
-type Row = (i64, String, Vec<u8>, Vec<u8>, i64);
+type Row = (
+    i64,
+    String,
+    Vec<u8>,
+    Vec<u8>,
+    i64,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+);
 
 /// An entry of a queue as the device reads it.
 pub struct Entry {
@@ -210,6 +271,8 @@ pub struct Entry {
     pub group_id: Vec<u8>,
     pub data: Vec<u8>,
     pub received_at: i64,
+    /// The account and the device key id that sent a message.
+    pub sender: Option<(Vec<u8>, Vec<u8>)>,
 }
 
 /// The oldest entries of the queue of `device`, and the groups in which it
@@ -221,8 +284,9 @@ pub async fn read(
 ) -> Result<(Vec<Entry>, Vec<Vec<u8>>), Failure> {
     let (mut tx, _) = store::begin(state, &[account]).await?;
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT number, kind, group_id, data, received_at FROM (
+        "SELECT number, kind, group_id, data, received_at, sender_account, sender_device FROM (
              SELECT e.number, m.kind, m.group_id, m.data, m.received_at,
+                 m.sender_account, m.sender_device,
                  sum(octet_length(m.data)) OVER (ORDER BY e.number) - octet_length(m.data) AS before
              FROM messaging.entries e JOIN messaging.messages m ON m.id = e.message_id
              WHERE e.device_key_id = $1 ORDER BY e.number LIMIT $2
@@ -241,7 +305,7 @@ pub async fn read(
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-    let entry = |(number, kind, group_id, data, received_at): Row| {
+    let entry = |(number, kind, group_id, data, received_at, account, device): Row| {
         let kind = EntryKind::ALL.into_iter().find(|k| k.as_str() == kind);
         Ok(Entry {
             number,
@@ -249,6 +313,7 @@ pub async fn read(
             group_id,
             data,
             received_at,
+            sender: account.zip(device),
         })
     };
     let entries = rows
