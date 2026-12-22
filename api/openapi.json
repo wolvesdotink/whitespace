@@ -5544,7 +5544,7 @@
           "moderation"
         ],
         "summary": "One case with its reports. Requires `moderate`.",
-        "description": "Each report shows its category, ground, explanation and the time the\nhub received it, and for an `illegal` report the name and email address\nthe reporter gave. No report names the reporter's account. The case\nnames the content; the routes below this one read it. Every read\nwrites an entry `case_read` to the staff log, and the answer says who\nelse read the case lately.",
+        "description": "Each report shows its category, ground, explanation and the time the\nhub received it, and for an `illegal` report the name and email address\nthe reporter gave, until the hub clears them some time after the last\ndecision. No report names the reporter's account. The case names the\ncontent; the routes below this one read it. Every read writes an entry\n`case_read` to the staff log, and the answer says who else read the\ncase lately.",
         "operationId": "get_case",
         "parameters": [
           {
@@ -21082,7 +21082,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Contact",
-                "description": "For an `illegal` report outside `child_sexual_abuse`, the name and\nemail address the reporter gave; otherwise null."
+                "description": "For an `illegal` report outside `child_sexual_abuse`, the name and\nemail address the reporter gave, until the hub clears them some time\nafter the last decision; otherwise null."
               },
               {
                 "type": "null"

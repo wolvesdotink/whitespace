@@ -188,7 +188,8 @@ pub struct ReportView {
     /// The reporter's explanation.
     pub explanation: String,
     /// For an `illegal` report outside `child_sexual_abuse`, the name and
-    /// email address the reporter gave; otherwise null.
+    /// email address the reporter gave, until the hub clears them some time
+    /// after the last decision; otherwise null.
     pub contact: Option<Contact>,
     /// Whether the reporter sent it without an account.
     pub without_account: bool,

@@ -1,4 +1,5 @@
-//! The account export, and an account deletion.
+//! The account export, an account deletion, and the end of the time the hub
+//! keeps a reporter's contact data.
 
 use sqlx::{PgConnection, PgPool};
 use ws_protocol::AccountId;
@@ -168,4 +169,38 @@ pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Fai
         }
     }
     Ok(())
+}
+
+/// Clears the name and email address of every report whose case was decided
+/// more than `keep_secs` ago, unless a complaint against that decision, or
+/// against the removal that such a complaint brought, is open or was decided
+/// since, in batches, each its own transaction. The rest of the report stays. Returns how many reports it changed.
+pub(crate) async fn clear_contacts(pool: &PgPool, keep_secs: i64) -> Result<u64, Failure> {
+    let mut cleared: u64 = 0;
+    loop {
+        let count = sqlx::query(
+            "WITH ends AS (SELECT floor(extract(epoch FROM now()))::bigint - $1 AS at)
+             UPDATE moderation.reports SET name = NULL, email = NULL WHERE report_id IN (
+                 SELECT r.report_id
+                 FROM ends, moderation.reports r JOIN moderation.decisions d USING (case_id)
+                 WHERE r.name IS NOT NULL AND d.decided_at < ends.at
+                   AND NOT EXISTS (
+                       SELECT FROM moderation.complaints k
+                       LEFT JOIN moderation.cases removal USING (complaint_id)
+                       LEFT JOIN moderation.complaints a ON a.case_id = removal.case_id
+                       WHERE k.case_id = r.case_id
+                         AND (k.state = 'open' OR k.decided_at >= ends.at
+                              OR a.state = 'open' OR a.decided_at >= ends.at))
+                 ORDER BY r.report_id LIMIT $2 FOR UPDATE OF r)",
+        )
+        .bind(keep_secs)
+        .bind(BATCH)
+        .execute(pool)
+        .await?
+        .rows_affected();
+        cleared = cleared.saturating_add(count);
+        if count < BATCH.unsigned_abs() {
+            return Ok(cleared);
+        }
+    }
 }

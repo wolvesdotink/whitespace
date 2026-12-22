@@ -111,7 +111,7 @@ A case of a comment names the comment's writer as `author`, the post it stands u
 
 ## 3. One case
 
-`GET /moderation/cases/{case_id}`. The reports in the order received; `contact` is null but for an `illegal` report outside `child_sexual_abuse`; `without_account` says whether the report came by section 1.2. No answer names a reporter's or a complainant's account.
+`GET /moderation/cases/{case_id}`. The reports in the order received; `contact` is null but for an `illegal` report outside `child_sexual_abuse`, and null there too once the hub has cleared it, at the earliest 184 days after the last decision; `without_account` says whether the report came by section 1.2. No answer names a reporter's or a complainant's account.
 
 ```json
 {"case_id": "9a3e...0c",
