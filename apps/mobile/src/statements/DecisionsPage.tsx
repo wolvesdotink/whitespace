@@ -1,11 +1,10 @@
 import type { MessageId } from "@whitespace/i18n";
-import { IconButton, PillButton, Text } from "@whitespace/ui";
+import { IconButton, Text } from "@whitespace/ui";
 import { useRouter } from "expo-router";
 import { type ReactNode, useEffect } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
-import { ProblemNotice } from "../components/ProblemNotice";
-import { useSnapshot } from "../state/accountStores";
+import { type EntriesWords, PagedEntries } from "../components/PagedEntries";
 import type { PagedList } from "../state/pagedList";
 import type { Line } from "./sentences";
 
@@ -23,13 +22,9 @@ export function say(intl: IntlShape, line: Line): string {
 }
 
 /** The words of a page of decisions, or of notifications, by message id. */
-export type DecisionsWords = {
+export type DecisionsWords = EntriesWords & {
   readonly title: MessageId;
   readonly intro: MessageId;
-  readonly loading: MessageId;
-  readonly empty: MessageId;
-  readonly more: MessageId;
-  readonly loadingMore: MessageId;
 };
 
 /**
@@ -52,11 +47,9 @@ export function DecisionsPage<T extends { readonly id: string }>({
 }) {
   const intl = useIntl();
   const router = useRouter();
-  const snapshot = useSnapshot(list);
   useEffect(() => {
     void list.refresh();
   }, [list]);
-  const { first, items, more } = snapshot;
   return (
     <ActionScreen testID={testID}>
       <IconButton
@@ -68,46 +61,9 @@ export function DecisionsPage<T extends { readonly id: string }>({
         {intl.formatMessage({ id: words.title })}
       </Text>
       <Text>{intl.formatMessage({ id: words.intro })}</Text>
-      {(first.kind === "idle" || first.kind === "loading") && (
-        <Text tone="muted" aria-live="polite">
-          {intl.formatMessage({ id: words.loading })}
-        </Text>
-      )}
-      {first.kind === "error" && (
-        <ProblemNotice
-          problem={first.problem}
-          action={{
-            label: intl.formatMessage({ id: "common.tryAgain" }),
-            onPress: () => void list.refresh(),
-          }}
-        />
-      )}
-      {first.kind === "ready" && items.length === 0 && (
-        <Text testID={`${testID}-empty`}>{intl.formatMessage({ id: words.empty })}</Text>
-      )}
-      {items.map(children)}
-      {more.kind === "idle" && (
-        <PillButton
-          label={intl.formatMessage({ id: words.more })}
-          onPress={() => void list.loadMore()}
-          disabled={snapshot.refreshing}
-        />
-      )}
-      {more.kind === "loading" && (
-        <Text tone="muted" aria-live="polite">
-          {intl.formatMessage({ id: words.loadingMore })}
-        </Text>
-      )}
-      {more.kind === "error" && (
-        <ProblemNotice
-          problem={more.problem}
-          action={{
-            label: intl.formatMessage({ id: "common.tryAgain" }),
-            onPress: () => void list.loadMore(),
-            disabled: snapshot.refreshing,
-          }}
-        />
-      )}
+      <PagedEntries list={list} words={words} testID={testID}>
+        {children}
+      </PagedEntries>
     </ActionScreen>
   );
 }

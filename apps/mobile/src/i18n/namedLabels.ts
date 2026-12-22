@@ -32,5 +32,10 @@ export const NAMED_LABELS = {
   /** The buttons on an own comment, with the start of its text in their names. */
   rephraseComment: { label: "comments.rephrase", name: "comments.rephraseName" },
   resendComment: { label: "comments.resend", name: "comments.resendName" },
+  /** The answers to an invitation, with the organisation in their names. */
+  acceptInvitation: { label: "organisations.accept", name: "organisations.acceptName" },
+  declineInvitation: { label: "organisations.decline", name: "organisations.declineName" },
+  /** The button that withdraws an invitation, with the invited person in its name. */
+  withdrawInvitation: { label: "organisation.withdraw", name: "organisation.withdrawName" },
   appealComment: { label: "comments.appeal", name: "comments.appealName" },
 } as const satisfies Record<string, { label: MessageId; name: MessageId }>;

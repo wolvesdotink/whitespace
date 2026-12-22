@@ -6,7 +6,7 @@ use openmls::prelude::{
     SignatureScheme, UnknownExtension,
 };
 use openmls_traits::signatures::{Signer, SignerError};
-use ws_crypto::{SignatureAlgorithm, SigningContext, SigningKey};
+use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningContext, SigningKey};
 use ws_protocol::{AccountId, UnixTime, identity::MlsKeyCertificate};
 
 use crate::{CERTIFICATE_EXTENSION_TYPE_ID, Error, untagged};
@@ -50,6 +50,11 @@ impl DeviceSigner {
             signature_key: self.public_key(),
         }
     }
+
+    /// The seed of the signing key, for [`DeviceState`](crate::DeviceState).
+    pub(crate) fn seed(&self) -> &[u8; SIGNING_SEED_LEN] {
+        self.key.export_seed()
+    }
 }
 
 impl Signer for DeviceSigner {
@@ -78,6 +83,27 @@ pub struct MlsIdentity {
     pub leaf_extensions: Extensions<LeafNode>,
 }
 
+impl MlsIdentity {
+    /// Joins an MLS key, the account id and the signed certificate for both.
+    pub(crate) fn from_parts(
+        key: SigningKey,
+        account: Vec<u8>,
+        certificate: Vec<u8>,
+    ) -> Result<Self, Error> {
+        let signer = DeviceSigner::new(key)?;
+        let leaf_extensions = Extensions::single(Extension::Unknown(
+            CERTIFICATE_EXTENSION_TYPE_ID,
+            UnknownExtension(certificate),
+        ))
+        .map_err(|_| Error::Provider)?;
+        Ok(Self {
+            credential: signer.credential(account),
+            signer,
+            leaf_extensions,
+        })
+    }
+}
+
 /// Generates a device's MLS identity.
 ///
 /// It makes a fresh ML-DSA-87 key and has `device_key` certify it as an MLS
@@ -95,19 +121,12 @@ pub fn new_mls_identity(
     now: UnixTime,
 ) -> Result<MlsIdentity, Error> {
     let mls_key = SigningKey::generate(SignatureAlgorithm::MlDsa87).map_err(|_| Error::Provider)?;
-    let signer = DeviceSigner::new(mls_key)?;
-
-    let certificate = MlsKeyCertificate::new(account, signer.key.verifying_key(), now)
+    let certificate = MlsKeyCertificate::new(account, mls_key.verifying_key(), now)
         .and_then(|certificate| certificate.sign(device_key))
         .map_err(|e| Error::CertificateInvalid(0, e))?;
-    let leaf_extensions = Extensions::single(Extension::Unknown(
-        CERTIFICATE_EXTENSION_TYPE_ID,
-        UnknownExtension(certificate.as_bytes().to_vec()),
-    ))
-    .map_err(|_| Error::Provider)?;
-    Ok(MlsIdentity {
-        credential: signer.credential(account.as_bytes().to_vec()),
-        signer,
-        leaf_extensions,
-    })
+    MlsIdentity::from_parts(
+        mls_key,
+        account.as_bytes().to_vec(),
+        certificate.as_bytes().to_vec(),
+    )
 }

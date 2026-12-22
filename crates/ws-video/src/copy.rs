@@ -118,7 +118,7 @@ fn cut(track: &mut Track, movie_timescale: u32, lead: usize) -> Result<(), Refus
 
 /// Ticks of one timescale in another, rounded down or up to a whole one.
 /// Neither timescale is 0: [`crate::parse::Duration`] refuses it.
-fn rescale(ticks: u64, from: u32, to: u32, up: bool) -> u64 {
+pub(crate) fn rescale(ticks: u64, from: u32, to: u32, up: bool) -> u64 {
     let more = if up { from.saturating_sub(1) } else { 0 };
     u128::from(ticks)
         .saturating_mul(to.into())
@@ -184,16 +184,9 @@ impl Plan<'_> {
     ) -> Result<(), Refusal> {
         let failed = |error: std::io::Error| Refusal::Io(error.to_string());
         out.write_all(&self.head).map_err(failed)?;
-        let mut buffer = Vec::with_capacity(BUFFER_BYTES);
-        let mut copy = |part: Range<u64>, out: &mut W| {
-            for at in part.clone().step_by(BUFFER_BYTES) {
-                let left = usize::try_from(part.end.saturating_sub(at)).unwrap_or(BUFFER_BYTES);
-                buffer.resize(left.min(BUFFER_BYTES), 0);
-                read_at(input, at, &mut buffer)?;
-                out.write_all(&buffer).map_err(failed)?;
-            }
-            Ok(())
-        };
+        let mut buffer = Vec::new();
+        let mut copy =
+            |part, out: &mut W| copy_bytes(input, part, &mut buffer, out).map_err(failed);
         // Parts of the source that touch are copied as one.
         let mut waiting = 0..0;
         let mut keep = |kept: Kept<'_>| match kept {
@@ -219,6 +212,23 @@ impl Plan<'_> {
         copy(waiting, out)?;
         out.flush().map_err(failed)
     }
+}
+
+/// Copies these bytes of `input` to `out`, of which `buffer` holds at most
+/// [`BUFFER_BYTES`] at once.
+pub(crate) fn copy_bytes(
+    input: &(impl VideoInput + ?Sized),
+    part: Range<u64>,
+    buffer: &mut Vec<u8>,
+    out: &mut (impl Write + ?Sized),
+) -> std::io::Result<()> {
+    for at in part.clone().step_by(BUFFER_BYTES) {
+        let left = usize::try_from(part.end.saturating_sub(at)).unwrap_or(BUFFER_BYTES);
+        buffer.resize(left.min(BUFFER_BYTES), 0);
+        input.read_at(at, buffer)?;
+        out.write_all(buffer)?;
+    }
+    Ok(())
 }
 
 impl VideoInput for Plan<'_> {

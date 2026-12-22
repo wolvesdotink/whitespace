@@ -5,6 +5,7 @@
 import { useSyncExternalStore } from "react";
 import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
 import { NewNotifications } from "../notifications/seen";
+import type { OrganisationEntry } from "../organisations/api";
 import { type ReportEntry, readReportsPage } from "../reports/reports";
 import type { AccountApi, Outcome, Post, PostsPage, PublicProfile } from "../session/controller";
 import { readStatementsPage, type StatementEntry } from "../statements/read";
@@ -63,6 +64,11 @@ export type AccountStores = {
   readonly reports: PagedList<ReportEntry>;
   /** The account's notifications. A first page moves the remembered id of `newNotifications`. */
   readonly notifications: PagedList<NotificationEntry>;
+  /**
+   * The organisations the account is a member of, with its role in each.
+   * Leaving one, or lowering the own role, changes it without a read.
+   */
+  readonly organisations: PagedList<OrganisationEntry>;
   /** Whether the hub holds a notification newer than the highest this device showed. */
   readonly newNotifications: NewNotifications;
 };
@@ -158,6 +164,7 @@ export function storesFor(api: AccountApi): AccountStores {
     notifications: new PagedList((cursor) =>
       readNotificationsPage(api, cursor, (id) => newNotifications.shown(id)),
     ),
+    organisations: new PagedList((cursor) => api.readOrganisations(cursor)),
     newNotifications,
   };
   stores.set(api, made);

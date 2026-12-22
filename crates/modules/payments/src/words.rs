@@ -1,0 +1,115 @@
+//! The closed sets the tables hold as text.
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// What an entry is about. Section 2 of the decision says which object
+/// names each kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Kind {
+    Charge,
+    Fee,
+    Commission,
+    Transfer,
+    TransferReversal,
+    ReversalFailed,
+    Refund,
+    RefundFailed,
+    RefundSettled,
+    FeeRetained,
+    CommissionReversal,
+    Dispute,
+    DisputeFee,
+    DisputeExcess,
+    DisputeWon,
+    Undo,
+    PlatformPayout,
+    PlatformPayoutFailed,
+    ProviderFee,
+    NegativeBalance,
+    TopUp,
+}
+
+/// How far a refund or a dispute got. Each only moves down its part of this
+/// list, so of two reads of it the one further down is the newer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Stage {
+    /// A refund that has taken no money.
+    Pending,
+    /// A refund that has taken its money.
+    Taken,
+    /// A refund that failed, whose money is back if it had taken any.
+    Failed,
+    /// An inquiry, which moves no money.
+    Inquiry,
+    InquiryClosed,
+    /// An undecided dispute.
+    Open,
+    /// A dispute the platform lost and can still win.
+    Lost,
+    /// A dispute the platform won and whose money is back.
+    Won,
+}
+
+/// The state of a transfer intent, as section 2 of the decision defines it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum State {
+    Scheduled,
+    Held,
+    Sent,
+    Confirmed,
+    Failed,
+    Cancelled,
+}
+
+/// An account of the ledger, as section 2 of the decision defines it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub(crate) enum Account {
+    ProviderBalance,
+    /// What the platform owes this payee.
+    Payable(Uuid),
+    RefundsOwed,
+    CommissionEarned,
+    SupportPlatform,
+    FeesPlatform,
+    Losses,
+    PlatformBank,
+}
+
+impl From<Account> for String {
+    fn from(account: Account) -> Self {
+        let name = match account {
+            Account::ProviderBalance => "provider_balance",
+            Account::Payable(payee) => return format!("payable:{payee}"),
+            Account::RefundsOwed => "refunds_owed",
+            Account::CommissionEarned => "commission_earned",
+            Account::SupportPlatform => "support_platform",
+            Account::FeesPlatform => "fees_platform",
+            Account::Losses => "losses",
+            Account::PlatformBank => "platform_bank",
+        };
+        name.to_owned()
+    }
+}
+
+impl TryFrom<String> for Account {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        let payee = text.strip_prefix("payable:").and_then(|p| p.parse().ok());
+        Ok(match text.as_str() {
+            "provider_balance" => Self::ProviderBalance,
+            "refunds_owed" => Self::RefundsOwed,
+            "commission_earned" => Self::CommissionEarned,
+            "support_platform" => Self::SupportPlatform,
+            "fees_platform" => Self::FeesPlatform,
+            "losses" => Self::Losses,
+            "platform_bank" => Self::PlatformBank,
+            _ => Self::Payable(payee.ok_or("not an account of the ledger")?),
+        })
+    }
+}

@@ -21,6 +21,8 @@ import FootprintScreen from "../app/footprint";
 import HiddenCommentsScreen from "../app/hidden-comments/[post]";
 import NotificationsScreen from "../app/inbox";
 import LikersScreen from "../app/likes/[post]";
+import NewOrganisationScreen from "../app/new-organisation";
+import OrganisationScreen from "../app/organisation/[organisation]";
 import CostsScreen from "../app/platform-costs";
 import CommentsScreen from "../app/post-comments/[post]";
 import ReportScreen from "../app/report/[post]";
@@ -28,6 +30,7 @@ import ReportStoryScreen from "../app/report/story/[story]";
 import ReportsScreen from "../app/reports";
 import AccountPageScreen from "../app/u/[handle]";
 import WelcomeScreen from "../app/welcome";
+import OrganisationsScreen from "../app/your-organisations";
 
 export const ROUTES = {
   _layout: RootLayout,
@@ -48,6 +51,9 @@ export const ROUTES = {
   "report/[post]": ReportScreen,
   "report/story/[story]": ReportStoryScreen,
   "account-stories/[account]": StoriesScreen,
+  "your-organisations": OrganisationsScreen,
+  "new-organisation": NewOrganisationScreen,
+  "organisation/[organisation]": OrganisationScreen,
   account: AccountScreen,
   footprint: FootprintScreen,
   "platform-costs": CostsScreen,
