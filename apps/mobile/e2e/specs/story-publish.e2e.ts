@@ -81,6 +81,7 @@ test("a person writes a text story, publishes it from the own profile, and delet
     await expect(writer.getByText(text(`storyWriter.expiry.${part}`))).toBeVisible();
   }
   await page.getByTestId("story-text").fill(WORDS);
+  await writer.getByRole("checkbox", { name: text("storyWriter.advertising") }).click();
   await expect(page.getByTestId("story-preview").getByText(WORDS, { exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page, "story writer");
   await shoot(page, "story writer");
@@ -120,6 +121,7 @@ test("a person writes a text story, publishes it from the own profile, and delet
   const readerStory = reader.page.getByTestId("story").getByText(WORDS, { exact: true });
   await readerLink.click();
   await expect(readerStory).toBeVisible();
+  await expect(reader.page.getByTestId("story-advertising")).toBeInViewport();
   await expect(reader.page.getByRole("button", { name: text("stories.delete") })).toHaveCount(0);
 
   // Coming back to the page sends no read: the time between two reads
