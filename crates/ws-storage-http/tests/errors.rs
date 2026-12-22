@@ -376,7 +376,7 @@ async fn every_code_of_section_9(pool: PgPool) {
 
     // A provider that serves only another account.
     drop((router, impatient, http));
-    f.setup = with_policy(UploadPolicy::new().serve_only([AccountId::from_bytes([9; 16])]));
+    f.setup = with_policy(serve_only(Some([9; 16])));
     f.restart_and_recover().await;
     let router = api(&f, limits()).router();
     check(
@@ -399,11 +399,7 @@ async fn every_code_of_section_9(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn the_upload_checks_go_in_the_order_of_section_5_3(pool: PgPool) {
-    let f = Fixture::with_setup(
-        pool,
-        with_policy(UploadPolicy::new().serve_only([AccountId::from_bytes([1; 16])])),
-    )
-    .await;
+    let f = Fixture::with_setup(pool, with_policy(serve_only(Some([1; 16])))).await;
     let mut lim = limits();
     lim.max_object_size = 1 << 20;
     let router = api(&f, lim).router();
@@ -609,7 +605,7 @@ async fn the_account_check_comes_before_the_reservation(pool: PgPool) {
     let bytes = object(1, 1000);
     let grant = f.grant(&bytes);
     f.upload(&grant, &bytes).await.unwrap();
-    f.setup = with_policy(UploadPolicy::new().serve_only([AccountId::from_bytes([9; 16])]));
+    f.setup = with_policy(serve_only(Some([9; 16])));
     f.restart_and_recover().await;
     let router = api(&f, limits()).router();
     call(&router, upload_request(&grant, bytes))

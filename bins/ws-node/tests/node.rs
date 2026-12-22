@@ -17,17 +17,25 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_node::config::Config;
-use ws_node::{NodeError, identity};
+use ws_node::connect::{connect, statement};
+use ws_node::{NodeError, hex, identity};
 use ws_process::config::{CommonConfig, Vars};
-use ws_protocol::http::{ProviderDescription, encode_grant_header};
+use ws_protocol::http::{
+    LeaseBatch, LeaseBatchAnswer, LeaseResult, ProviderDescription, encode_grant_header,
+};
 use ws_protocol::{
-    AccountId, ContentId, GrantId, KeyId, MediaType, ProviderId, UnixTime, UploadGrant,
-    UploadGrantFields,
+    AccountId, ContentId, GrantId, KeyId, Lease, MediaType, ProviderId, UnixTime, UploadGrant,
+    UploadGrantFields, decode_connect_code,
 };
 use ws_storage::{DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, HubKeys};
 use ws_storage_http::{HubConfig, Limits};
 
 const WAIT: Duration = Duration::from_secs(30);
+
+/// The account of every grant.
+const ACCOUNT: [u8; 16] = [1; 16];
+const HUB_ROOT: [u8; 32] = [7; 32];
+const BASE_URL: &str = "https://node.example.org";
 
 struct TempDir(PathBuf);
 impl TempDir {
@@ -76,7 +84,7 @@ fn grant_for(hub: &SigningKey, provider: ProviderId, bytes: &[u8]) -> String {
         object: ContentId::of(bytes),
         size: bytes.len() as u64,
         media_type: MediaType::Jpeg,
-        account: AccountId::from_bytes([1; 16]),
+        account: AccountId::from_bytes(ACCOUNT),
         device_key: KeyId::from_bytes([2; 32]),
         issued_at: t,
         expires_at: t.saturating_add(900),
@@ -136,6 +144,42 @@ impl Node {
         (status, answer[end + 4..].to_vec())
     }
 
+    /// Uploads `bytes` for [`ACCOUNT`] and returns the status.
+    async fn upload(&self, hub: &SigningKey, bytes: &[u8]) -> u16 {
+        let grant = grant_for(hub, self.provider().await, bytes);
+        let head = format!(
+            "POST /v1/uploads HTTP/1.1\r\nWhitespace-Grant: {grant}\r\nContent-Length: {}",
+            bytes.len()
+        );
+        self.ask(&head, bytes).await.0
+    }
+
+    /// Sends a lease of an hour for `account` and returns the code of its
+    /// refusal, if it was refused.
+    async fn lease(&self, hub: &SigningKey, account: [u8; 16]) -> Result<(), String> {
+        let lease = Lease::new(
+            AccountId::from_bytes(account),
+            self.provider().await,
+            ContentId::of(b"a manifest"),
+            now(),
+            now().saturating_add(3600),
+            vec![ContentId::of(b"an object")],
+        );
+        let lease = lease.unwrap().sign(hub).unwrap().as_bytes().to_vec();
+        let batch = LeaseBatch::new(vec![lease]).unwrap().to_bytes().unwrap();
+        let head = format!(
+            "POST /v1/leases HTTP/1.1\r\nContent-Length: {}",
+            batch.len()
+        );
+        let (status, answer) = self.ask(&head, &batch).await;
+        assert_eq!(status, 200, "lease batch");
+        match LeaseBatchAnswer::from_bytes(&answer).unwrap().results() {
+            [LeaseResult::Acknowledged(_)] => Ok(()),
+            [LeaseResult::Refused(code)] => Err(code.as_str().to_owned()),
+            other => panic!("{other:?}"),
+        }
+    }
+
     async fn provider(&self) -> ProviderId {
         let (status, body) = self.ask("GET /provider HTTP/1.1", b"").await;
         assert_eq!(status, 200, "description");
@@ -148,7 +192,9 @@ fn hub_key() -> SigningKey {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_node_keeps_its_id_and_its_objects_over_a_restart(pool: PgPool) {
+async fn a_running_node_serves_an_account_once_connected_and_keeps_its_objects_over_a_restart(
+    pool: PgPool,
+) {
     let (dir, hub) = (TempDir::new(), hub_key());
     let config = test_config(&dir.0, &hub);
     let node = Node::start(&config, &pool).await;
@@ -163,19 +209,140 @@ async fn a_node_keeps_its_id_and_its_objects_over_a_restart(pool: PgPool) {
     let key = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, seed);
     assert_eq!(provider, ProviderId::of(key.verifying_key()));
 
+    // The command runs beside the node, which serves nobody before it.
     let data = b"hello storage node";
-    let head = format!(
-        "POST /v1/uploads HTTP/1.1\r\nWhitespace-Grant: {}\r\nContent-Length: {}",
-        grant_for(&hub, provider, data),
-        data.len()
-    );
-    assert_eq!(node.ask(&head, data).await.0, 204, "upload");
+    let refused = Err("account_not_served".to_owned());
+    assert_eq!(node.upload(&hub, data).await, 403, "before --connect");
+    assert_eq!(node.lease(&hub, ACCOUNT).await, refused);
+    let printed = run_connect(&pool, [&hex(&HUB_ROOT), &hex(&ACCOUNT), BASE_URL]);
+    assert!(printed.status.success(), "{printed:?}");
+    assert_eq!(node.upload(&hub, data).await, 204, "after --connect");
+    assert_eq!(node.lease(&hub, ACCOUNT).await, Ok(()));
+    assert_eq!(node.lease(&hub, [2; 16]).await, refused);
     node.stop().await;
+
+    // The hub takes the printed code.
+    let code = String::from_utf8(printed.stdout).unwrap();
+    let signed = verify_code(&code, now(), None);
+    assert_eq!(signed, (provider, BASE_URL.as_bytes().to_vec()));
 
     let node = Node::start(&config, &pool).await;
     assert_eq!(node.provider().await, provider);
     let get = format!("GET /v1/objects/{} HTTP/1.1", ContentId::of(data).to_text());
     assert_eq!(node.ask(&get, b"").await, (200, data.to_vec()));
+    node.stop().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_later_connect_gives_a_code_the_hub_takes_and_another_hub_is_refused(pool: PgPool) {
+    let (hub, account) = (hex(&HUB_ROOT), hex(&ACCOUNT));
+    let mut last = None;
+    for secs in [1000, 1001] {
+        let at = UnixTime::from_secs(secs);
+        let asked = statement(&hub, &account, BASE_URL, at).unwrap();
+        verify_code(&connect(&pool, &asked).await.unwrap(), at, last);
+        last = Some(at);
+    }
+
+    let other = statement(&hex(&[8; 32]), &hex(&[2; 16]), BASE_URL, now()).unwrap();
+    let refused = connect(&pool, &other).await.unwrap_err().to_string();
+    assert!(refused.contains(&hub), "{refused}");
+    let served: Vec<Vec<u8>> = sqlx::query_scalar("SELECT account FROM node.served_accounts")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(served, [ACCOUNT]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_bad_argument_of_connect_is_refused_and_records_nothing(pool: PgPool) {
+    let (hub, account) = (hex(&HUB_ROOT), hex(&ACCOUNT));
+    let (upper, short, sign) = (
+        hex(&[0xAB; 32]).to_uppercase(),
+        &account[1..],
+        "+1".repeat(16),
+    );
+    let long = format!("{BASE_URL}/{}", "a".repeat(255));
+    let longer = format!("{BASE_URL}/{}", "a".repeat(2048));
+    for (arguments, named) in [
+        ([&account, &account, BASE_URL], "hub root key id"),
+        ([&upper, &account, BASE_URL], "hub root key id"),
+        ([&hub, short, BASE_URL], "account id"),
+        ([&hub, &sign, BASE_URL], "account id"),
+        ([&hub, &account, "http://node.example.org"], "not_https"),
+        ([&hub, &account, "https://node.example.org:8443"], "port"),
+        ([&hub, &account, "https://203.0.113.7"], "ip_literal"),
+        ([&hub, &account, "https://node.example.org/"], "malformed"),
+        ([&hub, &account, &long], "255 bytes"),
+        ([&hub, &account, &longer], "255 bytes"),
+    ] {
+        let refused = run_connect(&pool, arguments);
+        let said = String::from_utf8(refused.stderr).unwrap();
+        assert!(!refused.status.success(), "{arguments:?}");
+        assert!(said.contains(named), "{arguments:?}: {said}");
+        assert!(refused.stdout.is_empty(), "{arguments:?}");
+    }
+    let recorded: bool = sqlx::query_scalar("SELECT to_regnamespace('node') IS NOT NULL")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!recorded);
+}
+
+/// The state a node from before the served accounts leaves names accounts in
+/// three places. The hub renews their leases after the upgrade.
+#[sqlx::test(migrations = false)]
+async fn an_upgraded_node_serves_the_accounts_of_its_state(pool: PgPool) {
+    let (dir, hub) = (TempDir::new(), hub_key());
+    let config = test_config(&dir.0, &hub);
+    Node::start(&config, &pool).await.stop().await;
+    sqlx::raw_sql(
+        "DROP TABLE node.connected_hub, node.served_accounts;
+         DELETE FROM ws_core.schema_migrations WHERE module = 'node' AND version = 2;
+         INSERT INTO storage.objects (content_id, retain_until, account)
+             VALUES (decode(repeat('01', 33), 'hex'), 9223372036854775807,
+                     decode(repeat('0a', 16), 'hex'));
+         INSERT INTO storage.account_holds (content_id, account, retain_until)
+             VALUES (decode(repeat('01', 33), 'hex'), decode(repeat('0b', 16), 'hex'),
+                     9223372036854775807);
+         INSERT INTO storage.grant_records
+             (grant_id, state, grant_expires_at, upload_id, generation, account)
+             VALUES (decode(repeat('02', 16), 'hex'), 'reserved', 9223372036854775807,
+                     decode(repeat('03', 16), 'hex'), decode(repeat('04', 16), 'hex'),
+                     decode(repeat('0c', 16), 'hex'));",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let node = Node::start(&config, &pool).await;
+    for (named_by, account) in [("object", 0x0a), ("hold", 0x0b), ("upload", 0x0c)] {
+        assert_eq!(node.lease(&hub, [account; 16]).await, Ok(()), "{named_by}");
+    }
+    let refused = Err("account_not_served".to_owned());
+    assert_eq!(node.lease(&hub, ACCOUNT).await, refused);
+    node.stop().await;
+}
+
+/// The state arrives after the node's own tables, so migration 2 found none.
+#[sqlx::test(migrations = false)]
+async fn a_node_serves_the_accounts_of_the_storage_it_adopts(pool: PgPool) {
+    let (dir, hub) = (TempDir::new(), hub_key());
+    let config = test_config(&dir.0, &hub);
+    let node = Node::start(&config, &pool).await;
+    let asked = statement(&hex(&HUB_ROOT), &hex(&ACCOUNT), BASE_URL, now()).unwrap();
+    connect(&pool, &asked).await.unwrap();
+    assert_eq!(node.upload(&hub, b"stored before").await, 204);
+    node.stop().await;
+    sqlx::raw_sql("DELETE FROM storage.provider_owner; DELETE FROM node.served_accounts")
+        .execute(&pool)
+        .await
+        .unwrap();
+    std::fs::remove_file(dir.0.join("instance")).unwrap();
+
+    ws_node::adopt(&config, pool.clone()).await.unwrap();
+    let node = Node::start(&config, &pool).await;
+    assert_eq!(node.lease(&hub, ACCOUNT).await, Ok(()));
     node.stop().await;
 }
 
@@ -223,6 +390,29 @@ async fn state_bound_to_another_id_stops_the_start(pool: PgPool) {
     assert!(refused.contains("another provider id"), "{refused}");
 }
 
+/// Runs `ws-node --connect` on the database of `pool`.
+fn run_connect(pool: &PgPool, arguments: [&str; 3]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_ws-node"))
+        .arg("--connect")
+        .args(arguments)
+        .env(
+            "DATABASE_URL",
+            pool.connect_options().to_url_lossy().as_str(),
+        )
+        .output()
+        .unwrap()
+}
+
+/// Verifies a connect code for [`ACCOUNT`] and [`HUB_ROOT`] as the hub does
+/// at `now`. Returns the provider id and the base URL it names.
+fn verify_code(code: &str, now: UnixTime, last: Option<UnixTime>) -> (ProviderId, Vec<u8>) {
+    let (signed, key) = decode_connect_code(code).unwrap();
+    let (account, hub) = (AccountId::from_bytes(ACCOUNT), KeyId::from_bytes(HUB_ROOT));
+    let verified = signed.verify(&key, &account, &hub, now, last).unwrap();
+    let base_url = verified.contents().base_url().to_vec();
+    (verified.provider_id(), base_url)
+}
+
 /// Also while the removed variable, whose refusal names the flag, is still
 /// set.
 #[sqlx::test(migrations = false)]
@@ -239,12 +429,8 @@ async fn print_provider_id_prints_the_served_id(pool: PgPool) {
     let (dir, hub) = (TempDir::new(), hub_key());
     let node = Node::start(&test_config(&dir.0, &hub), &pool).await;
     let served = node.provider().await;
-    let hex: String = served
-        .as_bytes()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    assert_eq!(String::from_utf8(printed.stdout).unwrap(), hex + "\n");
+    let served = hex(served.as_bytes()) + "\n";
+    assert_eq!(String::from_utf8(printed.stdout).unwrap(), served);
     node.stop().await;
 }
 
