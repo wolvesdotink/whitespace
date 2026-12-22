@@ -17,6 +17,10 @@ Rate limit classes of `ws-api`: reservations and account creation are `account_c
 
 The routes for an account's keys, certificates, revocations and sign-outs answer 410 `account_deleted` for a deleted account. A request signed by a key of a deleted account gets 401 `wrong_signer`, like a key the hub never knew.
 
+## A new device
+
+When the hub adds a device to an account that exists, it publishes `identity.account_keys_changed` (`ws_core::AccountKeysChanged`) in the same transaction, with the account and the new key id. The [notifications module](../notifications/README.md) wakes the account's other devices by it. The first device of an account publishes nothing, nor does an enrolment that is repeated. The event does not say what changed, so that a later change of the keys can use it. Rejected: an event per change, which every handler would treat alike.
+
 ## Account deletion
 
 **Who.** The account's root key signs an account deletion, structure type 21 (section 9.5 of the identity protocol). It names the account and this hub, and is valid for 300 seconds on each side of its signing time. A device key cannot delete an account, so a stolen phone cannot end its owner's account. A person who lost every device still holds the root key and can delete.

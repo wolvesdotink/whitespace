@@ -1,4 +1,4 @@
-//! The event of a revoked device key.
+//! The events of an account's device keys.
 
 use serde::{Deserialize, Serialize};
 use ws_protocol::{AccountId, KeyId};
@@ -20,29 +20,53 @@ pub struct DeviceRevoked {
     pub device_key_id: String,
 }
 
-impl DeviceRevoked {
-    /// The event for the key `device` of `account`.
-    pub fn new(account: &AccountId, device: &KeyId) -> Self {
-        Self {
-            account: hex(account.as_bytes()),
-            device_key_id: hex(device.as_bytes()),
+/// `identity.account_keys_changed`: something happened to the keys of an
+/// account that its holder must be able to notice on every other device.
+///
+/// The identity module publishes it when it adds a device to an account
+/// that exists, in the same transaction, which holds the account's standing
+/// lock. The device that creates an account publishes nothing. It does not
+/// say what happened: a device asks the hub, as it does when its app opens.
+/// So a later change of the keys can publish it too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountKeysChanged {
+    /// The account, as 32 lowercase hex digits.
+    pub account: String,
+    /// The id of the device key the change is about, as 64 lowercase hex
+    /// digits. That device is not told.
+    pub device_key_id: String,
+}
+
+macro_rules! device_event {
+    ($event:ident, $topic:literal) => {
+        impl $event {
+            /// The event for the key `device` of `account`.
+            pub fn new(account: &AccountId, device: &KeyId) -> Self {
+                Self {
+                    account: hex(account.as_bytes()),
+                    device_key_id: hex(device.as_bytes()),
+                }
+            }
+
+            /// The account and the device key, or `None` if the payload does
+            /// not hold them.
+            pub fn ids(&self) -> Option<(AccountId, KeyId)> {
+                let account = parse_hex(self.account.as_bytes())?;
+                let device = parse_hex(self.device_key_id.as_bytes())?;
+                Some((AccountId::from_bytes(account), KeyId::from_bytes(device)))
+            }
         }
-    }
 
-    /// The account and the device key, or `None` if the payload does not
-    /// hold them.
-    pub fn ids(&self) -> Option<(AccountId, KeyId)> {
-        let account = parse_hex(self.account.as_bytes())?;
-        let device = parse_hex(self.device_key_id.as_bytes())?;
-        Some((AccountId::from_bytes(account), KeyId::from_bytes(device)))
-    }
+        impl Event for $event {
+            const TOPIC: &'static str = $topic;
+
+            fn accounts(&self) -> Vec<AccountId> {
+                let account = parse_hex(self.account.as_bytes()).map(AccountId::from_bytes);
+                account.into_iter().collect()
+            }
+        }
+    };
 }
 
-impl Event for DeviceRevoked {
-    const TOPIC: &'static str = "identity.device_revoked";
-
-    fn accounts(&self) -> Vec<AccountId> {
-        let account = parse_hex(self.account.as_bytes()).map(AccountId::from_bytes);
-        account.into_iter().collect()
-    }
-}
+device_event!(DeviceRevoked, "identity.device_revoked");
+device_event!(AccountKeysChanged, "identity.account_keys_changed");

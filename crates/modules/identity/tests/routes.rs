@@ -466,6 +466,20 @@ async fn add_certificate_records_a_second_device(pool: PgPool) {
     let devices = keys.assert_status(StatusCode::OK)["devices"].clone();
     assert_eq!(devices.as_array().map(Vec::len), Some(2));
     assert_eq!(devices[1], body);
+
+    // One event, for the second device: none for the first, which has no
+    // other device to tell, and none for the repeats.
+    let changes: Vec<serde_json::Value> =
+        sqlx::query_scalar("SELECT payload FROM ws_core.events WHERE topic = $1")
+            .bind("identity.account_keys_changed")
+            .fetch_all(&hub.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    let new = hex(key_id(&laptop).as_bytes());
+    assert_eq!(
+        changes,
+        [json!({"account": hex(account.id.as_bytes()), "device_key_id": new})]
+    );
 }
 
 #[sqlx::test(migrations = false)]
