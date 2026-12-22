@@ -11,16 +11,22 @@ import type { AccountApi, OwnComment } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
 
+/** One send: the signed comment, and the comment the hub deletes for it. */
+type Request = { readonly comment: SignedComment; readonly replaces: string | undefined };
+
 /**
- * Where sending stands. `kept` is the comment signed for the text in the
+ * Where sending stands. `kept` is the request signed for the text in the
  * field, held after a send that did not end in the hub's yes: the hub may
- * hold it, so "Try sending again" sends the same bytes, which name the
- * same comment. A change of the text drops it, and so does a refusal that
- * holds for any comment with this text (see `keepsComment`).
+ * hold its comment, so "Try sending again" sends the same bytes with the
+ * same `replaces`, also when replacing ended meanwhile. A change of the
+ * text drops it, and so does a refusal that holds for any comment with
+ * this text (see `keepsComment`).
  */
 type Sending =
-  | { readonly kind: "open"; readonly problem: Problem | null; readonly kept: SignedComment | null }
+  | { readonly kind: "open"; readonly problem: Problem | null; readonly kept: Request | null }
   | { readonly kind: "sending" };
+
+const OPEN: Sending = { kind: "open", problem: null, kept: null };
 
 /**
  * Whether the signed comment is kept for the next send. It is dropped only
@@ -39,18 +45,16 @@ function keepsComment(problem: Problem): boolean {
     case "device_not_accepted":
     case "not_replaceable":
     case "comments_closed":
+    case "comment_deleted":
       return false;
     default:
       return true;
   }
 }
 
-/** The comment being replaced, or none. */
-export type Replacing = { readonly id: string } | null;
-
 /**
- * The text, the sending state and the comment being replaced, owned
- * together so that no effect copies one into the other. The screen calls
+ * The text, the sending state and the id of the comment being replaced,
+ * owned together so that no effect copies one into the other. The screen calls
  * this hook and hands its return value to `CommentWriter` and to
  * `OwnComments`.
  */
@@ -64,9 +68,8 @@ export function useCommentMode(
   const locales = useLocales();
   const { announcer } = storesFor(api);
   const [text, setText] = useState("");
-  const [sending, setSending] = useState<Sending>({ kind: "open", problem: null, kept: null });
-  const [replacing, setReplacing] = useState<Replacing>(null);
-  const replacingRef = useRef<Replacing>(null);
+  const [sending, setSending] = useState<Sending>(OPEN);
+  const [replacing, setReplacing] = useState<string | null>(null);
   const field = useRef<FocusTarget>(null);
   // A callback, which takes the input as the view focus moves to.
   const fieldRef = useCallback((view: FocusTarget | null) => {
@@ -84,20 +87,14 @@ export function useCommentMode(
   const language = deviceLanguages(locales.map((locale) => locale.languageTag))[0] ?? null;
 
   const fail = useCallback(
-    (problem: Problem, kept: SignedComment | null) => {
-      if (problem.kind !== "comments_closed") {
-        landing.current = button.current;
-      }
+    (problem: Problem, kept: Request | null) => {
+      if (problem.kind !== "comments_closed") landing.current = button.current;
       setSending({ kind: "open", problem, kept });
       const { id, values } = messageOf(problem);
       announcer.say(id, values);
       if (problem.kind === "not_replaceable") {
         setReplacing(null);
         onNotReplaceable();
-      }
-      if (problem.kind === "comments_closed") {
-        setReplacing(null);
-        replacingRef.current = null;
       }
     },
     [announcer, onNotReplaceable],
@@ -107,73 +104,65 @@ export function useCommentMode(
     if (sending.kind !== "open") return;
     const room = commentRoomOf(text);
     if (room.kind === "empty" || room.kind === "over") return;
-    let comment = sending.kept;
-    if (comment === null) {
+    let request = sending.kept;
+    if (request === null) {
       const signed = api.signComment(post, text, language);
       if (!signed.ok) return fail(signed.problem, null);
-      comment = signed.comment;
+      request = { comment: signed.comment, replaces: replacing ?? undefined };
     }
-    const sentReplaces = replacingRef.current?.id;
     setSending({ kind: "sending" });
-    const answer = await api.sendComment(comment, signal, sentReplaces);
+    const answer = await api.sendComment(request.comment, signal, request.replaces);
     if (signal.aborted) return;
-    if (!answer.ok) {
-      const replaceDrifted =
-        sentReplaces !== undefined && replacingRef.current?.id !== sentReplaces;
-      return fail(answer.problem, !replaceDrifted && keepsComment(answer.problem) ? comment : null);
-    }
-    const wasReplacing = sentReplaces !== undefined;
+    if (!answer.ok) return fail(answer.problem, keepsComment(answer.problem) ? request : null);
     landing.current = field.current;
     setText("");
-    setSending({ kind: "open", problem: null, kept: null });
+    setSending(OPEN);
     setReplacing(null);
-    replacingRef.current = null;
     announcer.say(
-      wasReplacing
-        ? answer.value === "published"
-          ? "comments.published"
-          : "comments.replaced"
-        : answer.value === "published"
-          ? "comments.published"
+      answer.value === "published"
+        ? "comments.published"
+        : request.replaces !== undefined
+          ? "comments.replaced"
           : "comments.sent",
     );
     onSent(answer.value);
-  }, [sending, text, api, post, language, signal, fail, announcer, onSent]);
+  }, [sending, text, replacing, api, post, language, signal, fail, announcer, onSent]);
+
+  /** Drops the problem and the kept request, unless a send runs. */
+  const reset = useCallback(
+    () => setSending((current) => (current.kind === "open" ? OPEN : current)),
+    [],
+  );
 
   const replace = useCallback(
     (comment: OwnComment) => {
-      if (sending.kind === "sending") return;
-      if (commentRoomOf(text).kind === "empty") setText(comment.text);
-      const next = { id: comment.id };
-      setReplacing(next);
-      replacingRef.current = next;
-      setSending({ kind: "open", problem: null, kept: null });
+      setText((current) => (commentRoomOf(current).kind === "empty" ? comment.text : current));
+      setReplacing(comment.id);
+      reset();
       focus(field.current);
       announcer.say("comments.replacingAnnounce");
     },
-    [sending, text, announcer],
+    [reset, announcer],
   );
 
   const cancelReplace = useCallback(() => {
     setReplacing(null);
-    replacingRef.current = null;
-    setSending((s) => (s.kind === "open" ? { kind: "open", problem: null, kept: null } : s));
+    reset();
     focus(field.current);
-  }, []);
+  }, [reset]);
 
-  const endReplace = useCallback((id: string) => {
-    if (replacingRef.current?.id !== id) return;
-    setReplacing(null);
-    replacingRef.current = null;
-    setSending((s) => (s.kind === "open" ? { kind: "open", problem: null, kept: null } : s));
-  }, []);
+  /** Ends replacing `id`, because it left or changed. A kept request stays: the hub may hold it. */
+  const endReplace = useCallback(
+    (id: string) => setReplacing((current) => (current === id ? null : current)),
+    [],
+  );
 
   const changeText = useCallback(
     (next: string) => {
       setText(next);
-      if (sending.kind === "open") setSending({ kind: "open", problem: null, kept: null });
+      reset();
     },
-    [sending],
+    [reset],
   );
 
   return {

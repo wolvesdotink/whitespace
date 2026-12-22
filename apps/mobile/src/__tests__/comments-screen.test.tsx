@@ -232,6 +232,12 @@ it.each<[string, Problem, string, string]>([
   ["a clock the hub refuses", { kind: "clock" }, en["problem.clock"], en["comments.sendAgain"]],
   ["a post that is gone", { kind: "post_gone" }, en["problem.postGone"], en["comments.send"]],
   [
+    "a comment it held and deleted",
+    { kind: "comment_deleted" },
+    en["comments.error.deleted"],
+    en["comments.send"],
+  ],
+  [
     "a deleted account",
     { kind: "account_deleted" },
     en["problem.accountDeleted"],
@@ -522,8 +528,13 @@ it("says that the earlier comment can no longer be replaced and reads the own co
   );
   expect(screen.queryByTestId("replacing-notice")).toBeNull();
   expect(screen.getByLabelText(en["comments.label"])).toHaveProp("value", "Words of o1.");
-  expect(screen.getByRole("button", { name: en["comments.send"] })).toBeEnabled();
   expect(memory.count("GET /comments/mine")).toBeGreaterThan(readsBefore);
+  // The next send is a new comment: it names no earlier one.
+  await fireEvent.press(screen.getByRole("button", { name: en["comments.send"] }));
+  await waitFor(() =>
+    expect(screen.getByTestId("announcements")).toHaveTextContent(en["comments.sent"]),
+  );
+  expect(memory.sentReplaces).toEqual(["o1", undefined]);
 });
 
 it("leaves replacing mode on cancel, drops the signed comment, and keeps the text", async () => {
@@ -608,7 +619,7 @@ it("shortens the control's name without cutting inside a character and collapses
   expect(name).toContain("a".repeat(38));
 });
 
-it("drops the signed comment when the replaced comment is deleted while a send runs", async () => {
+it("keeps the signed comment of a lost answer when the comment it replaces is deleted", async () => {
   const memory = memoryApi({
     ...world(),
     ownComments: new Map([[P, [own("o1", "rephrase", "mockery"), own("o2", "waiting")]]]),
@@ -631,8 +642,13 @@ it("drops the signed comment when the replaced comment is deleted while a send r
   await waitFor(() =>
     expect(screen.getByTestId("announcements")).toHaveTextContent(en["problem.unreachable"]),
   );
-  expect(screen.getByRole("button", { name: en["comments.send"] })).toBeEnabled();
-  expect(memory.sentReplaces).toEqual(["o1"]);
+  // The hub may hold the first try: the same request goes out again.
+  await fireEvent.press(screen.getByRole("button", { name: en["comments.sendAgain"] }));
+  expect(await screen.findByTestId("comment-problem")).toHaveTextContent(
+    en["comments.error.notReplaceable"],
+  );
+  expect(memory.sentComments).toEqual(["comment-1", "comment-1"]);
+  expect(memory.sentReplaces).toEqual(["o1", "o1"]);
 });
 
 it("fills a field that holds only white space when the replace control is pressed", async () => {
@@ -682,6 +698,20 @@ it("says why the toggle failed and offers Try again", async () => {
   expect(screen.getByTestId("comment-writer")).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
   expect(await screen.findByTestId("closed-notice")).toHaveTextContent(en["comments.closed"]);
+});
+
+it("offers no retry of a lost switch once a page says that comments are off", async () => {
+  const memory = memoryApi(authorWorld(), { pageSize: 1 });
+  memory.queue("setCommentsClosed", refused({ kind: "unreachable" }));
+  await renderComments(memory, OWN_POST, OWN);
+  await screen.findByText("Not nice.");
+  await fireEvent.press(screen.getByTestId("toggle-closed"));
+  await screen.findByTestId("toggle-problem");
+  // The hub had taken the request whose answer was lost.
+  memory.world.closedPosts.add(OWN_POST);
+  await fireEvent.press(screen.getByRole("button", { name: en["comments.loadMore"] }));
+  await screen.findByTestId("closed-notice");
+  expect(screen.queryByTestId("toggle-problem")).toBeNull();
 });
 
 it("shows the closed form for a reader", async () => {

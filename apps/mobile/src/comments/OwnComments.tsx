@@ -261,7 +261,7 @@ export function OwnComments({
             />
           )}
           {state.comments.map((comment) => {
-            const isReplacing = mode.replacing?.id === comment.id;
+            const isReplacing = mode.replacing === comment.id;
             const canReplace =
               canWrite &&
               !isReplacing &&

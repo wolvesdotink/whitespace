@@ -4,7 +4,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
-import { type FocusTarget, focus } from "../components/focus";
+import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -157,6 +157,14 @@ export function useCommentRows(
 }
 
 /**
+ * Where the author's switch stands. `failed` holds what the request asked
+ * for, so "Try again" asks for the same.
+ */
+type Switching =
+  | { readonly kind: "idle" | "running" | "done" | "gone" }
+  | { readonly kind: "failed"; readonly problem: Problem; readonly closed: boolean };
+
+/**
  * The published comments under one post, oldest first as the hub orders
  * them, in pages. Each shows only once the client core verified it, so the
  * hub cannot put words in a writer's mouth; a comment that fails is left
@@ -268,29 +276,33 @@ export function CommentsScreen({
   );
   const authored = author === api.account;
 
-  // The toggle: the author turns comments off or on.
-  const [toggling, setToggling] = useState(false);
-  const [toggleProblem, setToggleProblem] = useState<Problem | null>(null);
-  const [toggleGone, setToggleGone] = useState(false);
-  const toggleClosed = useCallback(async () => {
-    setToggling(true);
-    setToggleProblem(null);
-    setToggleGone(false);
-    const next = !closed;
-    const answer = await api.setCommentsClosed(post, next);
-    if (stop.signal.aborted) return;
-    setToggling(false);
-    if (!answer.ok) {
-      setToggleProblem(answer.problem);
-      return;
-    }
-    if (answer.value === "gone") {
-      setToggleGone(true);
-      return;
-    }
-    list.setMeta({ closed: next });
-    announcer.say(next ? "comments.turnedOff" : "comments.turnedOn");
-  }, [api, post, closed, stop.signal, list, announcer]);
+  const [switching, setSwitching] = useState<Switching>({ kind: "idle" });
+  const toggle = useRef<FocusTarget>(null);
+  // The browser drops the focus of a disabled button, and that of "Try
+  // again" when its notice leaves: it goes back to the switch.
+  useEffect(() => {
+    if (switching.kind !== "idle" && switching.kind !== "running") refocus(toggle.current);
+  }, [switching]);
+  const setClosed = useCallback(
+    async (next: boolean) => {
+      setSwitching({ kind: "running" });
+      const answer = await api.setCommentsClosed(post, next);
+      if (stop.signal.aborted) return;
+      if (!answer.ok) {
+        setSwitching({ kind: "failed", problem: answer.problem, closed: next });
+        return;
+      }
+      setSwitching({ kind: answer.value });
+      if (answer.value === "gone") return;
+      list.setMeta({ closed: next });
+      announcer.say(next ? "comments.turnedOff" : "comments.turnedOn");
+    },
+    [api, post, stop.signal, list, announcer],
+  );
+  // A request whose answer was lost may have reached the hub: once the
+  // list says what it asked for, nothing is left to try again.
+  const failedSwitch =
+    switching.kind === "failed" && switching.closed !== closed ? switching : null;
 
   const hideComment = useCallback(
     async (id: string) => {
@@ -348,13 +360,13 @@ export function CommentsScreen({
   useEffect(() => {
     if (mode.replacing === null) return;
     if (closed) {
-      mode.endReplace(mode.replacing.id);
+      mode.endReplace(mode.replacing);
       return;
     }
     if (ownShown.kind !== "ready") return;
-    const found = ownShown.comments.find((c) => c.id === mode.replacing?.id);
+    const found = ownShown.comments.find((c) => c.id === mode.replacing);
     if (found === undefined || (found.state !== "rephrase" && found.state !== "unreviewable")) {
-      mode.endReplace(mode.replacing.id);
+      mode.endReplace(mode.replacing);
     }
   }, [ownShown, mode, closed]);
   const title = intl.formatMessage({ id: "comments.title" });
@@ -375,27 +387,28 @@ export function CommentsScreen({
                   {...linkTo(hiddenCommentsHref(post))}
                 />
                 <PillButton
+                  ref={toggle}
                   testID="toggle-closed"
                   label={intl.formatMessage({
                     id: closed ? "comments.turnOn" : "comments.turnOff",
                   })}
                   active={closed}
-                  disabled={toggling}
-                  onPress={() => void toggleClosed()}
+                  disabled={switching.kind === "running"}
+                  onPress={() => void setClosed(!closed)}
                 />
               </View>
             )}
-            {toggleProblem !== null && (
+            {failedSwitch !== null && (
               <ProblemNotice
                 testID="toggle-problem"
-                problem={toggleProblem}
+                problem={failedSwitch.problem}
                 action={{
                   label: intl.formatMessage({ id: "common.tryAgain" }),
-                  onPress: () => void toggleClosed(),
+                  onPress: () => void setClosed(failedSwitch.closed),
                 }}
               />
             )}
-            {toggleGone && (
+            {switching.kind === "gone" && (
               <Notice
                 testID="toggle-problem"
                 text={intl.formatMessage({ id: "comments.hiddenPostGone" })}
