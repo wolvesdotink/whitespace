@@ -230,7 +230,7 @@ export function statementText(statement: Statement): StatementText {
   // of them stands for a content without words or another outcome.
   if (removal !== null) {
     const content = removal;
-    const parts = statement.withheld_fields ?? [];
+    const parts: readonly string[] = statement.withheld_fields ?? [];
     const removedSome = content !== "profile" || parts.length > 0;
     if (reversedAt !== null) {
       decision.push({ id: "statements.reversed", values: { date: dateOf(reversedAt) } });
@@ -241,7 +241,9 @@ export function statementText(statement: Statement): StatementText {
       decision.push({ id: "statements.removed", values: { date, content } });
     } else if (removedSome) {
       for (const field of parts) {
-        decision.push({ id: "statements.removedField", values: { date, field } });
+        const named = field === "handle" || field === "display_name" || field === "bio";
+        known.push(named);
+        if (named) decision.push({ id: "statements.removedField", values: { date, field } });
       }
     } else {
       decision.push({ id: "statements.removedNothing", values: { date } });

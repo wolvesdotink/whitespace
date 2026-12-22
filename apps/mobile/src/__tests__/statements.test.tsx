@@ -246,6 +246,11 @@ describe("the sentences of a statement", () => {
       { content: COMMENT_REF, media_delisted: true },
       ["statements.mediaDelisted", "statements.mediaKept"],
     ],
+    [
+      "part of a profile",
+      { ...ABOUT_PROFILE, withheld_fields: ["pronouns"] },
+      ["statements.removedField", "statements.removedNothing"],
+    ],
   ])("show an unknown %s as nothing else, and say the decision is not whole", (_, change, gone) => {
     const text = statementText(statement(change));
     const all = allIds(text);
