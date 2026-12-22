@@ -16,8 +16,10 @@
 
 `directory-v1.json` holds the test vectors for version 1 of the key directory: hub key certificates and the keyring, key standing answers, root key statements and pinning, provider entries, and the signer standing that post verification resolves from them. Section 17 of [docs/protocol/directory.md](../../../../docs/protocol/directory.md) explains it.
 
-The files other than `identity-export-v1.json` are generated from fixed key seeds with deterministic ML-DSA signing, so generating them again gives the same bytes. The tests `tests/vectors.rs`, `tests/identity_vectors.rs`, `tests/post_vectors.rs`, `tests/comment_vectors.rs`, `tests/story_vectors.rs`, `tests/http_vectors.rs` and `tests/directory_vectors.rs` fail when a committed file differs from what its generator produces. After a deliberate format change, regenerate them with:
+`messaging-v1.json` holds the test vectors for the MLS key certificate of version 1 of the messaging protocol: signing, parsing and verification. Section 16 of [docs/protocol/messaging.md](../../../../docs/protocol/messaging.md) lists the vectors it will need; the certificate cases exist, the rest do not yet. The test `tests/messaging_vectors.rs` checks it.
+
+The files other than `identity-export-v1.json` are generated from fixed key seeds with deterministic ML-DSA signing, so generating them again gives the same bytes. The tests `tests/vectors.rs`, `tests/identity_vectors.rs`, `tests/post_vectors.rs`, `tests/comment_vectors.rs`, `tests/story_vectors.rs`, `tests/http_vectors.rs`, `tests/directory_vectors.rs` and `tests/messaging_vectors.rs` fail when a committed file differs from what its generator produces. After a deliberate format change, regenerate them with:
 
 ```sh
-WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test vectors --test identity_vectors --test identity_export_vectors --test post_vectors --test comment_vectors --test story_vectors --test http_vectors --test directory_vectors
+WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test vectors --test identity_vectors --test identity_export_vectors --test post_vectors --test comment_vectors --test story_vectors --test http_vectors --test directory_vectors --test messaging_vectors
 ```
