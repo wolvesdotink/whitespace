@@ -19,12 +19,17 @@ mock_provider "hcloud" {
   }
 }
 
+variables {
+  backup          = { ssh_public_keys = ["ssh-ed25519 AAAA example"] }
+  backup_password = "a-value-for-the-mock"
+}
+
 run "the_defaults_plan" {
   command = plan
 
   assert {
-    condition     = length(hcloud_server.pool) == 2
-    error_message = "The defaults declare one hub, one worker and no reviewer."
+    condition     = keys(hcloud_server.pool) == ["hub-1"]
+    error_message = "The defaults declare one hub, which runs the worker too, and no reviewer."
   }
   assert {
     condition     = length(hcloud_firewall.role["hub"].rule) == 1 && length(hcloud_firewall.role["database"].rule) == 0
@@ -43,17 +48,18 @@ run "a_pool_above_its_maximum_is_refused" {
 run "a_pool_below_its_minimum_is_refused" {
   command = plan
   variables {
-    worker = { size = 0 }
+    hub = { size = 0 }
   }
-  expect_failures = [var.worker]
+  expect_failures = [var.hub]
 }
 
 run "a_location_outside_germany_and_finland_is_refused" {
   command = plan
   variables {
     database = { location = "ash" }
+    backup   = { location = "sin", ssh_public_keys = [] }
   }
-  expect_failures = [var.database]
+  expect_failures = [var.database, var.backup]
 }
 
 run "ssh_opens_only_to_the_named_addresses" {
