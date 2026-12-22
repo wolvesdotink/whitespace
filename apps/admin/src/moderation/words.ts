@@ -384,6 +384,8 @@ export function decisionNotes(
   if (decision.suspended_until != null) {
     const until = decision.suspended_until * 1000;
     notes.push([reversed ? "case.suspension_reversed" : "case.suspended", { kind, until }]);
+    const count = decision.counted_removals ?? null;
+    if (count !== null && !reversed) notes.push(["case.counted_removals", { count }]);
   }
   if (basis !== null)
     notes.push([reversed ? "case.closing_reversed" : "case.account_closed", { kind, basis }]);

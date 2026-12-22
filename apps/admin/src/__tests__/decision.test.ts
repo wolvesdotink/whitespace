@@ -32,7 +32,9 @@ import {
   sanctionOf,
 } from "../moderation/complaint";
 import {
+  type AuthorRecord,
   bodyOf,
+  type Closing,
   caseOutcomesFor,
   type Draft,
   EMPTY_DRAFT,
@@ -41,6 +43,7 @@ import {
   type Format,
   type NewDecision,
   offeredFields,
+  offeredSanctions,
   offersDelisting,
   outcomeHintOf,
   questionOf,
@@ -74,6 +77,7 @@ const t: Format = (id, values) => intl.formatMessage({ id }, values);
 const why = "The post calls for violence.";
 const draft = (fields: Partial<Draft>): Draft => ({ ...EMPTY_DRAFT, explanation: why, ...fields });
 const illegal = { outcome: "removed", ground: "illegal", law: "Section 130" } as const;
+const guideline = { outcome: "removed", ground: "guideline", rule: "spam" } as const;
 const suspends = { sanction: "suspend", days: "9" } as const;
 const closes = { sanction: "close", closing: "grave" } as const;
 
@@ -169,11 +173,18 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
   ],
   [
     "a removal against the guideline, with whatever one against the law takes left over",
-    draft({ ...illegal, ...suspends, ground: "guideline", rule: "spam", delist: true }),
-    {
-      ok: true,
-      body: { outcome: "removed", ground: "guideline", rule: "spam", explanation: why },
-    },
+    draft({ ...illegal, ground: "guideline", rule: "spam", delist: true }),
+    { ok: true, body: { ...guideline, explanation: why } },
+  ],
+  [
+    "a removal against the guideline that suspends the author",
+    draft({ ...guideline, ...suspends }),
+    { ok: true, body: { ...guideline, suspend_until: NOW + 9 * DAY, explanation: why } },
+  ],
+  [
+    "a removal against the guideline that closes the author's account",
+    draft({ ...guideline, sanction: "close", closing: "after_suspension" }),
+    { ok: true, body: { ...guideline, close_account: "after_suspension", explanation: why } },
   ],
   [
     "appeal upheld, with whatever a removal would take left over",
@@ -244,6 +255,22 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
   ],
 ])("the form's body for %s", (_, given, expected, content = aPost) => {
   expect(bodyOf(given, content, NOW)).toEqual(expected);
+});
+
+const record = (suspend_on: AuthorRecord["suspend_on"], suspended: boolean): AuthorRecord => ({
+  removals: [],
+  suspend_on,
+  suspended,
+});
+test.each<[string, AuthorRecord | null, Draft["ground"], boolean, readonly Closing[]]>([
+  ["no ground yet", record(["illegal", "guideline"], true), null, false, []],
+  ["no author", null, "illegal", false, []],
+  ["illegal, no warning", record([], false), "illegal", false, ["grave"]],
+  ["illegal, all of it", record(["illegal"], true), "illegal", true, ["after_suspension", "grave"]],
+  ["guideline, too few warnings", record(["illegal"], false), "guideline", false, []],
+  ["guideline, all of it", record(["guideline"], true), "guideline", true, ["after_suspension"]],
+])("the form offers what the hub would take: %s", (_, given, ground, suspend, closings) => {
+  expect(offeredSanctions(ground, given)).toEqual({ suspend, closings });
 });
 
 test.each<[string, number | null]>([
@@ -370,6 +397,11 @@ test.each<[string, ApiError, Sent<Field>]>([
     "no_prior_warning, which proves the case is still open",
     problem(409, "no_prior_warning"),
     { kind: "refused", refusal: "decide.no_prior_warning", certain: true },
+  ],
+  [
+    "no_repeated_breaches, which proves the case is still open",
+    problem(409, "no_repeated_breaches"),
+    { kind: "refused", refusal: "decide.no_repeated_breaches", certain: true },
   ],
   [
     "no_prior_suspension, which proves the case is still open",
@@ -825,13 +857,20 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
     "comment",
   ],
   [
-    "a removal of a profile that says other words, which suspended its owner",
-    decision({ outcome: "removed", withheld: false, fields: ["bio"], suspended_until: NOW }),
+    "a removal of a profile that says other words, which suspended its owner for repeated breaches",
+    decision({
+      outcome: "removed",
+      withheld: false,
+      fields: ["bio"],
+      suspended_until: NOW,
+      counted_removals: 2,
+    }),
     false,
     [
       "Nothing was withheld: the profile no longer had the reported words, or was gone, when the case was decided.",
       "Not hidden, because the profile no longer had the reported words there: Bio.",
       "With this decision the hub suspended the account of the profile's owner until Thursday, January 1, 2026, 12:00 AM.",
+      "The suspension rests on repeated breaches of the guideline: 2 earlier removals of this person's content counted.",
     ],
     "profile",
   ],

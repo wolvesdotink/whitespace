@@ -136,7 +136,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                     caseId={caseId}
                     content={content}
                     startedBy={read.started_by}
-                    hasAuthor={read.content.author != null}
+                    record={read.author_record ?? null}
                     onDecided={(decision) => {
                       // The hub's answer is the decision the case now holds:
                       // no second read, which the staff log would record.
