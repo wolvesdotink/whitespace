@@ -1,23 +1,51 @@
-//! Spike: MLS (RFC 9420) with the pure post-quantum cipher suite.
+//! MLS (RFC 9420) with the pure post-quantum cipher suite.
 //!
-//! This crate answers one question with running code: can OpenMLS run
+//! This crate runs OpenMLS with
 //! `MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87` (code point `0x0022` in
-//! draft-ietf-mls-pq-ciphersuites-08) today, on every target our apps build
-//! for? The tests in `tests/` run a small group end to end. The findings and
-//! the recommendation are in `docs/decisions/0002-mls.md`.
-//!
-//! It is a spike, not the messaging module. It has no storage beyond the
-//! in-memory store OpenMLS ships, no delivery service and no bindings.
+//! draft-ietf-mls-pq-ciphersuites-08) and ties MLS credentials to the
+//! identity protocol through the MLS key certificate (messaging section
+//! 5.2). It has no storage beyond the in-memory store OpenMLS ships, no
+//! delivery service and no bindings.
 //!
 //! # What it offers
 //!
 //! - [`CIPHERSUITE`]: the one cipher suite we allow, and [`capabilities`],
-//!   the leaf capabilities that advertise only that suite.
+//!   the leaf capabilities that advertise only that suite and the MLS key
+//!   certificate extension.
 //! - [`DeviceSigner`]: an OpenMLS signer backed by a `ws-crypto` ML-DSA-87
 //!   [`SigningKey`]. OpenMLS never sees the secret key.
+//! - [`new_mls_identity`]: generates an MLS signing key, certifies it with
+//!   a device key, and returns the signer, the credential, and the leaf
+//!   extension that carries the certificate.
+//! - [`verify_leaf`]: the seven checks of messaging section 5.3 on one
+//!   leaf of the ratchet tree.
+//! - [`verify_all_leaves`]: runs [`verify_leaf`] on every leaf in a group.
+//! - [`verify_staged_commit_leaves`]: runs the same checks on every leaf a
+//!   staged commit brings in, before the merge: added leaves, updated
+//!   leaves and the leaf in the committer's update path.
 //! - [`ensure_post_quantum`]: checks that a group, and every member in it,
-//!   uses only post-quantum and symmetric algorithms, and that the group
-//!   has no external senders.
+//!   uses only post-quantum and symmetric algorithms, that the group has
+//!   no external senders, and that every member's capabilities list the
+//!   certificate extension.
+//!
+//! # What a client must call and in which order
+//!
+//! After processing a message with `MlsGroup::process_message`:
+//!
+//! 1. If the result is a `StagedCommitMessage`, call
+//!    [`verify_staged_commit_leaves`] on the staged commit. If it fails,
+//!    do not merge the commit: the sender or an added member has a bad
+//!    credential. The group stays at the previous epoch.
+//! 2. Merge the staged commit with `MlsGroup::merge_staged_commit`.
+//! 3. Call [`ensure_post_quantum`] on the merged group.
+//!
+//! After joining through a welcome:
+//!
+//! 1. Call [`verify_all_leaves`] on the group.
+//! 2. Call [`ensure_post_quantum`] on the group.
+//!
+//! Nothing in OpenMLS forces a client to call these. A client that skips
+//! them accepts leaves whose certificates may be invalid.
 //!
 //! # Algorithms
 //!
@@ -26,15 +54,41 @@
 //! AES-256-GCM, SHA-384 and ML-DSA-87 verification. `ws-crypto` signs.
 //! This crate contains no algorithm code of its own.
 
+// Bytes from strangers reach this crate. In code outside tests, no index,
+// slice, arithmetic, cast or call in the lists of clippy.toml may panic or
+// wrap: use get, checked_*, try_from and iterators. See docs/engineering.md,
+// "Types that refuse wrong states".
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros
+    )
+)]
+
 use openmls::prelude::{
-    BasicCredential, Capabilities, Ciphersuite, CredentialType, CredentialWithKey, MlsGroup,
-    SignaturePublicKey, SignatureScheme,
+    BasicCredential, Capabilities, Ciphersuite, CredentialType, CredentialWithKey, ExtensionType,
+    LeafNode, MlsGroup, Sender, SignaturePublicKey, SignatureScheme, StagedCommit,
+    UnknownExtension,
 };
 use openmls_traits::{
     signatures::{Signer, SignerError},
     types::{AeadType, HashType, HpkeAeadType, HpkeKdfType, HpkeKemType},
 };
 use ws_crypto::{SignatureAlgorithm, SigningContext, SigningKey, VerifyingKey};
+use ws_protocol::identity::{MlsKeyCertificate, SignedMlsKeyCertificate};
+use ws_protocol::post::KeyStatus;
+use ws_protocol::{AccountId, Signed, UnixTime};
 
 /// The cipher suite of every Whitespace group.
 ///
@@ -42,6 +96,19 @@ use ws_crypto::{SignatureAlgorithm, SigningContext, SigningKey, VerifyingKey};
 /// Code point `0x0022`, from draft-ietf-mls-pq-ciphersuites-08. The code
 /// point is not final until the draft becomes an RFC.
 pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87;
+
+/// The MLS key certificate leaf extension type (`0xF001`).
+///
+/// This is a private-use code point of the MLS extension type registry.
+/// Every leaf carries the MLS key certificate in an extension of this
+/// type, and every member's capabilities must list it (messaging section
+/// 5.4). The certificate bytes are the signed envelope of the MLS key
+/// certificate (messaging section 5.2), as `ws-protocol` serializes it.
+pub const CERTIFICATE_EXTENSION_TYPE: ExtensionType = ExtensionType::Unknown(0xF001);
+
+/// The `u16` value of [`CERTIFICATE_EXTENSION_TYPE`], for OpenMLS calls
+/// that take the raw code point.
+const CERTIFICATE_EXTENSION_TYPE_ID: u16 = 0xF001;
 
 /// The FIPS 204 context for MLS signatures.
 ///
@@ -85,18 +152,37 @@ pub enum Error {
     /// The OpenMLS provider could not start.
     #[error("the OpenMLS provider could not start")]
     Provider,
+
+    /// The credential is not a basic credential.
+    #[error("leaf {0}: credential is not basic")]
+    NotBasicCredential(u32),
+
+    /// The credential identity is not 16 bytes.
+    #[error("leaf {0}: identity is not 16 bytes")]
+    BadIdentityLength(u32),
+
+    /// The leaf does not carry the MLS key certificate extension.
+    #[error("leaf {0}: missing certificate extension 0xF001")]
+    MissingCertificateExtension(u32),
+
+    /// The MLS key in the certificate differs from the leaf signature key.
+    #[error("leaf {0}: certificate MLS key differs from leaf key")]
+    CertificateKeyMismatch(u32),
+
+    /// The certificate failed to parse or verify (wraps the protocol error).
+    #[error("leaf {0}: {1}")]
+    CertificateInvalid(u32, ws_protocol::Error),
 }
 
 /// The leaf capabilities every Whitespace client advertises.
 ///
-/// They list [`CIPHERSUITE`] and nothing else, and basic credentials only.
-/// Without this, OpenMLS would advertise whatever it derives from the leaf,
-/// and a later version could widen that list.
+/// They list [`CIPHERSUITE`], extension type `0xF001` (the MLS key
+/// certificate), and basic credentials only.
 pub fn capabilities() -> Capabilities {
     Capabilities::new(
         None,
         Some(&[CIPHERSUITE]),
-        None,
+        Some(&[CERTIFICATE_EXTENSION_TYPE]),
         None,
         Some(&[CredentialType::Basic]),
     )
@@ -163,7 +249,247 @@ impl Signer for DeviceSigner {
 
 /// Drops the leading `ws-crypto` tag byte.
 fn untagged(encoded: &[u8]) -> &[u8] {
-    encoded.get(1..).unwrap_or_default()
+    match encoded.split_first() {
+        Some((_, rest)) => rest,
+        None => &[],
+    }
+}
+
+/// A device's MLS identity: the signer, the credential, and the leaf
+/// extension that carries the MLS key certificate.
+pub struct MlsIdentity {
+    /// The MLS signer, backed by a fresh ML-DSA-87 key.
+    pub signer: DeviceSigner,
+    /// A basic credential whose identity is the 16-byte account id.
+    pub credential: CredentialWithKey,
+    /// The leaf extension `0xF001` that carries the signed MLS key
+    /// certificate.
+    pub leaf_extensions: openmls::prelude::Extensions<LeafNode>,
+}
+
+/// Generates a device's MLS identity.
+///
+/// 1. Generates a fresh ML-DSA-87 MLS signing key.
+/// 2. Has `device_key` certify it as an MLS key for `account` at time
+///    `now`.
+/// 3. Returns the signer, the basic credential with the account id as
+///    identity, and the leaf extension with the signed certificate.
+///
+/// # Errors
+///
+/// [`Error::CertificateInvalid`] with the protocol's error if the
+/// certificate cannot be made or signed, for example
+/// `UnsupportedAlgorithm` when `device_key` is not ML-DSA-65.
+pub fn new_mls_identity(
+    device_key: &SigningKey,
+    account: AccountId,
+    now: UnixTime,
+) -> Result<MlsIdentity, Error> {
+    let mls_key = SigningKey::generate(SignatureAlgorithm::MlDsa87).map_err(|_| Error::Provider)?;
+    let signer = DeviceSigner::new(mls_key)?;
+
+    let certificate = MlsKeyCertificate::new(account, signer.verifying_key().as_bytes(), now)
+        .map_err(|e| Error::CertificateInvalid(0, e))?;
+
+    let signed = certificate
+        .sign(device_key)
+        .map_err(|e| Error::CertificateInvalid(0, e))?;
+
+    let cert_bytes = signed.as_bytes().to_vec();
+    let leaf_extensions =
+        openmls::prelude::Extensions::single(openmls::prelude::Extension::Unknown(
+            CERTIFICATE_EXTENSION_TYPE_ID,
+            UnknownExtension(cert_bytes),
+        ))
+        .map_err(|_| Error::Provider)?;
+
+    let credential = signer.credential(account.as_bytes().to_vec());
+
+    Ok(MlsIdentity {
+        signer,
+        credential,
+        leaf_extensions,
+    })
+}
+
+/// The standing of a device key, as the directory answered.
+pub struct DeviceKeyAnswer<'a> {
+    /// The device key.
+    pub key: &'a VerifyingKey,
+    /// The account the key acts for.
+    pub account: AccountId,
+    /// Whether the key is revoked.
+    pub status: KeyStatus,
+}
+
+/// Checks one leaf against the seven steps of messaging section 5.3.
+///
+/// The checks, in the order this function runs them:
+///
+/// 1. The credential is basic.
+/// 2. The identity is 16 bytes: the account the leaf claims.
+/// 3. The leaf carries extension `0xF001`, and it parses as a signed
+///    certificate.
+/// 6. The signer is a device key of the claimed account: the directory's
+///    account for the signer is that account, and the key is not revoked.
+/// 7. The certificate verifies under the signer's key (messaging section
+///    5.2).
+/// 4. The certificate names the claimed account.
+/// 5. The certificate's MLS key is the leaf's signature key.
+///
+/// Steps 4, 7 and the revocation half of step 6 are inside
+/// `messaging_key::verify`.
+///
+/// `lookup` is the directory: for the key id that signed the certificate
+/// it answers the device key, the account that key acts for and whether
+/// it is revoked, or `None` for a key id it does not know. The account in
+/// the answer must come from the directory, never from the leaf: it is
+/// what stops a device of one account from certifying a key under
+/// another account's name. `now` is the verifier's current time. This
+/// crate reads no directory and no clock.
+///
+/// # Errors
+///
+/// One of the leaf-check errors, with the leaf index.
+pub fn verify_leaf<'a>(
+    leaf: &LeafNode,
+    leaf_index: u32,
+    lookup: &dyn Fn(&ws_protocol::KeyId) -> Option<DeviceKeyAnswer<'a>>,
+    now: UnixTime,
+) -> Result<(), Error> {
+    let claim = LeafClaim::read(leaf, leaf_index)?;
+    let answer = lookup(&claim.certificate.signer_key_id()).ok_or(Error::CertificateInvalid(
+        leaf_index,
+        ws_protocol::Error::WrongSigner,
+    ))?;
+    claim.check(leaf, leaf_index, &answer, now)
+}
+
+/// What a leaf claims before the directory is asked: the account in its
+/// credential and the certificate in its extension (steps 1 to 3).
+struct LeafClaim {
+    account: AccountId,
+    certificate: SignedMlsKeyCertificate,
+}
+
+impl LeafClaim {
+    fn read(leaf: &LeafNode, leaf_index: u32) -> Result<Self, Error> {
+        // Step 1: basic credential.
+        if leaf.credential().credential_type() != CredentialType::Basic {
+            return Err(Error::NotBasicCredential(leaf_index));
+        }
+
+        // Step 2: the identity is the 16 bytes of an account id.
+        let identity = <[u8; 16]>::try_from(leaf.credential().serialized_content())
+            .map_err(|_| Error::BadIdentityLength(leaf_index))?;
+
+        // Step 3: the leaf carries extension 0xF001.
+        let extension = leaf
+            .extensions()
+            .unknown(CERTIFICATE_EXTENSION_TYPE_ID)
+            .ok_or(Error::MissingCertificateExtension(leaf_index))?;
+        let certificate = Signed::from_bytes(&extension.0)
+            .map_err(|e| Error::CertificateInvalid(leaf_index, e))?;
+
+        Ok(Self {
+            account: AccountId::from_bytes(identity),
+            certificate,
+        })
+    }
+
+    /// Steps 4 to 7, with the directory's answer for the certificate's
+    /// signer.
+    fn check(
+        &self,
+        leaf: &LeafNode,
+        leaf_index: u32,
+        signer: &DeviceKeyAnswer<'_>,
+        now: UnixTime,
+    ) -> Result<(), Error> {
+        // Step 6: the signer is a device of the account the credential
+        // names. Without this a device of one account could certify a key
+        // under another account's name.
+        if signer.account != self.account {
+            return Err(Error::CertificateInvalid(
+                leaf_index,
+                ws_protocol::Error::WrongSigner,
+            ));
+        }
+
+        // Steps 7, 4 and the rest of 6: the signature, the account the
+        // certificate names, its time and the device key's standing.
+        let verified = self
+            .certificate
+            .verify(signer.key, &self.account, signer.status, now)
+            .map_err(|e| Error::CertificateInvalid(leaf_index, e))?;
+
+        // Step 5: the certified MLS key is the key this leaf signs with.
+        let certified = untagged(verified.contents().mls_key().as_bytes());
+        if certified != leaf.signature_key().as_slice() {
+            return Err(Error::CertificateKeyMismatch(leaf_index));
+        }
+        Ok(())
+    }
+}
+
+/// Checks every leaf in a group (messaging section 5.3).
+///
+/// Call this after joining through a welcome, once the ratchet tree is
+/// available. `lookup` resolves each certificate's signer key id to the
+/// device key and its standing; return `None` for an unknown key id.
+///
+/// # Errors
+///
+/// The first leaf that fails, with its leaf index.
+pub fn verify_all_leaves<'a>(
+    group: &MlsGroup,
+    lookup: &dyn Fn(&ws_protocol::KeyId) -> Option<DeviceKeyAnswer<'a>>,
+    now: UnixTime,
+) -> Result<(), Error> {
+    for member in group.members() {
+        let leaf = group
+            .public_group()
+            .leaf(member.index)
+            .ok_or(Error::NotBasicCredential(member.index.u32()))?;
+        verify_leaf(leaf, member.index.u32(), lookup, now)?;
+    }
+    Ok(())
+}
+
+/// Checks every leaf a staged commit brings into the group, before the
+/// merge (messaging section 5.3): the leaves of its Add proposals, of its
+/// Update proposals, and the leaf in the committer's own update path,
+/// which is also how an external commit enters.
+///
+/// Call this after `MlsGroup::process_message` returns a staged commit
+/// and before `merge_staged_commit`. If this fails, do not merge: the
+/// group stays at the previous epoch.
+///
+/// # Errors
+///
+/// The first bad leaf. The index is the sender's leaf for an Update
+/// proposal and 0 for an added leaf and for the path's leaf, whose place
+/// in the tree the staged commit does not give.
+pub fn verify_staged_commit_leaves<'a>(
+    commit: &StagedCommit,
+    lookup: &dyn Fn(&ws_protocol::KeyId) -> Option<DeviceKeyAnswer<'a>>,
+    now: UnixTime,
+) -> Result<(), Error> {
+    for add in commit.add_proposals() {
+        let leaf = add.add_proposal().key_package().leaf_node();
+        verify_leaf(leaf, 0, lookup, now)?;
+    }
+    for update in commit.update_proposals() {
+        let index = match update.sender() {
+            Sender::Member(index) => index.u32(),
+            _ => 0,
+        };
+        verify_leaf(update.update_proposal().leaf_node(), index, lookup, now)?;
+    }
+    if let Some(leaf) = commit.update_path_leaf_node() {
+        verify_leaf(leaf, 0, lookup, now)?;
+    }
+    Ok(())
 }
 
 /// Whether every algorithm of `ciphersuite` is post-quantum or symmetric.
@@ -200,7 +526,7 @@ pub fn is_post_quantum(ciphersuite: Ciphersuite) -> bool {
 
 /// Checks that `group` uses only post-quantum and symmetric algorithms.
 ///
-/// It checks five things, in this order:
+/// It checks six things, in this order:
 ///
 /// - The group cipher suite is [`CIPHERSUITE`] and passes
 ///   [`is_post_quantum`].
@@ -213,6 +539,8 @@ pub fn is_post_quantum(ciphersuite: Ciphersuite) -> bool {
 ///   types, such as X.509, could carry a classical certificate chain.
 /// - Every member advertises only post-quantum cipher suites, apart from
 ///   GREASE values, which carry no algorithm.
+/// - Every member's capabilities list extension type `0xF001` (messaging
+///   section 5.4).
 ///
 /// It does not check:
 ///
@@ -251,7 +579,7 @@ pub fn ensure_post_quantum(group: &MlsGroup) -> Result<(), Error> {
     }
     for member in group.members() {
         let index = member.index.u32();
-        let mut tagged = Vec::with_capacity(1 + member.signature_key.len());
+        let mut tagged = Vec::with_capacity(member.signature_key.len().saturating_add(1));
         tagged.push(ML_DSA_87_VERIFYING_KEY_TAG);
         tagged.extend_from_slice(&member.signature_key);
         let key = VerifyingKey::from_bytes(&tagged).map_err(|_| {
@@ -284,6 +612,15 @@ pub fn ensure_post_quantum(group: &MlsGroup) -> Result<(), Error> {
                     )));
                 }
             }
+        }
+        if !leaf
+            .capabilities()
+            .extensions()
+            .contains(&CERTIFICATE_EXTENSION_TYPE)
+        {
+            return Err(Error::NotPostQuantum(format!(
+                "leaf {index} does not list extension 0xF001 in capabilities"
+            )));
         }
     }
     Ok(())

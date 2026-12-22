@@ -17,7 +17,8 @@
 mod support;
 
 use openmls::prelude::tls_codec::Serialize as _;
-use support::{Client, serialize_key_package};
+use support::{CertifiedClient, serialize_key_package};
+use ws_protocol::AccountId;
 
 const APPLICATION_PLAINTEXT_LEN: usize = 100;
 
@@ -31,16 +32,29 @@ struct Sizes {
     application_overhead: usize,
 }
 
+fn test_account(n: u8) -> AccountId {
+    let mut bytes = [0u8; 16];
+    bytes[15] = n;
+    AccountId::from_bytes(bytes)
+}
+
 /// Builds a group of `members`, the last of them added in a commit of its
 /// own, then removes one member.
 fn measure(members: usize) -> Sizes {
     assert!(members >= 2);
-    let mut a = Client::new(b"a/0");
+    let mut a = CertifiedClient::new(test_account(0));
     a.create_group();
 
     // Everyone but A and the last member, in one commit.
     let others: Vec<_> = (1..members - 1)
-        .map(|i| Client::new(format!("member/{i}").as_bytes()).key_package())
+        .map(|i| {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "test with small member counts"
+            )]
+            let c = CertifiedClient::new(test_account(i as u8));
+            c.key_package()
+        })
         .collect();
     if !others.is_empty() {
         a.add(&others);
@@ -48,7 +62,11 @@ fn measure(members: usize) -> Sizes {
 
     // The last member: a commit that adds one member to a group of
     // `members - 1`, and the welcome for it.
-    let mut last = Client::new(b"last/0");
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "test with small member counts"
+    )]
+    let mut last = CertifiedClient::new(test_account((members - 1) as u8));
     let key_package = last.key_package();
     let key_package_len = serialize_key_package(&key_package).len();
     let (add_commit, welcome) = a.add(&[key_package]);
@@ -117,15 +135,24 @@ fn print(rows: &[Sizes]) {
 
 /// Checks what does not depend on the group size.
 ///
-/// A key package is two ML-KEM-1024 public keys (the init key and the leaf
-/// encryption key), one ML-DSA-87 public key and two ML-DSA-87 signatures,
-/// plus about 50 bytes. An application message carries one encrypted
-/// ML-DSA-87 signature and about 80 bytes of framing. These values hold as
-/// long as the identity in the credential has the same length.
+/// A key package carries the MLS key certificate (about 5,971 bytes) in
+/// the leaf extension. It has two ML-KEM-1024 public keys (the init key
+/// and the leaf encryption key), one ML-DSA-87 public key and two
+/// ML-DSA-87 signatures, plus about 50 bytes of framing. An application
+/// message carries one encrypted ML-DSA-87 signature and about 80 bytes
+/// of framing. These values hold as long as the identity in the
+/// credential has the same length.
 fn check(row: &Sizes) {
-    assert_eq!(row.key_package, 15_035, "key package");
     assert_eq!(row.application_overhead, 4_709, "application overhead");
     assert!(row.welcome > row.ratchet_tree);
+    // The key package with the certificate is about 21 KB. The exact size
+    // depends on the certificate envelope, which carries a 2619-byte
+    // payload and a 3310-byte ML-DSA-65 signature.
+    assert!(
+        row.key_package > 20_000 && row.key_package < 22_000,
+        "key package {} not in expected range 20000..22000",
+        row.key_package
+    );
 }
 
 #[test]

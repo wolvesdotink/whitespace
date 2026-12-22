@@ -1,10 +1,10 @@
 # Whitespace messaging protocol, version 1
 
-Status: draft, 2026-12-22. No reference implementation beyond the spike in `crates/ws-mls`.
+Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, and verifies credentials. It has no hub routes, no delivery and no persistent state.
 
 This document defines how devices exchange end-to-end encrypted messages through the hub: the MLS groups that carry conversations, the keys and credentials that bind MLS to the identity protocol, the delivery of ciphertext, the plaintext format inside application messages, encrypted attachments, backups and reporting abuse. It is written so that anyone can build a client or a hub from this text alone, under any licence, without our code.
 
-It does not cover the HTTP API that moves ciphertext between the app and the hub. The identity protocol, `docs/protocol/identity.md`, defines accounts, device keys and signed requests. The storage protocol, `docs/protocol/storage.md`, defines content addressing, manifests and grants. The key directory protocol, `docs/protocol/directory.md`, defines the signed answers a verifier uses to learn which keys belong to whom. Decision 0002, `docs/decisions/0002-mls.md`, records the spike that proved OpenMLS runs the required suite end to end.
+It does not cover the HTTP API that moves ciphertext between the app and the hub. The identity protocol, `docs/protocol/identity.md`, defines accounts, device keys and signed requests. The storage protocol, `docs/protocol/storage.md`, defines content addressing, manifests and grants. The key directory protocol, `docs/protocol/directory.md`, defines the signed answers a verifier uses to learn which keys belong to whom. Decision 0002, `docs/decisions/0002-mls.md`, records how OpenMLS runs the required suite end to end.
 
 ## Contents
 
@@ -347,7 +347,7 @@ A device MUST NOT add a device whose MLS key certificate does not verify (sectio
 
 ### 7.5 Groups and size limits
 
-Decision: the maximum group size is 100 leaves (devices), whatever the number of accounts. The spike measured sizes at 100 leaves, each from a separate client with one device (`crates/ws-mls/tests/sizes.rs`). 100 accounts of 10 devices each would be 1000 leaves and a ratchet tree of about 9 MB, which exceeds the welcome and delivery limits. Measurements at that scale are needed before the limit rises. The hub refuses a commit that would take a group past 100 leaves. At most 32 Adds in one commit, so the commit stays within the 1 MiB limit. Each key package carries the MLS key certificate (5,971 bytes: a storage envelope with the 2,619-byte payload and a 3,310-byte ML-DSA-65 signature) in the leaf extension, bringing the key package to about 21 KB (15,035 bytes measured in the spike plus 5,971). The sum: 32 key packages at 21 KB occupy about 672 KB; the UpdatePath for a tree of up to 100 leaves (depth 7) with ML-KEM-1024 ciphertexts for existing members adds at most about 180 KB; the total is at most about 852 KB, within the 1 MiB commit limit.
+Decision: the maximum group size is 100 leaves (devices), whatever the number of accounts. `crates/ws-mls/tests/sizes.rs` measured sizes at 100 leaves, each from a separate client with one device. 100 accounts of 10 devices each would be 1000 leaves and a ratchet tree of about 15 MB, which exceeds the welcome and delivery limits. Measurements at that scale are needed before the limit rises. The hub refuses a commit that would take a group past 100 leaves. At most 32 Adds in one commit, so the commit stays within the 1 MiB limit. Each key package carries the MLS key certificate (5,971 bytes: a storage envelope with the 2,619-byte payload and a 3,310-byte ML-DSA-65 signature) in the leaf extension, bringing the key package to about 21 KB (21,023 bytes measured in `crates/ws-mls/tests/sizes.rs`). The sum: 32 key packages at 21 KB occupy about 672 KB; the UpdatePath for a tree of up to 100 leaves (depth 7) with ML-KEM-1024 ciphertexts for existing members adds at most about 180 KB; the total is at most about 852 KB, within the 1 MiB commit limit.
 
 A direct chat (section 7.1) is a group that was created with two members and has never had a third. The hub marks it as a direct chat and refuses any add commit that would bring it above two accounts. This is a hub rule, not an MLS rule.
 
@@ -430,7 +430,7 @@ Decision: the hub serves the ratchet tree instead of including it in the welcome
 
 The hub keeps the public tree itself and advances it from the `PublicMessage` commits it accepts. Creating a group uploads the creator's leaf, from which the hub makes the tree of epoch 0. The hub keeps the tree of each epoch for as long as a welcome of that epoch is not acknowledged and not expired (section 8.5). A joiner fetches and verifies the tree of the welcome's epoch before it acknowledges the welcome; the joiner checks the tree hash against the tree hash in the group info from the welcome (RFC 9420, section 7.8, "Tree hashes"). A tree that does not match the hash is refused with `tree_hash_mismatch`.
 
-At 100 leaves, the ratchet tree with the MLS key certificate extension is about 1.5 MB (895 KB measured in the spike without certificates, plus about 597 KB for 100 certificates of 5,971 bytes each). The hub serves the tree with a limit of 2 MiB, which holds a full tree at the 100-leaf limit.
+At 100 leaves, the ratchet tree with the MLS key certificate extension is 1,493,535 bytes, about 1.5 MB (measured in decision 0002, answer 6). The hub serves the tree with a limit of 2 MiB, which holds a full tree at the 100-leaf limit.
 
 Rejected alternative: tree in the welcome. Simpler, but prohibitively large for groups above 20 leaves on mobile networks.
 
@@ -901,9 +901,9 @@ These are changes in other protocol documents that this document assumes but doe
 
 Each step is small enough for one change and states what it needs from the ones before it.
 
-1. **The MLS key and its certificate.** Add the MLS key certificate (type 19) to `crates/ws-protocol`, with parsing, verification and test vectors. Forbid the empty context in `ws-crypto::SigningContext::new` and add `SigningContext::mls()`. Needs: nothing beyond what exists.
+1. **The MLS key and its certificate.** Done. The MLS key certificate (type 19) is in `crates/ws-protocol`, with parsing, verification and test vectors. `ws-crypto::SigningContext::new` refuses the empty context, and `SigningContext::mls()` gives it.
 
-2. **MLS key certificate in `ws-mls`.** Extend the spike to generate MLS keys, certify them with device keys, carry the certificate in the leaf node extension, and verify credentials on add, update and welcome. Needs: step 1.
+2. **MLS key certificate in `ws-mls`.** Done. `new_mls_identity` generates an MLS signing key and certifies it with a device key. The certificate travels in a leaf node extension of type `0xF001`. `verify_leaf` checks the credential and certificate on one leaf; `verify_all_leaves` checks every leaf of a group; `verify_staged_commit_leaves` checks every leaf a staged commit brings in, before the merge: the leaves of its Add and Update proposals and the leaf in the committer's update path, which is also how an external commit enters. `ensure_post_quantum` refuses a member whose capabilities lack `0xF001`. Needs: step 1.
 
 3. **Key packages in the hub.** Add routes for publishing, fetching and deleting key packages in the hub, with the hub's verification checks (section 6.1), rate limits, the last-resort package, and the block and message request checks at fetch time. Depends on: step 2 and the ws-core trait for blocks (social module, "Not here yet").
 
