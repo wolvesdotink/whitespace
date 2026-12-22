@@ -155,6 +155,7 @@ fn problem(r: &Response, status: u16, code: &str, obj: bool, head: bool) -> Resu
     Ok(())
 }
 
+// A media type may carry parameters and is case-insensitive (RFC 9110, section 8.3.1).
 fn media_type(r: &Response, exp: &str) -> Result<(), String> {
     let want = format!("content-type: {exp}");
     match r.header("content-type") {
@@ -251,6 +252,7 @@ fn part(
     obj_headers(r, want.len(), id)
 }
 
+// Method names are case-sensitive (RFC 9110, section 9.1), unlike other tokens.
 fn need_methods(r: &Response, methods: &[&str]) -> Result<(), String> {
     let h = "access-control-allow-methods";
     let v = r

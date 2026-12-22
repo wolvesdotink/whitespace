@@ -135,14 +135,6 @@ async fn main() -> ExitCode {
         }
     };
 
-    if seed_env.is_none() {
-        println!(
-            "no WS_CONFORMANCE_SEED set; generated a random key\n\
-             verification key: {}",
-            hex(key.verifying_key().as_bytes())
-        );
-    }
-
     let now = UnixTime::from_secs(now_secs());
     let results = match ws_conformance::run(&base_url, &key, now).await {
         Ok(r) => r,
@@ -151,6 +143,15 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+
+    // After the run, so a refused address leaves standard output empty.
+    if seed_env.is_none() {
+        println!(
+            "no WS_CONFORMANCE_SEED set; generated a random key\n\
+             verification key: {}",
+            hex(key.verifying_key().as_bytes())
+        );
+    }
 
     let mut passed = 0usize;
     let mut failed = 0usize;
