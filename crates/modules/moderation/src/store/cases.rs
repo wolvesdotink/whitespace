@@ -6,7 +6,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
     AccountStanding, CommentStanding, HeldComment, HeldProfile, HeldStory, LookupError,
     ProfileWords, PublishedComments, PublishedProfiles, PublishedStories, StaffAction, StaffCaller,
-    StaffLog, StaffLogEntry, StaffResource,
+    StaffId, StaffLog, StaffLogEntry, StaffResource,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -24,58 +24,87 @@ pub(crate) struct Queued {
     pub(crate) started_by: StartedBy,
     pub(crate) opened_at: i64,
     pub(crate) reports: i64,
+    /// Each category its reports named once, the urgent ones first.
+    pub(crate) categories: Vec<Category>,
+    pub(crate) urgent: bool,
     pub(crate) illegal: bool,
     pub(crate) seq: i64,
 }
 
-/// A position in the queue: whether the case has an `illegal` report, and
-/// its seq. The queue sorts by the first, `illegal` before the rest, then
-/// by the second.
-pub(crate) type Position = (bool, i64);
+/// A position in the queue: whether a report of the case names an urgent
+/// category, whether one says `illegal`, and its seq. The queue sorts by the
+/// first, urgent before the rest, then by the second, `illegal` before the
+/// rest, then by the third.
+pub(crate) type Position = (bool, bool, i64);
 
-/// Up to [`PAGE`] open cases after `after`, in the queue's order.
-pub(crate) async fn queue(pool: &PgPool, after: Option<Position>) -> Result<Vec<Queued>, Failure> {
-    // Each half walks the open cases in the order of `seq` and stops at a
-    // full page, so no page sorts the whole queue. An appeal's case has no
-    // reports and stands in the second half.
-    let (illegal, seq) = after.unwrap_or((true, 0));
+/// The position after every urgent case.
+pub(crate) const AFTER_URGENT: Position = (true, false, i64::MAX);
+
+/// Up to [`PAGE`] open cases after `after`, in the queue's order, then how
+/// many cases are open and how many of them are urgent.
+pub(crate) async fn queue(
+    pool: &PgPool,
+    after: Option<Position>,
+) -> Result<(Vec<Queued>, i64, i64), Failure> {
+    let (urgent, illegal, seq) = after.unwrap_or((true, true, 0));
+    let categories = Category::ALL.iter().filter(|c| c.urgent());
+    // One statement, so the totals and the page agree. The totals give one
+    // row also when the page is empty.
     let rows = sqlx::query(
-        "WITH page AS (
-             (SELECT c.*, true AS illegal FROM moderation.cases c
-              WHERE c.state = 'open' AND $1 AND c.seq > $2
-                AND EXISTS (SELECT FROM moderation.reports r
-                            WHERE r.case_id = c.case_id AND r.ground = 'illegal')
-              ORDER BY c.seq LIMIT $3)
-             UNION ALL
-             (SELECT c.*, false FROM moderation.cases c
-              WHERE c.state = 'open' AND c.seq > CASE WHEN $1 THEN 0 ELSE $2 END
-                AND NOT EXISTS (SELECT FROM moderation.reports r
-                                WHERE r.case_id = c.case_id AND r.ground = 'illegal')
-              ORDER BY c.seq LIMIT $3))
-         SELECT case_id, kind, author, content_id, post_id, handle, display_name, bio,
-                started_by, opened_at,
-                (SELECT count(*) FROM moderation.reports r WHERE r.case_id = page.case_id) AS reports,
-                illegal, seq
-         FROM page ORDER BY NOT illegal, seq LIMIT $3",
+        "WITH queue AS MATERIALIZED (
+             SELECT c.*, r.* FROM moderation.cases c CROSS JOIN LATERAL (
+                 SELECT count(*) AS reports,
+                        coalesce(array_agg(DISTINCT category), '{}') AS categories,
+                        coalesce(bool_or(category = ANY($1)), false) AS urgent,
+                        coalesce(bool_or(ground = 'illegal'), false) AS illegal
+                 FROM moderation.reports WHERE case_id = c.case_id) r
+             WHERE c.state = 'open')
+         SELECT page.*, total.*
+         FROM (SELECT count(*) AS open_cases, count(*) FILTER (WHERE urgent) AS urgent_cases
+               FROM queue) total
+              LEFT JOIN (SELECT * FROM queue
+                         WHERE (NOT urgent, NOT illegal, seq) > (NOT $2, NOT $3, $4)
+                         ORDER BY NOT urgent, NOT illegal, seq LIMIT $5) page ON true
+         ORDER BY NOT urgent, NOT illegal, seq",
     )
+    .bind(categories.map(|c| c.as_str()).collect::<Vec<_>>())
+    .bind(urgent)
     .bind(illegal)
     .bind(seq)
     .bind(PAGE)
     .fetch_all(pool)
     .await?;
-    rows.iter()
+    let total = rows
+        .first()
+        .ok_or(Failure::Internal("the queue has no totals"))?;
+    let cases = rows
+        .iter()
+        .filter(|row| !matches!(row.try_get::<Option<&[u8]>, _>("case_id"), Ok(None)))
         .map(|row| {
+            let names: Vec<String> = row.try_get("categories")?;
+            let categories: Option<Vec<_>> =
+                names.iter().map(|name| Category::parse(name)).collect();
+            let mut categories =
+                categories.ok_or(Failure::Internal("a stored category is unknown"))?;
+            categories.sort_by_key(|category| !category.urgent());
             Ok(Queued {
                 case_id: id16(row.try_get("case_id")?)?,
                 content: content(row)?,
                 started_by: started_by(row)?,
                 opened_at: row.try_get("opened_at")?,
                 reports: row.try_get("reports")?,
+                categories,
+                urgent: row.try_get("urgent")?,
                 illegal: row.try_get("illegal")?,
                 seq: row.try_get("seq")?,
             })
         })
-        .collect()
+        .collect::<Result<_, Failure>>()?;
+    Ok((
+        cases,
+        total.try_get("open_cases")?,
+        total.try_get("urgent_cases")?,
+    ))
 }
 
 /// A case with its reports, as a moderator reads it.
@@ -91,7 +120,15 @@ pub(crate) struct Case {
     /// The complaints against the decision, without the complainant's
     /// account.
     pub(crate) complaints: Vec<CaseComplaint>,
+    /// The other moderator who read the case last, and how many seconds
+    /// ago, if within [`RECENT_SECS`].
+    pub(crate) read_by_other: Option<(StaffId, i64)>,
 }
+
+/// How long a read by another moderator is worth telling: about as long as
+/// one case may take to read and decide. An estimate, since nobody has
+/// worked the queue yet.
+const RECENT_SECS: i64 = 30 * 60;
 
 /// A complaint as a moderator reads it in its case.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,7 +198,8 @@ pub(crate) async fn read_case(
     .bind(&case_id[..])
     .fetch_all(&mut *tx)
     .await?;
-    let case = Case {
+    let entry = case_read(case_id);
+    let mut case = Case {
         case_id,
         content: content(&row)?,
         started_by: started_by(&row)?,
@@ -171,9 +209,22 @@ pub(crate) async fn read_case(
         reports: reports.iter().map(case_report).collect::<Result<_, _>>()?,
         decision: decision_of(&mut tx, case_id).await?,
         complaints: complaints_of(&mut tx, case_id).await?,
+        read_by_other: None,
     };
-    commit_read(tx, log, caller, case_id).await?;
+    log.append(&mut tx, caller, entry).await?;
+    let reader = caller.staff();
+    case.read_by_other = log
+        .last_by_other(&mut tx, reader, entry, RECENT_SECS)
+        .await?;
+    tx.commit().await?;
     Ok(Some(case))
+}
+
+fn case_read(case_id: [u8; 16]) -> StaffLogEntry {
+    StaffLogEntry {
+        action: StaffAction::CaseRead,
+        resource: StaffResource::Case(case_id),
+    }
 }
 
 /// Appends the entry `case_read` with `caller` to the staff log and commits
@@ -184,11 +235,7 @@ async fn commit_read(
     caller: StaffCaller,
     case_id: [u8; 16],
 ) -> Result<(), Failure> {
-    let entry = StaffLogEntry {
-        action: StaffAction::CaseRead,
-        resource: StaffResource::Case(case_id),
-    };
-    log.append(&mut tx, caller, entry).await?;
+    log.append(&mut tx, caller, case_read(case_id)).await?;
     Ok(tx.commit().await?)
 }
 

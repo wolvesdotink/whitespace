@@ -29,9 +29,9 @@ pub use bodies::{
     CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView,
     ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
     Contact, ContentRef, DecisionView, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision,
-    NewRemoval, NewReport, OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList,
-    OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement,
-    StatementList,
+    NewRemoval, NewReport, OtherRead, OwnProfileReport, OwnReport, OwnReportDecision,
+    OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
+    Statement, StatementList,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
 

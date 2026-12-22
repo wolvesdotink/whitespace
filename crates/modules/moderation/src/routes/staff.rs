@@ -16,7 +16,7 @@ use super::bodies::{
     CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseProfile, CaseProfileState,
     CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList,
     ComplaintSummary, ComplaintView, Contact, DecisionView, NewComplaintDecision, NewDecision,
-    ReportView,
+    OtherRead, ReportView,
 };
 use super::parse::{
     EXPLANATION_MAX_CHARS, bounded, case_id_of, cursor, invalid_cursor, malformed, next_cursor,
@@ -28,7 +28,7 @@ use super::{
 };
 use crate::error::{Code, Failure};
 use crate::hex;
-use crate::store::{self, Decided};
+use crate::store::{self, AFTER_URGENT, Decided};
 
 fn decision_view(decided: Decided) -> DecisionView {
     let (outcome, ground, law, rule) = decided.decision.ruling.columns();
@@ -53,15 +53,18 @@ fn decision_view(decided: Decided) -> DecisionView {
 
 /// The open cases. Requires `moderate`.
 ///
-/// Cases with a report that says `illegal` come first, because a notice
-/// of illegal content must be handled in a timely way, then the others;
-/// within each group, oldest first. Pass `cursor` from the last page for
-/// the next.
+/// Cases with a report of child sexual abuse, of violence or a threat, or
+/// of self-harm come first, because a person's life or safety may depend on
+/// it. Within these and within the others, those with a report that says
+/// `illegal` come first, because a notice of illegal content must be handled
+/// in a timely way, then the rest, oldest first. Pass `next_cursor` as
+/// `cursor` for the next page, or `after_urgent` for the first page after
+/// the urgent cases.
 #[utoipa::path(
     get,
     path = "/cases",
     tag = "moderation",
-    params(("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before.")),
+    params(("cursor" = Option<String>, Query, description = "The `next_cursor` or the `after_urgent` of a page.")),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "A page of open cases.", body = CaseList),
@@ -77,8 +80,8 @@ pub(super) async fn list_cases(
     let after = one_cursor(staff.query_values(b"cursor"))?
         .map(read_cursor)
         .transpose()?;
-    let page = store::queue(state.pool(), after).await?;
-    let next_cursor = next_cursor(&page, |last| cursor((last.illegal, last.seq)));
+    let (page, open_count, urgent_count) = store::queue(state.pool(), after).await?;
+    let next_cursor = next_cursor(&page, |last| cursor((last.urgent, last.illegal, last.seq)));
     let cases = page
         .iter()
         .map(|case| CaseSummary {
@@ -87,10 +90,17 @@ pub(super) async fn list_cases(
             started_by: case.started_by,
             opened_at: case.opened_at,
             report_count: case.reports,
+            categories: case.categories.clone(),
             illegal: case.illegal,
         })
         .collect();
-    Ok(Json(CaseList { cases, next_cursor }))
+    Ok(Json(CaseList {
+        cases,
+        open_count,
+        urgent_count,
+        after_urgent: (urgent_count > 0).then(|| cursor(AFTER_URGENT)),
+        next_cursor,
+    }))
 }
 
 /// One case with its reports. Requires `moderate`.
@@ -99,7 +109,8 @@ pub(super) async fn list_cases(
 /// hub received it, and for an `illegal` report the name and email address
 /// the reporter gave. No report names the reporter's account. The case
 /// names the content; read the post through the routes that serve it to
-/// everyone. Every read writes an entry `case_read` to the staff log.
+/// everyone. Every read writes an entry `case_read` to the staff log, and
+/// the answer says who else read the case lately.
 #[utoipa::path(
     get,
     path = "/cases/{case_id}",
@@ -154,6 +165,10 @@ pub(super) async fn get_case(
                 decision: complaint.decided.map(complaint_decision_view),
             })
             .collect(),
+        read_by_other: case.read_by_other.map(|(staff, seconds_ago)| OtherRead {
+            staff: hex(staff.as_bytes()),
+            seconds_ago,
+        }),
     }))
 }
 
