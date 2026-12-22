@@ -158,8 +158,7 @@ These are the choices of the first version. The project owner may change any of 
 ## Not here yet
 
 - Publishing the manifest and the story in one request: the app sends `PUT /media/manifests/{id}` first. The hub verifies the manifest against the signed request and runs the publish gate, then accepts the story.
-- The app's story composer calling `publishImageStory` of `packages/crypto`, which uploads the image, registers the manifest and publishes the story. The function exists; the app's picker and viewer are not here yet.
-- The app's camera, photo picker and viewer for image stories (`apps/mobile/README.md`).
+- The app's camera, photo picker, composer and viewer for image stories (`apps/mobile/README.md`). `publishImageStory` of `packages/crypto` uploads the image, registers its manifest and publishes the story; no app calls it yet.
 - Video stories: the video block (type 3) in a later version of the protocol.
 - The seen state on the phone and the ring of the app's story row (`apps/mobile/README.md`); likes of a story, the view count, the archive, highlights and collaboration records with the paid-partnership check (section 10 step 5).
 - Stories of organisations and projects. The app writes, shows and deletes text stories (`apps/mobile/README.md`).
