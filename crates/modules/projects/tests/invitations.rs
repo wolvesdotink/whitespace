@@ -159,6 +159,8 @@ async fn two_accepts_at_once_make_one_member(pool: PgPool) {
     assert_eq!(site.count(admins).await, 1);
     let open = site.ask("GET", bob, "/invitations").await;
     assert!(open.column("invitations", "id").is_empty());
+    // A repeat finds no invitation, but the membership.
+    assert_eq!(site.ask("POST", bob, &accept).await, first);
 }
 
 #[sqlx::test]
