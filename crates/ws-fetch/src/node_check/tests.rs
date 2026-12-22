@@ -178,12 +178,17 @@ const GLOBAL: &str = "93.184.216.34";
 
 #[tokio::test(start_paused = true)]
 async fn a_node_passes_or_the_step_that_failed_is_named() {
-    use NodeCheckError::{Failed, NotTrusted, WrongProvider};
+    use NodeCheckError::{Failed, NotTrusted, Unreachable, WrongProvider};
     use Step::{Lease, ReadBack, Upload};
     let (checked, _) = check(GLOBAL, None, Duration::ZERO).await;
     assert_eq!(checked, Ok(()));
 
-    let faults: [(&str, Wrong, _); 10] = [
+    let faults: [(&str, Wrong, _); 11] = [
+        (
+            "/provider",
+            |_| (502, Vec::new()),
+            Unreachable(FetchError::Unavailable),
+        ),
         ("/provider", |_| description(8, 1), WrongProvider),
         ("/provider", |_| description(7, 2), WrongProvider),
         ("/v1/uploads", |_| problem("wrong_signer"), NotTrusted),

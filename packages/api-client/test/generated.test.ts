@@ -30,11 +30,15 @@ describe("generated files", () => {
 
   test("the signature table marks exactly the operations the spec secures", () => {
     const expected: Record<string, boolean> = {};
+    const forProviders: string[] = [];
     for (const [path, item] of Object.entries<Record<string, { security?: unknown[] }>>(
       spec.paths,
     )) {
       // The client leaves out what a storage provider calls, see `forApps`.
-      if (path.startsWith("/storage/")) continue;
+      if (path.startsWith("/storage/")) {
+        forProviders.push(path);
+        continue;
+      }
       for (const [method, operation] of Object.entries(item)) {
         const security = operation.security ?? spec.security ?? [];
         expected[`${method} ${path}`] = security.some(
@@ -54,6 +58,7 @@ describe("generated files", () => {
     }
 
     expect(actual).toEqual(expected);
+    expect(forProviders).toEqual(["/storage/v1/providers/{provider_id}/delistings"]);
     // Every other operation is signed. These carry their own authority, come
     // before any device key exists, or are public reads. The directory's
     // answers are signed envelopes a verifier checks itself. The platform's

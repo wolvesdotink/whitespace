@@ -11350,7 +11350,7 @@
           "media"
         ],
         "summary": "Read a page of a storage provider's delist list.",
-        "description": "A storage provider the hub does not run polls this route to learn which\nof its objects the hub delisted (section 7.1 of\ndocs/protocol/storage-http.md). The answer is one signed envelope, which\nthe provider verifies by section 16.2 of docs/protocol/storage.md: at\nmost 1024 content ids, in the order the hub numbered them. The list\nstarts at cursor 0, and only grows.\n\nThe request is not signed: anyone who knows a provider id can read\nwhich objects granted to that provider the hub delisted.",
+        "description": "A storage provider the hub does not run polls this route to learn which\nof its objects the hub delisted (section 7.1 of\ndocs/protocol/storage-http.md). The answer is one signed envelope, which\nthe provider verifies by section 16.2 of docs/protocol/storage.md: at\nmost 1024 content ids, in the order the hub numbered them. The list\nstarts at cursor 0, and only grows.\n\nThe request is not signed: anyone who knows a provider id can read\nwhich objects granted to that provider or leased there the hub delisted.",
         "operationId": "get_delistings",
         "parameters": [
           {

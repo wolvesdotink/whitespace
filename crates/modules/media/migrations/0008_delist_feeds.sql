@@ -7,14 +7,15 @@ CREATE TABLE delist_feeds (
     provider_id bytea PRIMARY KEY CHECK (octet_length(provider_id) = 32)
 );
 
--- The objects the hub granted to a provider, delisted or not: what decides
--- which delistings the provider hears of. delist_seq is the entry's
--- sequence number, given when a poll first finds the object on
--- media.delisted, and never changed after.
+-- The objects the hub granted to a provider or leased there, delisted or
+-- not: what decides which delistings the provider hears of. delist_seq is
+-- the entry's sequence number, given once the object is on media.delisted,
+-- and never changed after.
 CREATE TABLE provider_objects (
     provider_id bytea NOT NULL REFERENCES delist_feeds,
     content_id bytea NOT NULL CHECK (octet_length(content_id) = 33),
     delist_seq bigint CHECK (delist_seq > 0),
-    PRIMARY KEY (provider_id, content_id),
-    UNIQUE (provider_id, delist_seq)
+    PRIMARY KEY (provider_id, content_id)
 );
+CREATE UNIQUE INDEX provider_objects_delist_seq ON provider_objects (provider_id, delist_seq)
+    WHERE delist_seq IS NOT NULL;

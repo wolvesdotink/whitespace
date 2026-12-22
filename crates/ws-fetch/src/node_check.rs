@@ -102,6 +102,10 @@ pub async fn check_node(
 
     let request = node.request("/provider", MAX_DESCRIPTION);
     let answer = node.send(request, None).await?;
+    // A proxy answers so for a node that does not run.
+    if matches!(answer.status, 502..=504) {
+        return Err(NodeCheckError::Unreachable(FetchError::Unavailable));
+    }
     let description = ProviderDescription::from_bytes(&answer.body);
     let is_the_provider = answer.status == 200
         && description
