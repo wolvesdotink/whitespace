@@ -413,6 +413,8 @@ export interface AccountApi {
   reportPost(report: NewReport): Promise<Outcome<ReportReceipt>>;
   /** One page of another account's posts, newest first. */
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
+  /** One page of the explore sample, the same for everyone. Unsigned. */
+  readExplore(cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the following feed, newest first. */
   readFeed(cursor: string | null): Promise<Outcome<PostsPage>>;
   /**
@@ -1851,6 +1853,23 @@ export class SessionController {
           hub,
           answer.data,
           { own: account, list: other },
+          live,
+          stored,
+          lookupOf,
+        );
+      },
+      readExplore: async (cursor) => {
+        const unsigned = createApiClient({ baseUrl: env.hub.baseUrl, fetch: env.fetch });
+        const answer = await unsigned.get("/posts/explore", {
+          query: cursor === null ? {} : { cursor },
+        });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
+        return this.#verifyOthers(
+          env,
+          crypto,
+          hub,
+          answer.data,
+          { own: account, list: null },
           live,
           stored,
           lookupOf,
