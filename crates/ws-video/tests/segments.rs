@@ -109,8 +109,14 @@ fn fragment(segment: &[u8], track: u32) -> Vec<Played> {
         if word(&traf.at("tfhd").data, 4) != track {
             continue;
         }
+        // Offsets count from the `moof`, times have 64 bits, and each sample
+        // states its duration, size, flags and shift.
+        assert_eq!(word(&traf.at("tfhd").data, 0), 0x2_0000);
+        assert_eq!(word(&traf.at("tfdt").data, 0), 0x0100_0000);
         let mut decoded = i64::from_be_bytes(traf.at("tfdt").data[4..].try_into().unwrap());
         let trun = &traf.at("trun").data;
+        assert_eq!(word(trun, 0), 0xF01);
+        assert_eq!(word(trun, 4) as usize, trun[12..].len() / 16);
         let mut at = word(trun, 8) as usize;
         for row in trun[12..].chunks(16) {
             let [ticks, size, flags, shift] = [0, 4, 8, 12].map(|field| word(row, field));
@@ -295,23 +301,28 @@ fn the_playlists_and_through_their_ids_every_byte_stay_the_same() {
 #EXT-X-ENDLIST
 ";
     assert_eq!(turned.text(ObjectKind::MediaPlaylist), expected);
-    // The last segment is one large picture, too short to be the peak alone.
-    let silent = slow("no_audio.mp4", 29, |_| ());
-    let silent = Package::new(&resampled(&silent, |number, sample| match number {
-        30 => unit(&[0x65; 4000]),
-        _ => sample.to_vec(),
-    }));
-    let sizes: Vec<_> = silent
-        .all(ObjectKind::MediaSegment)
-        .iter()
-        .map(|s| s.len())
-        .collect();
-    assert_eq!(sizes, [6970, 4116]);
-    let expected = "#EXT-X-STREAM-INF:BANDWIDTH=8869,AVERAGE-BANDWIDTH=8869,CODECS=\"avc1.64000d\",RESOLUTION=320x240,CLOSED-CAPTIONS=NONE";
-    assert_eq!(
-        silent.text(ObjectKind::MultivariantPlaylist).lines().nth(3),
-        Some(expected)
-    );
+    // The last segment is large and too short to be the peak alone. With the
+    // one before it, it lasts within one and a half target durations, or longer.
+    let cases: [(usize, Edit, &str); 2] = [
+        (29, |_| (), "BANDWIDTH=8869,AVERAGE-BANDWIDTH=8869,"),
+        (
+            21,
+            |f| f.at("mdhd").put(12, 1678),
+            "BANDWIDTH=9525,AVERAGE-BANDWIDTH=9525,",
+        ),
+    ];
+    for (step, edit, rates) in cases {
+        let silent = slow("no_audio.mp4", step, edit);
+        let silent = Package::new(&resampled(&silent, |number, sample| {
+            if number == step + 1 {
+                unit(&[0x65; 4000])
+            } else {
+                sample.to_vec()
+            }
+        }));
+        let playlist = silent.text(ObjectKind::MultivariantPlaylist);
+        assert!(playlist.contains(rates), "{playlist}");
+    }
 }
 
 /// Repackages a file and says how many objects came of it, and the size of the

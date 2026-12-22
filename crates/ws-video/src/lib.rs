@@ -98,7 +98,8 @@ pub const MAX_SHORT_SIDE: u32 = 1080;
 /// The hub implements this over a stream from storage. The client core
 /// implements it over a file on the device. Tests implement it on a byte
 /// slice. The bytes must not change while a call of this crate reads them:
-/// `clean_copy` reads the samples twice.
+/// `clean_copy` reads the samples twice, and `repackage` again with each
+/// [`Object::write_to`].
 pub trait VideoInput {
     /// Read exactly `buf.len()` bytes starting at `offset`.
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), std::io::Error>;
