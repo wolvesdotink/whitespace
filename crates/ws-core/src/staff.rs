@@ -227,8 +227,8 @@ pub enum StaffAction {
     /// the request, not that the server rebooted.
     ServerReboot,
     /// A member of staff with `enter_costs` entered cost entries through
-    /// the hub's route. The resource is empty: the entry ids are in the
-    /// ledger with the day they were entered.
+    /// the hub's route. The resource is one zero byte: the entry ids are
+    /// in the ledger with the day they were entered.
     CostsEnter,
 }
 

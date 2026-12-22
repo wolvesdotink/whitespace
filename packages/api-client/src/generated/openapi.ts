@@ -5115,7 +5115,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request has a body. No route of this module takes one. */
+            /** @description The request has a body. This route takes none. */
             413: {
                 headers: {
                     [name: string]: unknown;

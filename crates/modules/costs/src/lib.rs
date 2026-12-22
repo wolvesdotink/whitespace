@@ -28,6 +28,7 @@
 //! |---|---|
 //! | `GET /costs/usage` | The caller's own usage per day, newest first |
 //! | `GET /costs/months` | The platform's costs per finished month, for everyone |
+//! | `POST /costs/entries` | A staff member with `enter_costs` takes in cost entries |
 //!
 //! The usage route is signed and answers about the caller only: it takes no
 //! account id, so no account can read another's usage. Every answer
@@ -89,7 +90,7 @@ pub use error::Code;
 pub use ledger::store::{Closing, TakeInError, TakenIn};
 pub use ledger::{
     Category, Change, CostSource, Currency, Entry, EntryId, MAX_FILE_BYTES, ManualFile, Month,
-    Note, Refusal, Source, SourceFuture, Sourced,
+    Note, Refusal, RefusalKind, Source, SourceFuture, Sourced,
 };
 pub use routes::{BODY_LIMIT_BYTES, DEFAULT_DAYS, MAX_DAYS, NO_STORE, UsageDay, UsagePage};
 

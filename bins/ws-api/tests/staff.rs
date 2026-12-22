@@ -612,13 +612,36 @@ async fn finance_enters_costs_and_the_public_read_shows_them(pool: PgPool) {
     let (status, body) = staff_call(&setup, by_finance, "POST", "/costs/entries", Some(bad)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], json!("entry_conflict"));
+    assert_eq!(body["pointer"].as_str(), Some("/entries/1/id"), "{body}");
+    let detail = body["detail"].as_str().unwrap_or_default();
     assert!(
-        body["pointer"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("/entries/1"),
-        "{body}"
+        !detail.contains("2024-11-servers"),
+        "no entry id in the detail: {detail}"
     );
+    assert!(!detail.contains("999"), "no amount in the detail: {detail}");
+
+    // The ledger holds what it held before: the good entry was not stored.
+    let months_after = setup
+        .send(common::get("/costs/months?before=2025-01"))
+        .await;
+    assert_eq!(months_after.status, StatusCode::OK);
+    let after = &months_after.json()["months"];
+    assert_eq!(
+        after[0]["month"],
+        json!("2024-11"),
+        "only the original month"
+    );
+    assert_eq!(
+        after[0]["total_cost_minor"],
+        json!("16240"),
+        "the total did not change"
+    );
+    let has_december = after
+        .as_array()
+        .unwrap_or(&vec![])
+        .iter()
+        .any(|m| m["month"] == json!("2024-12"));
+    assert!(!has_december, "no December month was added");
 
     // A moderator, an operator and a member without roles get 403.
     let empty = json!({"entries": [

@@ -29,7 +29,8 @@ use crate::clock::Clock;
 use crate::error::{Code, Failure};
 use crate::ledger::totals::{EntryKind, cost_per_account, month_totals};
 use crate::ledger::{
-    Category, Currency, Entry, EntryId, Month, Note, Refusal, Source, Sourced, parse_amount,
+    Category, Currency, Entry, EntryId, Month, Note, Refusal, RefusalKind, Source, Sourced,
+    parse_amount,
 };
 use crate::{ledger, store};
 
@@ -258,7 +259,7 @@ fn page_limit(
         ),
         (
             status = 413,
-            description = "The request has a body. No route of this module takes one.",
+            description = "The request has a body. This route takes none.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -644,7 +645,7 @@ fn parse_entry(index: usize, line: &NewEntry) -> Result<Sourced, Failure> {
         }
         (None, _, _) => {
             return Err(refuse(
-                "month",
+                "category",
                 "a cost names its month and category".to_owned(),
             ));
         }
@@ -729,8 +730,8 @@ async fn post_entries(
     }
     tx.commit().await?;
     let body = EntriesResult {
-        added: result.added as u64,
-        already: result.already as u64,
+        added: u64::try_from(result.added).unwrap_or(u64::MAX),
+        already: u64::try_from(result.already).unwrap_or(u64::MAX),
     };
     if result.added > 0 {
         Ok((StatusCode::CREATED, Json(body)).into_response())
@@ -740,10 +741,9 @@ async fn post_entries(
 }
 
 /// Turns the first refusal from the plan into a typed [`Failure`] with a
-/// pointer. The plan's places are `entry N` from `parse_entry`, but the
-/// plan's reasons are prose for the operator. For the route, the first
-/// refusal becomes the problem, with a pointer that names the entry and,
-/// where the plan's reason names one, the member.
+/// pointer. The plan's places are `entry N` from `parse_entry`, and the
+/// plan's refusal kind says which rule was broken. The route gives each
+/// kind a fixed sentence with no entry id, no amount and no note.
 fn refusal_to_failure(refusals: &[Refusal]) -> Failure {
     let first = match refusals.first() {
         Some(refusal) => refusal,
@@ -754,29 +754,45 @@ fn refusal_to_failure(refusals: &[Refusal]) -> Failure {
         .strip_prefix("entry ")
         .and_then(|n| n.parse::<usize>().ok())
         .unwrap_or(0);
-    let reason = &first.reason;
-    if reason.contains("other values") {
-        return Failure::RefusedEntry {
+    match first.kind {
+        RefusalKind::Conflict => Failure::RefusedEntry {
             code: Code::EntryConflict,
-            detail: reason.clone(),
-            pointer: format!("/entries/{index}"),
-        };
-    }
-    let member = if reason.contains("currency") {
-        "currency"
-    } else if reason.contains("month") {
-        "month"
-    } else if reason.contains("corrects") || reason.contains("correction") {
-        "corrects"
-    } else if reason.contains("sum to") {
-        "amount"
-    } else {
-        "id"
-    };
-    Failure::RefusedEntry {
-        code: Code::InvalidEntry,
-        detail: reason.clone(),
-        pointer: format!("/entries/{index}/{member}"),
+            detail: "The ledger holds an entry with this id and other values. An entry \
+                     cannot change: write a correction."
+                .to_owned(),
+            pointer: format!("/entries/{index}/id"),
+        },
+        RefusalKind::WrongCurrency => Failure::RefusedEntry {
+            code: Code::InvalidEntry,
+            detail: "The entry is not in the ledger's currency.".to_owned(),
+            pointer: format!("/entries/{index}/currency"),
+        },
+        RefusalKind::DuplicateId => Failure::RefusedEntry {
+            code: Code::InvalidEntry,
+            detail: "The same id appears in this request with other values.".to_owned(),
+            pointer: format!("/entries/{index}/id"),
+        },
+        RefusalKind::FutureMonth => Failure::RefusedEntry {
+            code: Code::InvalidEntry,
+            detail: "The month has not begun yet.".to_owned(),
+            pointer: format!("/entries/{index}/month"),
+        },
+        RefusalKind::UnknownCorrects => Failure::RefusedEntry {
+            code: Code::InvalidEntry,
+            detail: "The entry it corrects is not in the ledger or in this request.".to_owned(),
+            pointer: format!("/entries/{index}/corrects"),
+        },
+        RefusalKind::CorrectsCorrection => Failure::RefusedEntry {
+            code: Code::InvalidEntry,
+            detail: "It corrects a correction. Correct the cost that one corrects.".to_owned(),
+            pointer: format!("/entries/{index}/corrects"),
+        },
+        RefusalKind::SumBelowZero => Failure::RefusedEntry {
+            code: Code::InvalidEntry,
+            detail: "A cost and its corrections would sum to less than zero.".to_owned(),
+            pointer: format!("/entries/{index}/amount"),
+        },
+        RefusalKind::Source => Failure::Internal("the plan refused the source"),
     }
 }
 
@@ -823,6 +839,89 @@ mod tests {
         assert!(matches!(parse_before(Some(b"2026-12-16")), Ok(Some(_))));
         for bad in ["2026-12-32", "20261216", "", "2026-12-16T00:00:00Z"] {
             assert!(parse_before(Some(bad.as_bytes())).is_err(), "{bad}");
+        }
+    }
+
+    /// Each kind of plan refusal gets the right code, pointer and a detail
+    /// that holds neither an entry id nor an amount.
+    #[test]
+    fn each_refusal_kind_gets_its_code_and_pointer() {
+        use crate::ledger::RefusalKind;
+
+        let cases: &[(RefusalKind, &str, &str, &str)] = &[
+            (
+                RefusalKind::WrongCurrency,
+                "invalid_entry",
+                "/entries/0/currency",
+                "not in the ledger's currency",
+            ),
+            (
+                RefusalKind::SumBelowZero,
+                "invalid_entry",
+                "/entries/0/amount",
+                "less than zero",
+            ),
+            (
+                RefusalKind::DuplicateId,
+                "invalid_entry",
+                "/entries/0/id",
+                "same id",
+            ),
+            (
+                RefusalKind::UnknownCorrects,
+                "invalid_entry",
+                "/entries/0/corrects",
+                "not in the ledger",
+            ),
+            (
+                RefusalKind::Conflict,
+                "entry_conflict",
+                "/entries/0/id",
+                "other values",
+            ),
+            (
+                RefusalKind::FutureMonth,
+                "invalid_entry",
+                "/entries/0/month",
+                "not begun",
+            ),
+            (
+                RefusalKind::CorrectsCorrection,
+                "invalid_entry",
+                "/entries/0/corrects",
+                "correction",
+            ),
+        ];
+        for (kind, expected_code, expected_pointer, detail_contains) in cases {
+            let refusals = vec![Refusal::of(
+                *kind,
+                "entry 0",
+                "2024-11-salaries would sum to -1000.00 EUR in this file",
+            )];
+            let failure = refusal_to_failure(&refusals);
+            match &failure {
+                Failure::RefusedEntry {
+                    code,
+                    detail,
+                    pointer,
+                } => {
+                    assert_eq!(code.as_str(), *expected_code, "{kind:?}: wrong code");
+                    assert_eq!(pointer, expected_pointer, "{kind:?}: wrong pointer");
+                    assert!(
+                        detail.contains(detail_contains),
+                        "{kind:?}: detail {detail:?} should contain {detail_contains:?}"
+                    );
+                    assert!(
+                        !detail.contains("2024-11-salaries"),
+                        "{kind:?}: detail must not hold an entry id: {detail}"
+                    );
+                    assert!(
+                        !detail.contains("1000"),
+                        "{kind:?}: detail must not hold an amount: {detail}"
+                    );
+                }
+                _ => panic!("{kind:?}: expected RefusedEntry, got {failure:?}"),
+            }
         }
     }
 }

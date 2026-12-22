@@ -1257,7 +1257,7 @@
             }
           },
           "413": {
-            "description": "The request has a body. No route of this module takes one.",
+            "description": "The request has a body. This route takes none.",
             "content": {
               "application/problem+json": {
                 "schema": {
