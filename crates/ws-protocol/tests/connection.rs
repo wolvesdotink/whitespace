@@ -25,18 +25,32 @@ fn hub_root_key_id() -> KeyId {
 
 const BASE_URL: &[u8] = b"https://node.example.com";
 
-// --- Constructor refusals ---
+fn statement(url: &[u8], issued_at: UnixTime) -> Result<ConnectionStatement, Error> {
+    ConnectionStatement::new(hub_root_key_id(), account(), url, issued_at)
+}
+
+/// `code` with a line break after every 76 characters.
+fn wrapped(code: &str) -> String {
+    let lines: Vec<_> = code.as_bytes().chunks(76).collect();
+    String::from_utf8(lines.join(&b'\n')).unwrap()
+}
 
 #[test]
 fn constructor_refusals() {
+    let mut long = b"https://node.example.com/".to_vec();
+    long.resize(256, b'a');
     let cases: &[(&str, &[u8], Error)] = &[
         ("empty url", b"", Error::Malformed),
-        ("url of 256 bytes", b"https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com", Error::OverLimit),
+        ("url of 256 bytes", &long, Error::OverLimit),
         ("not a url", b"javascript:alert(1)", Error::Malformed),
-        ("url with userinfo", b"https://user@node.example.com", Error::Malformed),
+        (
+            "url with userinfo",
+            b"https://user@node.example.com",
+            Error::Malformed,
+        ),
     ];
     for (label, url, expected) in cases {
-        let result = ConnectionStatement::new(hub_root_key_id(), account(), url, now());
+        let result = statement(url, now());
         assert_eq!(result.err(), Some(*expected), "case: {label}");
     }
 }
@@ -44,19 +58,14 @@ fn constructor_refusals() {
 #[test]
 fn sign_refuses_ml_dsa_87() {
     let root = identity_key("root");
-    let stmt = ConnectionStatement::new(hub_root_key_id(), account(), BASE_URL, now()).unwrap();
+    let stmt = statement(BASE_URL, now()).unwrap();
     assert_eq!(stmt.sign(&root).err(), Some(Error::UnsupportedAlgorithm));
 }
-
-// --- Round trip ---
 
 #[test]
 fn a_statement_issued_by_a_provider_key_verifies() {
     let pk = provider_key();
-    let stmt = ConnectionStatement::new(hub_root_key_id(), account(), BASE_URL, now())
-        .unwrap()
-        .sign(&pk)
-        .unwrap();
+    let stmt = statement(BASE_URL, now()).unwrap().sign(&pk).unwrap();
     let verified = stmt
         .verify(
             pk.verifying_key(),
@@ -73,8 +82,6 @@ fn a_statement_issued_by_a_provider_key_verifies() {
     assert_eq!(verified.contents().hub_root_key_id(), hub_root_key_id());
 }
 
-// --- Time extremes ---
-
 #[test]
 fn time_extremes() {
     let pk = provider_key();
@@ -85,15 +92,10 @@ fn time_extremes() {
         (u64::MAX - 300, u64::MAX, true),       // near u64::MAX, now at the edge
     ];
     for &(issued_at, now_secs, should_pass) in cases {
-        let stmt = ConnectionStatement::new(
-            hub_root_key_id(),
-            account(),
-            BASE_URL,
-            UnixTime::from_secs(issued_at),
-        )
-        .unwrap()
-        .sign(&pk)
-        .unwrap();
+        let stmt = statement(BASE_URL, UnixTime::from_secs(issued_at))
+            .unwrap()
+            .sign(&pk)
+            .unwrap();
         let result = stmt.verify(
             pk.verifying_key(),
             &account(),
@@ -109,15 +111,10 @@ fn time_extremes() {
     }
 }
 
-// --- Cross-type refusal ---
-
 #[test]
 fn cross_type_refusal() {
     let pk = provider_key();
-    let stmt = ConnectionStatement::new(hub_root_key_id(), account(), BASE_URL, now())
-        .unwrap()
-        .sign(&pk)
-        .unwrap();
+    let stmt = statement(BASE_URL, now()).unwrap().sign(&pk).unwrap();
     // Raw bytes as a lease: WrongStructureType.
     let err = ws_protocol::SignedLease::from_bytes(stmt.as_bytes())
         .and_then(|s| s.verify(pk.verifying_key(), &provider_id("provider"), now()))
@@ -132,37 +129,14 @@ fn cross_type_refusal() {
     assert_eq!(err, Some(Error::BadSignature));
 }
 
-// --- Connect code ---
-
 #[test]
 fn connect_code_round_trip() {
     let pk = provider_key();
-    let stmt = ConnectionStatement::new(hub_root_key_id(), account(), BASE_URL, now())
-        .unwrap()
-        .sign(&pk)
-        .unwrap();
+    let stmt = statement(BASE_URL, now()).unwrap().sign(&pk).unwrap();
     let code = encode_connect_code(&stmt, pk.verifying_key()).unwrap();
     let (decoded_stmt, decoded_key) = decode_connect_code(&code).unwrap();
     assert_eq!(decoded_stmt.as_bytes(), stmt.as_bytes());
     assert_eq!(decoded_key.as_bytes(), pk.verifying_key().as_bytes());
-
-    // Whitespace is stripped: a wrapped code decodes to the same bytes.
-    let wrapped = format!(
-        " \t{}\r\n",
-        code.chars()
-            .enumerate()
-            .map(|(i, c)| {
-                if i > 0 && i % 76 == 0 {
-                    format!("\n{c}")
-                } else {
-                    format!("{c}")
-                }
-            })
-            .collect::<String>()
-    );
-    let (ws_stmt, ws_key) = decode_connect_code(&wrapped).unwrap();
-    assert_eq!(ws_stmt.as_bytes(), stmt.as_bytes());
-    assert_eq!(ws_key.as_bytes(), pk.verifying_key().as_bytes());
 }
 
 #[test]
@@ -174,7 +148,7 @@ fn connect_code_at_the_bound() {
     let extensions: Vec<_> = (0..8u16)
         .map(|t| ws_protocol::Extension::new(t * 2 + 1, &ext_data).unwrap())
         .collect();
-    let stmt = ConnectionStatement::new(hub_root_key_id(), account(), &url, now())
+    let stmt = statement(&url, now())
         .unwrap()
         .with_extensions(extensions)
         .unwrap()
@@ -187,29 +161,16 @@ fn connect_code_at_the_bound() {
     // One character more is over_limit.
     let too_long = format!("{code}A");
     assert_eq!(decode_connect_code(&too_long).err(), Some(Error::OverLimit));
-    // The largest code wrapped with line breaks decodes.
-    let wrapped: String = code
-        .chars()
-        .enumerate()
-        .map(|(i, c)| {
-            if i > 0 && i % 76 == 0 {
-                format!("\n{c}")
-            } else {
-                format!("{c}")
-            }
-        })
-        .collect();
-    let (wrap_decoded, _) = decode_connect_code(&wrapped).unwrap();
-    assert_eq!(wrap_decoded.as_bytes(), stmt.as_bytes());
+    // White space does not count, so the same code in lines decodes.
+    let in_lines = format!(" \t{}\r\n", wrapped(&code));
+    let (decoded, _) = decode_connect_code(&in_lines).unwrap();
+    assert_eq!(decoded.as_bytes(), stmt.as_bytes());
 }
 
 #[test]
 fn connect_code_hostile_inputs() {
     let pk = provider_key();
-    let stmt = ConnectionStatement::new(hub_root_key_id(), account(), BASE_URL, now())
-        .unwrap()
-        .sign(&pk)
-        .unwrap();
+    let stmt = statement(BASE_URL, now()).unwrap().sign(&pk).unwrap();
     let cases: Vec<(&str, String, Error)> = vec![
         ("empty", String::new(), Error::Malformed),
         ("not base64", "not!valid@base64".into(), Error::Malformed),
@@ -257,10 +218,7 @@ fn connect_code_hostile_inputs() {
 #[test]
 fn encode_refuses_ml_dsa_87() {
     let pk = provider_key();
-    let stmt = ConnectionStatement::new(hub_root_key_id(), account(), BASE_URL, now())
-        .unwrap()
-        .sign(&pk)
-        .unwrap();
+    let stmt = statement(BASE_URL, now()).unwrap().sign(&pk).unwrap();
     let root = identity_key("root");
     assert_eq!(
         encode_connect_code(&stmt, root.verifying_key()).err(),

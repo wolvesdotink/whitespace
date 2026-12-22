@@ -15,16 +15,16 @@
 pub mod config;
 pub mod identity;
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
-use tracing::{error, info};
+use tracing::{error, info, warn};
+use ws_protocol::ProviderId;
 use ws_storage::{
-    ClaimMode, FsBackend, OsClock, PgStateStore, Provider, ProviderOptions, UploadPolicy,
+    ClaimMode, FsBackend, OsClock, PgStateStore, Provider, ProviderError, ProviderOptions,
+    StateClaim, UploadPolicy,
 };
 use ws_storage_http::StorageHttp;
 
@@ -34,6 +34,10 @@ use crate::config::Config;
 /// after it stops accepting.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long the node waits for its claim and for its pool to close, each.
+/// A database that does not answer must not keep the process from ending.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Why the node did not start, or why it shut down with an error.
 #[derive(Debug, thiserror::Error)]
 pub enum NodeError {
@@ -42,13 +46,13 @@ pub enum NodeError {
     Database(#[from] sqlx::Error),
     /// The identity key could not be loaded or created.
     #[error("identity: {0}")]
-    Identity(String),
+    Identity(#[from] identity::NodeIdentityError),
     /// The provider could not open, migrate, claim or recover.
     #[error("{0}")]
-    Storage(String),
+    Storage(#[from] ProviderError),
     /// The HTTP adapter refused the configuration.
     #[error("configuration: {0}")]
-    Config(String),
+    Config(#[from] ws_storage_http::ConfigError),
     /// Binding the listener failed.
     #[error("cannot listen on {addr}: {source}")]
     Listen {
@@ -63,6 +67,37 @@ pub enum NodeError {
     /// The claim on the provider state was lost while the node served.
     #[error("lost the claim on the provider state")]
     ClaimLost,
+}
+
+impl From<ws_storage::StorageError> for NodeError {
+    fn from(error: ws_storage::StorageError) -> Self {
+        Self::Storage(error.into())
+    }
+}
+
+/// The node's provider id: the key id of its identity key, which this
+/// creates if the database holds none.
+///
+/// # Errors
+///
+/// [`NodeError::Identity`] if the key cannot be loaded or created.
+pub async fn provider_id(pool: &PgPool) -> Result<ProviderId, NodeError> {
+    identity::migrate(pool).await?;
+    Ok(identity::identity_key(pool).await?.provider_id())
+}
+
+/// Opens the node's directory and claims its state.
+async fn claim(
+    config: &Config,
+    pool: &PgPool,
+    mode: ClaimMode,
+) -> Result<(ProviderId, FsBackend, PgStateStore, StateClaim), NodeError> {
+    let id = provider_id(pool).await?;
+    let state = PgStateStore::new(pool.clone());
+    state.migrate().await?;
+    let backend = FsBackend::open(&config.dir).await?;
+    let (state, claim) = state.claim(id, &backend, mode).await?;
+    Ok((id, backend, state, claim))
 }
 
 /// Runs the storage node on `listener` with `config` and `pool` until
@@ -85,23 +120,7 @@ pub async fn run(
     listener: TcpListener,
     shutdown: CancellationToken,
 ) -> Result<(), NodeError> {
-    let storage = |e: &dyn std::fmt::Display| NodeError::Storage(e.to_string());
-    identity::migrate(&pool)
-        .await
-        .map_err(|e| NodeError::Identity(e.to_string()))?;
-    let provider_id = identity::identity_key(&pool)
-        .await
-        .map_err(|e| NodeError::Identity(e.to_string()))?
-        .provider_id();
-    let state = PgStateStore::new(pool.clone());
-    state.migrate().await.map_err(|e| storage(&e))?;
-    let backend = FsBackend::open(&config.dir)
-        .await
-        .map_err(|e| storage(&e))?;
-    let (state, claim) = state
-        .claim(provider_id, &backend, ClaimMode::Bind)
-        .await
-        .map_err(|e| storage(&e))?;
+    let (provider_id, backend, state, claim) = claim(config, &pool, ClaimMode::Bind).await?;
     let options = ProviderOptions {
         uploads: UploadPolicy::new()
             .max_stored_bytes(config.max_account_bytes)
@@ -115,112 +134,46 @@ pub async fn run(
         config.hub_keys.clone(),
         OsClock,
         options,
-    )
-    .map_err(|e| storage(&e))?;
-    provider.recover().await.map_err(|e| storage(&e))?;
+    )?;
+    provider.recover().await?;
     let http_config = ws_storage_http::Config {
         limits: config.limits,
         hub: Some(config.hub.clone()),
         sweep_interval: config.sweep_interval,
     };
-    let http =
-        StorageHttp::new(provider, http_config).map_err(|e| NodeError::Config(e.to_string()))?;
+    let http = StorageHttp::new(provider, http_config)?;
     let background = http.start();
-    let local = listener.local_addr().map_err(|source| NodeError::Listen {
-        addr: config.addr,
-        source,
-    })?;
-
-    let lost = Arc::new(AtomicBool::new(false));
-    let claim_lost = claim.lost();
-    let watcher = {
-        let shutdown = shutdown.clone();
-        let lost = Arc::clone(&lost);
-        tokio::spawn(async move {
-            tokio::select! {
-                () = claim_lost => {
-                    error!("lost the claim on the provider state; shutting down");
-                    lost.store(true, Ordering::SeqCst);
-                    shutdown.cancel();
-                }
-                () = shutdown.cancelled() => {}
-            }
-        })
-    };
-
-    info!(%local, "ws-node listening");
-    http.serve_draining(listener, shutdown.cancelled(), DRAIN_TIMEOUT)
-        .await;
-    info!("ws-node shutting down");
-    watcher.abort();
-    drop(background);
-    if tokio::time::timeout(Duration::from_secs(5), claim.release())
-        .await
-        .is_err()
-    {
-        tracing::warn!("releasing the claim did not finish in time");
-    }
-    if tokio::time::timeout(Duration::from_secs(5), pool.close())
-        .await
-        .is_err()
-    {
-        tracing::warn!("database pool did not close in time");
-    }
-    if lost.load(Ordering::SeqCst) {
-        return Err(NodeError::ClaimLost);
-    }
-    Ok(())
-}
-
-/// A running node for tests: its address and a way to stop it.
-pub struct RunHandle {
-    /// The address the node listens on.
-    pub addr: std::net::SocketAddr,
-    shutdown: CancellationToken,
-    task: tokio::task::JoinHandle<Result<(), NodeError>>,
-}
-
-impl RunHandle {
-    /// Stops the node and waits for it to finish.
-    pub async fn stop(&mut self) {
-        self.shutdown.cancel();
-        let _ = tokio::time::timeout(Duration::from_secs(10), &mut self.task).await;
-    }
-}
-
-impl Drop for RunHandle {
-    fn drop(&mut self) {
-        self.shutdown.cancel();
-        self.task.abort();
-    }
-}
-
-/// Starts the node in the background, returning a handle with the local
-/// address once the listener is bound. For tests: it binds port 0.
-/// The same [`run`] the binary calls runs in the task.
-///
-/// # Errors
-///
-/// A [`NodeError`] if binding the listener fails.
-pub async fn start(config: Config, pool: PgPool) -> Result<RunHandle, NodeError> {
-    let shutdown = CancellationToken::new();
-    let listener = TcpListener::bind(config.addr)
-        .await
-        .map_err(|source| NodeError::Listen {
-            addr: config.addr,
-            source,
-        })?;
     let addr = listener.local_addr().map_err(|source| NodeError::Listen {
         addr: config.addr,
         source,
     })?;
-    let task_shutdown = shutdown.clone();
-    let task = tokio::spawn(async move { run(&config, pool, listener, task_shutdown).await });
-    Ok(RunHandle {
-        addr,
-        shutdown,
-        task,
-    })
+
+    let mut lost = false;
+    let stop = async {
+        tokio::select! {
+            () = claim.lost() => {
+                error!("lost the claim on the provider state; shutting down");
+                lost = true;
+            }
+            () = shutdown.cancelled() => {}
+        }
+    };
+    info!(local = %addr, "ws-node listening");
+    http.serve_draining(listener, stop, DRAIN_TIMEOUT).await;
+    info!("ws-node shutting down");
+    drop(background);
+    let close = tokio::time::timeout(CLOSE_TIMEOUT, claim.release()).await;
+    if close.is_err() {
+        warn!("releasing the claim did not finish in time");
+    }
+    let close = tokio::time::timeout(CLOSE_TIMEOUT, pool.close()).await;
+    if close.is_err() {
+        warn!("database pool did not close in time");
+    }
+    if lost {
+        return Err(NodeError::ClaimLost);
+    }
+    Ok(())
 }
 
 /// Adopts existing unbound storage for a node: validates the files
@@ -232,23 +185,7 @@ pub async fn start(config: Config, pool: PgPool) -> Result<RunHandle, NodeError>
 /// A [`NodeError`] if a step fails, the state is bound to another
 /// provider or directory, or the validation finds a mismatch.
 pub async fn adopt(config: &Config, pool: PgPool) -> Result<(), NodeError> {
-    let storage = |e: &dyn std::fmt::Display| NodeError::Storage(e.to_string());
-    identity::migrate(&pool)
-        .await
-        .map_err(|e| NodeError::Identity(e.to_string()))?;
-    let provider_id = identity::identity_key(&pool)
-        .await
-        .map_err(|e| NodeError::Identity(e.to_string()))?
-        .provider_id();
-    let state = PgStateStore::new(pool.clone());
-    state.migrate().await.map_err(|e| storage(&e))?;
-    let backend = FsBackend::open(&config.dir)
-        .await
-        .map_err(|e| storage(&e))?;
-    let (_, claim) = state
-        .claim(provider_id, &backend, ClaimMode::Adopt)
-        .await
-        .map_err(|e| storage(&e))?;
+    let (_, _, _, claim) = claim(config, &pool, ClaimMode::Adopt).await?;
     claim.release().await;
     info!("storage adopted");
     Ok(())
