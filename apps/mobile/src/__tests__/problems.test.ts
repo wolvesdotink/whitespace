@@ -95,6 +95,7 @@ describe("commenting", () => {
     [409, "too_many_waiting", { kind: "too_many_waiting" }],
     [409, "not_replaceable", { kind: "not_replaceable" }],
     [404, "comment_not_found", { kind: "not_replaceable" }],
+    [409, "comment_deleted", { kind: "comment_deleted" }],
     [401, "wrong_signer", { kind: "device_not_accepted" }],
     [403, "wrong_signer", { kind: "device_not_accepted" }],
   ])("reads the hub's %i %s to a comment", async (status, code, expected) => {
