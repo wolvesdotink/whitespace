@@ -530,39 +530,47 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
     // `requested`, the vectors' account if `None`, for a state that learned
     // the hub's keys and pinned the account at `answered`, with answers
     // made at that time.
-    let verify = |case: &Value, answered: u64, at: u64, requested: Option<&[u8]>| {
-        let revoked_at = case["directory"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|a| a["key"] == "creator")
-            .unwrap()["revoked_at"]
-            .as_u64();
-        let answers = CommentAnswers::build(&media, None, &device, revoked_at, answered);
-        let state = ViewerState::new(&answers.hub_root_key).unwrap();
-        for certificate in &answers.hub_key_certificates {
+    // With the story's `id`, as the moderator of a case about that story.
+    let read =
+        |case: &Value, answered: u64, at: u64, requested: Option<&[u8]>, id: Option<&[u8]>| {
+            let revoked_at = case["directory"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["key"] == "creator")
+                .unwrap()["revoked_at"]
+                .as_u64();
+            let answers = CommentAnswers::build(&media, None, &device, revoked_at, answered);
+            let state = ViewerState::new(&answers.hub_root_key).unwrap();
+            for certificate in &answers.hub_key_certificates {
+                state
+                    .add_hub_key_certificate(certificate, answered)
+                    .unwrap();
+            }
             state
-                .add_hub_key_certificate(certificate, answered)
+                .pin_root_key(
+                    answers.account.as_bytes(),
+                    &answers.root_key_statement,
+                    answered,
+                )
                 .unwrap();
-        }
-        state
-            .pin_root_key(
-                answers.account.as_bytes(),
-                &answers.root_key_statement,
-                answered,
-            )
-            .unwrap();
-        let manifest = manifests
-            .get(case["manifest"].as_str().unwrap_or(""))
-            .map(|h| unhex(h));
-        state.verify_story(
-            &unhex(case["record"].as_str().unwrap()),
-            &unhex(case["story"].as_str().unwrap()),
-            manifest,
-            vec![answers.standing],
-            requested.unwrap_or(answers.account.as_bytes()),
-            at,
-        )
+            let manifest = manifests
+                .get(case["manifest"].as_str().unwrap_or(""))
+                .map(|h| unhex(h));
+            let (record, story) = (
+                unhex(case["record"].as_str().unwrap()),
+                unhex(case["story"].as_str().unwrap()),
+            );
+            let standings = vec![answers.standing];
+            let account = requested.unwrap_or(answers.account.as_bytes());
+            match id {
+                None => state.verify_story(&record, &story, manifest, standings, account, at),
+                Some(id) => state
+                    .verify_story_for_case(&record, &story, manifest, standings, id, account, at),
+            }
+        };
+    let verify = |case: &Value, answered: u64, at: u64, requested: Option<&[u8]>| {
+        read(case, answered, at, requested, None)
     };
     for case in cases {
         let name = case["name"].as_str().unwrap();
@@ -676,6 +684,30 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
     ] {
         let result = verify(text, answered, at, requested);
         assert_eq!(result.err().map(|e| e.code()), refused, "{label}");
+    }
+    // The moderator of a case reads each story as the vectors say, at once
+    // and a month later. Only the end no longer counts.
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let now = case["now"].as_u64().unwrap();
+        let id = ws_protocol::ContentId::of(&unhex(case["story"].as_str().unwrap())).to_bytes();
+        let refused = case["expected"]["code"].as_str();
+        let at_once = refused.filter(|_| name != "within-the-skew");
+        let later = match name {
+            "created-ahead" => None,
+            // Published too long after its created at.
+            "publication-ahead" => Some("expired"),
+            _ => at_once,
+        };
+        for (at, refused) in [(now, at_once), (now + 30 * 86_400, later)] {
+            // The answers of a month later cannot hold a revocation this old.
+            if at > now && name.starts_with("revoked") {
+                continue;
+            }
+            let result = read(case, at, at, None, Some(&id));
+            let code = result.err().map(|e| e.code().as_str());
+            assert_eq!(code, refused, "{name} at {at}");
+        }
     }
 }
 
