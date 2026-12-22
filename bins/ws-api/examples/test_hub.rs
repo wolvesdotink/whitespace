@@ -461,10 +461,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         Some(texts) => state.with_extension(texts),
         None => state,
     };
-    let state = match ws_app::config::web_push(&vars)? {
-        Some(web_push) => state.with_push_provider(web_push),
-        None => state,
-    };
+    let state = ws_app::config::PushSenders::from_vars(&vars)?.install(state);
     let review_state = state.clone();
     // Every client of the tests comes from 127.0.0.1, so the budgets are
     // off but for the `WS_API_RATE_LIMIT_<CLASS>` settings a test passes.
