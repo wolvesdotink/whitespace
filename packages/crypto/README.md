@@ -184,14 +184,13 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `signStory(text, { language?, paidPartnership?, createdAt })` | A text story, with its id and the body of `PUT /stories/{story_id}`. The hub's publish rule runs first. |
 | `signStoryManifest(draft, provider, createdAt)` | The media manifest of one original for an image story at `provider`, expiring at `createdAt` plus 86400 seconds. Pass the result to `signImageStory`. |
 | `signImageStory(draft, manifest, { language?, paidPartnership?, createdAt })` | An image story that names the manifest `signStoryManifest` returned. The manifest must have an expiry time and list the draft's one original. |
-| `openOwnComment(envelope, deviceTime)` | Checks a comment this device signed for this account and returns what it says. |
 | `signOut(deviceTime)` | The body of `POST /identity/accounts/{account}/sign-outs`. It drops this handle's device key; `markSignedOut` handles the stored copy (see "Creating an account safely"). |
 | `exportForDeviceStorage()` | The secret key with its account and hub, in its stored form. |
 | `dispose()` | Frees the key. |
 
 Every string that is signed (the text, the language, the method, path and query of a request) must be well-formed UTF-16. A lone surrogate fails with `invalid_input` before the module sees the string, because encoding it would replace it with U+FFFD and sign another text.
 
-`ViewerState` adds hub key certificates, pins root keys, checks key standing answers and verifies posts (posts protocol section 11). `verifyPost` returns a frozen `VerifiedPost` with the author, the times and the blocks. An image block carries what the verified manifest says of its original: `imageSize`, `imageMediaType` and `imageLocations`, the provider ids to fetch it from. `verifyComment` checks a published comment by comments protocol section 9 and returns a frozen `VerifiedComment`. `verifyStory` checks one story of an account's list by stories protocol section 9, including that it has not ended by the viewer's floor, and returns a frozen `VerifiedStory` whose `content` is a `VerifiedTextContent` or a `VerifiedImageContent`. An image story's content carries the same fields as a post's image block: `imageOriginal`, `imageSize`, `imageMediaType` and `imageLocations`. `verifyProviderEntry(provider, envelope)` checks a provider entry from `GET /directory/providers/{provider_id}` with the hub directory key and returns the provider's base URLs.
+`ViewerState` adds hub key certificates, pins root keys, checks key standing answers and verifies posts (posts protocol section 11). `verifyPost` returns a frozen `VerifiedPost` with the author, the times and the blocks. An image block carries what the verified manifest says of its original: `imageSize`, `imageMediaType` and `imageLocations`, the provider ids to fetch it from. `verifyComment` checks a published comment by comments protocol section 9 and returns a frozen `VerifiedComment`. `verifyOwnComment` checks a comment of the viewer's own account, which has no record, by section 9.1; pin the account's root key with `pinOwnRootKey` first. `verifyStory` checks one story of an account's list by stories protocol section 9, including that it has not ended by the viewer's floor, and returns a frozen `VerifiedStory` whose `content` is a `VerifiedTextContent` or a `VerifiedImageContent`. An image story's content carries the same fields as a post's image block: `imageOriginal`, `imageSize`, `imageMediaType` and `imageLocations`. `verifyProviderEntry(provider, envelope)` checks a provider entry from `GET /directory/providers/{provider_id}` with the hub directory key and returns the provider's base URLs.
 
 The account helpers:
 
@@ -513,14 +512,14 @@ Decision: the worker runs the module the page has compiled, in an instance of it
 
 - `sendComment` sends a comment from `Session.signComment`, with `replaces` for one the reviewer sent back or the hub could not review. Sending the same signed comment again names the same comment, so keep it until the hub answers.
 - `deleteComment` deletes one of the caller's comments. The hub answers a second deletion as the first, so a retry converges.
-- `readOwnComments` reads the caller's comments that are not published, with the hub's state and reason, each opened with the session.
+- `readOwnComments` reads the caller's comments that are not published, with the hub's state and reason, and verifies each with `verifyOwnComments`, whichever device of the account signed it.
 - `readPostComments` reads a post's published comments, pins each writer's root key from the hub's signed statement if the viewer has none, and verifies each comment with the directory answers served beside the page. Pass a viewer that already holds the account's own root key, as the feed's does: the read pins every writer the page names that the viewer has not met, the caller included.
 
 Both reads return the comments that passed in the hub's order and count the others in `failed`, as the app does with posts it cannot verify, so one bad comment never hides a page. `readPostComments` keeps the first entry of each comment id on a page and counts a repeat as failed, and fails an entry whose comment id is not the id of the comment it carries, so no comment passes twice. An abort while it fetches root keys is the answer `{ ok: false }` with the abort, not comments that failed.
 
 Decisions:
 
-- Own comments are checked against this device's key alone. The hub serves no key standings with the writer's list, so a comment another device of the account signed counts as failed here. Rejected: fetching the account's key standings with every page of one's own comments, a second request per page for accounts with more than one device.
+- Own comments are checked with the key standings the hub serves beside the writer's list, against the root key this device holds. `verifyOwnComments` never asks the hub for that root key. Rejected: pinning it from the hub's statement as for other writers, with which the hub could pass its own words off as the person's.
 - The signed body leaves out `replaces`, and `sendComment` adds it. Rejected: signing with `replaces` in the core's body, which would tie one signed comment to one send.
 
 ## Stories

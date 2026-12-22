@@ -1,8 +1,8 @@
 // Comments against the real hub, with the test hub's stand-in reviewer:
 // a comment sent, published and read back verified by another account; a
 // comment served again shown once; an abort answered; a tampered answer
-// refused; a deletion; and a comment sent back, read by its
-// writer and replaced.
+// refused; a deletion; and a comment sent back, read and replaced on
+// another device of its writer.
 
 import { type ApiClient, createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
@@ -11,6 +11,7 @@ import {
   fromBase64,
   fromHex,
   loadCrypto,
+  loadRootKey,
   MemorySecretStore,
   readOwnComments,
   readPostComments,
@@ -37,11 +38,36 @@ interface Account {
   client: ApiClient;
 }
 
-async function newAccount(hub: TestHub): Promise<Account> {
+/** A new account, and a second device of it that its root key certified. */
+async function withSecondDevice(hub: TestHub) {
+  const store = new MemorySecretStore();
+  const first = await newAccount(hub, store);
+  const { account, accountText } = first.session;
+  const root = await loadRootKey(crypto, store);
+  if (root === null) throw new Error("no root key");
+  const session = crypto.generateSession(account, hub.rootKey);
+  const now = systemClock();
+  const certificate = root.certifyDevice(account, session.deviceKey, now);
+  const client = createApiClient({
+    baseUrl: hub.url,
+    signer: session.signer(),
+    allowCleartextSigning: true,
+  });
+  const added = await client.post("/identity/accounts/{account}/certificates", {
+    path: { account: accountText },
+    body: session.addDeviceBody(certificate, root.verifyingKey, now),
+  });
+  if (!added.ok) throw new Error(added.error.message);
+  const viewer = crypto.createViewerState(hub.rootKey);
+  viewer.pinOwnRootKey(account, root.verifyingKey);
+  return { first, second: { session, client }, viewer };
+}
+
+async function newAccount(hub: TestHub, store = new MemorySecretStore()): Promise<Account> {
   const created = await createAccount(crypto, {
     baseUrl: hub.url,
     hubRootKey: hub.rootKey,
-    store: new MemorySecretStore(),
+    store,
     allowCleartextSigning: true,
   });
   if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
@@ -185,13 +211,13 @@ test("a comment is published and another account reads it back verified, and not
   });
 });
 
-test("a comment sent back shows to its writer with its reason, and a rephrasing replaces it", async () => {
+test("a comment sent back shows with its reason on another device of its writer, which replaces it", async () => {
   const hub = await startHub({ env: { WS_TEST_HUB_REVIEWER: "rephrase" } });
   const postId = await postOf(hub);
-  const writer = await newAccount(hub);
-  const first = sign(writer, postId, "Nobody asked.");
-  expect(await sendComment({ client: writer.client, comment: first })).toMatchObject({ ok: true });
-  const mine = { client: writer.client, session: writer.session, clock: systemClock };
+  const { first: phone, second: writer, viewer } = await withSecondDevice(hub);
+  const first = sign(phone, postId, "Nobody asked.");
+  expect(await sendComment({ client: phone.client, comment: first })).toMatchObject({ ok: true });
+  const mine = { client: writer.client, viewer, account: writer.session.accountText };
 
   let tries = 0;
   while (true) {
@@ -224,16 +250,16 @@ test("a comment sent back shows to its writer with its reason, and a rephrasing 
     ["I see it differently.", first.commentIdText],
   ]);
 
-  // The writer's list as the hub might change it: a comment another
-  // device of the account signed, which this device cannot check, and the
-  // id of another comment beside this one's bytes.
+  // The writer's list as the hub might change it: a comment that names the
+  // account, by a key its root key never certified, and the id of another
+  // comment beside this one's bytes.
   const other = crypto.generateSession(writer.session.account, hub.rootKey);
-  const forged = other.signComment(fromHex(postId), "Not from this device.", {
+  const forged = other.signComment(fromHex(postId), "Not from this account.", {
     createdAt: systemClock(),
   });
   const edits: [string, (entry: Listed["comments"][number]) => void][] = [
     [
-      "another device",
+      "an uncertified key",
       (entry) => {
         entry.comment = toBase64Url(forged.envelope);
         entry.comment_id = forged.commentIdText;

@@ -580,28 +580,9 @@ fn comments_match_the_vectors_and_only_publishable_ones_are_signed() {
                 crate::encoding::base64url(&mine.envelope)
             )
         );
-        let opened = device
-            .open_own_comment(&mine.envelope, u(case, "now"))
-            .unwrap();
-        assert_eq!(opened.text, s(contents, "text"), "{name}");
-        assert_eq!(opened.post_id_text, s(contents, "post"), "{name}");
-        assert_eq!(opened.received_at, None, "{name}");
         signed += 1;
     }
     assert!(signed >= 5, "{signed}");
-    // A comment of another device of the account: this session cannot
-    // check it.
-    let account = account(&v, "account");
-    let device = session(&v, "creator", &account, "creator-ml-dsa-87");
-    let other = v["comments"].as_array().unwrap().iter();
-    let other = other
-        .clone()
-        .find(|c| c["name"] == "second-device")
-        .unwrap();
-    assert_eq!(
-        code(device.open_own_comment(&unhex(s(other, "envelope")), u(other, "now"))),
-        ErrorCode::WrongSigner
-    );
 }
 
 #[test]

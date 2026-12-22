@@ -6,7 +6,7 @@
 
 import type { ApiClient, ApiError, components } from "@whitespace/api-client";
 import { claimedAccount, fromBase64, fromHex } from "./bytes.ts";
-import type { Clock, Session, SignedComment, VerifiedComment, ViewerState } from "./core.ts";
+import { type SignedComment, unixSeconds, type VerifiedComment, type ViewerState } from "./core.ts";
 import { addCertificates, pinAccount } from "./directory.ts";
 
 type Schemas = components["schemas"];
@@ -22,7 +22,7 @@ export type CommentReason = Schemas["CommentReason"];
 /** Where a comment's appeal stands, as the hub says. */
 export type AppealState = Schemas["Appeal"];
 
-/** One of the writer's own comments: what this device checked, and the hub's word on its review. */
+/** One of the writer's own comments: what the viewer checked, and the hub's word on its review. */
 export interface OwnComment {
   readonly comment: VerifiedComment;
   /** Hub data, unsigned, as are the reason, the receipt time and `replaces`. */
@@ -141,33 +141,59 @@ export async function deleteComment(options: {
 }
 
 /**
- * Reads a page of the caller's comments that are not published, newest
- * first. Each is opened with `session`, which checks this device's
- * signature and that the hub's comment id is the envelope's. A comment
- * another device of the account signed fails that check and is counted in
- * `failed`.
+ * Verifies `entries`, comments of the viewer's own `account` (hex) that the
+ * hub serves without a record (`ViewerState.verifyOwnComment`). Asks the
+ * hub for no root key: `viewer` must hold the account's (`pinOwnRootKey`).
+ * An entry whose comment id is not the signed comment's fails.
+ */
+export function verifyOwnComments<
+  E extends Pick<Schemas["OwnComment"], "comment_id" | "comment" | "received_at">,
+>(options: {
+  readonly viewer: ViewerState;
+  readonly account: string;
+  readonly directory: Schemas["CommentDirectory"];
+  readonly entries: readonly E[];
+}) {
+  const { viewer, directory } = options;
+  addCertificates(viewer, directory.hub_key_certificates);
+  return checkEach(options.entries, (entry) => {
+    const comment = viewer.verifyOwnComment({
+      comment: fromBase64(entry.comment),
+      standings: directory.key_standings.map(fromBase64),
+      account: fromHex(options.account),
+      receivedAt: unixSeconds(entry.received_at),
+    });
+    if (comment.commentIdText !== entry.comment_id) throw new Error("another comment id");
+    return { entry, comment };
+  });
+}
+
+/**
+ * Reads a page of the comments of the caller, `account` (hex), that are not
+ * published, newest first, and verifies them (`verifyOwnComments`).
  */
 export async function readOwnComments(
-  options: PageOptions & { readonly session: Session; readonly clock: Clock },
+  options: PageOptions & { readonly viewer: ViewerState; readonly account: string },
 ): Promise<CommentPage<OwnComment>> {
   const answer = await options.client.get("/comments/mine", pageRequest(options));
   if (!answer.ok) return { ok: false, error: answer.error };
-  const now = options.clock();
-  const { comments, failedIds } = checkEach(answer.data.comments, (entry): OwnComment => {
-    const comment = options.session.openOwnComment(fromBase64(entry.comment), now);
-    if (comment.commentIdText !== entry.comment_id) throw new Error("another comment id");
-    return Object.freeze({
-      comment,
-      state: entry.state,
-      reason: entry.reason ?? null,
-      receivedAt: entry.received_at,
-      replaces: entry.replaces ?? null,
-      appeal: entry.appeal ?? null,
-    });
+  const { comments, failedIds } = verifyOwnComments({
+    ...options,
+    directory: answer.data.directory,
+    entries: answer.data.comments,
   });
   return {
     ok: true,
-    comments,
+    comments: comments.map(({ entry, comment }) =>
+      Object.freeze({
+        comment,
+        state: entry.state,
+        reason: entry.reason ?? null,
+        receivedAt: entry.received_at,
+        replaces: entry.replaces ?? null,
+        appeal: entry.appeal ?? null,
+      }),
+    ),
     failed: failedIds.length,
     failedIds,
     nextCursor: answer.data.next_cursor ?? null,

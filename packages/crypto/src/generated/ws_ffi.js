@@ -945,22 +945,6 @@ export class Session {
         return ret !== 0;
     }
     /**
-     * Opens a comment this device signed.
-     * @param {Uint8Array | number[]} envelope
-     * @param {number} device_time
-     * @returns {VerifiedComment}
-     */
-    openOwnComment(envelope, device_time) {
-        const val2 = +device_time;
-        const ptr0 = passArray8ToWasm0(envelope, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.session_openOwnComment(this.__wbg_ptr, ptr0, len0, val2);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
-        }
-        return VerifiedComment.__wrap(ret[0]);
-    }
-    /**
      * Loads a session from its stored form. The buffer is wiped.
      *
      * The public hub key comes first. The generated glue copies the
@@ -2422,6 +2406,38 @@ export class ViewerState {
             throw e;
         }
         const ret = wasm.viewerstate_verifyComment(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, val5);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return VerifiedComment.__wrap(ret[0]);
+    }
+    /**
+     * Verifies a comment of the viewer's own account.
+     * @param {Uint8Array | number[]} comment
+     * @param {Uint8Array[]} standings
+     * @param {Uint8Array | number[]} account
+     * @param {number} received_at
+     * @param {number} system_time
+     * @returns {VerifiedComment}
+     */
+    verifyOwnComment(comment, standings, account, received_at, system_time) {
+        const val4 = +received_at;
+        const val5 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(comment, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArrayJsValueToWasm0(standings, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__externref_drop_slice(ptr1, len1); wasm.__wbindgen_free(ptr1, len1 * 4, 4); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_verifyOwnComment(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4, val5);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
