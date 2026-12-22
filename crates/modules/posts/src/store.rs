@@ -956,17 +956,17 @@ async fn delete_row(
 
 /// A stored post that is not deleted, as a page or a read selects it,
 /// and once [`servable`] passed it, its manifest.
-struct Row {
-    post_id: ContentId,
-    account: AccountId,
-    received_at: UnixTime,
-    published_at: UnixTime,
-    seq: u64,
-    envelope: Vec<u8>,
-    signer_key_id: KeyId,
-    record: Vec<u8>,
-    manifest_id: Option<ContentId>,
-    manifest: Option<ServedManifest>,
+pub(crate) struct Row {
+    pub(crate) post_id: ContentId,
+    pub(crate) account: AccountId,
+    pub(crate) received_at: UnixTime,
+    pub(crate) published_at: UnixTime,
+    pub(crate) seq: u64,
+    pub(crate) envelope: Vec<u8>,
+    pub(crate) signer_key_id: KeyId,
+    pub(crate) record: Vec<u8>,
+    pub(crate) manifest_id: Option<ContentId>,
+    pub(crate) manifest: Option<ServedManifest>,
 }
 
 type DbRow = (
@@ -1508,6 +1508,159 @@ pub(crate) async fn feed_page(
     .await?;
     tx.commit().await?;
     Ok((page, mark))
+}
+
+/// The query of the explore sample: recent posts in a time window, at
+/// most [`EXPLORE_POSTS_PER_ACCOUNT`] per account (newest first), capped
+/// at [`EXPLORE_MAX_SAMPLE`]. It reads through `posts_by_published_at`.
+/// A withheld or deleted post is filtered out by the index's partial
+/// condition and the WHERE clause.
+const EXPLORE_SQL: &str =
+    "SELECT p.post_id, p.account, p.received_at, p.published_at, p.seq,
+            p.envelope, p.signer_key_id, p.record, p.manifest_id
+     FROM (
+         SELECT q.*,
+                ROW_NUMBER() OVER (PARTITION BY q.account ORDER BY q.seq DESC) AS rn
+         FROM posts.posts q
+         WHERE q.published_at >= $1 AND NOT q.deleted AND q.withheld_by IS NULL
+     ) p
+     WHERE p.rn <= $2
+     ORDER BY p.seq DESC
+     LIMIT $3";
+
+/// The candidates of the explore sample, with the hub clock reading for
+/// the cache headers.
+pub(crate) struct ExploreCandidates {
+    pub(crate) rows: Vec<Row>,
+    pub(crate) now_secs: u64,
+}
+
+/// The explore sample: all candidate posts from the window, limited per
+/// account, with standings checked. The caller shuffles them by the seed.
+///
+/// Unlike a feed or account page this reads the whole sample in one query,
+/// because the same sample serves every caller of the period. The query
+/// uses `posts_by_published_at` to scan only the window, then a window
+/// function limits each account's contribution, then a row-count limit
+/// caps the total.
+pub(crate) async fn explore_candidates(
+    pool: &PgPool,
+    directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
+    records: &dyn ManifestRecords,
+    standing: &dyn AccountStanding,
+) -> Result<ExploreCandidates, Failure> {
+    use crate::ordering::{EXPLORE_MAX_SAMPLE, EXPLORE_POSTS_PER_ACCOUNT, EXPLORE_WINDOW_SECS};
+
+    let mut tx = begin_page(pool).await?;
+
+    let now = directory.peek_hub_clock(&mut tx).await?;
+    let now_secs = now.as_secs();
+    let window_start = now_secs.saturating_sub(EXPLORE_WINDOW_SECS);
+    let window_start_db = text::time_to_db(window_start)?;
+
+    let selected: Vec<DbRow> = sqlx::query_as(EXPLORE_SQL)
+        .bind(window_start_db)
+        .bind(i64::from(EXPLORE_POSTS_PER_ACCOUNT))
+        .bind(i64::from(EXPLORE_MAX_SAMPLE))
+        .fetch_all(&mut *tx)
+        .await?;
+
+    let rows: Vec<Row> = selected.into_iter().map(row).collect::<Result<_, _>>()?;
+    let rows = servable(&mut tx, directory, hub, records, rows).await?;
+
+    let mut accounts: Vec<AccountId> = rows.iter().map(|r| r.account).collect();
+    accounts.sort_unstable();
+    accounts.dedup();
+    let gone = standing.deleted(&mut tx, &accounts).await?;
+    let rows: Vec<Row> = rows
+        .into_iter()
+        .filter(|r| !gone.contains(&r.account))
+        .collect();
+
+    tx.commit().await?;
+    Ok(ExploreCandidates { rows, now_secs })
+}
+
+/// One page of the explore sample. The caller provides the full set of
+/// candidate rows (already filtered by standings) and the page parameters.
+/// The function shuffles by the seed, paginates, and assembles the served
+/// posts with their media data.
+pub(crate) async fn explore_page_from(
+    pool: &PgPool,
+    records: &dyn ManifestRecords,
+    rows: Vec<Row>,
+    seed: [u8; 32],
+    offset: u32,
+    limit: u32,
+) -> Result<Page, Failure> {
+    use crate::ordering::{PostAttributes, explore_key};
+
+    let attributes: Vec<PostAttributes> = rows
+        .iter()
+        .map(|r| PostAttributes {
+            post_id: r.post_id,
+            account: r.account,
+            published_at: r.published_at,
+            seq: r.seq,
+        })
+        .collect();
+
+    let mut indexed: Vec<(usize, [u8; 32])> = attributes
+        .iter()
+        .enumerate()
+        .map(|(i, attr)| (i, explore_key(&seed, &attr.post_id)))
+        .collect();
+    indexed.sort_by(|(_, ka), (_, kb)| ka.cmp(kb));
+
+    let start = usize::try_from(offset).unwrap_or(usize::MAX);
+    let take = usize::try_from(limit).unwrap_or(usize::MAX);
+
+    let page_indices: Vec<usize> = indexed
+        .iter()
+        .skip(start)
+        .take(take)
+        .map(|(i, _)| *i)
+        .collect();
+
+    let following_index = indexed.get(start.saturating_add(take)).map(|(i, _)| *i);
+
+    let following = following_index.and_then(|i| rows.get(i).map(|r| r.seq));
+    let following_post = following_index.and_then(|i| {
+        rows.get(i).map(|r| Eligibility {
+            account: r.account,
+            signer_key_id: r.signer_key_id,
+            received_at: r.received_at,
+            manifest: r
+                .manifest
+                .as_ref()
+                .map(|m| (m.signer_key_id, m.received_at)),
+        })
+    });
+
+    let mut page_rows = Vec::with_capacity(page_indices.len());
+    let mut taken = vec![false; rows.len()];
+    for &idx in &page_indices {
+        if idx < taken.len() {
+            taken[idx] = true;
+        }
+    }
+    let mut drain: Vec<Option<Row>> = rows.into_iter().map(Some).collect();
+    for &idx in &page_indices {
+        if let Some(row) = drain.get_mut(idx).and_then(|r| r.take()) {
+            page_rows.push(row);
+        }
+    }
+
+    let mut tx = begin_read(pool).await?;
+    let media = media_data(&mut tx, records, &page_rows).await?;
+    tx.commit().await?;
+
+    Ok(Page {
+        served: served(page_rows, &media)?,
+        following,
+        following_post,
+    })
 }
 
 /// The manifest that the post `post_id` names, if it is not deleted,

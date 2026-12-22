@@ -76,7 +76,33 @@ use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use ws_crypto::ContentHash;
 use ws_protocol::{AccountId, ContentId, UnixTime};
+
+// Explore constants. They live here because the rule that uses them lives
+// here, and the README states them with the rule.
+
+/// How far back the explore sample reaches: posts published in the last
+/// 24 hours. 86400 seconds is long enough for variety and short enough
+/// that every post in it is recent.
+pub const EXPLORE_WINDOW_SECS: u64 = 86_400;
+
+/// How often the sample rotates: every hour. Two people who ask in the
+/// same hour see the same posts in the same order. 3600 seconds is long
+/// enough that a walk finishes within one period, and short enough that
+/// the sample stays fresh.
+pub const EXPLORE_PERIOD_SECS: u64 = 3_600;
+
+/// The most posts the sample holds. The window may hold more after the
+/// per-account limit; this caps the query. 500 is about 25 full pages
+/// of 20, which is more than a person scrolls through in an hour.
+pub const EXPLORE_MAX_SAMPLE: u32 = 500;
+
+/// How many posts one account may contribute to a sample: its newest
+/// three of the window. Without this limit an account that posted fifty
+/// times in a day would be fifty times as likely to appear as one that
+/// posted once. Three lets varied content through without crowding.
+pub const EXPLORE_POSTS_PER_ACCOUNT: u32 = 3;
 
 /// The public attributes of one post that ordering may use: what its
 /// publication record states, which anyone can verify, and the hub's
@@ -120,6 +146,12 @@ pub enum Rule {
     /// publication sequence number first. Nothing else counts and nothing
     /// is inserted.
     NewestFirst,
+    /// A random sample of recent posts, the same for everyone who asks in
+    /// the same period. The order is a deterministic shuffle by the seed,
+    /// which the hub derives from its clock in whole periods. Nothing
+    /// about the caller, and no count of likes, comments or follows,
+    /// decides the order.
+    ExploreSample,
 }
 
 impl Rule {
@@ -127,6 +159,7 @@ impl Rule {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::NewestFirst => "newest_first",
+            Self::ExploreSample => "explore_sample",
         }
     }
 
@@ -137,6 +170,7 @@ impl Rule {
     pub(crate) const fn sql_order(self) -> &'static str {
         match self {
             Self::NewestFirst => "seq DESC",
+            Self::ExploreSample => "seq DESC",
         }
     }
 
@@ -144,23 +178,61 @@ impl Rule {
     pub fn compare(self, a: &PostAttributes, b: &PostAttributes) -> Ordering {
         match self {
             Self::NewestFirst => b.seq.cmp(&a.seq),
+            Self::ExploreSample => {
+                panic!("ExploreSample uses order(), not compare()")
+            }
         }
     }
 
     /// The candidates of `input` in the order of this rule. For a list
     /// built from the follow graph, only posts of followed accounts stay.
+    /// For [`Rule::ExploreSample`], the order is a deterministic shuffle
+    /// by the seed: BLAKE3(seed || post_id), lowest hash first.
     pub fn order(self, input: OrderingInput) -> Vec<PostAttributes> {
         let OrderingInput {
             mut posts,
             follows,
-            seed: _,
+            seed,
         } = input;
         if let Some(follows) = follows {
             posts.retain(|post| follows.contains(&post.account));
         }
-        posts.sort_by(|a, b| self.compare(a, b));
+        match self {
+            Self::NewestFirst => {
+                posts.sort_by(|a, b| self.compare(a, b));
+            }
+            Self::ExploreSample => {
+                posts.sort_by(|a, b| explore_key(&seed, &a.post_id).cmp(&explore_key(&seed, &b.post_id)));
+            }
+        }
         posts
     }
+}
+
+/// The sort key of a post in the explore sample: BLAKE3(seed || post_id).
+/// Deterministic: the same seed and post id give the same key.
+pub fn explore_key(seed: &[u8; 32], post_id: &ContentId) -> [u8; 32] {
+    let mut buf = [0u8; 65];
+    buf[..32].copy_from_slice(seed);
+    buf[32..].copy_from_slice(&post_id.to_bytes());
+    *ContentHash::of(&buf).as_bytes()
+}
+
+/// The seed for a period: BLAKE3 of the period number.
+pub fn explore_seed(now_secs: u64) -> [u8; 32] {
+    let period = now_secs / EXPLORE_PERIOD_SECS;
+    *ContentHash::of(&period.to_be_bytes()).as_bytes()
+}
+
+/// The period number from a time.
+pub fn explore_period(now_secs: u64) -> u64 {
+    now_secs / EXPLORE_PERIOD_SECS
+}
+
+/// Seconds left in the current period.
+pub fn explore_period_remaining(now_secs: u64) -> u64 {
+    let next = (now_secs / EXPLORE_PERIOD_SECS + 1) * EXPLORE_PERIOD_SECS;
+    next.saturating_sub(now_secs)
 }
 
 #[cfg(test)]
@@ -238,10 +310,93 @@ mod tests {
 
     #[test]
     fn the_rule_has_one_name() {
-        assert_eq!(
-            serde_json::to_value(Rule::NewestFirst).ok(),
-            Some(serde_json::json!(Rule::NewestFirst.as_str()))
-        );
+        for rule in [Rule::NewestFirst, Rule::ExploreSample] {
+            assert_eq!(
+                serde_json::to_value(rule).ok(),
+                Some(serde_json::json!(rule.as_str())),
+                "{rule:?}"
+            );
+        }
         assert_eq!(Rule::NewestFirst.sql_order(), "seq DESC");
+    }
+
+    #[test]
+    fn the_same_seed_gives_the_same_explore_order() {
+        let posts = vec![post(1, 1, 10), post(2, 2, 20), post(3, 3, 30)];
+        let seed = explore_seed(1_800_000_000);
+        let first = Rule::ExploreSample.order(OrderingInput {
+            posts: posts.clone(),
+            follows: None,
+            seed,
+        });
+        let second = Rule::ExploreSample.order(OrderingInput {
+            posts,
+            follows: None,
+            seed,
+        });
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn another_seed_gives_another_explore_order() {
+        let posts: Vec<PostAttributes> = (1..=20)
+            .map(|i| post(i, (i % 5 + 1) as u8, 100 + i))
+            .collect();
+        let seed_a = explore_seed(1_800_000_000);
+        let seed_b = explore_seed(1_800_003_600);
+        assert_ne!(seed_a, seed_b);
+        let order_a: Vec<u64> = Rule::ExploreSample
+            .order(OrderingInput {
+                posts: posts.clone(),
+                follows: None,
+                seed: seed_a,
+            })
+            .iter()
+            .map(|p| p.seq)
+            .collect();
+        let order_b: Vec<u64> = Rule::ExploreSample
+            .order(OrderingInput {
+                posts,
+                follows: None,
+                seed: seed_b,
+            })
+            .iter()
+            .map(|p| p.seq)
+            .collect();
+        assert_ne!(order_a, order_b);
+    }
+
+    #[test]
+    fn explore_order_does_not_depend_on_seq_or_account() {
+        let seed = explore_seed(1_800_000_000);
+        let a = post(1, 1, 10);
+        let b = post(2, 2, 20);
+        let key_a = explore_key(&seed, &a.post_id);
+        let key_b = explore_key(&seed, &b.post_id);
+        let ordered = Rule::ExploreSample.order(OrderingInput {
+            posts: vec![a, b],
+            follows: None,
+            seed,
+        });
+        if key_a < key_b {
+            assert_eq!(ordered[0].seq, 1);
+        } else {
+            assert_eq!(ordered[0].seq, 2);
+        }
+    }
+
+    #[test]
+    fn explore_period_changes_every_hour() {
+        assert_eq!(explore_period(3600), 1);
+        assert_eq!(explore_period(7199), 1);
+        assert_eq!(explore_period(7200), 2);
+    }
+
+    #[test]
+    fn explore_period_remaining_counts_down() {
+        assert_eq!(explore_period_remaining(0), 3600);
+        assert_eq!(explore_period_remaining(3599), 1);
+        assert_eq!(explore_period_remaining(3600), 3600);
+        assert_eq!(explore_period_remaining(3601), 3599);
     }
 }
