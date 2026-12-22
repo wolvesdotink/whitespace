@@ -1,14 +1,18 @@
 //! What `InMemoryProvider` enforces: a step that tests against it relies on
 //! the double refusing what a real provider refuses.
 
-use ws_core::payment_double::InMemoryProvider;
+use ws_core::BalanceOwner::{Connected, Platform};
+use ws_core::payment_double::{Fault, InMemoryProvider};
 use ws_core::{
-    AccountStatus, ChargeId, CheckoutId, ConnectedAccountId, CreateCheckout, CreateTransfer,
-    Currency, DisputeStatus, Money, PaymentProvider, PayoutStatus, ProviderError, TransferId,
-    WebhookEvent,
+    AccountStatus, BalanceOwner, BalanceTransaction, BalanceTransactionKind as Kind, ChargeId,
+    CheckoutId, CheckoutState, ConnectedAccountId, CreateCheckout, CreateTransfer, Currency,
+    DisputeStatus, Money, PaymentProvider, PayoutId, PayoutStatus, ProviderError, RefundStatus,
+    TransferId, WebhookEvent,
 };
 
 const FEE: u64 = 55;
+const HALF_HOUR: i64 = 30 * 60;
+const DAY: i64 = 24 * 60 * 60;
 
 fn eur(amount: u64) -> Money {
     Money::new(amount, Currency::Eur)
@@ -22,9 +26,23 @@ fn provider() -> InMemoryProvider {
     InMemoryProvider::new(b"test-secret")
 }
 
+/// A provider whose platform balance the owner topped up with 1000.00 euros.
+fn funded() -> InMemoryProvider {
+    let p = provider();
+    p.move_balance(Kind::TopUp, 100_000, Currency::Eur);
+    p
+}
+
+async fn balance(p: &InMemoryProvider, owner: &BalanceOwner) -> i64 {
+    let read = p.read_available_balance(owner, Currency::Eur).await;
+    read.unwrap()
+}
+
 fn checkout(amount: Money) -> CreateCheckout {
     CreateCheckout {
         amount,
+        transfer_group: "payment-1".into(),
+        expires_at: HALF_HOUR,
         success_url: "https://example.com/ok".into(),
         cancel_url: "https://example.com/cancel".into(),
     }
@@ -34,7 +52,7 @@ async fn open_checkout(p: &InMemoryProvider) -> CheckoutId {
     p.create_checkout(&checkout(eur(1000))).await.unwrap().id
 }
 
-/// A charge of 10.00 euros with a fee of 0.55.
+/// A charge of 10.00 euros with a fee of 0.55. The clock must stand at 0.
 async fn charge(p: &InMemoryProvider) -> ChargeId {
     let id = p.complete_checkout(&open_checkout(p).await).unwrap();
     p.settle_charge(&id, eur(FEE)).unwrap();
@@ -65,7 +83,7 @@ fn refused(why: &str) -> Option<ProviderError> {
 
 #[tokio::test]
 async fn the_double_refuses_what_a_provider_refuses() {
-    let p = provider();
+    let p = funded();
     let to = account(&p, "to").await;
     let pending = p.create_connected_account("DE", "pending").await.unwrap();
     let disabled = account(&p, "disabled").await;
@@ -82,18 +100,18 @@ async fn the_double_refuses_what_a_provider_refuses() {
     p.reverse_transfer(&sent, "reversal").await.unwrap();
 
     let open = charge(&p).await;
-    let open_dispute = p.open_dispute(&open, eur(1500)).unwrap();
+    let open_dispute = p.open_dispute(&open, 1000, 1500).unwrap();
     let lost = charge(&p).await;
-    let lost_dispute = p.open_dispute(&lost, eur(1500)).unwrap();
+    let lost_dispute = p.open_dispute(&lost, 1000, 1500).unwrap();
     p.end_dispute(&lost_dispute, DisputeStatus::Lost).unwrap();
-    let won_dispute = p.open_dispute(&charge(&p).await, eur(1500)).unwrap();
+    let won_dispute = p.open_dispute(&charge(&p).await, 1000, 1500).unwrap();
     p.end_dispute(&won_dispute, DisputeStatus::Won).unwrap();
 
     let completed = open_checkout(&p).await;
     let unsettled = p.complete_checkout(&completed).unwrap();
-    let failed = open_checkout(&p).await;
-    p.fail_checkout(&failed).unwrap();
-    let returned = p.create_platform_payout(&eur(1), "po").await.unwrap().id;
+    let expired = open_checkout(&p).await;
+    p.expire_checkout(&expired).await.unwrap();
+    let returned = p.create_payout(&Platform, &eur(1), "po").await.unwrap().id;
     p.move_payout(&returned, PayoutStatus::Failed).unwrap();
 
     let zero = "the amount is zero";
@@ -102,8 +120,17 @@ async fn the_double_refuses_what_a_provider_refuses() {
     let disputed = "the charge has an open or lost dispute";
     let over = "a dispute does not move this way";
     let ended = "the checkout has ended";
+    let lifetime = "the expiry is not 30 minutes to 24 hours away";
+    let lifetimes = async |expires_at| {
+        let params = CreateCheckout {
+            expires_at,
+            ..checkout(eur(1))
+        };
+        p.create_checkout(&params).await.err()
+    };
+    let low = "the balance is too low";
     let less = "the charge has less left";
-    let closed = "the account cannot receive";
+    let closed = "the account is not enabled";
 
     let unknown = Some(ProviderError::NotFound);
     let no_fee = "the fee of the charge is not settled";
@@ -121,7 +148,7 @@ async fn the_double_refuses_what_a_provider_refuses() {
             &lost,
             refused(disputed),
         ),
-        ("above the charge", eur(946), &to, &paid, refused(less)),
+        ("above the charge", eur(1001), &to, &paid, refused(less)),
         ("after a refund", eur(1), &to, &refunded, refused(less)),
         ("before the fee", eur(1), &to, &unsettled, refused(no_fee)),
         ("to pending", eur(1), &pending, &paid, refused(closed)),
@@ -141,8 +168,35 @@ async fn the_double_refuses_what_a_provider_refuses() {
         ),
         (
             "a payout of zero",
-            p.create_platform_payout(&eur(0), "a").await.err(),
+            p.create_payout(&Platform, &eur(0), "a").await.err(),
             refused(zero),
+        ),
+        (
+            "a payout from an account that is not enabled",
+            p.create_payout(&Connected(pending), &eur(1), "a1")
+                .await
+                .err(),
+            refused(closed),
+        ),
+        (
+            "a payout in a currency without a balance",
+            p.create_payout(&Platform, &usd(1), "a2").await.err(),
+            refused(low),
+        ),
+        (
+            "a checkout that expires too early",
+            lifetimes(HALF_HOUR - 1).await,
+            refused(lifetime),
+        ),
+        (
+            "a checkout that expires too late",
+            lifetimes(DAY + 1).await,
+            refused(lifetime),
+        ),
+        (
+            "to expire a paid checkout",
+            p.expire_checkout(&completed).await.err(),
+            refused("the checkout is not open"),
         ),
         (
             "a refund under a dispute",
@@ -170,28 +224,13 @@ async fn the_double_refuses_what_a_provider_refuses() {
             refused(over),
         ),
         (
-            "to win a lost dispute",
-            p.end_dispute(&lost_dispute, DisputeStatus::Won).err(),
-            refused(over),
-        ),
-        (
-            "a dispute fee in dollars",
-            p.open_dispute(&paid, usd(1500)).err(),
-            refused(currency),
-        ),
-        (
-            "to complete a failed checkout",
-            p.complete_checkout(&failed).err(),
+            "to complete an expired checkout",
+            p.complete_checkout(&expired).err(),
             refused(ended),
         ),
         (
             "to complete a checkout twice",
             p.complete_checkout(&completed).err(),
-            refused(ended),
-        ),
-        (
-            "to fail a completed checkout",
-            p.fail_checkout(&completed).err(),
             refused(ended),
         ),
         (
@@ -214,6 +253,11 @@ async fn the_double_refuses_what_a_provider_refuses() {
             p.move_payout(&returned, PayoutStatus::Paid).err(),
             refused("a payout does not move this way"),
         ),
+        (
+            "to read a payout as another owner's",
+            p.read_payout(&Connected(to.clone()), &returned).await.err(),
+            Some(ProviderError::NotFound),
+        ),
     ];
     for (label, answer, why) in calls {
         assert_eq!(answer, why, "{label}");
@@ -226,11 +270,12 @@ async fn the_double_refuses_what_a_provider_refuses() {
 }
 
 #[tokio::test]
-async fn a_charge_has_left_what_was_not_taken_by_fee_transfers_and_refund() {
+async fn transfers_draw_at_most_the_charge_and_what_the_platform_has() {
     let p = provider();
     let to = account(&p, "to").await;
     let from = p.complete_checkout(&open_checkout(&p).await).unwrap();
     assert_eq!(p.read_charge(&from).await.unwrap().settled, None);
+    assert_eq!(balance(&p, &Platform).await, 0, "before the fee is known");
     p.settle_charge(&from, eur(FEE)).unwrap();
     let settled = p.read_charge(&from).await.unwrap().settled.unwrap();
     assert_eq!(settled.fee, eur(FEE));
@@ -239,20 +284,185 @@ async fn a_charge_has_left_what_was_not_taken_by_fee_transfers_and_refund() {
         let call = transfer(eur(amount), &to, &from, key);
         p.create_transfer(&call).await.map(|t| t.id)
     };
-    let first = send(500, "1").await.unwrap();
-    assert!(send(446, "2").await.is_err(), "more than is left");
-    let second = send(445, "3").await.unwrap();
-    assert!(send(1, "4").await.is_err(), "nothing is left");
+    let low = refused("the balance is too low");
+    assert_eq!(send(946, "1").await.err(), low, "more than the balance");
+    let first = send(945, "2").await.unwrap();
+    p.move_balance(Kind::TopUp, 1000, Currency::Eur);
+    let less = refused("the charge has less left");
+    assert_eq!(send(56, "3").await.err(), less, "more than the charge");
+    send(55, "4").await.unwrap();
     p.reverse_transfer(&first, "5").await.unwrap();
-    assert!(send(501, "6").await.is_err(), "more than came back");
-    send(500, "7").await.unwrap();
+    send(945, "6").await.unwrap();
+}
 
-    // A lost dispute takes the money back from the recipient.
-    let dispute = p.open_dispute(&from, eur(1500)).unwrap();
-    p.end_dispute(&dispute, DisputeStatus::Lost).unwrap();
-    let read = p.read_dispute(&dispute).await.unwrap();
-    assert_eq!(read.status, DisputeStatus::Lost);
-    p.reverse_transfer(&second, "8").await.unwrap();
+#[tokio::test]
+async fn a_checkout_says_whether_it_is_paid() {
+    let p = provider();
+    let state = async |id: &CheckoutId| p.read_checkout(id).await.unwrap().state;
+    let (paid, late) = (open_checkout(&p).await, open_checkout(&p).await);
+    let (left, unpaid) = (open_checkout(&p).await, open_checkout(&p).await);
+    assert!(matches!(state(&paid).await, CheckoutState::Open { .. }));
+
+    let charge_id = p.complete_checkout(&paid).unwrap();
+    let charge = p.read_charge(&charge_id).await.unwrap();
+    assert_eq!(charge.transfer_group.as_deref(), Some("payment-1"));
+    assert_eq!(state(&paid).await, CheckoutState::Paid { charge_id });
+
+    for id in [&late, &unpaid] {
+        p.leave_checkout_unpaid(id).unwrap();
+        assert_eq!(state(id).await, CheckoutState::Unpaid);
+    }
+    let charge_id = p.complete_checkout(&late).unwrap();
+    assert_eq!(state(&late).await, CheckoutState::Paid { charge_id });
+
+    p.set_time(HALF_HOUR - 1);
+    assert!(matches!(state(&left).await, CheckoutState::Open { .. }));
+    p.set_time(HALF_HOUR);
+    assert_eq!(state(&left).await, CheckoutState::Expired);
+    assert_eq!(state(&unpaid).await, CheckoutState::Unpaid, "is not open");
+}
+
+#[tokio::test]
+async fn a_transfer_is_found_by_the_group_of_its_charge() {
+    let p = provider();
+    let to = account(&p, "to").await;
+    let mut call = transfer(eur(845), &to, &charge(&p).await, "key");
+    call.transfer_group = "another group".into();
+    p.fail_next(Fault::AnswerLost);
+    p.create_transfer(&call).await.unwrap_err();
+    let found = p.list_transfers("payment-1").await.unwrap();
+    let [found] = found.as_slice() else {
+        panic!("not one transfer: {found:?}");
+    };
+    assert_eq!(found.metadata, call.metadata);
+    assert_eq!(found.reversal, None);
+    let reversal = p.reverse_transfer(&found.id, "back").await.unwrap();
+    let found = p.list_transfers("payment-1").await.unwrap();
+    assert_eq!(found.first().unwrap().reversal, Some(reversal));
+}
+
+/// The platform's balance transactions as (kind, amount, fee, source).
+async fn moved(p: &InMemoryProvider) -> Vec<(Kind, i64, i64, Option<String>)> {
+    let listed = p.list_balance_transactions(-1).await.unwrap();
+    let row = |t: BalanceTransaction| (t.kind, t.amount, t.fee, t.source);
+    listed.into_iter().map(row).collect()
+}
+
+#[tokio::test]
+async fn each_movement_of_the_platforms_balance_is_listed_with_its_source() {
+    let p = provider();
+    let to = account(&p, "to").await;
+    let from = charge(&p).await;
+    let sent = transfer(eur(845), &to, &from, "1");
+    let sent = p.create_transfer(&sent).await.unwrap().id;
+    let back = p.reverse_transfer(&sent, "2").await.unwrap().id;
+    let payout = p.create_payout(&Platform, &eur(100), "3").await.unwrap().id;
+    p.move_balance(Kind::Fee, -200, Currency::Eur);
+    let source = |id: &str| Some(id.to_owned());
+    let expected = [
+        (Kind::Charge, 1000, 55, source(from.as_str())),
+        (Kind::Transfer, -845, 0, source(sent.as_str())),
+        (Kind::TransferReversal, 845, 0, source(back.as_str())),
+        (Kind::Payout, -100, 0, source(payout.as_str())),
+        (Kind::Fee, -200, 0, None),
+    ];
+    assert_eq!(moved(&p).await, expected);
+    assert_eq!(balance(&p, &Platform).await, 645);
+}
+
+#[tokio::test]
+async fn a_refund_waits_for_the_balance_and_can_fail_after_it_succeeded() {
+    use RefundStatus::{Failed, Pending, Succeeded};
+    let p = provider();
+    // The fee stays with the provider, so one charge does not cover its refund.
+    let refund = p.create_refund(&charge(&p).await, "1").await.unwrap();
+    assert_eq!(
+        (refund.status, balance(&p, &Platform).await),
+        (Pending, 945)
+    );
+    assert_eq!(refund.balance_transaction_id, None);
+    assert!(p.move_refund(&refund.id, Succeeded).is_err(), "not covered");
+
+    p.move_balance(Kind::TopUp, 100, Currency::Eur);
+    p.move_refund(&refund.id, Succeeded).unwrap();
+    let read = p.read_refund(&refund.id).await.unwrap();
+    assert_eq!((read.status, balance(&p, &Platform).await), (Succeeded, 45));
+    assert!(read.balance_transaction_id.is_some());
+    p.move_refund(&refund.id, Failed).unwrap();
+    let read = p.read_refund(&refund.id).await.unwrap();
+    assert_eq!((read.status, balance(&p, &Platform).await), (Failed, 1045));
+    let repeated = p.create_refund(&refund.charge_id, "1").await.unwrap();
+    assert_eq!(repeated.status, Pending, "the key keeps the first answer");
+
+    p.move_balance(Kind::Fee, -1045, Currency::Eur);
+    let waiting = p.create_refund(&charge(&p).await, "2").await.unwrap();
+    p.move_refund(&waiting.id, Failed).unwrap();
+    let held = balance(&p, &Platform).await;
+    assert_eq!(held, 945, "a refund that took nothing gives nothing back");
+    p.move_balance(Kind::TopUp, 55, Currency::Eur);
+    let again = p.create_refund(&waiting.charge_id, "3").await.unwrap();
+    assert_eq!(again.status, Succeeded, "after one that failed");
+}
+
+#[tokio::test]
+async fn a_dispute_moves_money_when_it_opens_and_when_it_is_won() {
+    let p = provider();
+    let from = charge(&p).await;
+    let id = p.open_inquiry(&from, 1200).unwrap();
+    let read = async || p.read_dispute(&id).await.unwrap();
+    assert_eq!(read().await.balance_transactions, [], "an inquiry");
+    assert_eq!(balance(&p, &Platform).await, 945);
+
+    p.escalate_inquiry(&id, 2000).unwrap();
+    assert_eq!(balance(&p, &Platform).await, -2255, "withdrawn");
+    p.end_dispute(&id, DisputeStatus::Lost).unwrap();
+    assert_eq!(balance(&p, &Platform).await, -2255, "lost");
+    p.end_dispute(&id, DisputeStatus::Won).unwrap();
+    assert_eq!(balance(&p, &Platform).await, -1055, "a late win");
+    let after = p.end_dispute(&id, DisputeStatus::Unknown("new".into()));
+    assert!(after.is_err(), "won is final");
+
+    let dispute = read().await;
+    assert_eq!(
+        (dispute.amount, dispute.status),
+        (eur(1200), DisputeStatus::Won)
+    );
+    let moves = dispute.balance_transactions.iter();
+    let moves: Vec<_> = moves.map(|t| (t.amount, t.fee)).collect();
+    assert_eq!(moves, [(-1200, 2000), (1200, 0)]);
+
+    p.move_balance(Kind::TopUp, 10_000, Currency::Eur);
+    let asked = charge(&p).await;
+    p.open_inquiry(&asked, 1000).unwrap();
+    let refund = p.create_refund(&asked, "refund").await;
+    assert!(refund.is_ok(), "an inquiry blocks no refund: {refund:?}");
+}
+
+#[tokio::test]
+async fn a_reversal_finds_only_what_the_account_was_not_paid_out() {
+    let p = provider();
+    let to = account(&p, "to").await;
+    let sent = transfer(eur(845), &to, &charge(&p).await, "1");
+    let sent = p.create_transfer(&sent).await.unwrap().id;
+    let recipient = Connected(to);
+    assert_eq!(balance(&p, &recipient).await, 845);
+    let low = refused("the balance is too low");
+    let more = p.create_payout(&recipient, &eur(846), "2").await;
+    assert_eq!(more.err(), low, "a payout above the balance");
+
+    let paid = p.create_payout(&recipient, &eur(845), "3").await.unwrap();
+    p.move_payout(&paid.id, PayoutStatus::Paid).unwrap();
+    assert_eq!(balance(&p, &recipient).await, 0);
+    assert_eq!(p.reverse_transfer(&sent, "4").await.err(), low);
+
+    // The bank returns the payout after it was reported paid.
+    p.move_payout(&paid.id, PayoutStatus::Failed).unwrap();
+    let read = p.read_payout(&recipient, &paid.id).await.unwrap();
+    assert_eq!(read.status, PayoutStatus::Failed);
+    assert_eq!(p.reverse_transfer(&sent, "4").await.err(), low, "same key");
+    p.reverse_transfer(&sent, "5").await.unwrap();
+    assert_eq!(balance(&p, &recipient).await, 0);
+    assert_eq!(balance(&p, &Platform).await, 945);
 }
 
 /// A call that takes an idempotency key.
@@ -262,7 +472,7 @@ enum Call {
     Transfer(CreateTransfer),
     Reversal(TransferId),
     Refund(ChargeId),
-    Payout(Money),
+    Payout(BalanceOwner, Money),
 }
 
 /// Makes the call under `key` and answers the id of its object.
@@ -276,7 +486,7 @@ async fn make(p: &InMemoryProvider, call: &Call, key: &str) -> Result<String, Pr
         }
         Call::Reversal(transfer) => p.reverse_transfer(transfer, key).await?.id.to_string(),
         Call::Refund(charge) => p.create_refund(charge, key).await?.id.to_string(),
-        Call::Payout(amount) => p.create_platform_payout(amount, key).await?.id.to_string(),
+        Call::Payout(owner, amount) => p.create_payout(owner, amount, key).await?.id.to_string(),
     };
     Ok(id)
 }
@@ -313,18 +523,22 @@ async fn keyed_calls(p: &InMemoryProvider) -> Vec<(Call, Vec<Call>)> {
         (reversal, sent),
         (Call::Refund(one), vec![Call::Refund(two)]),
         (
-            Call::Payout(eur(100)),
-            vec![Call::Payout(eur(101)), Call::Payout(usd(100))],
+            Call::Payout(Platform, eur(100)),
+            vec![
+                Call::Payout(Platform, eur(101)),
+                Call::Payout(Platform, usd(100)),
+                Call::Payout(Connected(to), eur(100)),
+            ],
         ),
     ]
 }
 
 #[tokio::test]
-async fn an_idempotency_key_stands_for_one_call_that_succeeded() {
-    let p = provider();
+async fn an_idempotency_key_keeps_the_first_answer_to_one_call() {
+    let p = funded();
     for (day, (call, others)) in (0..).zip(keyed_calls(&p).await) {
         // Each row uses the same keys: the provider forgot them overnight.
-        p.set_time(day * 24 * 60 * 60);
+        p.set_time(day * DAY);
         let made = make(&p, &call, "key").await.unwrap();
         // An equal object under another key, where a second one can exist.
         let _ = make(&p, &call, "equal").await;
@@ -338,89 +552,91 @@ async fn an_idempotency_key_stands_for_one_call_that_succeeded() {
         }
 
         let other = others.first().unwrap();
-        p.refuse_next();
-        assert!(make(&p, other, "free").await.is_err(), "{other:?}");
-        let retried = make(&p, other, "free").await;
-        assert!(retried.is_ok(), "{other:?} after a refusal: {retried:?}");
+        p.fail_next(Fault::Refused);
+        let first = make(&p, other, "refused").await;
+        assert!(first.is_err(), "{other:?}");
+        let again = make(&p, other, "refused").await;
+        assert_eq!(again, first, "{other:?} under the key of its refusal");
+        let retried = make(&p, other, "new").await;
+        assert!(retried.is_ok(), "{other:?} under a new key: {retried:?}");
     }
 }
 
 #[tokio::test]
-async fn a_call_that_times_out_took_effect() {
-    let timed_out = Some(ProviderError::Transient("timed out".into()));
-    let p = provider();
-    for (n, (call, _)) in keyed_calls(&p).await.iter().enumerate() {
-        let key = format!("timeout {n}");
-        p.timeout_after_effect();
-        assert_eq!(make(&p, call, &key).await.err(), timed_out, "{call:?}");
-        // A call that created something now would be refused.
-        p.refuse_next();
-        let retried = make(&p, call, &key).await;
-        assert!(retried.is_ok(), "{call:?} again: {retried:?}");
-        let unspent = make(&p, &Call::Account("AT"), "refused").await;
-        assert!(unspent.is_err(), "the repeat created nothing");
+async fn a_failed_call_may_have_run_and_its_key_may_keep_the_error() {
+    let p = funded();
+    // (fault, payouts made by the call, whether a repeat under its key works)
+    for (fault, made, repeats) in [
+        (Fault::Refused, 0, false),
+        (Fault::AnswerLost, 1, true),
+        (Fault::ErrorAfterEffect, 1, false),
+        (Fault::ErrorWithoutEffect, 0, false),
+        (Fault::NotBegun, 0, true),
+    ] {
+        let payouts = async || p.list_payouts(&Platform, -1).await.unwrap().len();
+        let before = payouts().await;
+        let key = format!("{fault:?}");
+        let call = Call::Payout(Platform, eur(100));
+        p.fail_next(fault);
+        let error = make(&p, &call, &key).await.unwrap_err();
+        let unknown = matches!(error, ProviderError::Transient(_));
+        assert_eq!(unknown, fault != Fault::Refused, "{fault:?}: {error}");
+        assert_eq!(payouts().await - before, made, "{fault:?}");
+        let again = make(&p, &call, &key).await;
+        assert_eq!(again.is_ok(), repeats, "{fault:?} again: {again:?}");
+        let total = payouts().await - before;
+        assert_eq!(total, made.max(usize::from(repeats)), "{fault:?} again");
     }
-
-    let p = provider();
-    p.timeout_after_effect();
-    let answer = p.create_checkout(&checkout(eur(1))).await;
-    assert_eq!(answer.err(), timed_out, "a checkout");
 }
 
 /// The ids of what each list with a time answers.
-async fn listed(p: &InMemoryProvider, created_after: i64) -> [Vec<String>; 5] {
+async fn listed(p: &InMemoryProvider, created_after: i64) -> [Vec<String>; 4] {
     fn ids<T>(list: Result<Vec<T>, ProviderError>, id: impl Fn(&T) -> String) -> Vec<String> {
         list.unwrap().iter().map(id).collect()
     }
     let t = created_after;
     [
-        ids(p.list_charges(t).await, |c| c.id.to_string()),
-        ids(p.list_transfer_reversals(t).await, |r| r.id.to_string()),
         ids(p.list_refunds(t).await, |r| r.id.to_string()),
         ids(p.list_disputes(t).await, |d| d.id.to_string()),
-        ids(p.list_platform_payouts(t).await, |o| o.id.to_string()),
+        ids(p.list_payouts(&Platform, t).await, |o| o.id.to_string()),
+        ids(p.list_balance_transactions(t).await, |b| b.id.to_string()),
     ]
 }
 
 #[tokio::test]
 async fn a_list_holds_what_was_created_after_the_time() {
-    let p = provider();
-    let to = account(&p, "to").await;
+    let p = funded();
+    let charges = [charge(&p).await, charge(&p).await];
     let mut made = Vec::new();
-    for time in [100, 200] {
+    for (time, from) in [100, 200].into_iter().zip(&charges) {
         p.set_time(time);
-        let from = charge(&p).await;
-        let call = transfer(eur(100), &to, &from, &format!("transfer {time}"));
-        let sent = p.create_transfer(&call).await.unwrap().id;
-        let key = format!("call {time}");
-        let reversal = p.reverse_transfer(&sent, &format!("back {time}")).await;
-        let refund = p.create_refund(&from, &format!("refund {time}")).await;
-        let payout = p.create_platform_payout(&eur(1), &key).await;
-        made.push([
-            from.to_string(),
-            reversal.unwrap().id.to_string(),
-            refund.unwrap().id.to_string(),
-            p.open_dispute(&from, eur(1500)).unwrap().to_string(),
-            payout.unwrap().id.to_string(),
-        ]);
+        let refund = p.create_refund(from, &format!("refund {time}")).await;
+        let refund = refund.unwrap();
+        let inquiry = p.open_inquiry(from, 1000).unwrap();
+        let key = format!("payout {time}");
+        let payout = p.create_payout(&Platform, &eur(1), &key).await.unwrap();
+        made.push((refund, inquiry, payout));
     }
-    let second = made.pop().unwrap().map(|id| vec![id]);
-    assert_eq!(listed(&p, 100).await, second, "after the first time");
-    let none: [Vec<String>; 5] = Default::default();
+    let (refund, inquiry, payout) = made.pop().unwrap();
+    let [refunds, disputes, payouts, moved] = listed(&p, 100).await;
+    assert_eq!(refunds, [refund.id.to_string()]);
+    assert_eq!(disputes, [inquiry.to_string()]);
+    assert_eq!(payouts, [payout.id.to_string()]);
+    assert_eq!(moved.len(), 2, "the refund's and the payout's");
+    let taken = refund.balance_transaction_id.unwrap();
+    assert_eq!(moved.first(), Some(&taken.to_string()));
+    let none: [Vec<String>; 4] = Default::default();
     assert_eq!(listed(&p, 200).await, none, "after the second time");
     let counts = listed(&p, 99).await.map(|ids| ids.len());
-    assert_eq!(counts, [2; 5], "before both");
+    assert_eq!(counts, [2, 2, 2, 4], "before both");
 }
 
 #[tokio::test]
 async fn a_webhook_is_taken_only_as_it_was_signed() {
     let p = provider();
-    let event = WebhookEvent::TransferCreated {
-        transfer_id: TransferId::new("tr_1".into()),
-        destination: ConnectedAccountId::new("acct_1".into()),
-        amount: eur(845),
-        transfer_group: "payment-1".into(),
-        metadata: vec![("intent".into(), "1".into())],
+    let event = WebhookEvent::PayoutChanged {
+        owner: Connected(ConnectedAccountId::new("acct_1".into())),
+        payout_id: PayoutId::new("po_845".into()),
     };
     let (payload, signature) = p.webhook_payload(&event);
     let taken = p.verify_webhook(&payload, &signature).await.unwrap();
