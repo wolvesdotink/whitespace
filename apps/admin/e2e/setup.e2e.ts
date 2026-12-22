@@ -504,7 +504,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     log.data.entries
       .filter(({ action }) => action === "case_read")
       .map(({ actor, resource }) => ({ actor, resource })),
-  ).toEqual([{ actor: staffId, resource: caseId }]);
+  ).toEqual(Array(2).fill({ actor: staffId, resource: caseId }));
   const kept = await stored(page);
   expect([kept.keys, kept.entries, kept.cached]).toEqual([
     ["whitespace-admin/device/key", "whitespace-admin/device/staff"],
@@ -611,7 +611,11 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await complaintLink.click();
   await expect(heading(page, en["case.title"])).toBeVisible();
   // The post loads above the complaint's form and moves it: a press before that can miss.
-  await expect(page.getByText(en["case.post_withheld"])).toBeVisible();
+  // It shows although the hub withholds it, without the photo it delisted.
+  const postState = (state: string) => intl.formatMessage({ id: "case.post_state" }, { state });
+  await expect(page.getByText(postState("withheld"))).toBeVisible();
+  await expect(page.getByTestId("post-text")).toHaveText("A post to report.");
+  await expect(page.getByText(en["case.image_delisted"])).toBeVisible();
   await expect(
     page.getByText("Quoted to criticise it. <i>Read</i> https://example.org [U+202E]esrever"),
   ).toBeVisible();
@@ -671,6 +675,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByText(reasons, { exact: true })).toBeVisible();
   await expect(page.getByText(of("post", "case.reversed"))).toBeVisible();
   // The screen reads the post again, which the hub serves again.
+  await expect(page.getByText(postState("published"))).toBeVisible();
   await expect(page.getByTestId("post-text")).toHaveText("A post to report.");
   const servedAgain = await fetch(`${admin.stack.hubUrl}/posts/${postId}`);
   expect(servedAgain.status).toBe(200);
@@ -685,13 +690,16 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await page.getByRole("navigation").getByRole("link", { name: en["log.title"] }).click();
   await expect(heading(page, en["log.title"])).toBeVisible();
   await expect(page.getByTestId("head")).toHaveText(hubLog.data.head ?? "");
+  // The page reads the case and its post each time it opens, and the post
+  // once more after the reversal.
+  const opened = `Member ${staffId} opened case ${caseId}.`;
   const logged = [
+    opened,
     `Member ${staffId} decided a complaint about case ${caseId}.`,
-    `Member ${staffId} opened case ${caseId}.`,
+    ...[opened, opened],
     `A decision of member ${staffId} delisted the media of case ${caseId}.`,
     `Member ${staffId} decided case ${caseId}.`,
-    `Member ${staffId} opened case ${caseId}.`,
-    `Member ${staffId} opened case ${caseId}.`,
+    ...[opened, opened, opened, opened],
     `Member ${staffId} revoked member ${newId}.`,
     `Member ${staffId} revoked key ${secondKeyId}.`,
     `Member ${staffId} added key ${secondKeyId}.`,
@@ -750,8 +758,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expectAnnounced(page, "announcement", en["complaint.done"]);
   await expect(page.getByText("Reversed: the case's decision no longer applies.")).toBeVisible();
   await expect(page.getByText(en["case.reversed_no_action"])).toBeVisible();
-  // The screen reads the post again, which the hub no longer serves.
-  await expect(page.getByText(en["case.post_removed"])).toBeVisible();
+  // The screen reads the post again, which the hub now withholds.
+  await expect(page.getByText(postState("withheld"))).toBeVisible();
   const noActionCase = await admin.owner.readCase(noAction.caseId);
   if (!noActionCase.ok) throw new Error(noActionCase.error.message);
   const removalCase = noActionCase.data.complaints[0]?.decision?.removal_case_id;
@@ -1151,25 +1159,26 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const left = await stored(page);
   expect([left.keys, left.entries, left.cached]).toEqual([[], [], []]);
 
-  // The only unsigned requests are the public reads of the reported post,
-  // once for each time the case opened, without the author's key while the
-  // hub withholds it, and once after the reversal, and of the photo shown once;
-  // then of the second post, once when its case opened and once after the
-  // reversal that removed it; then of the post a reported comment stands
-  // under and of the writer's key, with which the page verifies the comment
-  // it reads, signed, at once, so their order varies: when its case opens,
-  // when it opens again with the comment withheld, and after the reversal
-  // that serves the comment again; then of the key of the story's author,
-  // each time the page reads the story, and of the picture opened once. Each
-  // read of the comment and of the story is signed.
-  const postReads = [`GET /posts/${postId}`, `GET /directory/accounts/${author}/root-key`];
+  // The only unsigned requests are the public reads of the key of the
+  // reported post's author, with which the page verifies each signed read of
+  // the post: each time the case opened, also while the hub withholds the
+  // post, and after the reversal; of the photo shown once; then of the key of
+  // the second post's author, when its case opened and after the reversal
+  // that removed it; then of the post a reported comment stands under and of
+  // the writer's key, at once, so their order varies: when its case opens and
+  // when it opens again with the comment withheld, and the writer's key again
+  // after the reversal that serves the comment; then of the key of the
+  // story's author, each time the page reads the story, and of the picture
+  // opened once. Each read of a case's post, comment and story is signed.
+  const postRootKey = `GET /directory/accounts/${author}/root-key`;
   const unsigned = sent.filter((request) => !request.signed).map(({ line }) => line);
+  const writerRootKey = `GET /directory/accounts/${commented.writer}/root-key`;
   const postUnder = [
     `GET /posts/${commented.postId}`,
     `GET /directory/accounts/${commented.author}/root-key`,
-    `GET /directory/accounts/${commented.writer}/root-key`,
+    writerRootKey,
   ];
-  const commentReads = [...postUnder, ...postUnder, ...postUnder];
+  const commentReads = [...postUnder, ...postUnder, writerRootKey];
   const storyRootKey = `GET /directory/accounts/${storied.author}/root-key`;
   const storyReads = [
     storyRootKey,
@@ -1180,6 +1189,10 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   ];
   const storyRead = `GET /moderation/cases/${storied.caseId}/story`;
   const commentRead = `GET /moderation/cases/${commented.caseId}/comment`;
+  const postRead = `GET /moderation/cases/${caseId}/post`;
+  expect(sent.filter(({ line }) => line === postRead)).toEqual(
+    Array(4).fill({ line: postRead, signed: true }),
+  );
   expect(sent.filter(({ line }) => line === commentRead)).toEqual(
     Array(3).fill({ line: commentRead, signed: true }),
   );
@@ -1189,15 +1202,12 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   expect(unsigned.splice(-storyReads.length)).toEqual(storyReads);
   expect(unsigned.splice(-commentReads.length).sort()).toEqual(commentReads.sort());
   expect(unsigned).toEqual([
-    ...postReads,
+    postRootKey,
     expect.stringMatching(/^GET \/directory\/providers\/[0-9a-f]{64}$/),
     expect.stringMatching(/^GET \/hosted-storage\/v1\/objects\/[0-9a-f]{66}$/),
-    ...postReads,
-    `GET /posts/${postId}`,
-    ...postReads,
-    `GET /posts/${noAction.postId}`,
+    ...[postRootKey, postRootKey, postRootKey],
     `GET /directory/accounts/${noAction.author}/root-key`,
-    `GET /posts/${noAction.postId}`,
+    `GET /directory/accounts/${noAction.author}/root-key`,
   ]);
   // Nothing went to the service after the two reads of each list, the reboot and its read.
   expect(opsSent).toHaveLength(6);

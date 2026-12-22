@@ -358,7 +358,7 @@ const posted = (...kinds: PostBlock["kind"][]): PostRead => ({
   delisted: [],
 });
 const unread =
-  "You decide without having seen the post here: it did not verify, could not be read, or the hub no longer serves it.";
+  "You decide without having seen the post here: it did not verify, could not be read, or the hub no longer holds it.";
 const less = "You decide on less than the whole post.";
 
 test.each<[string, PostRead, number, string | null]>([
@@ -389,7 +389,6 @@ test.each<[string, PostRead, number, string | null]>([
     `You have not seen 2 parts of this post here. ${less}`,
   ],
   ["a post that does not verify", { kind: "unverified" }, 0, unread],
-  ["a post the hub no longer serves", { kind: "not_found" }, 0, unread],
   [
     "a post read without an answer",
     { kind: "failed", error: new ApiNetworkError(false) },
@@ -407,6 +406,16 @@ test.each<[string, PostRead, number, string | null]>([
     ]).toEqual([expected, expected]);
   },
 );
+
+const gonePost: Shown = { kind: "post", read: { kind: "not_found" }, seen: 0 };
+
+test("a post that is gone can be decided, unseen, and has no media to delist", () => {
+  expect(unseenOf(t, gonePost)).toBe(unread);
+  expect(offersDelisting(gonePost)).toBe(false);
+  expect(outcomeHintOf(t, "removed", gonePost, true)).toMatch(
+    /^The post is gone, so removing takes nothing down .+ no statement, unless you also suspend/,
+  );
+});
 
 // What the case page says of the reported comment for each answer of the
 // hub's staff read, beside its text or in its place, and what the form says
@@ -632,6 +641,7 @@ test.each<[string, ComplaintOutcome, Reversal, Draft, Shown]>([
   ["a later reversal, which takes no removal", "reversed", "repeat", delists, unopened],
   ["a post whose read runs", "reversed", "remove", delists, aPost],
   ["a story that is gone", "reversed", "remove", delists, aStory("gone", null)],
+  ["a post that is gone", "reversed", "remove", delists, gonePost],
 ])("the complaint's form says nothing unseen for %s", (_, outcome, reversal, removal, content) => {
   expect(complaintUnseenOf(t, outcome, reversal, removal, content)).toBeNull();
 });
