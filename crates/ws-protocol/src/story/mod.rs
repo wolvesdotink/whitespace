@@ -100,6 +100,7 @@ use crate::{
     post::{
         AspectRatio, Block, DirectoryAnswers, ImageBlock, LanguageTag, Publication, PublishCode,
         Receipts, SignedPublication, TextBlock, VerifiedPublication,
+        block::MediaUse,
         payload::{check_media, read_language, write_language},
         text::check_publishable,
     },
@@ -338,7 +339,9 @@ impl Codec for Story {
             _ => return Err(Error::Malformed),
         };
         let content = match (Block::read(&mut r)?, manifest) {
-            (Block::Unsupported(_), _) => return Err(Error::UnsupportedBlock),
+            (Block::Unsupported(_) | Block::Video(_) | Block::Audio(_), _) => {
+                return Err(Error::UnsupportedBlock);
+            }
             (Block::Text(text), None) => StoryContent::Text(text),
             (Block::Image(image), Some(manifest))
                 if image.aspect_ratio() == AspectRatio::Portrait9x16 =>
@@ -628,7 +631,9 @@ fn verify_story(
     let manifest = check_media(
         contents.manifest(),
         contents.account,
-        contents.image(),
+        contents
+            .image()
+            .map(|image| (image.original(), MediaUse::Image)),
         true,
         directory,
         manifest,

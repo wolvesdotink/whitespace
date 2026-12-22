@@ -104,8 +104,8 @@ pub const MAX_QUERY_PAIRS: usize = 128;
 /// Most blocks in one post.
 pub const MAX_POST_BLOCKS: usize = 32;
 
-/// Longest text of a text block, and longest alt text of an image block,
-/// in bytes of UTF-8. The length field has 16 bits.
+/// Longest text of a text block, title of an audio block and alt text, in
+/// bytes of UTF-8. The length field has 16 bits.
 pub const MAX_TEXT_LEN: usize = 65_535;
 
 /// Longest language tag of a post, in bytes.

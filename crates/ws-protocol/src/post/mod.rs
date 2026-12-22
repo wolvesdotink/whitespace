@@ -2,12 +2,16 @@
 //!
 //! This module is the reference implementation of
 //! `docs/protocol/posts.md`. A post is an ordered list of typed blocks,
-//! signed by one device key of the creator. Version 1 knows two block
+//! signed by one device key of the creator. Version 1 knows four block
 //! types:
 //!
 //! - [`TextBlock`]: plain text, without markup, mentions or links.
 //! - [`ImageBlock`]: one original of the post's media manifest, in a fixed
 //!   [`AspectRatio`], with an optional alt text.
+//! - [`VideoBlock`]: a video original in a fixed [`AspectRatio`], with its
+//!   duration, a poster that is an image original, and an optional alt text.
+//! - [`AudioBlock`]: an audio original with its duration, a title and an
+//!   optional cover that is an image original.
 //!
 //! Every other block parses as an [`UnsupportedBlock`], kept byte for
 //! byte, so an older reader still verifies a post it cannot show in full
@@ -136,14 +140,14 @@
 //! the post id, the requested post and account, the post signer's
 //! account and revocation against the record's receipt time, the post's
 //! signature and fields, the manifest's signature, signer, revocation and
-//! binding, and each image block's original.
+//! binding, and each original a block names.
 //!
 //! What callers must still do:
 //!
 //! - Refuse a post when they have no record for it.
 //! - Withhold a post when they hold two verified records for its post id
 //!   that conflict ([`VerifiedPublication::conflicts_with`]).
-//! - Show only the originals that image blocks name, apply the display
+//! - Show only the originals that blocks name, apply the display
 //!   and delisting rules of the storage protocol, and verify each
 //!   derivation against [`PublishedPost::manifest`].
 //! - On the hub, run [`Post::check_publishable`], check that each image's
@@ -151,7 +155,7 @@
 //!   [`AspectRatio::matches`], and sign a [`Publication`] only for a post
 //!   its account asked to publish in a signed request.
 
-mod block;
+pub(crate) mod block;
 mod directory;
 pub(crate) mod payload;
 mod publication;
@@ -159,8 +163,8 @@ mod publish;
 pub(crate) mod text;
 
 pub use block::{
-    AspectRatio, Block, IMAGE_BLOCK, ImageBlock, TEXT_BLOCK, TextBlock, UnsupportedBlock,
-    VIDEO_BLOCK,
+    AUDIO_BLOCK, AspectRatio, AudioBlock, Block, IMAGE_BLOCK, ImageBlock, TEXT_BLOCK, TextBlock,
+    UnsupportedBlock, VIDEO_BLOCK, VideoBlock,
 };
 pub use directory::{DeviceKeyStanding, DirectoryAnswers, KeyStatus};
 pub use payload::{

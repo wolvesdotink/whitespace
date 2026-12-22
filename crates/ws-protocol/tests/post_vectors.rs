@@ -48,13 +48,14 @@ const KEY_NAMES: [&str; 6] = [
 
 /// The manifests of the file: those of the shared support, one whose
 /// signature is broken, and one that is one byte short.
-const MANIFEST_NAMES: [&str; 9] = [
+const MANIFEST_NAMES: [&str; 10] = [
     "photo",
     "photo-second-device",
     "two-photos",
     "story",
     "other-account",
     "video",
+    "video-and-audio",
     "future-image",
     "bad-signature",
     "truncated",
@@ -99,6 +100,24 @@ fn block_json(block: &Block) -> Value {
             "aspect_ratio": i.aspect_ratio().code(),
             "alt_text": i.alt_text(),
             "extensions": extensions_json(i.extensions()),
+        }),
+        Block::Video(v) => json!({
+            "type": 3,
+            "original": v.original().to_text(),
+            "aspect_ratio": v.aspect_ratio().code(),
+            "duration_ms": v.duration_ms(),
+            "poster": v.poster().to_text(),
+            "alt_text": v.alt_text(),
+            "extensions": extensions_json(v.extensions()),
+        }),
+        Block::Audio(a) => json!({
+            "type": 4,
+            "original": a.original().to_text(),
+            "duration_ms": a.duration_ms(),
+            "title": a.title(),
+            "cover": a.cover().map(|id| id.to_text()),
+            "alt_text": a.alt_text(),
+            "extensions": extensions_json(a.extensions()),
         }),
         Block::Unsupported(u) => json!({
             "type": u.kind(),
@@ -437,6 +456,25 @@ fn image_block(data: &[u8], alt: &[u8]) -> Vec<u8> {
     raw_block(2, &image_body(&cid(data), 2, alt, &[0]))
 }
 
+/// A video block of 12.5 seconds by section 8.6.
+fn raw_video(original: &[u8], aspect: u8, poster: &[u8], extensions: &[u8]) -> Vec<u8> {
+    let mut body = cid(original).to_vec();
+    body.push(aspect);
+    body.extend(12_500u32.to_be_bytes());
+    body.extend(cid(poster));
+    body.extend(text_body(b"Waves on the shore", extensions));
+    raw_block(3, &body)
+}
+
+/// An audio block by section 8.7. `rest` is everything from the cover flag
+/// to the extension list.
+fn raw_audio(original: &[u8], duration_ms: u32, title: &[u8], rest: &[u8]) -> Vec<u8> {
+    let mut body = cid(original).to_vec();
+    body.extend(duration_ms.to_be_bytes());
+    body.extend(text_body(title, rest));
+    raw_block(4, &body)
+}
+
 /// The payload of post-text, by section 7.
 fn hand_text_post() -> P {
     let mut p = P::new(vec![text_block(CAPTION)]);
@@ -556,6 +594,16 @@ fn post_cases() -> Vec<Case> {
         "the encoder disagrees with the hand-encoded photo post"
     );
 
+    // A post of `block` alone over the manifest video-and-audio.
+    let of_media = |name, description, block: Vec<u8>, intended| {
+        let post = P::new(vec![block]).manifest("video-and-audio");
+        let given = Some("video-and-audio");
+        Case::new(name, description, post.sign("creator"), given, intended)
+    };
+    let recording = |rest: &[u8]| raw_audio(&audio(), 3_600_000, b"Rain on the roof", rest);
+    let cover = |data: &[u8]| [&[1], &cid(data)[..], &text_body(b"A wet window", &[0])].concat();
+    let unsupported = refused(Pc::UnsupportedBlock, Some(0));
+
     let t = hand_text_post;
     let ph = hand_photo_post;
     let with = |mut p: P, f: &dyn Fn(&mut P)| {
@@ -618,19 +666,111 @@ fn post_cases() -> Vec<Case> {
             None,
             ok,
         ),
-        // Unsupported blocks verify, and the hub refuses them.
-        Case::new(
-            "post-video-block",
-            "A block of type 3, reserved for video, between two text blocks.",
-            P::new(vec![
-                text_block(b"a"),
-                raw_block(3, b"later"),
-                text_block(b"b"),
-            ])
-            .sign("creator"),
-            None,
-            refused(Pc::UnsupportedBlock, Some(1)),
+        // Video and audio blocks verify, and the hub refuses them until it
+        // can check them against their files.
+        of_media(
+            "post-video",
+            "A video of the manifest video-and-audio with its poster and alt text.",
+            raw_video(&video(), 4, &photo(), &[0]),
+            unsupported,
         ),
+        of_media(
+            "post-audio",
+            "A recording of the manifest video-and-audio with its title, cover and alt text.",
+            recording(&cover(&second_photo())),
+            unsupported,
+        ),
+        of_media(
+            "post-audio-without-cover",
+            "A recording with cover flag 0, and nothing between it and the extension list.",
+            recording(&[0, 0]),
+            unsupported,
+        ),
+        of_media(
+            "post-video-of-image",
+            "A video block whose original is an image.",
+            raw_video(&second_photo(), 4, &photo(), &[0]),
+            E(MediaMismatch),
+        ),
+        of_media(
+            "post-video-poster-of-audio",
+            "A video block whose poster is not an image.",
+            raw_video(&video(), 4, &audio(), &[0]),
+            E(MediaMismatch),
+        ),
+        of_media(
+            "post-video-poster-of-preview",
+            "A video block whose poster is the preview of the manifest, not an original.",
+            raw_video(&video(), 4, &photo_preview(), &[0]),
+            E(UnknownSource),
+        ),
+        of_media(
+            "post-video-as-its-poster",
+            "A video block that names one original as the video and the poster.",
+            raw_video(&video(), 4, &video(), &[0]),
+            E(Malformed),
+        ),
+        Case::new(
+            "post-poster-of-image-block",
+            "An image block, and a video block with the same original as its poster.",
+            P::new(vec![
+                image_block(&photo(), b""),
+                raw_video(&video(), 4, &photo(), &[0]),
+            ])
+            .manifest("video-and-audio")
+            .sign("creator"),
+            Some("video-and-audio"),
+            E(Malformed),
+        ),
+        of_media(
+            "post-video-unknown-aspect",
+            "A video block with aspect ratio 7.",
+            raw_video(&video(), 7, &photo(), &[0]),
+            unsupported,
+        ),
+        of_media(
+            "post-video-critical-extension",
+            "A video block with critical extension 2, whose original is an image: an unsupported block is not checked against the manifest.",
+            raw_video(&second_photo(), 4, &photo(), &[1, 0, 2, 0, 0]),
+            unsupported,
+        ),
+        of_media(
+            "post-audio-of-video",
+            "An audio block whose original is a video.",
+            raw_audio(&video(), 1, b"x", &[0, 0]),
+            E(MediaMismatch),
+        ),
+        of_media(
+            "post-audio-cover-of-video",
+            "An audio block whose cover is not an image.",
+            recording(&cover(&video())),
+            E(MediaMismatch),
+        ),
+        of_media(
+            "post-audio-duration-0",
+            "An audio block with duration 0.",
+            raw_audio(&audio(), 0, b"x", &[0, 0]),
+            E(Malformed),
+        ),
+        of_media(
+            "post-audio-empty-title",
+            "An audio block with title length 0.",
+            raw_audio(&audio(), 1, b"", &[0, 0]),
+            E(Malformed),
+        ),
+        of_media(
+            "post-audio-cover-flag-2",
+            "An audio block with cover flag 2.",
+            recording(&[2, 0]),
+            E(Malformed),
+        ),
+        of_media(
+            "post-audio-critical-extension",
+            "An audio block with critical extension 2.",
+            recording(&[0, 1, 0, 2, 0, 0]),
+            unsupported,
+        ),
+        // Unsupported blocks verify, and the hub refuses them.
         Case::new(
             "post-unknown-block-type",
             "A block of type 65535 with an empty body.",

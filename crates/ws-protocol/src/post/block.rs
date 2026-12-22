@@ -1,7 +1,9 @@
 //! Blocks: the typed parts of a post, in order.
 
+use core::num::NonZeroU32;
+
 use crate::{
-    ContentId, Error,
+    ContentId, Error, MediaType,
     codec::{Reader, Writer, narrow},
     limits::MAX_PAYLOAD_LEN,
     object::{Extension, normalize_extensions, read_block_extensions, write_extensions},
@@ -14,23 +16,33 @@ pub const TEXT_BLOCK: u16 = 1;
 /// The type code of an image block.
 pub const IMAGE_BLOCK: u16 = 2;
 
-/// The type code reserved for the video block of a later revision.
+/// The type code of a video block.
 pub const VIDEO_BLOCK: u16 = 3;
+
+/// The type code of an audio block.
+pub const AUDIO_BLOCK: u16 = 4;
 
 /// One block of a post.
 ///
-/// A reader turns every block it can show into [`Block::Text`] or
-/// [`Block::Image`]. Every other block becomes [`Block::Unsupported`]: a
-/// block of a type this version does not know, or a block of a known type
-/// that uses a value this version does not know. An unsupported block is
-/// kept byte for byte, so the signature still verifies, and a viewer shows
-/// a neutral fallback card in its place.
+/// A reader turns every block this version defines into the variant of its
+/// type. Every other block becomes [`Block::Unsupported`]: a block of a
+/// type this version does not know, or a block of a known type that uses a
+/// value this version does not know. An unsupported block is kept byte for
+/// byte, so the signature still verifies, and a viewer shows a neutral
+/// fallback card in its place, as it does for a video or an audio block it
+/// has no player for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Block {
     /// Plain text.
     Text(TextBlock),
     /// One image, an original of the post's media manifest.
     Image(ImageBlock),
+    /// One video with its poster, both originals of the post's media
+    /// manifest.
+    Video(VideoBlock),
+    /// One sound recording with its title and cover, originals of the
+    /// post's media manifest.
+    Audio(AudioBlock),
     /// A block this version cannot show.
     Unsupported(UnsupportedBlock),
 }
@@ -41,13 +53,28 @@ impl Block {
         match self {
             Self::Text(_) => TEXT_BLOCK,
             Self::Image(_) => IMAGE_BLOCK,
+            Self::Video(_) => VIDEO_BLOCK,
+            Self::Audio(_) => AUDIO_BLOCK,
             Self::Unsupported(block) => block.kind,
         }
     }
 
-    /// Whether this version can show the block.
+    /// Whether this version defines the block and every value it uses.
     pub fn is_supported(&self) -> bool {
         !matches!(self, Self::Unsupported(_))
+    }
+
+    /// The originals the block names, each with what the block shows it as.
+    /// A text block and an unsupported block name none.
+    pub(crate) fn originals(&self) -> impl Iterator<Item = (ContentId, MediaUse)> {
+        let (medium, picture) = match self {
+            Self::Text(_) | Self::Unsupported(_) => (None, None),
+            Self::Image(block) => (None, Some(block.original)),
+            Self::Video(block) => (Some((block.original, MediaUse::Video)), Some(block.poster)),
+            Self::Audio(block) => (Some((block.original, MediaUse::Audio)), block.cover()),
+        };
+        let picture = picture.map(|id| (id, MediaUse::Image));
+        medium.into_iter().chain(picture)
     }
 
     pub(crate) fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
@@ -64,6 +91,8 @@ impl Block {
         let body = match self {
             Self::Text(block) => block.body()?,
             Self::Image(block) => block.body()?,
+            Self::Video(block) => block.body()?,
+            Self::Audio(block) => block.body()?,
             Self::Unsupported(block) => block.body.to_vec(),
         };
         w.u16(self.kind());
@@ -71,6 +100,47 @@ impl Block {
         w.bytes(&body);
         Ok(())
     }
+}
+
+/// What a block shows an original as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MediaUse {
+    /// An image, the poster of a video or the cover of a recording.
+    Image,
+    /// The video of a video block.
+    Video,
+    /// The recording of an audio block.
+    Audio,
+}
+
+impl MediaUse {
+    /// Whether an original of `media_type` can be shown this way. Section
+    /// 10.2 of the specification.
+    pub(crate) fn takes(self, media_type: MediaType) -> bool {
+        match self {
+            Self::Image => media_type.is_image(),
+            Self::Video => matches!(media_type, MediaType::Mp4 | MediaType::QuickTime),
+            Self::Audio => media_type == MediaType::AudioMp4,
+        }
+    }
+}
+
+/// Reads a text with its length: a 16-bit count of bytes, then the text,
+/// which must pass the format rule.
+fn read_sized_text(r: &mut Reader<'_>) -> Result<Box<str>, Error> {
+    let len = usize::from(r.u16()?);
+    read_text(r.bytes(len)?)
+}
+
+fn write_sized_text(text: &str, w: &mut Writer) -> Result<(), Error> {
+    w.u16(narrow(text.len())?);
+    w.bytes(text.as_bytes());
+    Ok(())
+}
+
+/// Reads a duration in milliseconds, which is never 0.
+fn read_duration(r: &mut Reader<'_>) -> Result<NonZeroU32, Error> {
+    NonZeroU32::new(r.u32()?).ok_or(Error::Malformed)
 }
 
 /// Parses the body of a block of type `kind`.
@@ -84,11 +154,10 @@ fn read_body(kind: u16, body: &[u8]) -> Result<Block, Error> {
     match kind {
         TEXT_BLOCK => {
             let mut r = Reader::new(body);
-            let len = usize::from(r.u16()?);
-            if len == 0 {
+            let text = read_sized_text(&mut r)?;
+            if text.is_empty() {
                 return Err(Error::Malformed);
             }
-            let text = read_text(r.bytes(len)?)?;
             let (extensions, critical) = read_block_extensions(&mut r)?;
             r.finish()?;
             if critical {
@@ -100,8 +169,7 @@ fn read_body(kind: u16, body: &[u8]) -> Result<Block, Error> {
             let mut r = Reader::new(body);
             let original = ContentId::read(&mut r)?;
             let aspect_ratio = AspectRatio::from_code(r.u8()?)?;
-            let len = usize::from(r.u16()?);
-            let alt_text = read_text(r.bytes(len)?)?;
+            let alt_text = read_sized_text(&mut r)?;
             let (extensions, critical) = read_block_extensions(&mut r)?;
             r.finish()?;
             match aspect_ratio {
@@ -113,6 +181,53 @@ fn read_body(kind: u16, body: &[u8]) -> Result<Block, Error> {
                 })),
                 _ => Ok(unsupported()),
             }
+        }
+        VIDEO_BLOCK => {
+            let mut r = Reader::new(body);
+            let original = ContentId::read(&mut r)?;
+            let aspect_ratio = AspectRatio::from_code(r.u8()?)?;
+            let duration_ms = read_duration(&mut r)?;
+            let poster = ContentId::read(&mut r)?;
+            let alt_text = read_sized_text(&mut r)?;
+            let (extensions, critical) = read_block_extensions(&mut r)?;
+            r.finish()?;
+            match aspect_ratio {
+                Some(aspect_ratio) if !critical => Ok(Block::Video(VideoBlock {
+                    original,
+                    aspect_ratio,
+                    duration_ms,
+                    poster,
+                    alt_text,
+                    extensions,
+                })),
+                _ => Ok(unsupported()),
+            }
+        }
+        AUDIO_BLOCK => {
+            let mut r = Reader::new(body);
+            let original = ContentId::read(&mut r)?;
+            let duration_ms = read_duration(&mut r)?;
+            let title = read_sized_text(&mut r)?;
+            if title.is_empty() {
+                return Err(Error::Malformed);
+            }
+            let cover = match r.u8()? {
+                0 => None,
+                1 => Some((ContentId::read(&mut r)?, read_sized_text(&mut r)?)),
+                _ => return Err(Error::Malformed),
+            };
+            let (extensions, critical) = read_block_extensions(&mut r)?;
+            r.finish()?;
+            if critical {
+                return Ok(unsupported());
+            }
+            Ok(Block::Audio(AudioBlock {
+                original,
+                duration_ms,
+                title,
+                cover,
+                extensions,
+            }))
         }
         _ => Ok(unsupported()),
     }
@@ -176,15 +291,14 @@ impl TextBlock {
 
     fn body(&self) -> Result<Vec<u8>, Error> {
         let mut w = Writer::new();
-        w.u16(narrow(self.text.len())?);
-        w.bytes(self.text.as_bytes());
+        write_sized_text(&self.text, &mut w)?;
         write_extensions(&self.extensions, &mut w)?;
         Ok(w.into_vec())
     }
 }
 
-/// The aspect ratio an image block is shown in. The composer crops every
-/// image to one of these.
+/// The aspect ratio an image or a video block is shown in. The composer
+/// crops every image to one of these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AspectRatio {
     /// 1:1, code 1.
@@ -345,8 +459,206 @@ impl ImageBlock {
         let mut w = Writer::new();
         self.original.write(&mut w);
         w.u8(self.aspect_ratio.code());
-        w.u16(narrow(self.alt_text.len())?);
-        w.bytes(self.alt_text.as_bytes());
+        write_sized_text(&self.alt_text, &mut w)?;
+        write_extensions(&self.extensions, &mut w)?;
+        Ok(w.into_vec())
+    }
+}
+
+/// A block that shows one video: an original of the post's media manifest,
+/// in a fixed aspect ratio, with its duration, a poster and an optional alt
+/// text. The poster is a second original of the same manifest, an image.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct VideoBlock {
+    original: ContentId,
+    aspect_ratio: AspectRatio,
+    duration_ms: NonZeroU32,
+    poster: ContentId,
+    alt_text: Box<str>,
+    extensions: Vec<Extension>,
+}
+
+impl VideoBlock {
+    /// Builds a video block with no extensions. An empty `alt_text` means
+    /// none.
+    ///
+    /// # Errors
+    ///
+    /// As for [`ImageBlock::new`].
+    pub fn new(
+        original: ContentId,
+        aspect_ratio: AspectRatio,
+        duration_ms: NonZeroU32,
+        poster: ContentId,
+        alt_text: &str,
+    ) -> Result<Self, Error> {
+        check_format(alt_text)?;
+        Ok(Self {
+            original,
+            aspect_ratio,
+            duration_ms,
+            poster,
+            alt_text: alt_text.into(),
+            extensions: Vec::new(),
+        })
+    }
+
+    /// Replaces the extensions of the block.
+    ///
+    /// # Errors
+    ///
+    /// As for [`ObjectEntry::with_extensions`](crate::ObjectEntry::with_extensions).
+    pub fn with_extensions(mut self, extensions: Vec<Extension>) -> Result<Self, Error> {
+        self.extensions = normalize_extensions(extensions)?;
+        Ok(self)
+    }
+
+    /// The content id of the video in the post's manifest.
+    pub fn original(&self) -> ContentId {
+        self.original
+    }
+
+    /// The aspect ratio the video is shown in.
+    pub fn aspect_ratio(&self) -> AspectRatio {
+        self.aspect_ratio
+    }
+
+    /// How long the video plays, in milliseconds, as the creator signed it.
+    /// A viewer shows it until the player knows the file's own time, and
+    /// never refuses or cuts a video because the two differ.
+    pub fn duration_ms(&self) -> NonZeroU32 {
+        self.duration_ms
+    }
+
+    /// The content id of the poster in the post's manifest.
+    pub fn poster(&self) -> ContentId {
+        self.poster
+    }
+
+    /// The alt text of the video, or `None` if the creator wrote none.
+    pub fn alt_text(&self) -> Option<&str> {
+        (!self.alt_text.is_empty()).then_some(&self.alt_text)
+    }
+
+    /// The extensions, sorted by type. All are optional.
+    pub fn extensions(&self) -> &[Extension] {
+        &self.extensions
+    }
+
+    fn body(&self) -> Result<Vec<u8>, Error> {
+        let mut w = Writer::new();
+        self.original.write(&mut w);
+        w.u8(self.aspect_ratio.code());
+        w.u32(self.duration_ms.get());
+        self.poster.write(&mut w);
+        write_sized_text(&self.alt_text, &mut w)?;
+        write_extensions(&self.extensions, &mut w)?;
+        Ok(w.into_vec())
+    }
+}
+
+/// A block that plays one sound recording: an original of the post's media
+/// manifest, with its duration, a title and an optional cover. The cover is
+/// a second original of the same manifest, an image, with an optional alt
+/// text of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AudioBlock {
+    original: ContentId,
+    duration_ms: NonZeroU32,
+    title: Box<str>,
+    /// The cover and its alt text, empty for none.
+    cover: Option<(ContentId, Box<str>)>,
+    extensions: Vec<Extension>,
+}
+
+impl AudioBlock {
+    /// Builds an audio block with no cover and no extensions.
+    ///
+    /// # Errors
+    ///
+    /// As for [`TextBlock::new`] for the title.
+    pub fn new(original: ContentId, duration_ms: NonZeroU32, title: &str) -> Result<Self, Error> {
+        if title.is_empty() {
+            return Err(Error::Malformed);
+        }
+        check_format(title)?;
+        Ok(Self {
+            original,
+            duration_ms,
+            title: title.into(),
+            cover: None,
+            extensions: Vec::new(),
+        })
+    }
+
+    /// Sets the cover and its alt text. An empty `alt_text` means none.
+    ///
+    /// # Errors
+    ///
+    /// As for [`ImageBlock::new`].
+    pub fn with_cover(mut self, cover: ContentId, alt_text: &str) -> Result<Self, Error> {
+        check_format(alt_text)?;
+        self.cover = Some((cover, alt_text.into()));
+        Ok(self)
+    }
+
+    /// Replaces the extensions of the block.
+    ///
+    /// # Errors
+    ///
+    /// As for [`ObjectEntry::with_extensions`](crate::ObjectEntry::with_extensions).
+    pub fn with_extensions(mut self, extensions: Vec<Extension>) -> Result<Self, Error> {
+        self.extensions = normalize_extensions(extensions)?;
+        Ok(self)
+    }
+
+    /// The content id of the recording in the post's manifest.
+    pub fn original(&self) -> ContentId {
+        self.original
+    }
+
+    /// How long the recording plays, in milliseconds, as for
+    /// [`VideoBlock::duration_ms`].
+    pub fn duration_ms(&self) -> NonZeroU32 {
+        self.duration_ms
+    }
+
+    /// The title, which is never empty.
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// The content id of the cover in the post's manifest, if the
+    /// recording has one.
+    pub fn cover(&self) -> Option<ContentId> {
+        self.cover.as_ref().map(|(id, _)| *id)
+    }
+
+    /// The alt text of the cover, or `None` without a cover or if the
+    /// creator wrote none.
+    pub fn alt_text(&self) -> Option<&str> {
+        let (_, alt_text) = self.cover.as_ref()?;
+        (!alt_text.is_empty()).then_some(alt_text)
+    }
+
+    /// The extensions, sorted by type. All are optional.
+    pub fn extensions(&self) -> &[Extension] {
+        &self.extensions
+    }
+
+    fn body(&self) -> Result<Vec<u8>, Error> {
+        let mut w = Writer::new();
+        self.original.write(&mut w);
+        w.u32(self.duration_ms.get());
+        write_sized_text(&self.title, &mut w)?;
+        match &self.cover {
+            None => w.u8(0),
+            Some((id, alt_text)) => {
+                w.u8(1);
+                id.write(&mut w);
+                write_sized_text(alt_text, &mut w)?;
+            }
+        }
         write_extensions(&self.extensions, &mut w)?;
         Ok(w.into_vec())
     }
@@ -354,7 +666,7 @@ impl ImageBlock {
 
 /// A block this version cannot show, kept byte for byte.
 ///
-/// Either its type is unknown, or it is a text or image block with a
+/// Either its type is unknown, or it is a block of a known type with a
 /// critical extension or an aspect ratio this version does not know. A
 /// block of a known type is still parsed by its layout, and a block whose
 /// body breaks that layout makes the whole post malformed.
@@ -384,7 +696,9 @@ impl UnsupportedBlock {
         }
         match read_body(kind, body)? {
             Block::Unsupported(block) => Ok(block),
-            Block::Text(_) | Block::Image(_) => Err(Error::Malformed),
+            Block::Text(_) | Block::Image(_) | Block::Video(_) | Block::Audio(_) => {
+                Err(Error::Malformed)
+            }
         }
     }
 
@@ -432,6 +746,24 @@ mod tests {
         assert_eq!(&bytes[6..39], id.to_bytes());
         assert_eq!(&bytes[39..], [2, 0, 0, 0]);
         assert_eq!(decode(&bytes), Ok(block));
+    }
+
+    #[test]
+    fn video_and_audio_bodies_end_with_their_extensions() {
+        let id = ContentId::of;
+        let ms = NonZeroU32::MIN;
+        let video = VideoBlock::new(id(b"v"), AspectRatio::Square, ms, id(b"p"), "alt").unwrap();
+        let audio = AudioBlock::new(id(b"a"), ms, "title").unwrap();
+        for block in [
+            Block::Video(video),
+            Block::Audio(audio.with_cover(id(b"c"), "alt").unwrap()),
+        ] {
+            let mut bytes = encode(&block);
+            assert_eq!(decode(&bytes), Ok(block.clone()));
+            bytes.push(0);
+            let longer = read_body(block.kind(), &bytes[6..]);
+            assert_eq!(longer, Err(Error::Malformed), "a byte after {block:?}");
+        }
     }
 
     #[test]
@@ -511,7 +843,7 @@ mod tests {
     #[test]
     fn unsupported_blocks_built_by_hand() {
         assert_eq!(UnsupportedBlock::new(0, b""), Err(Error::Malformed));
-        assert!(UnsupportedBlock::new(VIDEO_BLOCK, b"anything").is_ok());
+        assert!(UnsupportedBlock::new(9, b"anything").is_ok());
         // A text body this version shows is not unsupported.
         assert_eq!(
             UnsupportedBlock::new(TEXT_BLOCK, &[0, 1, b'x', 0]),

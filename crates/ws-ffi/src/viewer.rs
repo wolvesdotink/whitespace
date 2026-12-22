@@ -633,9 +633,9 @@ fn block_view(block: &Block, manifest: Option<&Manifest>) -> PostBlock {
                 ..empty
             }
         }
-        // An unknown block: the app draws a neutral fallback card (posts
-        // section 7).
-        Block::Unsupported(_) => empty,
+        // An unknown block, or a video or a recording, which the app cannot
+        // play yet: it draws a neutral fallback card (posts section 8.2).
+        Block::Unsupported(_) | Block::Video(_) | Block::Audio(_) => empty,
     }
 }
 
@@ -665,5 +665,30 @@ impl fmt::Debug for ViewerState {
             .field("hub", &hex(self.hub.as_bytes()))
             .field("clock_floor", &self.clock_floor())
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::num::NonZeroU32;
+
+    use ws_protocol::post::{AspectRatio, AudioBlock, UnsupportedBlock, VideoBlock};
+
+    use super::*;
+
+    #[test]
+    fn a_video_and_a_recording_show_the_fallback_card_and_nothing_of_their_body() {
+        let id = ContentId::of;
+        let ms = NonZeroU32::MIN;
+        let video = VideoBlock::new(id(b"v"), AspectRatio::Square, ms, id(b"p"), "alt").unwrap();
+        let audio = AudioBlock::new(id(b"a"), ms, "title")
+            .and_then(|block| block.with_cover(id(b"p"), "alt"))
+            .unwrap();
+        let unknown = Block::Unsupported(UnsupportedBlock::new(9, b"later").unwrap());
+        for (block, type_code) in [(Block::Video(video), 3), (Block::Audio(audio), 4)] {
+            let mut card = block_view(&unknown, None);
+            card.type_code = type_code;
+            assert_eq!(block_view(&block, None), card);
+        }
     }
 }

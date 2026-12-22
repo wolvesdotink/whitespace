@@ -10,7 +10,9 @@ use crate::{
     limits::{MAX_LANGUAGE_TAG_LEN, MAX_POST_BLOCKS},
     manifest::VerifiedManifest,
     object::{Extension, normalize_extensions, read_extensions, write_extensions},
-    post::{Block, DirectoryAnswers, ImageBlock, Receipts, SignedPublication, VerifiedPublication},
+    post::{
+        Block, DirectoryAnswers, Receipts, SignedPublication, VerifiedPublication, block::MediaUse,
+    },
 };
 
 /// The post payload version this crate reads and writes.
@@ -297,9 +299,9 @@ impl Post {
     ///
     /// # Errors
     ///
-    /// - [`Error::Malformed`] if `blocks` is empty, has an image block
-    ///   while `manifest` is `None`, or has two image blocks with the same
-    ///   original.
+    /// - [`Error::Malformed`] if `blocks` is empty, names an original
+    ///   while `manifest` is `None`, or names the same original twice, in
+    ///   two blocks or as the video and the poster of one.
     /// - [`Error::OverLimit`] for more than [`MAX_POST_BLOCKS`] blocks.
     pub fn new(
         account: AccountId,
@@ -376,12 +378,10 @@ impl Post {
         &self.blocks
     }
 
-    /// The image blocks this version can show, in order.
-    pub fn images(&self) -> impl Iterator<Item = &ImageBlock> {
-        self.blocks.iter().filter_map(|block| match block {
-            Block::Image(image) => Some(image),
-            _ => None,
-        })
+    /// Every original the blocks name, in order, with what the block shows
+    /// it as.
+    pub(crate) fn originals(&self) -> impl Iterator<Item = (ContentId, MediaUse)> {
+        self.blocks.iter().flat_map(Block::originals)
     }
 
     /// The extensions, sorted by type.
@@ -413,8 +413,9 @@ impl Post {
 
 /// Verifies the manifest envelope `manifest` as the media manifest that a
 /// post or a story of `account` names by `named`, and checks that each of
-/// `images` shows one of its originals. Section 10.3 of the posts
-/// specification, in its order, and section 9 of the stories
+/// `named_originals` is one of its originals, of a type that can be shown
+/// that way. Section 10.3 of the posts specification, in its order, and
+/// section 9 of the stories
 /// specification. `received_at` is the hub's receipt time of the manifest,
 /// and `expiring` whether the manifest must have an expiry time, as a
 /// story's does, or must not, as a post's.
@@ -422,10 +423,10 @@ impl Post {
     clippy::too_many_arguments,
     reason = "each argument is one input of section 10.3"
 )]
-pub(crate) fn check_media<'b>(
+pub(crate) fn check_media(
     named: Option<ContentId>,
     account: AccountId,
-    images: impl IntoIterator<Item = &'b ImageBlock>,
+    named_originals: impl IntoIterator<Item = (ContentId, MediaUse)>,
     expiring: bool,
     directory: &DirectoryAnswers<'_>,
     manifest: Option<&[u8]>,
@@ -458,12 +459,12 @@ pub(crate) fn check_media<'b>(
     if manifest.account() != account {
         return Err(Error::WrongAccount);
     }
-    for image in images {
+    for (original, shown_as) in named_originals {
         let entry = manifest
-            .object(&image.original())
+            .object(&original)
             .filter(|entry| entry.role() == ObjectRole::Original)
             .ok_or(Error::UnknownSource)?;
-        if entry.media_type().is_known() && !entry.media_type().is_image() {
+        if entry.media_type().is_known() && !shown_as.takes(entry.media_type()) {
             return Err(Error::MediaMismatch);
         }
     }
@@ -480,17 +481,18 @@ fn check_count(count: usize) -> Result<(), Error> {
     }
 }
 
-/// Checks a block against the blocks before it: an image block needs a
-/// manifest and an original no earlier image block shows.
+/// Checks a block against the blocks before it: each original it names
+/// needs a manifest, and no earlier block and no other field of this one
+/// names it.
 fn check_block(before: &[Block], block: &Block, has_manifest: bool) -> Result<(), Error> {
-    let Block::Image(image) = block else {
-        return Ok(());
-    };
-    let repeated = before
-        .iter()
-        .any(|b| matches!(b, Block::Image(other) if other.original() == image.original()));
-    if !has_manifest || repeated {
-        return Err(Error::Malformed);
+    for (i, (original, _)) in block.originals().enumerate() {
+        let mut earlier = before
+            .iter()
+            .flat_map(Block::originals)
+            .chain(block.originals().take(i));
+        if !has_manifest || earlier.any(|(other, _)| other == original) {
+            return Err(Error::Malformed);
+        }
     }
     Ok(())
 }
@@ -600,8 +602,8 @@ impl core::error::Error for PostError {}
 
 impl Post {
     /// The payload parser of [`Codec::read_payload`], with the index of
-    /// the block at fault: a block that does not parse, and an image block
-    /// that the blocks before it or the missing manifest rule out. Every
+    /// the block at fault: a block that does not parse, and a block with
+    /// media that the blocks before it or the missing manifest rule out. Every
     /// other error names no block.
     fn read_payload_detailed(bytes: &[u8]) -> Result<Self, PostError> {
         let mut r = Reader::new(bytes);
@@ -760,7 +762,7 @@ impl Signed<Post> {
     ///    that key; [`Error::WrongSigner`] if that key is not a device key
     ///    of the account the manifest names; [`Error::ExpiringManifest`];
     ///    [`Error::WrongAccount`] if the manifest names another account
-    ///    than the post; and, for each image block in order,
+    ///    than the post; and, for each original the blocks name, in order,
     ///    [`Error::UnknownSource`] and [`Error::MediaMismatch`].
     pub fn verify(
         &self,
@@ -808,7 +810,7 @@ impl Signed<Post> {
         let manifest = check_media(
             post.manifest,
             post.account,
-            post.images(),
+            post.originals(),
             false,
             directory,
             manifest,
