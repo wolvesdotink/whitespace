@@ -32,11 +32,6 @@ jest.mock("../legal/useLegalText", () => ({
   useLegalText: () => ({ state: { kind: "none" }, retry: () => {} }),
 }));
 
-jest.mock("../session/config", () => ({
-  ...jest.requireActual("../session/config"),
-  buildWebUrl: () => "https://app.example",
-}));
-
 const en = MESSAGES.en;
 const PAGE = "/u/aurelia";
 const BY_ACCOUNT = "GET /profiles/by-account/{account}";
@@ -60,6 +55,7 @@ function hubWithAuthor() {
     created_at: SIGNED_AT,
     updated_at: SIGNED_AT,
     held_handles: [],
+    removed_fields: [],
     next_handle_change_at: null,
   });
   return hub;
@@ -95,13 +91,12 @@ it.each([
   expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
 });
 
-it("starts the report of a page from the handle as the form reads it", async () => {
+it("offers no report of a profile the form could not find", async () => {
   const hub = hubWithAuthor();
   hub.queue("GET /profiles/aurelia", problem(401, "sign_in_required"));
-  await open("/u/@Aurelia", hub);
-  await press("link", en["visitor.report"]);
-  const field = await screen.findByLabelText(en["openReport.address"]);
-  expect(field).toHaveDisplayValue("https://app.example/u/aurelia");
+  await open(PAGE, hub);
+  expect(await screen.findByText(en["visitor.signedInOnly"])).toBeOnTheScreen();
+  expect(screen.queryByRole("link", { name: en["visitor.report"] })).toBeNull();
 });
 
 it("shows a visitor an account's page and a post, keeps nothing of it, and leads back once they have an account", async () => {

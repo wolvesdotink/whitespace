@@ -25,6 +25,7 @@ export function say(intl: IntlShape, line: Line): string {
 export type DecisionsWords = EntriesWords & {
   readonly title: MessageId;
   readonly intro: MessageId;
+  readonly note?: MessageId;
 };
 
 /**
@@ -61,6 +62,7 @@ export function DecisionsPage<T extends { readonly id: string }>({
         {intl.formatMessage({ id: words.title })}
       </Text>
       <Text>{intl.formatMessage({ id: words.intro })}</Text>
+      {words.note !== undefined && <Text>{intl.formatMessage({ id: words.note })}</Text>}
       <PagedEntries list={list} words={words} testID={testID}>
         {children}
       </PagedEntries>

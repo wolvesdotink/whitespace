@@ -1,0 +1,55 @@
+# ws-api or ws-worker, each as a user of its own.
+[Unit]
+Description=Whitespace ws-%i
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/srv/whitespace
+# Never gives up: the database may be away for longer than a burst of tries.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=ws-%i
+# systemd reads it as root; the service cannot open the file.
+EnvironmentFile=/etc/whitespace/%i.env
+Environment=WS_LOG_FORMAT=json
+ExecStart=/opt/whitespace/current/bin/ws-%i
+Restart=on-failure
+RestartSec=2
+RestartSteps=5
+RestartMaxDelaySec=10
+# The longest of them: ws-worker exits at most 45 seconds after the signal,
+# ws-api with hosted storage 35 (README, "Run the API and the worker").
+TimeoutStopSec=60
+MemoryMax=60%
+TasksMax=512
+LimitNOFILE=65536
+# A core dump would hold the keys.
+LimitCORE=0
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+# Hosted storage. The folder is open to ws-api's user alone.
+ReadWritePaths=-/srv/whitespace/files
+ProtectHome=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+PrivateDevices=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

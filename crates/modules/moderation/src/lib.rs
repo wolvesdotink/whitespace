@@ -53,7 +53,7 @@
 //! | `POST /moderation/reports` | The signed-in caller reports a post, a comment, a story or a profile |
 //! | `POST /moderation/open-reports` | The same without an account: the answer gives a code |
 //! | `POST /moderation/open-reports/state` | The report a code stands for, with its case's decision |
-//! | `GET /moderation/cases` | The open cases, `illegal` first, then oldest first |
+//! | `GET /moderation/cases` | The open cases, the urgent ones first, then `illegal`, then the others |
 //! | `GET /moderation/cases/{case_id}` | One case with its reports and its decision |
 //! | `GET /moderation/cases/{case_id}/comment` | The comment a case names, in any state, or that it is gone |
 //! | `GET /moderation/cases/{case_id}/story` | The story a case names, also after its end, or that it is gone |
@@ -102,13 +102,13 @@ use ws_core::{AccountExport, AppState, LookupFuture, Migration, Module, StoryCas
 use ws_protocol::ContentId;
 
 pub use routes::{
-    AppealReceived, CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseProfile,
-    CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView,
-    ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
-    Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS, NewAppeal, NewComplaint,
-    NewComplaintDecision, NewDecision, NewRemoval, NewReport, OwnProfileReport, OwnReport,
-    OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived,
-    ReportView, Statement, StatementList,
+    AppealReceived, CaseComment, CaseCommentState, CaseDirectory, CaseList, CasePost,
+    CasePostState, CaseProfile, CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState,
+    CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
+    ComplaintSummary, ComplaintView, Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS,
+    NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewRemoval, NewReport, OtherRead,
+    OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport,
+    ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement, StatementList,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -172,6 +172,27 @@ closed_set! {
         Spam = "spam",
         /// Anything else.
         Other = "other",
+    }
+}
+
+impl Category {
+    /// Whether the queue puts a case with a report in this category before
+    /// all others: child sexual abuse, and what can threaten a person's life
+    /// or safety. It says what a reporter chose, never what the content is.
+    /// The README says how the choice meets article 18 of the Digital
+    /// Services Act.
+    pub const fn urgent(self) -> bool {
+        match self {
+            Category::ChildSexualAbuse | Category::ViolenceOrThreat | Category::SelfHarm => true,
+            Category::Harassment
+            | Category::Hate
+            | Category::SexualContent
+            | Category::Fraud
+            | Category::IntellectualProperty
+            | Category::Privacy
+            | Category::Spam
+            | Category::Other => false,
+        }
     }
 }
 
@@ -425,6 +446,16 @@ impl Module for Moderation {
                 15,
                 "reports without an account",
                 include_str!("../migrations/0015_open_reports.sql"),
+            ),
+            Migration::new(
+                16,
+                "fields of removed profiles",
+                include_str!("../migrations/0016_profile_fields.sql"),
+            ),
+            Migration::new(
+                18,
+                "indexes for the queue",
+                include_str!("../migrations/0018_queue_indexes.sql"),
             ),
         ]
     }

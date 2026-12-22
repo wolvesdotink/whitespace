@@ -53,10 +53,11 @@ export function webPickPhotos(multiple = true): Promise<readonly PickedPhoto[]> 
  * encoder adds its own sRGB profile. Animated PNG and WebP files give
  * their first frame.
  */
-export const webPhotoEncoder: PhotoEncoder = async (source, _mediaType, crop) => {
+export const webPhotoEncoder: PhotoEncoder = async (source, mediaType, crop) => {
   let bitmap: ImageBitmap;
   try {
-    bitmap = await createImageBitmap(source, { imageOrientation: "from-image" });
+    const blob = new Blob([source], { type: mediaType });
+    bitmap = await createImageBitmap(blob, { imageOrientation: "from-image" });
   } catch {
     return null;
   }

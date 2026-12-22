@@ -9,6 +9,7 @@ import {
   readAccountRecord,
   type WhitespaceCrypto,
 } from "@whitespace/crypto";
+import { NO_PUSH } from "../push/push";
 import { readHubConfig } from "../session/config";
 import { CORE_LOAD_LIMIT_MS, SessionController, type SessionState } from "../session/controller";
 import { StorageError } from "../session/indexedDbStore";
@@ -238,9 +239,6 @@ describe("start", () => {
   it("starts with no account on an empty device", async () => {
     const { device, hub } = setup();
     const controller = await start(device, hub);
-    // Neither is a handle, and each would lead the request to another path.
-    for (const handle of ["@..", "Me"])
-      expect(await controller.signIn(handle, "")).toEqual({ kind: "sign_in", why: "no_account" });
     expect(controller.getState()).toEqual({ status: "none", busy: false, problem: null });
     expect(hub.requests).toEqual([]);
   });
@@ -442,16 +440,24 @@ describe("a record the app cannot use", () => {
     expect(await device.store.get("account")).toBeNull();
   });
 
-  it("names a record made for another hub, and removes it on request", async () => {
+  it("names a record made for another hub, and removes it on request with what this device remembers", async () => {
     const { device, hub } = setup();
     const first = await start(device, hub, otherHubRootKey);
     await first.create();
-    expect(first.getState().status).toBe("signed_in");
+    const { api, account } = signedIn(first.getState());
+    api.openedStorage().write(new Set(["s1"]));
+    api.seenStorage().write(5);
+    api.dismissedStorage().write(["k"]);
+    api.pushChoice().write("on");
     first.dispose();
     const controller = await start(device, hub);
     expect(controller.getState()).toMatchObject({ status: "damaged", reason: "other_hub" });
     await controller.removeDamaged();
     expect(controller.getState()).toMatchObject({ status: "none" });
+    expect(device.opened.of(account).read().size).toBe(0);
+    for (const value of [device.seen, device.dismissed, device.pushChoice]) {
+      expect(value.of(account).read()).toBeNull();
+    }
   });
 });
 
@@ -618,21 +624,28 @@ describe("signed in", () => {
 });
 
 describe("signing out", () => {
-  async function signedInDevice() {
+  async function signedInDevice(extras: EnvironmentExtras = {}) {
     const { device, hub } = setup();
-    const controller = await start(device, hub);
+    const controller = await start(device, hub, hubRootKey, extras);
     await controller.create();
     controller.putPhraseOff();
     controller.finishOnboarding();
     return { device, hub, controller, state: signedIn(controller.getState()) };
   }
 
-  it("signs out once the hub records it, keeps the root key, and forgets the opened stories and the shown notification", async () => {
-    const { device, hub, controller, state } = await signedInDevice();
+  it("signs out once the hub records it, keeps the root key, and forgets what this device remembers", async () => {
+    const end = jest.fn(async () => {});
+    const { device, hub, controller, state } = await signedInDevice({ push: { ...NO_PUSH, end } });
     await state.api.readProfile();
     state.api.openedStorage().write(new Set(["s1"]));
     state.api.seenStorage().write(5);
+    state.api.dismissedStorage().write(["k"]);
+    state.api.pushChoice().write("on");
+    end.mockClear();
     await controller.signOut();
+    expect(end).toHaveBeenCalled();
+    expect(device.dismissed.of(state.account).read()).toBeNull();
+    expect(device.pushChoice.of(state.account).read()).toBeNull();
     expect(device.opened.of(state.account).read().size).toBe(0);
     expect(device.seen.of(state.account).read()).toBeNull();
     // The ended session writes none again.

@@ -2,7 +2,7 @@ import type { MessageId } from "@whitespace/i18n";
 import { Icon, List, Panel, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
-import { Platform, type TextInput, View } from "react-native";
+import { Keyboard, Platform, type TextInput, View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
@@ -10,6 +10,7 @@ import type { Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { Confirm, useConfirmation } from "./Confirm";
 import { PhraseField } from "./PhraseField";
+import { useHiddenInSwitcher } from "./switcher";
 
 /**
  * The place of the first word of `typed` that is not the one of `words`,
@@ -52,7 +53,7 @@ export function KeepPhrase({
   const [shown, setShown] = useState(false);
   const [checking, setChecking] = useState(false);
   const [typed, setTyped] = useState("");
-  const [wrong, setWrong] = useState<{ readonly at: number } | null>(null);
+  const [wrong, setWrong] = useState<{ readonly at: number; readonly time: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const { confirming, ask, cancel, trigger } = useConfirmation();
@@ -69,7 +70,10 @@ export function KeepPhrase({
     turned.current = false;
   });
   useEffect(() => {
-    if (wrong !== null) field.current?.focus();
+    if (wrong === null) return;
+    // On a phone the keyboard would hide the sentence under the field.
+    if (Platform.OS === "web") field.current?.focus();
+    else Keyboard.dismiss();
   }, [wrong]);
   const go = (check: boolean) => {
     turned.current = true;
@@ -93,7 +97,7 @@ export function KeepPhrase({
   const check = async () => {
     if (words === null || running.current) return;
     const at = wrongWord(words, typed);
-    setWrong(at === null ? null : { at });
+    setWrong((last) => (at === null ? null : { at, time: (last?.time ?? 0) + 1 }));
     if (at !== null) return;
     running.current = true;
     setBusy(true);
@@ -157,6 +161,7 @@ export function KeepPhrase({
               onChangeText={setTyped}
               {...(wrong !== null && {
                 error: intl.formatMessage({ id: "recovery.checkWrong" }, { number: wrong.at }),
+                errorKey: wrong.time,
               })}
               disabled={busy}
             />
@@ -200,6 +205,7 @@ function Words({ words }: { words: readonly string[] }) {
   const theme = useTheme();
   const intl = useIntl();
   const list = useRef<FocusTarget>(null);
+  useHiddenInSwitcher();
   // The words are English in every language of the app, and a browser that
   // translates the page would change them and send them to its service.
   // React Native Web passes neither attribute on.

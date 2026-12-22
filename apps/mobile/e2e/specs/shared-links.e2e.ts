@@ -69,7 +69,6 @@ test("a shared page and a shared post open without an account @desktop", async (
   await openApp(page, `/post-comments/${post}`);
 
   await page.getByRole("link", { name: "sign in", exact: true }).click();
-  await page.getByTestId("sign-in-handle").fill(profile.handle);
   await page.getByTestId("phrase").fill(phrase);
   await page.getByRole("button", { name: text("signIn.submit") }).click();
   await expect(page.getByTestId("comment-writer")).toBeVisible();

@@ -17,9 +17,10 @@ const REPORT = "3".repeat(32);
 const POST = `01${"1".repeat(64)}`;
 const COMMENT = `01${"2".repeat(64)}`;
 const STORY = `01${"6".repeat(64)}`;
-type Named = { post_id: string; comment_id?: string } | { story_id: string };
+type Named = { post_id: string; comment_id?: string } | { story_id: string } | { account: string };
 const OF_COMMENT: Named = { post_id: POST, comment_id: COMMENT };
 const OF_STORY: Named = { story_id: STORY };
+const OF_PROFILE: Named = { account: "a".repeat(32) };
 const intl = createIntl({ locale: "en", messages: en });
 
 function report(
@@ -298,18 +299,24 @@ describe("the page", () => {
   const heading = (seconds: number) =>
     intl.formatMessage({ id: "reports.heading" }, { date: new Date(seconds * 1000) });
 
-  it("shows each report under its own heading, of a comment and of a story among those of posts by time, with the redress beside a decided one only", async () => {
+  it("shows each report under its own heading, of a comment, a story and a profile among those of posts by time, with the redress beside a decided one only", async () => {
     const older = { ...report(null, "4".repeat(32)), received_at: DECIDED - 7200 };
     const ofComment = { ...report(null, "5".repeat(32), OF_COMMENT), received_at: DECIDED - 5400 };
     const ofStory = { ...report(null, "6".repeat(32), OF_STORY), received_at: DECIDED - 9000 };
+    const ofProfile = { ...report(null, "7".repeat(32), OF_PROFILE), received_at: DECIDED - 9900 };
     const memory = memoryApi({
-      reports: [report(decided({ outcome: "suspended" })), ofComment, older, ofStory],
+      reports: [report(decided({ outcome: "suspended" })), ofComment, older, ofStory, ofProfile],
     });
     await renderScreens(memory.api, { index: () => <ReportsScreen api={memory.api} /> });
-    const [first, middle, second, last] = await screen.findAllByTestId("report");
-    if (!first || !middle || !second || !last) throw new Error("no four reports");
-    expect(within(last).getByRole("heading", { name: /^Your report of a story, / })).toBeVisible();
-    expect(within(last).getByText(`Reported story: ${STORY}`)).toBeOnTheScreen();
+    const [first, middle, second, fourth, last] = await screen.findAllByTestId("report");
+    if (!first || !middle || !second || !fourth || !last) throw new Error("no five reports");
+    expect(
+      within(last).getByRole("heading", { name: /^Your report of a profile, / }),
+    ).toBeVisible();
+    expect(
+      within(fourth).getByRole("heading", { name: /^Your report of a story, / }),
+    ).toBeVisible();
+    expect(within(fourth).getByText(`Reported story: ${STORY}`)).toBeOnTheScreen();
     expect(
       within(middle).getByRole("heading", {
         name: intl.formatMessage(

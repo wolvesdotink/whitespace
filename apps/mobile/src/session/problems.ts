@@ -28,6 +28,7 @@ export const FIELD_CODES = [
   "handle_held",
   "handle_change_too_soon",
   "handle_removed",
+  "value_removed",
 ] as const;
 
 export type FieldCode = (typeof FIELD_CODES)[number];
@@ -190,9 +191,10 @@ export type Problem =
   /** The text is no recovery phrase (identity protocol section 6.1). */
   | { readonly kind: "phrase"; readonly fault: PhraseFault }
   /**
-   * Why a handle and a recovery phrase sign nobody in: the results of
-   * `signInWithPhrase` by their names, or `refused`, when the hub refused
-   * this device's key for good (the codes of `creation_refused`).
+   * Why a recovery phrase signs nobody in, or does not open this account's
+   * root key: the results of `signInWithPhrase` and `openRootKey` by their
+   * names, or `refused`, when the hub refused this device's key for good
+   * (the codes of `creation_refused`).
    */
   | { readonly kind: "sign_in"; readonly why: SignInFault }
   /** The hub deleted the account. */
@@ -563,9 +565,14 @@ export function problemOfDeletion(error: ApiError): Problem {
   return problemOf(error);
 }
 
-/** Why `signInWithPhrase`, or the later try of the same sign-in, enrolled nothing. */
+/**
+ * Why `signInWithPhrase`, or the later try of the same sign-in, enrolled
+ * nothing, or why the typed phrase opens no root key.
+ */
 export function problemOfSignIn(
-  result: Exclude<SignInResult, { readonly ok: true } | { readonly step: "account" }>,
+  result:
+    | Exclude<SignInResult, { readonly ok: true } | { readonly step: "account" }>
+    | { readonly step: "other_root_key" },
 ): Problem {
   switch (result.step) {
     case "phrase":
@@ -714,8 +721,8 @@ export function messageOf(problem: Problem): {
     case "not_replaceable":
       return { id: "comments.error.notReplaceable" };
     case "costs_unreadable":
-      // A browser tab gets the newest version by a reload; an installed app
-      // only by an update.
+      // The web app gets the newest version when it loads again; a native
+      // app only by an update.
       return { id: Platform.OS === "web" ? "costs.unreadableWeb" : "costs.unreadableApp" };
     case "query_too_short":
       return { id: "search.error.tooShort" };
@@ -766,6 +773,10 @@ function fieldMessage(
       return { id: "profileForm.error.handleReserved" };
     case "handle_removed":
       return { id: "profileForm.error.handleRemoved" };
+    case "value_removed":
+      return {
+        id: field === "bio" ? "profileForm.error.bioRemoved" : "profileForm.error.nameRemoved",
+      };
     case "handle_change_too_soon":
       return retryAt === undefined
         ? { id: "profileForm.error.handleTooSoon" }

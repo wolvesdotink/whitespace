@@ -32,8 +32,8 @@ export function subjectOf(report: OwnReport): Subject {
 }
 
 /**
- * Reads one page of the account's reports of posts, comments and stories, as one
- * list in the hub's order, newest first and by report id within a second.
+ * Reads one page of the account's reports of posts, comments, stories and
+ * profiles, as one list in the hub's order, newest first and by report id within a second.
  */
 export async function readReportsPage(
   api: AccountApi,
@@ -41,9 +41,9 @@ export async function readReportsPage(
 ): Promise<Outcome<Page<ReportEntry>>> {
   const answer = await api.readReports(cursor);
   if (!answer.ok) return answer;
-  const { reports, commentReports, storyReports, nextCursor } = answer.value;
+  const { reports, commentReports, storyReports, profileReports, nextCursor } = answer.value;
   const items = newestFirst(
-    [reports, commentReports, storyReports],
+    [reports, commentReports, storyReports, profileReports],
     (report) => report.received_at,
     (report) => report.report_id,
   ).map((report) => ({ id: report.report_id, report }));

@@ -216,11 +216,12 @@ pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{
     AccountBlocked, AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY,
     BlockCheck, CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE,
-    HeldComment, HeldManifest, HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory,
-    KeyRecords, LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers,
-    MediaDelisting, ObjectHints, ProfileWords, PublishedComments, PublishedPosts,
-    PublishedProfiles, PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey,
-    SignedAnswers, Standing, StoryCases, StoryStanding, without_blocked,
+    HeldComment, HeldContent, HeldManifest, HeldPost, HeldProfile, HeldStory, HubDirectory,
+    ImageHints, KeyDirectory, KeyRecords, LookupError, LookupFuture, ManifestReceipt,
+    ManifestRecords, ManifestUsers, MediaDelisting, ObjectHints, PostStanding, ProfileField,
+    ProfileWords, PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories,
+    RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing, StoryCases,
+    StoryStanding, without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};

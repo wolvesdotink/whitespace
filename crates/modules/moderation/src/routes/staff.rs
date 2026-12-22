@@ -8,27 +8,28 @@ use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ws_core::{
-    AppState, CommentStanding, LookupError, Problem, StaffRequest, StoryStanding, require,
+    AppState, CommentStanding, HeldContent, LookupError, PostStanding, Problem, ProfileField,
+    StaffRequest, StoryStanding, require,
 };
-use ws_protocol::{KeyId, UnixTime};
+use ws_protocol::{ContentId, KeyId, UnixTime};
 
 use super::bodies::{
-    CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseProfile, CaseProfileState,
-    CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList,
-    ComplaintSummary, ComplaintView, Contact, DecisionView, NewComplaintDecision, NewDecision,
-    ReportView,
+    CaseComment, CaseCommentState, CaseDirectory, CaseList, CasePost, CasePostState, CaseProfile,
+    CaseProfileState, CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView,
+    ComplaintList, ComplaintSummary, ComplaintView, Contact, DecisionView, NewComplaintDecision,
+    NewDecision, OtherRead, ReportView,
 };
 use super::parse::{
     EXPLANATION_MAX_CHARS, bounded, case_id_of, cursor, invalid_cursor, malformed, next_cursor,
     one_cursor, parse_decision, parse_hex, parse_removal, read_cursor,
 };
 use super::{
-    PROBLEM, answer, comments, content_ref, profiles, restrictions, staff_log, standing, stories,
-    wired, words_view,
+    PROBLEM, answer, comments, content_ref, posts, profiles, restrictions, staff_log, standing,
+    stories, wired, words_view,
 };
 use crate::error::{Code, Failure};
 use crate::hex;
-use crate::store::{self, Decided};
+use crate::store::{self, AFTER_URGENT, Decided};
 
 fn decision_view(decided: Decided) -> DecisionView {
     let (outcome, ground, law, rule) = decided.decision.ruling.columns();
@@ -39,7 +40,9 @@ fn decision_view(decided: Decided) -> DecisionView {
         law: law.map(str::to_owned),
         rule,
         delist_media: decided.decision.ruling.delists_media(),
-        withheld: decided.withheld,
+        withheld: decided.withheld.any,
+        fields: decided.decision.fields,
+        withheld_fields: decided.withheld.fields,
         explanation: decided.decision.explanation,
         started_by: decided.started_by,
         automated: decided.automated,
@@ -53,15 +56,18 @@ fn decision_view(decided: Decided) -> DecisionView {
 
 /// The open cases. Requires `moderate`.
 ///
-/// Cases with a report that says `illegal` come first, because a notice
-/// of illegal content must be handled in a timely way, then the others;
-/// within each group, oldest first. Pass `cursor` from the last page for
-/// the next.
+/// Cases with a report of child sexual abuse, of violence or a threat, or
+/// of self-harm come first, because a person's life or safety may depend on
+/// it. Within these and within the others, those with a report that says
+/// `illegal` come first, because a notice of illegal content must be handled
+/// in a timely way, then the rest, oldest first. Pass `next_cursor` as
+/// `cursor` for the next page, or `after_urgent` for the first page after
+/// the urgent cases.
 #[utoipa::path(
     get,
     path = "/cases",
     tag = "moderation",
-    params(("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before.")),
+    params(("cursor" = Option<String>, Query, description = "The `next_cursor` or the `after_urgent` of a page.")),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "A page of open cases.", body = CaseList),
@@ -77,8 +83,8 @@ pub(super) async fn list_cases(
     let after = one_cursor(staff.query_values(b"cursor"))?
         .map(read_cursor)
         .transpose()?;
-    let page = store::queue(state.pool(), after).await?;
-    let next_cursor = next_cursor(&page, |last| cursor((last.illegal, last.seq)));
+    let (page, open_count, urgent_count) = store::queue(state.pool(), after).await?;
+    let next_cursor = next_cursor(&page, |last| cursor((last.urgent, last.illegal, last.seq)));
     let cases = page
         .iter()
         .map(|case| CaseSummary {
@@ -87,10 +93,17 @@ pub(super) async fn list_cases(
             started_by: case.started_by,
             opened_at: case.opened_at,
             report_count: case.reports,
+            categories: case.categories.clone(),
             illegal: case.illegal,
         })
         .collect();
-    Ok(Json(CaseList { cases, next_cursor }))
+    Ok(Json(CaseList {
+        cases,
+        open_count,
+        urgent_count,
+        after_urgent: (urgent_count > 0).then(|| cursor(AFTER_URGENT)),
+        next_cursor,
+    }))
 }
 
 /// One case with its reports. Requires `moderate`.
@@ -98,8 +111,9 @@ pub(super) async fn list_cases(
 /// Each report shows its category, ground, explanation and the time the
 /// hub received it, and for an `illegal` report the name and email address
 /// the reporter gave. No report names the reporter's account. The case
-/// names the content; read the post through the routes that serve it to
-/// everyone. Every read writes an entry `case_read` to the staff log.
+/// names the content; the routes below this one read it. Every read
+/// writes an entry `case_read` to the staff log, and the answer says who
+/// else read the case lately.
 #[utoipa::path(
     get,
     path = "/cases/{case_id}",
@@ -154,6 +168,10 @@ pub(super) async fn get_case(
                 decision: complaint.decided.map(complaint_decision_view),
             })
             .collect(),
+        read_by_other: case.read_by_other.map(|(staff, read_at)| OtherRead {
+            staff: hex(staff.as_bytes()),
+            read_at,
+        }),
     }))
 }
 
@@ -192,6 +210,84 @@ async fn directory(
             .map(|b| base64(b))
             .collect(),
     })
+}
+
+/// What goes beside the signed bytes of `held`: its manifest, the objects of
+/// it the hub delisted, and the directory answers to verify them all.
+async fn beside<S>(
+    state: &AppState,
+    held: &HeldContent<S>,
+) -> Result<(Option<String>, Vec<String>, CaseDirectory), Failure> {
+    let manifest = held.manifest.as_ref();
+    let mut signers = vec![held.signer_key_id];
+    signers.extend(manifest.map(|m| m.signer_key_id));
+    signers.dedup();
+    let delisted = manifest.map_or(&[][..], |m| &m.delisted);
+    Ok((
+        manifest.map(|m| base64(&m.envelope)),
+        delisted.iter().map(ContentId::to_text).collect(),
+        directory(state, &signers, held.media_key_id).await?,
+    ))
+}
+
+/// The post a case is about. Requires `moderate`.
+///
+/// The post as the hub holds it now, also while a removal withholds it, with
+/// its signed bytes and the directory answers to verify them as for `GET
+/// /posts/{post_id}`, or `gone` with nothing. `state` says what moderation
+/// decisions left of it. Every read writes an entry `case_read` to the staff
+/// log before it answers.
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}/post",
+    tag = "moderation",
+    params(("case_id" = String, Path, description = "The case id, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The post.", body = CasePost),
+        (status = 400, description = "`malformed`: the case id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `post_not_found`: the case is about no post, also when it is about a comment under one.", body = Problem, content_type = PROBLEM),
+        (status = 503, description = "`hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn get_case_post(
+    State(state): State<AppState>,
+    case_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<CasePost>, Failure> {
+    let case_id = case_id_of(case_id)?;
+    let manifests = wired(state.manifest_records(), "the app has no manifest records")?;
+    let (author, held) = store::read_case_post(
+        state.pool(),
+        staff_log(&state)?,
+        (posts(&state)?, manifests),
+        standing(&state)?,
+        staff.caller(),
+        case_id,
+    )
+    .await?;
+    let mut post = CasePost {
+        author: author.map(|author| hex(author.as_bytes())),
+        state: CasePostState::Gone,
+        post: None,
+        record: None,
+        manifest: None,
+        delisted: Vec::new(),
+        directory: CaseDirectory::default(),
+    };
+    if let Some(held) = held {
+        post.state = match held.standing {
+            PostStanding::Published => CasePostState::Published,
+            PostStanding::Withheld => CasePostState::Withheld,
+            PostStanding::WithheldDeleted => CasePostState::WithheldDeleted,
+        };
+        post.post = Some(base64(&held.envelope));
+        post.record = Some(base64(&held.record));
+        (post.manifest, post.delisted, post.directory) = beside(&state, &held).await?;
+    }
+    Ok(Json(post))
 }
 
 /// The comment a case names. Requires `moderate`.
@@ -311,25 +407,20 @@ pub(super) async fn get_case_story(
             directory: CaseDirectory::default(),
         }));
     };
-    let mut signers = vec![held.signer_key_id];
-    signers.extend(held.manifest.as_ref().map(|m| m.signer_key_id));
-    signers.dedup();
+    let state_now = match held.standing {
+        StoryStanding::Live => CaseStoryState::Live,
+        StoryStanding::Withheld => CaseStoryState::Withheld,
+        StoryStanding::Ended => CaseStoryState::Ended,
+    };
+    let (manifest, delisted, directory) = beside(&state, &held).await?;
     Ok(Json(CaseStory {
         author,
-        state: match held.standing {
-            StoryStanding::Live => CaseStoryState::Live,
-            StoryStanding::Withheld => CaseStoryState::Withheld,
-            StoryStanding::Ended => CaseStoryState::Ended,
-        },
+        state: state_now,
         story: Some(base64(&held.envelope)),
         record: Some(base64(&held.record)),
-        manifest: held.manifest.as_ref().map(|m| base64(&m.envelope)),
-        delisted: held
-            .manifest
-            .iter()
-            .flat_map(|m| m.delisted.iter().map(ws_protocol::ContentId::to_text))
-            .collect(),
-        directory: directory(&state, &signers, held.media_key_id).await?,
+        manifest,
+        delisted,
+        directory,
     }))
 }
 
@@ -370,11 +461,18 @@ pub(super) async fn get_case_profile(
     Ok(Json(CaseProfile {
         account: profile.account.map(|account| hex(account.as_bytes())),
         state: match &profile.now {
-            Some(held) if held.withheld => CaseProfileState::Withheld,
+            Some(held) if held.withheld.contains(&ProfileField::Handle) => {
+                CaseProfileState::Withheld
+            }
             Some(_) => CaseProfileState::Shown,
             None => CaseProfileState::Gone,
         },
         reported: profile.reported.map(words_view),
+        withheld_fields: profile
+            .now
+            .as_ref()
+            .map(|held| held.withheld.clone())
+            .unwrap_or_default(),
         now: profile.now.map(|held| words_view(held.words)),
     }))
 }
@@ -396,11 +494,13 @@ pub(super) async fn get_case_profile(
 /// it serves their manifest, and its provider stops serving them shortly
 /// after, also when the author's account is deleted in between. A comment and a
 /// profile have no media, and `delist_media` on their cases is refused. A
-/// removed profile is shown to its owner alone, who shows another by saving
-/// one with another handle. A removal of content its author or the account
-/// deletion removed before, of a story that ended, or of a profile that says
-/// other words than the case is about still decides the case, and answers
-/// `withheld` false: nothing is withheld or delisted.
+/// removal of a profile names in `fields` what is at fault. A removed display
+/// name or bio is shown to its owner alone, with the handle in place of the
+/// name, and with a removed handle the whole profile is, until its owner saves
+/// another value. A removal of content its author or the account deletion
+/// removed before, of a story that ended, or of fields that say other words
+/// than the case is about still decides the case, and answers `withheld`
+/// false: nothing is withheld or delisted.
 ///
 /// A removal of illegal content with `suspend_until` also suspends the
 /// content's author until then: the hub refuses what would publish, follow or
@@ -408,7 +508,9 @@ pub(super) async fn get_case_profile(
 /// What the author published stays. The suspension ends by itself, or at once
 /// when their complaint reverses the decision. Each decision writes an entry
 /// `case_decide` to the staff log, one that delists the media of content it
-/// withheld also `media_delist`, and one that suspends `account_suspend`. The same moderator sending the same decision again
+/// withheld also `media_delist`, one that suspends `account_suspend`, and one
+/// of a profile `handle_remove`, `display_name_remove` or `bio_remove` for each
+/// field it withheld. The same moderator sending the same decision again
 /// gets the first, unchanged; any other decision of a closed case is refused.
 #[utoipa::path(
     post,

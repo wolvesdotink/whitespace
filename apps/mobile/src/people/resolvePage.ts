@@ -22,8 +22,7 @@ export type PageTarget =
   | { readonly kind: "linkedDeleted"; readonly handle: string }
   /** No profile has this handle, and the app cannot tell more. */
   | { readonly kind: "missing"; readonly handle: string }
-  /** `handle` is the one asked for, or `null` when the problem is the linked account's. */
-  | { readonly kind: "error"; readonly problem: Problem; readonly handle: string | null };
+  | { readonly kind: "error"; readonly problem: Problem };
 
 /** The handle as the hub stores it, from an address that may start with `@`. */
 export function handleOf(value: string): string {
@@ -39,7 +38,7 @@ export async function resolvePage(
   const account = rawAccount !== undefined && isAccountId(rawAccount) ? rawAccount : null;
   if (checkHandle(handle) !== null) return { kind: "missing", handle };
   const read = await api.readProfileByHandle(handle);
-  if (!read.ok) return { kind: "error", problem: read.problem, handle };
+  if (!read.ok) return { kind: "error", problem: read.problem };
   const profile = read.value;
   if (profile !== null) {
     return profile.account === api.account ? { kind: "own" } : { kind: "found", profile };
@@ -50,9 +49,9 @@ export async function resolvePage(
 
 async function linkedAccount(api: ReaderApi, account: string, handle: string): Promise<PageTarget> {
   const current = await api.readProfileOf(account);
-  if (!current.ok) return { kind: "error", problem: current.problem, handle: null };
+  if (!current.ok) return { kind: "error", problem: current.problem };
   if (current.value !== null) return { kind: "linked", handle, linked: current.value };
   const deleted = await api.readDeleted(account);
-  if (!deleted.ok) return { kind: "error", problem: deleted.problem, handle: null };
+  if (!deleted.ok) return { kind: "error", problem: deleted.problem };
   return deleted.value ? { kind: "linkedDeleted", handle } : { kind: "missing", handle };
 }

@@ -45,6 +45,15 @@ function setup(change: (kit: PhotoKit) => PhotoKit = (kit) => kit) {
   };
 }
 
+it("lets go of a picked file it does not take", async () => {
+  const { store } = setup();
+  await store.addPhoto(hill);
+  let gone = 0;
+  const blob = Object.assign(new Blob([png(160, 120, 2)]), { release: () => (gone += 1) });
+  await store.addPhoto({ name: "second.png", blob });
+  expect(gone).toBe(1);
+});
+
 it("goes on by itself with what the last run returned, and the hub holds one story after a lost answer", async () => {
   const { store, memory, photos, time, given, publish, said, published } = setup();
   store.setText("Kept for later.");

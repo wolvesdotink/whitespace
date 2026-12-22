@@ -34,9 +34,9 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     "GET /identity/accounts/{account}/deletion",
     "GET /healthz",
     "GET /legal/{document}/{language}",
-    // The account id alone, for a sign-in with the recovery phrase.
-    "GET /profiles/{handle}/account",
     "GET /readyz",
+    // The account id alone, for a sign-in with the recovery phrase.
+    "POST /identity/account-lookups",
     "POST /identity/accounts/{account}/deletion",
     "POST /identity/accounts/{account}/revocations",
     "POST /identity/accounts/{account}/sign-outs",
@@ -274,7 +274,7 @@ async fn a_stranger_cannot_make_one_read_go_through_everything(pool: PgPool) {
         "CREATE TABLE crowd AS SELECT substr(sha256(n::text::bytea), 1, 16) AS account,
              'aa' || lpad(n::text, 6, '0') AS handle, n FROM generate_series(1, 2000) n",
         "INSERT INTO identity.account_ids SELECT account, 0 FROM crowd",
-        "INSERT INTO identity.accounts SELECT account, '', 0, sha256(account), true FROM crowd",
+        "INSERT INTO identity.accounts SELECT account, account, 0, sha256(account), true FROM crowd",
         "INSERT INTO profiles.accounts SELECT account FROM crowd",
         "INSERT INTO profiles.handles SELECT handle, account FROM crowd",
         "INSERT INTO profiles.profiles SELECT account, handle, 'Fern', NULL, 0, 0 FROM crowd",

@@ -22,7 +22,7 @@ import { LikeControl, useLatest, useShownPosts } from "../page/LikeControl";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
 import { Timeline, type TimelineProps } from "../page/Timeline";
-import { ReportLink } from "../report/ReportLink";
+import { ReportLink, ReportPageLink } from "../report/ReportLink";
 import type { AccountApi, Post, PublicProfile, ReaderApi, VisitorApi } from "../session/controller";
 import { ShareButton } from "../share/ShareButton";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -34,7 +34,7 @@ import { VisitorLine } from "../visitor/VisitorLine";
 import { BlockControl } from "./BlockControl";
 import { FollowControl } from "./FollowControl";
 import { type PageTarget, resolvePage } from "./resolvePage";
-import { pageHref } from "./routes";
+import { pageHref, reportProfileHref } from "./routes";
 import { useLeave } from "./useLeave";
 
 type PageState = { readonly kind: "loading" } | PageTarget;
@@ -100,8 +100,8 @@ export function AccountPage({
     case "error":
       if (state.problem.kind === "signed_in_only") {
         body = <ProblemNotice problem={state.problem} />;
-        // The form knows a page by its handle, and the linked account's is not known.
-        other = <VisitorLine {...(state.handle !== null && { page: pageHref(state.handle) })} />;
+        // Without its page: the form cannot find a profile the hub keeps from strangers.
+        other = <VisitorLine />;
         break;
       }
       body = (
@@ -306,6 +306,13 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
         name={name}
         api={api}
       />
+      {!own && (
+        <ReportPageLink
+          href={reportProfileHref(profile.account)}
+          labels="reportProfile"
+          name={author}
+        />
+      )}
     </PostsPage>
   );
 }
