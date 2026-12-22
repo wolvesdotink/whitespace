@@ -143,7 +143,7 @@ The last line is the end line. A bundle without it is incomplete:
 
 | Kind | Data |
 |---|---|
-| `account` (one) | `account`, `root_key`, `root_key_id`, `recorded_at` (when the hub recorded the root key), `id_issued_at` (when the hub handed out the id) |
+| `account` (one) | `account`, `root_key`, `root_key_id`, `recorded_at` (when the hub recorded the root key), `id_issued_at` (when the hub handed out the id), `signed_in_only` (whether the account shows what it publishes only to people who are signed in) |
 | `device` (one per device key, by key id) | `key_id`, `certificate` (the envelope as received), `recorded_at`, `revocation`: `null` or `kind` (`device_revocation` or `sign_out`), `envelope`, `recorded_at` (R) |
 | `replay_record` (one per accepted request still remembered) | `key_id`, `nonce`, `expires_at` |
 

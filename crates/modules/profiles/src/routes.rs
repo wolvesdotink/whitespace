@@ -507,7 +507,10 @@ async fn delete_own(
             status = 200,
             description = "The profile.",
             body = ProfileView,
-            headers(("Cache-Control" = String, description = "`public, no-cache`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, no-cache`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
         (status = 401, description = ws_core::SIGN_IN_REQUIRED, body = Problem, content_type = "application/problem+json"),
         (
@@ -515,7 +518,10 @@ async fn delete_own(
             description = "`profile_not_found`: no profile has this handle.",
             body = Problem,
             content_type = "application/problem+json",
-            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, max-age=60`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
     ),
 )]
@@ -583,14 +589,20 @@ async fn account_of(
             status = 200,
             description = "The profile.",
             body = ProfileView,
-            headers(("Cache-Control" = String, description = "`public, no-cache`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, no-cache`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
         (
             status = 400,
             description = "`malformed`: the account id is not 32 lowercase hex digits.",
             body = Problem,
             content_type = "application/problem+json",
-            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, max-age=60`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
         (status = 401, description = ws_core::SIGN_IN_REQUIRED, body = Problem, content_type = "application/problem+json"),
         (
@@ -598,7 +610,10 @@ async fn account_of(
             description = "`profile_not_found`: the account has no profile.",
             body = Problem,
             content_type = "application/problem+json",
-            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, max-age=60`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
     ),
 )]

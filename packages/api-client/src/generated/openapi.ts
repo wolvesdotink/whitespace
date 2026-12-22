@@ -14245,8 +14245,10 @@ export interface operations {
             /** @description The profile. */
             200: {
                 headers: {
-                    /** @description `public, no-cache` */
+                    /** @description `public, no-cache`, or `no-store` with a reading pass */
                     "Cache-Control"?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -14256,8 +14258,10 @@ export interface operations {
             /** @description `malformed`: the account id is not 32 lowercase hex digits. */
             400: {
                 headers: {
-                    /** @description `public, max-age=60` */
+                    /** @description `public, max-age=60`, or `no-store` with a reading pass */
                     "Cache-Control"?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -14276,8 +14280,10 @@ export interface operations {
             /** @description `profile_not_found`: the account has no profile. */
             404: {
                 headers: {
-                    /** @description `public, max-age=60` */
+                    /** @description `public, max-age=60`, or `no-store` with a reading pass */
                     "Cache-Control"?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -14535,8 +14541,10 @@ export interface operations {
             /** @description The matching profiles. */
             200: {
                 headers: {
-                    /** @description `public, no-cache` */
+                    /** @description `public, no-cache`, or `no-store` with a reading pass */
                     "Cache-Control"?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -14546,8 +14554,10 @@ export interface operations {
             /** @description `query_too_short`: the query has fewer than 2 characters. `malformed`: `q` is above 100 characters, above 8 terms, holds a control character, is not valid text, or the query string has a parameter this endpoint does not take, one twice, or `q` is missing. `invalid_sort`: the sort parameter is not `newest` or `handle`. `invalid_cursor`: the cursor does not parse or belongs to another sort. `invalid_limit`: limit is not a whole number from 1 to 50. */
             400: {
                 headers: {
-                    /** @description `public, max-age=60` */
+                    /** @description `public, max-age=60`, or `no-store` with a reading pass */
                     "Cache-Control"?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -14589,8 +14599,10 @@ export interface operations {
             /** @description The profile. */
             200: {
                 headers: {
-                    /** @description `public, no-cache` */
+                    /** @description `public, no-cache`, or `no-store` with a reading pass */
                     "Cache-Control"?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -14609,8 +14621,10 @@ export interface operations {
             /** @description `profile_not_found`: no profile has this handle. */
             404: {
                 headers: {
-                    /** @description `public, max-age=60` */
+                    /** @description `public, max-age=60`, or `no-store` with a reading pass */
                     "Cache-Control"?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
