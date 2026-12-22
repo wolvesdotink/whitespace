@@ -257,7 +257,7 @@ impl<'a> EnvelopeSpec<'a> {
 
 /// Every key the identity tests and vectors use. Separate from [`KEYS`], so
 /// the storage vectors stay as they are.
-pub const IDENTITY_KEYS: [TestKey; 7] = [
+pub const IDENTITY_KEYS: [TestKey; 8] = [
     TestKey {
         name: "root",
         algorithm: SignatureAlgorithm::MlDsa87,
@@ -267,6 +267,11 @@ pub const IDENTITY_KEYS: [TestKey; 7] = [
         name: "other-root",
         algorithm: SignatureAlgorithm::MlDsa87,
         seed: [0x42; 32],
+    },
+    TestKey {
+        name: "third-root",
+        algorithm: SignatureAlgorithm::MlDsa87,
+        seed: [0x44; 32],
     },
     TestKey {
         name: "root-ml-dsa-65",
