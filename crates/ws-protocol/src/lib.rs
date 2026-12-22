@@ -32,8 +32,9 @@
 //! [`RetainedManifest`] is the one way to read an expired story, for the
 //! creator's archive and a collaboration record.
 //!
-//! The [`identity`] module adds device certificates, revocations and signed
-//! API requests, which say which keys act for which account.
+//! The [`identity`] module adds device certificates, MLS key certificates,
+//! revocations and signed API requests, which say which keys act for which
+//! account.
 //!
 //! The [`post`] module adds the signed post: an ordered list of typed
 //! blocks that names its media manifest, and the hub's signed

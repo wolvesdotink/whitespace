@@ -1574,6 +1574,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your projects.
+         * @description The projects the caller is a member of, newest membership first,
+         *     in pages.
+         */
+        get: operations["list_my_projects"];
+        put?: never;
+        /**
+         * Create a project.
+         * @description The caller creates a project with a name and a description, and
+         *     becomes its owner. A retry with the same `creation_key` returns the
+         *     existing project and compares nothing of the body: the answer
+         *     shows the stored name, so it claims nothing false. An account creates
+         *     no project while it owns 25 or more.
+         */
+        post: operations["create_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one project.
+         * @description Returns the project if the caller is a member. For anyone else,
+         *     and for an id that does not exist, the same 404 with the same body
+         *     and headers, so the route tells nobody whether a project exists.
+         */
+        get: operations["get_project"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/readyz": {
         parameters: {
             query?: never;
@@ -2715,6 +2766,24 @@ export interface components {
             /**
              * @description 32 lowercase hex digits the client drew at random. A retry with
              *     the same key returns the existing organisation.
+             */
+            creation_key: string;
+            /**
+             * @description The description: 0 to 300 grapheme clusters, at most 5 line
+             *     breaks, same character rules as a bio.
+             */
+            description?: string;
+            /**
+             * @description The name: 1 to 60 grapheme clusters, at least one letter, number
+             *     or emoji, same character rules as a display name.
+             */
+            name: string;
+        };
+        /** @description The body of `POST /projects`. */
+        CreateProjectInput: {
+            /**
+             * @description 32 lowercase hex digits the client drew at random. A retry with
+             *     the same key returns the existing project.
              */
             creation_key: string;
             /**
@@ -3998,6 +4067,46 @@ export interface components {
              * @example quill.fern
              */
             handle: string;
+        };
+        /** @description One project in a list. */
+        ProjectEntry: {
+            /**
+             * @description The id, 32 lowercase hex digits.
+             * @example 8f14e45fceea167a5a36dedd4bea2543
+             */
+            id: string;
+            /** @description The name. */
+            name: string;
+            /** @description The caller's role. */
+            role: string;
+        };
+        /** @description One page of the caller's projects. */
+        ProjectPage: {
+            /** @description The cursor of the next page, or null on the last page. */
+            next_cursor?: string | null;
+            /** @description The projects of this page, newest membership first. */
+            projects: components["schemas"]["ProjectEntry"][];
+        };
+        /** @description One project as a member sees it. */
+        ProjectViewResponse: {
+            /**
+             * Format: int64
+             * @description Seconds since the Unix epoch.
+             */
+            created_at: number;
+            /** @description The description. */
+            description: string;
+            /**
+             * @description The id, 32 lowercase hex digits.
+             * @example 8f14e45fceea167a5a36dedd4bea2543
+             */
+            id: string;
+            /** @description Whether the project is private. */
+            is_private: boolean;
+            /** @description The name. */
+            name: string;
+            /** @description The caller's role: `owner`, `admin` or `contributor`. */
+            role: string;
         };
         /** @description The provider entry of a storage provider. */
         ProviderView: {
@@ -9013,6 +9122,242 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_my_projects: {
+        parameters: {
+            query?: {
+                /** @description A position, as the `next_cursor` of the page before gives it. Without it, the first page. */
+                cursor?: string;
+                /** @description How many entries a page holds at most: 1 to 100, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the caller's projects, newest membership first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectPage"];
+                };
+            };
+            /** @description `invalid_cursor`: the cursor is malformed. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectInput"];
+            };
+        };
+        responses: {
+            /** @description The creation key was used before. The existing project. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectViewResponse"];
+                };
+            };
+            /** @description The project was created. The caller is its owner. */
+            201: {
+                headers: {
+                    /** @description The path of this project. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectViewResponse"];
+                };
+            };
+            /** @description `malformed`: the body does not parse, the creation key is not 32 lowercase hex digits, or the request has a query. `name_too_short`, `name_too_long`, `name_bad_characters`: the name is invalid. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the description is invalid. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project_limit_reached`: the caller already owns 25 or more projects. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `project_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project, as the caller's membership sees it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectViewResponse"];
+                };
+            };
+            /** @description `malformed`: the id is not 32 lowercase hex digits, or the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: the project does not exist, or the caller is not a member. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

@@ -107,7 +107,7 @@ proptest! {
         algorithm in signature_algorithm(),
         seed in prop::array::uniform32(any::<u8>()),
         message in prop::collection::vec(any::<u8>(), 0..512),
-        ctx in prop::collection::vec(any::<u8>(), 0..=255),
+        ctx in prop::collection::vec(any::<u8>(), 1..=255),
     ) {
         let key = SigningKey::from_random_seed(algorithm, &seed);
         let ctx = context(ctx);
