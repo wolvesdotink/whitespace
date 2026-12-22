@@ -6,10 +6,12 @@ import {
   appealCommentNotice,
   authorOf,
   type CaseSummary,
+  type CaseView,
   type CommentShown,
   type ContentRef,
   caseRow,
   commentShown,
+  otherReader,
   plain,
   postNotice,
   postParts,
@@ -32,6 +34,7 @@ function summary(
     started_by: started_by as CaseSummary["started_by"],
     opened_at: 1767225600,
     report_count,
+    categories: report_count === 3 ? ["child_sexual_abuse", "spam", "other"] : ["spam"],
     illegal,
   };
 }
@@ -40,42 +43,42 @@ test.each([
   [
     "one report on the guideline",
     summary(1, false),
-    "Post. Opened Jan 1, 2026, 12:00 AM. 1 report.",
+    "Post. Opened Jan 1, 2026, 12:00 AM. 1 report. Reported as: spam.",
   ],
   [
     "two reports on the guideline",
     summary(2, false),
-    "Post. Opened Jan 1, 2026, 12:00 AM. 2 reports.",
+    "Post. Opened Jan 1, 2026, 12:00 AM. 2 reports. Reported as: spam.",
   ],
   [
     "one illegal report",
     summary(1, true),
-    "Post. Opened Jan 1, 2026, 12:00 AM. 1 report, which says illegal.",
+    "Post. Opened Jan 1, 2026, 12:00 AM. 1 report, which says illegal. Reported as: spam.",
   ],
   [
     "three reports, one illegal",
     summary(3, true),
-    "Post. Opened Jan 1, 2026, 12:00 AM. 3 reports, at least one says illegal.",
+    "Post. Opened Jan 1, 2026, 12:00 AM. 3 reports, at least one says illegal. Reported as: child sexual abuse, spam, and other.",
   ],
   [
     "a report of a comment",
     summary(1, false, "comment"),
-    "Comment. Opened Jan 1, 2026, 12:00 AM. 1 report.",
+    "Comment. Opened Jan 1, 2026, 12:00 AM. 1 report. Reported as: spam.",
   ],
   [
     "a report of a story",
     summary(1, false, "story"),
-    "Story. Opened Jan 1, 2026, 12:00 AM. 1 report.",
+    "Story. Opened Jan 1, 2026, 12:00 AM. 1 report. Reported as: spam.",
   ],
   [
     "a report of a profile",
     summary(1, false, "profile"),
-    "Profile. Opened Jan 1, 2026, 12:00 AM. 1 report.",
+    "Profile. Opened Jan 1, 2026, 12:00 AM. 1 report. Reported as: spam.",
   ],
   [
     "a report of a kind this version does not know",
     summary(1, false, "later"),
-    "Of a kind this version cannot show. Opened Jan 1, 2026, 12:00 AM. 1 report.",
+    "Of a kind this version cannot show. Opened Jan 1, 2026, 12:00 AM. 1 report. Reported as: spam.",
   ],
   [
     "an appeal of a comment",
@@ -94,6 +97,17 @@ test.each([
   ],
 ])("the queue's row of a case with %s says what the queue knows", (_, row, expected) => {
   expect(caseRow(intl, row)).toBe(expected);
+});
+
+test("a case with something left to decide says who else opened it lately", () => {
+  const read_by_other = { staff: "5f0c", read_at: 1767225600 };
+  const view = (state: string, decision: object | null, other: object | null = read_by_other) =>
+    ({ state, complaints: [{ decision }], read_by_other: other }) as unknown as CaseView;
+  const other = otherReader(view("open", {}));
+  expect(other).toEqual(read_by_other);
+  expect(otherReader(view("closed", null))).toEqual(other);
+  expect(otherReader(view("closed", {}))).toBeNull();
+  expect(otherReader(view("open", null, null))).toBeNull();
 });
 
 test("a case whose author's account was deleted says so instead of an id", () => {

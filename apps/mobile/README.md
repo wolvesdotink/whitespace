@@ -139,7 +139,7 @@ The app never reads again on a timer, except for the account's devices and the p
 | `GET /moderation/reports` | The reports page opens, with the cursor for "Show older reports", and "Try again". Signed. One answer holds the reports of posts, comments, stories and profiles; a hub from before reports of stories or profiles sends none of those. The app does not ask on any other screen whether a decision arrived |
 | `GET /notifications/mine` | The account page comes to the front, once, with `newer_than` the highest id this device showed (none before the first); the notifications page opens, with the cursor for "Show older notifications", and "Try again". Signed. No timer, no other screen and nothing in the tab bar asks |
 | `GET /identity/accounts/{account}/keys` | The app starts with an account, comes to the front, and once a day, as section 6.5 of the identity protocol asks; the devices page opens, and "Try again". Signed |
-| `GET /notifications/push` | The app starts with an account where pushes can come, comes to the front, once a day, when the browser or the phone changed its address, and with each press on the notification control. Signed |
+| `GET /notifications/push` | The app starts with an account where pushes can come, or could on the home screen, comes to the front, once a day, when the browser or the phone changed its address, and with each press on the notification control. Signed |
 | `PUT /notifications/push`, `DELETE /notifications/push` | After that read, when the hub's answer differs from the choice, or the subscription's address from the one the hub took. `PUT` names the address that the browser's maker, Apple or Google gave out. Signed |
 | `POST /moderation/complaints` | "Send complaint" in a statement's form, with the statement's `case_id`, or in a report's form, with its `report_id`, and the text as it stands, also again after a refusal; after a lost answer the button says "Try again". Signed |
 | `POST /moderation/reports` | "Send report" in the report form, with the members that apply to the ground and category, also again after a refusal; after a lost answer the button says "Try again" and sends the form as it then stands; the hub answers with the first report it received. Signed. For a comment, the same with `comment_id`; for a story, with `story_id` in place of `post_id`; for a profile, with `account`. Opening the form sends nothing, and an address that holds no post id, or no comment, story or account id where it names one, gets the answer of content that is gone without a request |
@@ -200,6 +200,14 @@ The browser or the phone asks for its permission only in a press on "Turn on not
 
 The browser's worker serves no page: it has no `fetch` handler and no cache. The export serves it from the app's own origin at `/push-worker.js`, so its scope is `/`, and the app's content security policy needs `worker-src 'self'`.
 
+## On the home screen
+
+The export serves `public/manifest.json`, so a person can put the web app on the home screen and open it without a browser around it. The manifest holds no sentence, because nobody knows the reader's language when it is served: the only text is the name, which is the same in every language. The app's content security policy needs `manifest-src 'self'` and `img-src 'self'`. [The design system's README](../../packages/ui/README.md#logo) says how to make the icons again.
+
+An iPhone or iPad takes pushes only there. In a tab the notification control says so and what to do, unless the hub sends no pushes. The app on the home screen shares no storage with the browser, [by design of WebKit](https://bugs.webkit.org/show_bug.cgi?id=181849#c3). So it opens signed out and becomes a device of its own, and the control says that before the person goes. The browser's copy stays signed in and shows the new sign-in like any other.
+
+There is no reload button on the home screen. A new version comes when the person closes the app and opens it again, because the server lets nobody keep the page or the manifest without asking (`Cache-Control: no-cache`).
+
 ## Two tabs of one browser
 
 Each tab has its own stores, so a follow, a post or a deletion in one tab shows in another only after that tab's next read: its refresh, opening a page again, or a reload. What is guaranteed: the hub's state is the same whichever tab acted. Following twice, unfollowing twice and deleting a post twice change nothing at the hub. A post's id is the hash of its signed bytes, so a draft sent from two tabs is two posts, while a lost answer sent again from the same tab is one. The tabs share no draft. A like given in one tab shows in another only when that tab reads it again: after a reload, or when a screen shows the post after every screen of that tab let it go. Liking twice and taking back twice change nothing at the hub.
@@ -242,6 +250,10 @@ The viewer state, which the client core keeps to verify the account's own posts,
 | Which sign-ins count as new | Those the hub recorded in the same second as this device's own or later, until dismissed here | The keys the list held at the last look: the first look after a cleared storage would hide a stranger who came before it |
 | Where the notification's words come from | The page puts the two sentences, in the person's language, into the worker's address | A second catalogue in the worker: it could drift from the first, and the checks of the translation layer would not see it. IndexedDB: a cleared or failing storage leaves a notification without words |
 | What decides whether a push is wanted | The person's choice, written on this device before the hub is asked, so a lost answer is made good at the next check. A device with a target and no choice lost its storage and keeps the push | The browser's subscription: the browser drops and changes it by itself, and the person would not be told that they are no longer told |
+| Who offers the home screen | The browser, through the manifest. The app speaks of it only in a tab on an iPhone or iPad, where a push depends on it, and offers it like the push until the person answers | An install button of our own where the browser has an event for it: one more thing that asks, for something the browser's menu has |
+| What the control leaves out on an iPhone | The 14 days a new device waits (identity protocol section 9.7): nothing a person can do today depends on them, and the browser's copy keeps its age | Naming them: a rule nobody can meet yet, in a text that has to be short |
+| The strip under the clock of an iPhone | Left to the system, which paints it in the page's colour, so nothing lies under the clock | `apple-mobile-web-app-status-bar-style` with `black-translucent`: an open bug of WebKit then [cuts the bottom of the page](https://bugs.webkit.org/show_bug.cgi?id=313800), where the tab bar is |
+| The manifest's file name | `manifest.json`: every server knows the type of `.json` | `manifest.webmanifest`: Caddy knows a type for it only where the operating system lists one |
 | Where a press on the notification leads | An open page goes to the devices itself, told by the worker; without one, a new page opens there | `WindowClient.navigate`: it loads the page again, and a draft is lost |
 | A subscription that changes while no page is open | Found and registered at the next start | The worker telling the hub: the request needs the device key, which a worker outside the app's session would have to hold |
 | What the person keeps for recovery | The 24 words of identity protocol section 6.1, shown on a press. Going on takes typing all of them back from the note, because the device then deletes its root key and nobody can show the words again. A wrong word is named by its number. If the browser did not agree to keep the storage, one more line says so | Asking for three of the words by number: a mistake in a word nobody asked for loses the account. A box to tick: it is ticked without reading |
@@ -578,7 +590,6 @@ Tab is unchanged and still stops at every control of every entry. On iOS and And
 
 - A way to block a device of the account, or to replace the 24 words.
 - Pushes on phones reach nobody until the owner sets up Apple and Google: see [push](modules/push/README.md).
-- A web app manifest. Browsers on an iPhone take pushes only for a web app on the home screen.
 - Signing in by scanning a code from another device.
 - Taking a photo with the camera, filters, and editing a photo beyond choosing its frame.
 - A draft or a pending post that outlives the tab.
@@ -602,6 +613,7 @@ Tab is unchanged and still stops at every control of every entry. On iOS and And
 ## Known gaps
 
 - A notification of the hub's list shows only on the account page, and only once the person opens it; outside the app the person learns only of a sign-in and of a block.
+- Nobody has opened the app from the home screen of a real iPhone yet: the strip under the clock, the photo picker, the download of the export and a link that leaves the app are untried there.
 - The list of devices is the hub's word: the app verifies neither the certificates in it nor that it is complete, so a hub that hides a key hides the sign-in.
 - After the browser changed its subscription while no page was open, no push arrives until the app starts again. A push also comes late or not at all while the browser does not run.
 - The highest notification id shown lives on one device and goes at sign-out, so a second device, a new sign-in or a cleared storage marks every notification as new once. A failed read of the mark shows no mark and says nothing.

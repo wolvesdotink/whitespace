@@ -21,7 +21,8 @@ type Target = components["schemas"]["NewPushTarget"];
 export type PushPlatform = {
   /** The service that delivers it, as the hub names it. */
   readonly kind: Target["kind"];
-  readonly permission: () => Promise<NotificationPermission | "unsupported">;
+  /** `home_screen`: only the app on the home screen can ask, as in a browser on an iPhone. */
+  readonly permission: () => Promise<NotificationPermission | "unsupported" | "home_screen">;
   /** Asks the person, and resolves whether they allow it. Only in a press. */
   readonly ask: () => Promise<boolean>;
   /**
@@ -59,12 +60,21 @@ export function storedPushChoice(storage: KeyValue | undefined): DeviceValue<str
 export type PushState =
   /**
    * `on`: the hub wakes this device, and the device shows it. `unsupported`:
-   * the browser, the phone or this build takes no push. `no_key`: the hub
+   * the browser, the phone or this build takes no push. `home_screen`: the
+   * browser takes one only for the app on the home screen. `no_key`: the hub
    * sends none of this kind. `denied`: the device's settings forbid it.
    * `refused`: the device or the hub did not take the subscription.
    */
   | {
-      readonly kind: "reading" | "on" | "off" | "unsupported" | "no_key" | "denied" | "refused";
+      readonly kind:
+        | "reading"
+        | "on"
+        | "off"
+        | "unsupported"
+        | "home_screen"
+        | "no_key"
+        | "denied"
+        | "refused";
     }
   /** A request failed, so nobody knows. */
   | { readonly kind: "failed"; readonly problem: Problem };
@@ -115,7 +125,8 @@ export class PushStore {
         (): PushState => ({ kind: "failed", problem: { kind: "unexpected" } }),
       );
       // The offer also shows why turning it on did not work.
-      const open = state.kind === "off" || (state.kind !== "on" && this.#snapshot.offered);
+      const possible = state.kind === "off" || state.kind === "home_screen";
+      const open = possible || (state.kind !== "on" && this.#snapshot.offered);
       this.#set({ state, offered: open && this.#chosen() !== "off" });
     });
     return this.#last;
@@ -155,7 +166,9 @@ export class PushStore {
       await push.end().catch(() => {});
       const removed = registered ? await this.#api.removePush() : null;
       if (removed?.ok === false) return { kind: "failed", problem: removed.problem };
-      return { kind: key === null ? "no_key" : permission === "denied" ? "denied" : "off" };
+      if (key === null) return { kind: "no_key" };
+      const barred = permission === "denied" || permission === "home_screen";
+      return { kind: barred ? permission : "off" };
     }
     const endpoint = await push.subscribe(key, words).catch(() => null);
     if (endpoint === null) return { kind: "refused" };

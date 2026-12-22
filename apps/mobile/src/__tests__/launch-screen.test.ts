@@ -38,6 +38,20 @@ it("gives the web launch layer the frame colour and the mark width", () => {
   expect(Number(launch?.[2])).toBe(logoSize.opening);
 });
 
+it("gives the home screen a manifest in the frame colour, with icons of the sizes it names", () => {
+  const html = read("public/index.html");
+  const linked = (rel: string) => html.match(`rel="${rel}" href="/([^"]+)"`)?.[1] ?? "";
+  const manifest = JSON.parse(read(`public/${linked("manifest")}`));
+  expect(lower(manifest.theme_color)).toBe(frame);
+  expect(lower(manifest.background_color)).toBe(frame);
+  const icons = [...manifest.icons, { src: `/${linked("apple-touch-icon")}`, sizes: "180x180" }];
+  for (const { src, sizes } of icons) {
+    // A PNG states its width and height in bytes 16 to 23.
+    const png = readFileSync(join(root, "public", src));
+    expect([src, `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`]).toEqual([src, sizes]);
+  }
+});
+
 it("hides the launch layer and shows the fallback text in the ring colour when scripts are off", () => {
   const html = read("public/index.html");
   const noscript = html.match(/<noscript>\s*<style>([\s\S]*?)<\/style>/)?.[1] ?? "";
