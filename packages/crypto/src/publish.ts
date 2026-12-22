@@ -9,6 +9,7 @@
 // The README ("The state machine") names every state and answer.
 
 import {
+  ACCOUNT_SUSPENDED,
   type ApiClient,
   type ApiError,
   ApiProblem,
@@ -211,6 +212,7 @@ export interface PendingPost {
   readonly abandoned: boolean;
   readonly blocks: readonly PendingBlock[];
   readonly language: string | null;
+  readonly paidPartnership: boolean;
   /** The hosted provider the grants name, once the first grant arrived. */
   readonly provider: GrantProvider | null;
   /** By content id, one per original. */
@@ -239,7 +241,11 @@ export type Prepared =
       readonly fault: DraftFault | { readonly code: "post_signed" | "abandoned" };
     };
 
-function draftOf(blocks: readonly PendingBlock[], language: string | null): PostDraft {
+function draftOf({
+  blocks,
+  language,
+  paidPartnership,
+}: Pick<PendingPost, "blocks" | "language" | "paidPartnership">): PostDraft {
   const draft = blocks.map((block) =>
     block.kind === "text"
       ? block
@@ -248,7 +254,7 @@ function draftOf(blocks: readonly PendingBlock[], language: string | null): Post
           image: { ...block.image, contentId: fromHex(block.image.contentId) },
         },
   );
-  return language === null ? { blocks: draft } : { blocks: draft, language };
+  return { blocks: draft, paidPartnership, ...(language !== null && { language }) };
 }
 
 function pendingBlocks(draft: PostDraft): readonly PendingBlock[] {
@@ -304,6 +310,7 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PostDraft): Prepare
       abandoned: false,
       blocks,
       language: draft.language ?? null,
+      paidPartnership: draft.paidPartnership ?? false,
       provider: null,
       uploads: Object.freeze(uploads),
       manifest: null,
@@ -316,7 +323,7 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PostDraft): Prepare
 /**
  * `pending` with `draft` as what the person means to publish now.
  *
- * Text, alt text and language may change at any step before the post is
+ * Text, alt text, language and label may change at any step before the post is
  * signed: the manifest stays. A change of the images keeps the uploads of
  * the originals that stay, and gives up the manifest, which `abandonPost`
  * or the next `publishPost` deletes at the hub. Once the post is signed it
@@ -343,6 +350,7 @@ export function revisePost(
         revision: pending.revision + 1,
         blocks: next.blocks,
         language: next.language,
+        paidPartnership: next.paidPartnership,
       }),
     };
   }
@@ -357,6 +365,7 @@ export function revisePost(
       revision: pending.revision + 1,
       blocks: next.blocks,
       language: next.language,
+      paidPartnership: next.paidPartnership,
       uploads: Object.freeze(uploads),
       manifest: null,
       retired: retire(pending),
@@ -431,6 +440,7 @@ export type ProviderCode = "delisted" | "account_not_served" | "too_large" | "un
  *   request or a signed time outside its window (`expired`,
  *   `not_yet_valid`), or a grant the hub gave in this run had expired by the
  *   device clock already.
+ * - `account_suspended`: a moderator suspended the account for a time.
  * - `unexpected`: an answer no rule of the binding or the API gives.
  */
 export type LocalCode =
@@ -439,6 +449,7 @@ export type LocalCode =
   | "unsafe_address"
   | "device_not_accepted"
   | "device_clock"
+  | typeof ACCOUNT_SUSPENDED
   | "unexpected";
 
 /** Why a step ended the run of a post or of a story, see `PublishResult`. */
@@ -988,6 +999,7 @@ export function hubHalt<C extends string>(
       ) {
         return refused("device_clock");
       }
+      if (error.is(ACCOUNT_SUSPENDED)) return refused(ACCOUNT_SUSPENDED);
       const code = knownCode(error, mediaProblemCodes) ?? knownCode(error, codes) ?? "unexpected";
       return refused(code, data.objects ?? [], data.block);
     }
@@ -1367,7 +1379,7 @@ class Run {
         const provider = this.pending.provider;
         if (provider === null) this.refuse("unexpected");
         const signed = this.#o.session.signManifest(
-          draftOf(this.pending.blocks, this.pending.language),
+          draftOf(this.pending),
           fromHex(provider.id),
           this.now(),
         );
@@ -1427,13 +1439,10 @@ class Run {
       const post = this.pending.post;
       if (post === null) {
         const manifest = this.pending.manifest;
-        const signed = this.#o.session.signPost(
-          draftOf(this.pending.blocks, this.pending.language),
-          {
-            ...(manifest !== null && { manifest: fromBase64(manifest.envelope) }),
-            createdAt: this.now(),
-          },
-        );
+        const signed = this.#o.session.signPost(draftOf(this.pending), {
+          ...(manifest !== null && { manifest: fromBase64(manifest.envelope) }),
+          createdAt: this.now(),
+        });
         await this.set({
           post: Object.freeze({
             envelope: toBase64Url(signed.envelope),

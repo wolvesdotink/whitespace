@@ -5,6 +5,7 @@
 import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
   type Clock,
+  CryptoError,
   loadCrypto,
   readAccountStories,
   StaffClient,
@@ -152,6 +153,16 @@ test.each([
     }
   },
 );
+
+test("readAccountStories counts a story this version cannot show apart from failed ones", async () => {
+  const viewer = ready();
+  jest.spyOn(viewer, "verifyStory").mockImplementation(() => {
+    throw new CryptoError("unsupported_block");
+  });
+  const client = mockClient(storyResponse(f.imageStory, {}));
+  const list = await readAccountStories({ client, viewer, account });
+  expect(list).toEqual({ ok: true, stories: [], failed: 0, delisted: 0, unsupported: 1 });
+});
 
 const ended = 86_400;
 const served = (over: object = {}) => ({
