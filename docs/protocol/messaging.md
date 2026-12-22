@@ -622,6 +622,8 @@ where `recovery_phrase_seed` is the 32-byte seed that the recovery phrase encode
 
 The backup is sealed with `SymmetricKey::seal` (XChaCha20-Poly1305), passing the associated data `"whitespace/messaging/v1/backup"` (ASCII). A backup is a single sealed blob. Its binary layout, where it is stored and how a restored device learns that the hub gave it the newest one are to be defined before its build step (section 19, step 11).
 
+When the holder replaces the recovery phrase (identity section 9.6), the seed changes, and with it the backup key: how a backup follows, also after a crash in between, and when the hub deletes the one that the old phrase opens, is to be defined with the backup's format.
+
 Decision: BLAKE3 key derivation with XChaCha20-Poly1305, the primitives `ws-crypto` already has. Rejected alternative: Argon2id on the recovery phrase. It is for passwords, and the phrase encodes a seed with full entropy.
 
 ### 11.3 What a restored device can read
