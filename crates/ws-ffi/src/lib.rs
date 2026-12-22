@@ -258,8 +258,8 @@ pub enum BlockKind {
     Text,
     /// One original of the post's media manifest.
     Image,
-    /// A block this version cannot show. The app draws a neutral fallback
-    /// card.
+    /// A block this version cannot show, or a video or audio block, which
+    /// the app cannot play yet. The app draws a neutral fallback card.
     Unsupported,
 }
 

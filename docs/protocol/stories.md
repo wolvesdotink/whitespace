@@ -109,8 +109,8 @@ Parsing, in this order:
 2. Language length above 35: `over_limit`. A language that breaks posts section 9.4: `malformed`.
 3. Paid partnership other than 0 or 1: `malformed`.
 4. Manifest flag other than 0 or 1: `malformed`. A manifest id with an algorithm byte other than `0x01`: `unsupported_algorithm`.
-5. The block by posts sections 8.1 to 8.4, with their errors.
-6. A block that posts section 8.2 calls unsupported: a type other than text or image, an image with an aspect ratio this version does not know, or a block with a critical extension this version does not know: `unsupported_block`.
+5. The block by posts section 8, with its errors.
+6. A block that is not a text or image block this version can show: another type, a video or an audio block among them, an image with an aspect ratio this version does not know, or a block with a critical extension this version does not know: `unsupported_block`.
 7. An image block in another aspect ratio than 9:16 (code 4), an image block with manifest flag 0, or a text block with manifest flag 1: `malformed`.
 8. The extension list, strict: an unknown critical extension is `unknown_critical_extension`. Then no trailing bytes.
 
@@ -233,14 +233,14 @@ The hub's stories module, `crates/modules/stories`, implements this section for 
 
 As posts section 17: the payload has its own version byte, and a verifier asks only for the structure type it expects. Within version 1:
 
-- A block type this version does not know, an unknown aspect ratio, or an unknown critical extension of the block: the story is refused with `unsupported_block` (section 7.1).
+- A block of another type than text or image, an unknown aspect ratio, or an unknown critical extension of the block: the story is refused with `unsupported_block` (section 7.1).
 - An unknown critical extension of the story: `unknown_critical_extension`. Optional extensions are kept and ignored.
 
 What each kind of change needs:
 
 | Change | How |
 |---|---|
-| video | the video block, type 3, when posts section 8.6 defines it; a version 1 viewer refuses such a story |
+| video | the video block, type 3, of posts section 8.6; a version 1 viewer refuses such a story |
 | sound over an image | the critical story extension type 2, reserved for it; a version 1 viewer refuses such a story rather than show it silent |
 | text and a mention over an image | an extension of the story, critical if an older viewer must not show the image without it (section 14) |
 | a field older viewers must not miss | a critical extension, or a new payload version |

@@ -31,6 +31,11 @@ pub fn video() -> Vec<u8> {
     pattern(3000)
 }
 
+/// A sound recording, which neither an image nor a video block must show.
+pub fn audio() -> Vec<u8> {
+    pattern(5000)
+}
+
 /// An original of a media type version 1 does not know.
 pub fn future_image() -> Vec<u8> {
     pattern(4000)
@@ -77,6 +82,17 @@ pub fn manifest_named(name: &str) -> Manifest {
         "story" => Ok(super::story_manifest(at)),
         "other-account" => one(other_account(), original(&photo(), MediaType::Jpeg)),
         "video" => one(account(), original(&video(), MediaType::Mp4)),
+        "video-and-audio" => Manifest::new(
+            account(),
+            at,
+            vec![
+                original(&video(), MediaType::Mp4),
+                original(&photo(), MediaType::Jpeg),
+                original(&audio(), MediaType::AudioMp4),
+                original(&second_photo(), MediaType::Webp),
+                preview_entry(),
+            ],
+        ),
         "future-image" => one(
             account(),
             original(&future_image(), MediaType::Unknown(200)),
@@ -87,13 +103,14 @@ pub fn manifest_named(name: &str) -> Manifest {
 }
 
 /// The names of [`manifest_named`], in the order of the vector file.
-pub const MANIFESTS: [&str; 7] = [
+pub const MANIFESTS: [&str; 8] = [
     "photo",
     "photo-second-device",
     "two-photos",
     "story",
     "other-account",
     "video",
+    "video-and-audio",
     "future-image",
 ];
 

@@ -16,9 +16,10 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PublishCode {
-    /// A block the hub would show as a fallback card: a type, a value or a
-    /// critical extension it does not know, or an image whose original has
-    /// a media type it does not know.
+    /// A block the hub does not publish: a type, a value or a critical
+    /// extension it does not know, an image whose original has a media type
+    /// it does not know, or a video or audio block, which the hub cannot
+    /// check against its file yet.
     UnsupportedBlock,
     /// The manifest lists an original that no block shows.
     UnusedMedia,
@@ -102,15 +103,16 @@ impl Post {
     /// verification, in this order:
     ///
     /// 1. For each block in order: [`PublishCode::UnsupportedBlock`] for a
-    ///    block this version cannot show or an image whose original has an
-    ///    unknown media type; then, for a text block or the alt text of an
-    ///    image block, the publish rule of the text, and
+    ///    block this version cannot show, a video or audio block, or an
+    ///    image whose original has an unknown media type; then, for a text
+    ///    block or the alt text of an image block, the publish rule of the
+    ///    text, and
     ///    [`PublishCode::TooLong`] for an alt text of more than
     ///    [`MAX_ALT_TEXT_CLUSTERS`] grapheme clusters.
     /// 2. [`PublishCode::TooLong`] if the text blocks together have more
     ///    than [`MAX_POST_TEXT_CLUSTERS`] grapheme clusters.
     /// 3. [`PublishCode::UnusedMedia`] if `manifest` lists an original that
-    ///    no image block shows.
+    ///    no block names.
     ///
     /// The hub calls it after [`SignedPost::verify`](crate::post::SignedPost::verify)
     /// passed, with the same manifest. A viewer never calls it: these
@@ -125,7 +127,7 @@ impl Post {
         let mut text_clusters = 0usize;
         for (i, block) in self.blocks().iter().enumerate() {
             match block {
-                Block::Unsupported(_) => {
+                Block::Unsupported(_) | Block::Video(_) | Block::Audio(_) => {
                     return Err(PublishError::new(PublishCode::UnsupportedBlock, Some(i)));
                 }
                 Block::Text(text) => {
@@ -155,7 +157,7 @@ impl Post {
             m.objects()
                 .iter()
                 .filter(|entry| entry.role() == ObjectRole::Original)
-                .any(|entry| !self.images().any(|image| image.original() == entry.id()))
+                .any(|entry| !self.originals().any(|(id, _)| id == entry.id()))
         });
         if unused {
             return Err(PublishError::new(PublishCode::UnusedMedia, None));
