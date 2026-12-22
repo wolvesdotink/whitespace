@@ -98,6 +98,7 @@ function sign(writer: Account, postId: string, text: string) {
 
 interface Listed {
   comments: { comment: string; comment_id: string }[];
+  directory: { key_standings: string[] };
 }
 
 /** A transport whose answers with a list of comments pass through `edit` on their way. */
@@ -272,14 +273,20 @@ test("a comment sent back shows with its reason on another device of its writer,
       },
     ],
   ];
-  for (const [label, edit] of edits) {
+  const read = (edit: (list: Listed) => void) => {
     const client = createApiClient({
       baseUrl: hub.url,
       signer: writer.session.signer(),
       allowCleartextSigning: true,
-      fetch: editing("/comments/mine", (list) => list.comments.forEach(edit)),
+      fetch: editing("/comments/mine", edit),
     });
-    const page = await readOwnComments({ ...mine, client });
+    return readOwnComments({ ...mine, client });
+  };
+  for (const [label, edit] of edits) {
+    const page = await read((list) => list.comments.forEach(edit));
     expect([label, page]).toMatchObject([label, { ok: true, comments: [], failed: 1 }]);
   }
+  // A standing that does not decode leaves the comments of other keys readable.
+  const beside = await read((list) => list.directory.key_standings.push("not base64!"));
+  expect(beside).toMatchObject({ ok: true, failed: 0, comments: [{ state: expect.any(String) }] });
 });

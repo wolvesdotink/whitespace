@@ -7,7 +7,7 @@
 import type { ApiClient, ApiError, components } from "@whitespace/api-client";
 import { claimedAccount, fromBase64, fromHex } from "./bytes.ts";
 import { type SignedComment, unixSeconds, type VerifiedComment, type ViewerState } from "./core.ts";
-import { addCertificates, pinAccount } from "./directory.ts";
+import { addCertificates, pinAccount, readableStandings } from "./directory.ts";
 
 type Schemas = components["schemas"];
 
@@ -156,11 +156,13 @@ export function verifyOwnComments<
 }) {
   const { viewer, directory } = options;
   addCertificates(viewer, directory.hub_key_certificates);
+  const standings = readableStandings(directory.key_standings);
+  const account = fromHex(options.account);
   return checkEach(options.entries, (entry) => {
     const comment = viewer.verifyOwnComment({
       comment: fromBase64(entry.comment),
-      standings: directory.key_standings.map(fromBase64),
-      account: fromHex(options.account),
+      standings,
+      account,
       receivedAt: unixSeconds(entry.received_at),
     });
     if (comment.commentIdText !== entry.comment_id) throw new Error("another comment id");
