@@ -88,10 +88,14 @@ async fn decide(
     // A payload that does not parse names none, and verification below
     // refuses it with its code.
     let manifest_id = signed.unverified_manifest().ok().flatten();
-    let earlier: Option<Earlier> = sqlx::query_as(
+    // An ended story that only a case keeps is refused as one whose row is
+    // gone, or a retry would tell its author of a report. It ended, so the
+    // verification refuses it at any P after now.
+    let earlier: Option<Earlier> = sqlx::query_as(concat!(
         "SELECT deleted OR withheld_by IS NOT NULL, published_at, record
-         FROM stories.stories WHERE story_id = $1",
-    )
+         FROM stories.stories WHERE story_id = $1 AND ",
+        author_sees!(),
+    ))
     .bind(&story_id.to_bytes()[..])
     .fetch_optional(&mut *conn)
     .await?;

@@ -618,6 +618,14 @@ export const operationTable = {
       }
     }
   },
+  "/projects/{id}/archive": {
+    "post": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/projects/{id}/invitations": {
     "get": {
       "signed": true,
@@ -649,11 +657,33 @@ export const operationTable = {
       }
     }
   },
+  "/projects/{id}/leave": {
+    "post": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/projects/{id}/members": {
     "get": {
       "signed": true,
       "success": {
         "200": "json"
+      }
+    }
+  },
+  "/projects/{id}/members/{account}": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
       }
     }
   },

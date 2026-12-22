@@ -6,8 +6,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
-    AccountDeleted, AccountExport, AccountStanding, AppState, Delivery, ExportError, ExportFuture,
-    ExportSink, Subscription,
+    AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, ExportError,
+    ExportFuture, ExportSink, Subscription,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -78,6 +78,7 @@ impl AccountExport for StoriesExport {
         &'a self,
         conn: &'a mut PgConnection,
         _standing: &'a dyn AccountStanding,
+        _blocks: Option<&'a dyn BlockCheck>,
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a> {
