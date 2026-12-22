@@ -7,10 +7,11 @@ import {
   type ApiClient,
   type ApiError,
   ApiProblem,
+  type components,
   createApiClient,
   type FetchFunction,
 } from "@whitespace/api-client";
-import { fromBase64, fromHex, toHex } from "./bytes.ts";
+import { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 import {
   type Clock,
   maxUnixSeconds,
@@ -42,6 +43,14 @@ export interface CreateAccountOptions {
   readonly fetch?: FetchFunction;
   /** Passed to `createApiClient`. Only for a hub on the same machine. */
   readonly allowCleartextSigning?: boolean;
+}
+
+/** What the person agreed to on the screen that makes the account. */
+export interface AcceptedTerms {
+  /** The answer to `GET /legal/terms/{language}`, as the app got it and showed it. */
+  readonly text: components["schemas"]["LegalText"];
+  /** The age, in years, that the person confirmed to have reached. */
+  readonly minimumAge: number;
 }
 
 /**
@@ -196,8 +205,6 @@ export type CreateAccountResult =
     };
 
 export interface SignInOptions extends CreateAccountOptions {
-  /** The account's handle, in any case and without an `@`. */
-  readonly handle: string;
   /** The recovery phrase as the person typed it. */
   readonly phrase: string;
 }
@@ -210,22 +217,18 @@ export type SignInResult =
   | EnrolmentResult
   /** The text is no recovery phrase. No request was sent. */
   | { readonly ok: false; readonly step: "phrase"; readonly fault: PhraseFault }
-  /** The hub did not say which account the handle or which root key the account has. */
+  /** The hub did not say which account the root key has, or did not state that account's root key. */
   | { readonly ok: false; readonly step: "lookup"; readonly error: ApiError }
   /**
-   * The hub shows no account under this handle. A deleted account looks the
-   * same, because the hub never says that a handle was used.
+   * No account of this hub has the phrase's root key: a word is wrong, or
+   * the phrase is of an account at another hub or of a wallet. A deleted
+   * account looks the same.
    */
   | { readonly ok: false; readonly step: "no_account" }
   /**
-   * The phrase is not the one of the account with this handle at this hub:
-   * it belongs to another account, to an account of another hub, or to a
-   * wallet.
-   */
-  | { readonly ok: false; readonly step: "other_root_key" }
-  /**
-   * The answer does not verify with `hubRootKey`: another hub answers at
-   * `baseUrl`, or the device clock is wrong. `code` is what failed.
+   * The hub's signed statement does not confirm the account it named:
+   * another hub answers at `baseUrl`, the device clock is wrong, or the
+   * statement names another root key. `code` is what failed.
    */
   | { readonly ok: false; readonly step: "unverified"; readonly code: ErrorCode };
 
@@ -317,11 +320,12 @@ export class AccountRecordDamagedError extends Error {
  */
 export async function createAccount(
   crypto: WhitespaceCrypto,
-  options: CreateAccountOptions,
+  options: CreateAccountOptions & { readonly terms?: AcceptedTerms },
 ): Promise<CreateAccountResult> {
   checkHubKey(crypto, options.hubRootKey);
   await checkSlotFree(options.store);
   const unsigned = createApiClient({ baseUrl: options.baseUrl, ...transportOf(options) });
+  const terms = options.terms && acceptanceOf(crypto, options.terms);
 
   const rootKey = crypto.generateRootKey();
   let held: Held;
@@ -332,7 +336,7 @@ export async function createAccount(
     if (!reserved.ok) return { ok: false, step: "reservation", error: reserved.error };
 
     const account = fromHex(reserved.data.account);
-    held = await claim(crypto, options, rootKey, "held", account);
+    held = await claim(crypto, options, rootKey, "held", account, terms);
   } finally {
     rootKey.dispose();
   }
@@ -341,9 +345,9 @@ export async function createAccount(
 
 /**
  * Signs this device in to an existing account with its recovery phrase, as
- * identity protocol section 6.3 says: it finds the account by its handle,
- * checks that the phrase's root key is the one the hub's directory states
- * for it, and only then makes a device key, certifies it and enrols it.
+ * identity protocol section 6.3 says: it finds the account by the phrase's
+ * public root key, checks that the hub's directory states this key for it,
+ * and only then makes a device key, certifies it and enrols it.
  * Other devices of the account stay as they are.
  *
  * The root key is in memory only until the device key is certified. The
@@ -376,8 +380,8 @@ export async function signInWithPhrase(
 }
 
 /**
- * The account id of the handle, once the hub's signed root key statement
- * names `rootKey` for it, or why this device cannot sign in.
+ * The account id of `rootKey`, once the hub's signed root key statement
+ * names that key for it, or why this device cannot sign in.
  */
 async function findAccount(
   crypto: WhitespaceCrypto,
@@ -386,13 +390,15 @@ async function findAccount(
 ): Promise<Uint8Array | Exclude<SignInResult, { readonly ok: true }>> {
   const client = createApiClient({ baseUrl: options.baseUrl, ...transportOf(options) });
   const lookup = (error: ApiError) => ({ ok: false, step: "lookup", error }) as const;
-  const profile = await client.get("/profiles/{handle}", { path: { handle: options.handle } });
-  if (!profile.ok) {
-    const { error } = profile;
-    if (!(error instanceof ApiProblem && error.is("profile_not_found"))) return lookup(error);
+  const found = await client.post("/identity/account-lookups", {
+    body: { root_key: toBase64Url(rootKey.verifyingKey) },
+  });
+  if (!found.ok) {
+    const { error } = found;
+    if (!(error instanceof ApiProblem && error.is("unknown_account"))) return lookup(error);
     return { ok: false, step: "no_account" };
   }
-  const { account } = profile.data;
+  const { account } = found.data;
   const keys = await client.get("/directory/hub-keys");
   if (!keys.ok) return lookup(keys.error);
   const statement = await client.get("/directory/accounts/{account}/root-key", {
@@ -412,11 +418,16 @@ async function findAccount(
     return id;
   } catch (error: unknown) {
     if (!(error instanceof CryptoError)) throw error;
-    if (error.code === "root_key_changed") return { ok: false, step: "other_root_key" };
     return { ok: false, step: "unverified", code: error.code };
   } finally {
     viewer.dispose();
   }
+}
+
+/** The hub writes compact JSON, so writing the parsed text again gives the bytes it answered with. */
+function acceptanceOf(crypto: WhitespaceCrypto, { text, minimumAge }: AcceptedTerms): Acceptance {
+  const body = new TextEncoder().encode(JSON.stringify(text));
+  return { version: crypto.sha256Text(body), minimum_age: minimumAge };
 }
 
 async function checkSlotFree(store: SecretStore): Promise<void> {
@@ -437,6 +448,7 @@ async function claim(
   rootKey: RootKey,
   place: RootKeyPlace,
   account: Uint8Array,
+  terms?: Acceptance,
 ): Promise<Held> {
   const clock = options.clock ?? systemClock;
   const session = crypto.generateSession(account, options.hubRootKey);
@@ -446,7 +458,10 @@ async function claim(
     const rootPublic = rootKey.verifyingKey;
     const body =
       place === "held"
-        ? session.createAccountBody(certificate, rootPublic, clock())
+        ? {
+            ...session.createAccountBody(certificate, rootPublic, clock()),
+            ...(terms && { terms }),
+          }
         : session.addDeviceBody(certificate, rootPublic, clock());
 
     // Nothing irreversible has happened yet. From the next step on the hub
@@ -941,8 +956,9 @@ interface Keys {
 /**
  * Loads the keys of a parsed record and checks that they belong to it: the
  * session is for the record's account, and an enrolment body is exactly the
- * one this session builds from its certificate, so the certificate is
- * signed by this root key for this account and this device key.
+ * one this session builds from its certificate, with the terms the record
+ * names, so the certificate is signed by this root key for this account and
+ * this device key.
  */
 function openKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Parsed): Keys {
   const rootPublic = rootPublicOf(crypto, parsed);
@@ -966,7 +982,10 @@ function openKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Pars
         const certificate = fromBase64(body.certificate);
         const latest = unixSeconds(maxUnixSeconds);
         return "account" in body
-          ? own.createAccountBody(certificate, rootPublic, latest)
+          ? {
+              ...own.createAccountBody(certificate, rootPublic, latest),
+              ...(body.terms && { terms: body.terms }),
+            }
           : own.addDeviceBody(certificate, rootPublic, latest);
       }, "not_yet_valid");
       if (JSON.stringify(rebuilt) !== JSON.stringify(body)) throw new AccountRecordDamagedError();
@@ -990,6 +1009,8 @@ function checkKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Par
  * does not (`POST /identity/accounts/{account}/certificates`).
  */
 type EnrolmentBody = NewAccountBody | NewCertificateBody;
+
+type Acceptance = NonNullable<NewAccountBody["terms"]>;
 
 /** The keys, the body and the parsed bytes of the record a call works on. */
 interface Held {

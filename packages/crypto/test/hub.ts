@@ -214,18 +214,21 @@ export async function stopAllHubs(): Promise<void> {
   if (failed !== undefined) throw failed.reason;
 }
 
+const NOT_INHERITED = ["WS_API_LEGAL_TEXTS_DIR", "WS_STAFF_FIRST_OWNER_KEY"];
+
 /**
- * The environment of this process without its rate limit settings and its
- * first owner. The hub reads `WS_API_RATE_LIMIT_<CLASS>` and
- * `WS_STAFF_FIRST_OWNER_KEY`, and one set in the developer's shell or in CI
- * must not change what a test sees. A test passes its own in `env`.
+ * The environment of this process without its rate limit settings, its legal
+ * texts and its first owner. The hub reads `WS_API_RATE_LIMIT_<CLASS>`,
+ * `WS_API_LEGAL_TEXTS_DIR` and `WS_STAFF_FIRST_OWNER_KEY`, and one set in
+ * the developer's shell or in CI must not change what a test sees. A test
+ * passes its own in `env`.
  */
 function inheritedEnv(): NodeJS.ProcessEnv {
   // A copy with the names taken out keeps the type of `process.env`, which
   // the app's type check widens with required names.
   const env = { ...process.env };
   for (const name of Object.keys(env)) {
-    if (name.startsWith("WS_API_RATE_LIMIT_") || name === "WS_STAFF_FIRST_OWNER_KEY") {
+    if (name.startsWith("WS_API_RATE_LIMIT_") || NOT_INHERITED.includes(name)) {
       delete env[name];
     }
   }

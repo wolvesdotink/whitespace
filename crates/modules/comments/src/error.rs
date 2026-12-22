@@ -225,6 +225,9 @@ impl Code {
 pub(crate) enum Failure {
     /// The request breaks a rule. The client gets the code and the detail.
     Refused { code: Code, detail: &'static str },
+    /// The account shows its content only to people who are signed in, and
+    /// the request carries no reading pass.
+    SignInRequired,
     /// The database failed.
     Database(sqlx::Error),
     /// The hub media key cannot sign at the receipt time, or this
@@ -289,6 +292,7 @@ impl IntoResponse for Failure {
                 .with_code(code.as_str())
                 .with_detail(detail)
                 .into_response(),
+            Self::SignInRequired => ws_core::sign_in_required(),
             Self::Database(err) => {
                 error!(error = %ws_core::loggable_database_error(&err), "comments: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)

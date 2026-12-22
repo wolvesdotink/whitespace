@@ -12,7 +12,7 @@
 //! | `WS_HUB_FRANKING_KEY` | required | The secret key that tags encrypted messages, 64 lowercase hex digits. See [`Config::franking_keys`] |
 //! | `WS_HUB_RETIRED_FRANKING_KEYS` | unset | The franking keys before it, separated by commas. Secret. See [`Config::franking_keys`] |
 //! | `WS_DIRECTORY_PROVIDERS_FILE` | unset: no provider | The storage providers the directory answers for. See [`Config::providers`] |
-//! | `WS_API_LEGAL_TEXTS_DIR` | unset: no texts | The folder with the operator's legal texts. See [`crate::legal`] |
+//! | `WS_API_LEGAL_TEXTS_DIR` | required | The folder with the operator's legal texts, or `none`. See [`Config::legal_texts`] |
 //! | `WS_API_AUDIENCE` | the key id of the hub root key | If set, it must equal the key id of the hub root key, 64 lowercase hex digits |
 //! | `WS_API_ADDR` | `127.0.0.1:8080` | Socket address to listen on |
 //! | `WS_API_BODY_LIMIT_BYTES` | 2097152 (2 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
@@ -22,7 +22,8 @@
 //! | `WS_API_RATE_LIMIT_MAX_KEYS` | 100000 | Most keys each rate limit table tracks, 1000 to 10000000. See [`RateLimits::max_keys`] |
 //! | `WS_API_RATE_LIMIT_<CLASS>` | per class | The budgets of one rate limit class, such as `client=6000/60,account=10/600`, or `off`. See [`RateLimits`] |
 //! | `WS_STAFF_FIRST_OWNER_KEY` | unset | The staff key of the first owner. See [`Config::first_owner`] |
-//! | `WS_WEB_PUSH_KEY`, `WS_WEB_PUSH_CONTACT` | unset: no web push | The key and the contact the push services of browsers know the hub by. See [`Config::web_push`] |
+//! | `WS_WEB_PUSH_KEY`, `WS_WEB_PUSH_CONTACT` | unset: no web push | The key and the contact the push services of browsers know the hub by. See [`Config::push`] |
+//! | `WS_APPLE_PUSH_KEY`, `WS_APPLE_PUSH_KEY_ID`, `WS_APPLE_PUSH_TEAM_ID`, `WS_APPLE_PUSH_TOPIC`, `WS_APPLE_PUSH_ENVIRONMENT` | unset: no push to iPhones | The key Apple gives the operator, and what it is for. See [`Config::push`] |
 
 //!
 //! Hosted storage, see [`HostedConfig`]. With none of the twelve settings
@@ -52,16 +53,15 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::legal::LegalTexts;
+use crate::legal::{LEGAL_TEXTS_DIR, LegalTexts};
 use crate::{FrankingKeys, HubMediaKey};
-use ws_app::config::{CommonConfig, ConfigError, Vars};
+use ws_app::config::{CommonConfig, ConfigError, PushSenders, Vars};
 use ws_core::LimitClass;
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, SymmetricKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
 use ws_media::GrantKey;
 use ws_protocol::identity::Audience;
 use ws_protocol::{KeyId, ProviderId, UnixTime, check_base_url};
-use ws_web_push::WebPush;
 use zeroize::Zeroizing;
 
 /// Limits applied to every request.
@@ -314,6 +314,7 @@ pub fn class_var(class: LimitClass) -> &'static str {
         LimitClass::CommentHide => "WS_API_RATE_LIMIT_COMMENT_HIDE",
         LimitClass::Staff => "WS_API_RATE_LIMIT_STAFF",
         LimitClass::Report => "WS_API_RATE_LIMIT_REPORT",
+        LimitClass::OpenReport => "WS_API_RATE_LIMIT_OPEN_REPORT",
         LimitClass::ProfileSearch => "WS_API_RATE_LIMIT_PROFILE_SEARCH",
         LimitClass::OrganisationWrite => "WS_API_RATE_LIMIT_ORGANISATION_WRITE",
         LimitClass::WebsiteCheck => "WS_API_RATE_LIMIT_WEBSITE_CHECK",
@@ -365,6 +366,7 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
         LimitClass::CommentHide => (SIGNED, Some(Quota::of(120, 600))),
         LimitClass::Staff => (Some(Quota::of(600, 60)), None),
         LimitClass::Report => (SIGNED, Some(Quota::of(10, 3600))),
+        LimitClass::OpenReport => (Some(Quota::of(10, 3600)), None),
         LimitClass::ProfileSearch => (Some(Quota::of(600, 60)), None),
         LimitClass::OrganisationWrite => (SIGNED, Some(Quota::of(10, 600))),
         LimitClass::WebsiteCheck => (SIGNED, Some(Quota::of(10, 600))),
@@ -518,7 +520,8 @@ pub struct Config {
     /// Unset: the directory answers for no provider.
     pub providers: Vec<ProviderSetting>,
     /// `WS_API_LEGAL_TEXTS_DIR`: the operator's legal texts, see
-    /// [`crate::legal`]. Unset: this hub publishes none.
+    /// [`crate::legal`]. `none`: this hub publishes none. An operator writes
+    /// that word, so nobody opens a hub to people by forgetting the texts.
     pub legal_texts: Option<LegalTexts>,
     /// `WS_API_ADDR`: the address to listen on. Port 0 picks a free port.
     pub addr: SocketAddr,
@@ -534,10 +537,9 @@ pub struct Config {
     /// [`ws_staff::parse_staff_key`] reads it. The hub enrols it at start
     /// while it has no staff member, see [`ws_staff::enrol_first_owner`].
     pub first_owner: Option<VerifyingKey>,
-    /// `WS_WEB_PUSH_KEY` and `WS_WEB_PUSH_CONTACT`: the sender of web
-    /// pushes, which here checks endpoints and names its public key, or
-    /// `None` when no browser may register.
-    pub web_push: Option<WebPush>,
+    /// The `WS_WEB_PUSH` and `WS_APPLE_PUSH` settings: the senders of
+    /// pushes, which here only check where a device registers.
+    pub push: PushSenders,
 }
 
 /// The path the hub serves its hosted provider under. The base URL must
@@ -658,7 +660,7 @@ impl Config {
             media_key,
             grant_key: grant_key.map(|key| key.verifying_key().clone()),
             providers: providers(vars)?,
-            legal_texts: LegalTexts::from_vars(vars)?,
+            legal_texts: legal_texts(vars)?,
             root_key,
             addr: vars.parse("WS_API_ADDR", Self::DEFAULT_ADDR, |value| {
                 value
@@ -679,7 +681,7 @@ impl Config {
                 Self::DEFAULT_SHUTDOWN_TIMEOUT,
             )?,
             first_owner: first_owner(vars)?,
-            web_push: ws_app::config::web_push(vars)?,
+            push: PushSenders::from_vars(vars)?,
         })
     }
 }
@@ -1002,6 +1004,13 @@ fn audience(vars: &Vars<'_>, root_key: &VerifyingKey) -> Result<Audience, Config
 
 const ROOT_KEY_FILE: &str = "WS_HUB_ROOT_KEY_FILE";
 
+fn legal_texts(vars: &Vars<'_>) -> Result<Option<LegalTexts>, ConfigError> {
+    let what = "the folder with the operator's legal texts (docs/legal-texts.md), or `none` for a \
+                hub that is not open to people";
+    required(vars, LEGAL_TEXTS_DIR, what)?;
+    LegalTexts::from_vars(vars)
+}
+
 fn required(vars: &Vars<'_>, var: &'static str, what: &str) -> Result<String, ConfigError> {
     vars.get(var).ok_or_else(|| ConfigError {
         var,
@@ -1263,6 +1272,7 @@ mod tests {
             (MEDIA_KEY_SEED, SEED),
             (DIRECTORY_KEY_SEED, DIRECTORY_SEED),
             (FRANKING_KEY, FRANKING),
+            (LEGAL_TEXTS_DIR, "none"),
         ]);
         map.extend(pairs.iter().copied());
         Config::from_vars(&Vars::new(|name| map.get(name).map(|v| (*v).to_owned())))
@@ -1321,7 +1331,7 @@ mod tests {
     }
 
     #[test]
-    fn requires_the_root_key_and_certificates() {
+    fn requires_the_root_key_certificates_and_a_word_on_the_legal_texts() {
         let files = Files::new();
         let message = |pairs: &[(&str, &str)]| {
             let mut all = vec![("DATABASE_URL", URL)];
@@ -1334,6 +1344,12 @@ mod tests {
                 "WS_HUB_ROOT_KEY_FILE: is not set. Set it to the path of the hub root public \
                  key, as `ws-rootkey generate` writes it"
             )
+        );
+        let unset = message(&[(LEGAL_TEXTS_DIR, "")]).unwrap_or_default();
+        assert!(
+            unset.starts_with("WS_API_LEGAL_TEXTS_DIR: is not set. Set it to")
+                && unset.contains("or `none`"),
+            "{unset}"
         );
         // A working key, or anything else, is not a root key.
         let working = files.0.join("working.public");
@@ -2282,6 +2298,7 @@ mod tests {
             (MEDIA_KEY_SEED, SEED),
             (DIRECTORY_KEY_SEED, DIRECTORY_SEED),
             (FRANKING_KEY, FRANKING),
+            (LEGAL_TEXTS_DIR, "none"),
         ]);
         map.extend(pairs.iter().copied());
         let asked = std::cell::RefCell::new(std::collections::BTreeSet::new());
@@ -2349,9 +2366,9 @@ mod tests {
             );
             checked += 1;
         }
-        // Every variable whose README default is a value: 9 shared and
+        // Every variable whose README default is a value: 10 shared and
         // server settings and 7 of hosted storage.
-        assert_eq!(checked, 16);
+        assert_eq!(checked, 17);
     }
 
     #[test]
