@@ -51,10 +51,13 @@ async fn start_provider(
 ) -> (String, TempDir, tokio::sync::oneshot::Sender<()>) {
     let dir = TempDir::new();
     let provider_id = ProviderId::from_bytes([7; 32]);
-    let clock = ManualClock::new(t(std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs()));
+    let clock = ManualClock::new(t(
+        // check-allow(test-clock): the suite signs grants against the system clock
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    ));
     let keys = HubKeys::new(hub_key.verifying_key().clone());
 
     PgStateStore::new(pool.clone()).migrate().await.unwrap();
