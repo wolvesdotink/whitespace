@@ -20,7 +20,6 @@ import {
   type RootKey,
   type Session,
   systemClock,
-  type UnixSeconds,
   unixSeconds,
   type WhitespaceCrypto,
 } from "./core.ts";
@@ -55,11 +54,24 @@ export interface CreateAccountOptions {
  *   protocol section 18), so the record keeps the enrolment body and
  *   `resumeAccount` can still send it.
  * - `finalized`: the app called `finalizeAccount`. The enrolment body is
- *   gone, and `loadRootKey` and `loadSession` return the keys.
- * - `signed_out`: the app called `markSignedOut`. The device key is gone,
- *   and `loadRootKey` still returns the root key.
+ *   gone, and `loadSession` returns the session.
+ * - `signed_out`: the app called `markSignedOut` while the record held the
+ *   root key. The device key is gone, and the root key stays, because it
+ *   can be the only copy. A record without the root key is removed instead.
  */
 export type AccountState = "pending" | "acknowledged" | "finalized" | "signed_out";
+
+/**
+ * Where the account's root key is (identity protocol section 6.2):
+ *
+ * - `held`: in the record, on the device that created the account, until
+ *   the person has confirmed that they kept the phrase. `loadRootKey`
+ *   returns it.
+ * - `phrase_only`: the person's recovery phrase is the only copy. The
+ *   record holds the public half, and `openRootKey` opens the root key from
+ *   the phrase.
+ */
+export type RootKeyPlace = "held" | "phrase_only";
 
 /**
  * One version of the account record, without its keys. The explicit
@@ -85,6 +97,7 @@ export interface AccountRecord {
    */
   readonly attempts: number;
   readonly state: AccountState;
+  readonly rootKey: RootKeyPlace;
   /** The account id, 32 lowercase hex digits. */
   readonly account: string;
 }
@@ -127,9 +140,7 @@ export type CreateAccountResult =
       readonly ok: true;
       /** The record, now `acknowledged` or already `finalized`. */
       readonly record: AccountRecord;
-      /** The root key. The record holds it. */
-      readonly rootKey: RootKey;
-      /** The first device's session. The record holds it. */
+      /** This device's session. The record holds it. */
       readonly session: Session;
       /** A client that signs with `session`. */
       readonly client: ApiClient;
@@ -273,7 +284,7 @@ export class AccountRecordDamagedError extends Error {
  * device key, certifies it and creates the account.
  *
  * Before the creation request is sent, the account helpers store both keys
- * together under `account`: this call creates the record in the `pending`
+ * together under `account`, the root key until `forgetRootKey`: this call creates the record in the `pending`
  * state with no attempts, using `replace` so that it never overwrites
  * another record. After the client has built and signed the request, and
  * before it sends it, this call records its attempt in the record with a
@@ -313,7 +324,7 @@ export async function createAccount(
   const unsigned = createApiClient({ baseUrl: options.baseUrl, ...transportOf(options) });
 
   const rootKey = crypto.generateRootKey();
-  let handedOut = false;
+  let held: Held;
   try {
     const reserved = await unsigned.post("/identity/reservations", {
       body: rootKey.reservationBody(),
@@ -321,14 +332,11 @@ export async function createAccount(
     if (!reserved.ok) return { ok: false, step: "reservation", error: reserved.error };
 
     const account = fromHex(reserved.data.account);
-    const result = await enrol(crypto, options, rootKey, account, (session, certificate, now) =>
-      session.createAccountBody(certificate, rootKey.verifyingKey, now),
-    );
-    handedOut = result.ok;
-    return result;
+    held = await claim(crypto, options, rootKey, "held", account);
   } finally {
-    if (!handedOut) rootKey.dispose();
+    rootKey.dispose();
   }
+  return enrol(options, held, true);
 }
 
 /**
@@ -338,11 +346,12 @@ export async function createAccount(
  * for it, and only then makes a device key, certifies it and enrols it.
  * Other devices of the account stay as they are.
  *
- * The record it stores is the one `createAccount` stores, written before
- * the enrolment is sent and with the root key in it, and goes the same way:
- * `resumeAccount` sends an enrolment again whose answer was lost, with the
- * same device key, and `finalizeAccount` ends it. One result differs: when
- * the hub answers that it deleted the account, the record goes.
+ * The root key is in memory only until the device key is certified. The
+ * record is `phrase_only`, is written before the enrolment is sent, and goes
+ * the way of a creation: `resumeAccount` sends an enrolment again whose
+ * answer was lost, with the certificate in the record, and
+ * `finalizeAccount` ends it. One result differs: when the hub answers that
+ * it deleted the account, the record goes.
  *
  * Throws `StoreOccupiedError` if the store holds a record.
  */
@@ -355,18 +364,15 @@ export async function signInWithPhrase(
   const reading = crypto.readPhrase(options.phrase);
   if (!reading.ok) return { ok: false, step: "phrase", fault: reading.fault };
   const { rootKey } = reading;
-  let handedOut = false;
+  let held: Held;
   try {
     const found = await findAccount(crypto, options, rootKey);
     if (!(found instanceof Uint8Array)) return found;
-    const result = await enrol(crypto, options, rootKey, found, (session, certificate, now) =>
-      session.addDeviceBody(certificate, rootKey.verifyingKey, now),
-    );
-    handedOut = result.ok;
-    return result;
+    held = await claim(crypto, options, rootKey, "phrase_only", found);
   } finally {
-    if (!handedOut) rootKey.dispose();
+    rootKey.dispose();
   }
+  return enrol(options, held, true);
 }
 
 /**
@@ -418,39 +424,68 @@ async function checkSlotFree(store: SecretStore): Promise<void> {
 }
 
 /**
- * Makes a device key for `account`, certifies it with `rootKey`, stores both
- * keys with the body `bodyOf` builds, and sends it.
+ * Makes a device key for `account`, certifies it with `rootKey`, and stores
+ * the record: with the root key and a new account's body if `place` is
+ * `held`, and else with its public half and a further device's body.
  */
-async function enrol(
+async function claim(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions,
   rootKey: RootKey,
+  place: RootKeyPlace,
   account: Uint8Array,
-  bodyOf: (session: Session, certificate: Uint8Array, now: UnixSeconds) => EnrolmentBody,
-): Promise<EnrolmentResult> {
+): Promise<Held> {
   const clock = options.clock ?? systemClock;
   const session = crypto.generateSession(account, options.hubRootKey);
   let record: Uint8Array | undefined;
-  let handedOut = false;
   try {
     const certificate = rootKey.certifyDevice(account, session.deviceKey, clock());
-    const body = bodyOf(session, certificate, clock());
+    const rootPublic = rootKey.verifyingKey;
+    const body =
+      place === "held"
+        ? session.createAccountBody(certificate, rootPublic, clock())
+        : session.addDeviceBody(certificate, rootPublic, clock());
 
     // Nothing irreversible has happened yet. From the next step on the hub
     // can record the device key, so the record is created first, and only
     // if no record exists.
     const id = globalThis.crypto.getRandomValues(new Uint8Array(16));
-    const header = { id, revision: 0, attempts: 0, state: "pending", account } as const;
+    const header: Header = {
+      id,
+      revision: 0,
+      attempts: 0,
+      state: "pending",
+      account,
+      rootKey: place,
+    };
     record = encodeRecord(header, rootKey, session, body);
     if (!(await options.store.replace("account", null, record))) throw new StoreOccupiedError();
+    const rootKeyId = keyIdOf(crypto, rootPublic);
+    return { rootKeyId, session, body, parsed: parseRecord(record) };
+  } catch (error: unknown) {
+    record?.fill(0);
+    session.dispose();
+    throw error;
+  }
+}
 
-    const held: Held = { rootKey, session, body, parsed: parseRecord(record) };
-    const result = await submit(options, held, true);
+/**
+ * Sends the enrolment of the held record. It wipes the record's parts, and
+ * releases the session unless the result hands it out.
+ */
+async function enrol(
+  options: CreateAccountOptions,
+  held: Held,
+  firstAttempt: boolean,
+): Promise<EnrolmentResult> {
+  let handedOut = false;
+  try {
+    const result = await submit(options, held, firstAttempt);
     handedOut = result.ok;
     return result;
   } finally {
-    record?.fill(0);
-    if (!handedOut) session.dispose();
+    for (const part of partsOf(held.parsed)) part.fill(0);
+    if (!handedOut) held.session.dispose();
   }
 }
 
@@ -488,39 +523,30 @@ export async function resumeAccount(
   checkHubKey(crypto, options.hubRootKey);
   const bytes = await options.store.get("account");
   if (bytes === null) return null;
-  let keys: Keys | undefined;
-  let handedOut = false;
   try {
     const parsed = parseRecord(bytes);
     if (parsed.body === null) return null;
-    keys = openKeys(crypto, options.hubRootKey, parsed);
-    if (keys.session === null) throw new AccountRecordDamagedError();
-    const held: Held = { rootKey: keys.rootKey, session: keys.session, body: parsed.body, parsed };
-    const result = await submit(options, held, false);
-    handedOut = result.ok;
-    return result;
+    const { rootPublic, session } = openKeys(crypto, options.hubRootKey, parsed);
+    if (session === null) throw new AccountRecordDamagedError();
+    const held: Held = {
+      rootKeyId: keyIdOf(crypto, rootPublic),
+      session,
+      body: parsed.body,
+      parsed,
+    };
+    return await enrol(options, held, false);
   } finally {
     bytes.fill(0);
-    if (!handedOut) {
-      keys?.rootKey.dispose();
-      keys?.session?.dispose();
-    }
   }
 }
 
 /**
- * Returns the record's ID, revision, attempts, state and account, or
+ * Returns the record's ID, revision, attempts, state, root key's place and account, or
  * `null` if the slot is empty. It checks the record's structure and checksum. It loads no
  * key, so a record whose keys do not load still reads here.
  */
 export async function readAccountRecord(store: SecretStore): Promise<AccountRecord | null> {
-  const bytes = await store.get("account");
-  if (bytes === null) return null;
-  try {
-    return parseRecord(bytes).info;
-  } finally {
-    bytes.fill(0);
-  }
+  return withRecord(store, (parsed) => parsed.info);
 }
 
 /**
@@ -607,33 +633,91 @@ export async function discardPendingAccount(
 }
 
 /**
- * Removes the device key from the `finalized` record that `record` names
- * and keeps the root key, after the hub accepted this device's sign-out.
- * `loadSession` then returns `null`, and `loadRootKey` still returns the
- * root key. Returns the `signed_out` record, including an already signed
- * out record with the same ID, or `null` if the requested version is
- * unavailable.
+ * Ends the `finalized` record that `record` names, after the hub accepted
+ * this device's sign-out or the deletion of the account.
+ *
+ * - If only the phrase has the root key, nothing worth keeping is left: the
+ *   record goes, the slot is free for the next sign-in, and the result is
+ *   `removed`.
+ * - If the record holds the root key, it can be the only copy. The device
+ *   key goes, and the result is the `signed_out` record, also when it was
+ *   signed out before. `loadRootKey` still returns the root key, until
+ *   `forgetRootKey` removes the record.
+ *
+ * Returns `null` if the store holds no such record, or one that is not
+ * finalized.
  */
 export async function markSignedOut(
   store: SecretStore,
   record: AccountRecord,
-): Promise<AccountRecord | null> {
-  const bytes = await store.get("account");
-  if (bytes === null) return null;
-  let next: Uint8Array | undefined;
-  try {
-    const parsed = parseRecord(bytes);
-    if (parsed.info.id !== record.id) return null;
-    if (parsed.info.state === "signed_out") return parsed.info;
-    if (parsed.info.state !== "finalized" || parsed.info.revision !== record.revision) return null;
-    next = reencode(parsed, { state: "signed_out", device: new Uint8Array() });
-    if (await store.replace("account", bytes, next)) return infoOf(next);
-  } finally {
-    bytes.fill(0);
-    next?.fill(0);
+): Promise<AccountRecord | "removed" | null> {
+  return rewrite(store, record, (parsed) => {
+    const { state, rootKey } = parsed.info;
+    if (state === "signed_out") return { done: parsed.info };
+    if (state !== "finalized") return { done: null };
+    if (rootKey === "phrase_only") return { write: null };
+    return { write: reencode(parsed, { state: "signed_out", device: new Uint8Array() }) };
+  });
+}
+
+/**
+ * Deletes the root key from the record that `record` names, once the person
+ * has confirmed that they kept the phrase. From then on the phrase is the
+ * only copy. Returns the `phrase_only` record, also when the root key was
+ * gone before, so a repeated call and one from another tab end the same way.
+ * A `signed_out` record holds nothing else, so it goes, and the result is
+ * `removed`.
+ *
+ * Returns `null` and changes nothing if the store holds no such record, or
+ * if it is `pending`: the hub has not acknowledged the account, and a
+ * creation that is given up and made again has another phrase.
+ */
+export async function forgetRootKey(
+  crypto: WhitespaceCrypto,
+  store: SecretStore,
+  record: AccountRecord,
+): Promise<AccountRecord | "removed" | null> {
+  return rewrite(store, record, (parsed) => {
+    const { state, rootKey } = parsed.info;
+    if (state === "pending") return { done: null };
+    if (rootKey === "phrase_only") return { done: parsed.info };
+    if (state === "signed_out") return { write: null };
+    return { write: reencode(parsed, { rootPublic: rootPublicOf(crypto, parsed) }) };
+  });
+}
+
+/**
+ * Writes what `step` makes of the current version of the record that
+ * `record` names, and starts again if another write came first. `write` is
+ * the next version, or `null` to remove the record, and `done` ends without
+ * a write.
+ */
+async function rewrite(
+  store: SecretStore,
+  record: AccountRecord,
+  step: (
+    parsed: Parsed,
+  ) => { readonly done: AccountRecord | null } | { readonly write: Uint8Array | null },
+): Promise<AccountRecord | "removed" | null> {
+  for (let round = 0; round < maxWriteRounds; round++) {
+    const bytes = await store.get("account");
+    if (bytes === null) return null;
+    let next: Uint8Array | null = null;
+    try {
+      const parsed = parseRecord(bytes);
+      if (parsed.info.id !== record.id) return null;
+      const made = step(parsed);
+      if ("done" in made) return made.done;
+      next = made.write;
+      if (await store.replace("account", bytes, next)) {
+        return next === null ? "removed" : infoOf(next);
+      }
+    } finally {
+      bytes.fill(0);
+      next?.fill(0);
+    }
   }
-  const current = await readAccountRecord(store);
-  return current?.id === record.id && current.state === "signed_out" ? current : null;
+  throw new AccountRecordChangedError();
 }
 
 /**
@@ -678,19 +762,75 @@ export async function discardDamagedAccountRecord(
 }
 
 /**
- * The root key of a `finalized` or `signed_out` account record, or `null`
- * if the store holds no record or one in another state.
+ * The root key while the record holds it, to show its phrase or to sign with
+ * it. `null` if the store holds no record, a `pending` one, or one whose
+ * root key only the phrase has. The caller disposes it.
  */
 export async function loadRootKey(
   crypto: WhitespaceCrypto,
   store: SecretStore,
 ): Promise<RootKey | null> {
+  return withRecord(store, (parsed) =>
+    parsed.info.state === "pending" || parsed.info.rootKey !== "held"
+      ? null
+      : fromRecord(() => crypto.restoreRootKey(parsed.root)),
+  );
+}
+
+/**
+ * The encoded public half of the account's root key, for
+ * `ViewerState.pinOwnRootKey`. Every record has it. `null` if the store
+ * holds no record or a `pending` one.
+ */
+export async function loadRootPublicKey(
+  crypto: WhitespaceCrypto,
+  store: SecretStore,
+): Promise<Uint8Array | null> {
+  return withRecord(store, (parsed) =>
+    parsed.info.state === "pending" ? null : rootPublicOf(crypto, parsed),
+  );
+}
+
+export type OpenRootKeyResult =
+  /** The caller signs one statement with `rootKey` and disposes it. */
+  | { readonly ok: true; readonly rootKey: RootKey }
+  /** The text is no recovery phrase. */
+  | { readonly ok: false; readonly step: "phrase"; readonly fault: PhraseFault }
+  /** The phrase belongs to another account, or to a wallet. */
+  | { readonly ok: false; readonly step: "other_root_key" }
+  /** The store holds no `finalized` record. */
+  | { readonly ok: false; readonly step: "not_signed_in" };
+
+/**
+ * Opens the root key of the signed-in account from the phrase the person
+ * typed, for one action: deleting the account or blocking a device. It
+ * stores nothing and sends nothing.
+ */
+export async function openRootKey(
+  crypto: WhitespaceCrypto,
+  store: SecretStore,
+  phrase: string,
+): Promise<OpenRootKeyResult> {
+  const own = await withRecord(store, (parsed) =>
+    parsed.info.state === "finalized" ? rootPublicOf(crypto, parsed) : null,
+  );
+  if (own === null) return { ok: false, step: "not_signed_in" };
+  const reading = crypto.readPhrase(phrase);
+  if (!reading.ok) return { ok: false, step: "phrase", fault: reading.fault };
+  if (sameBytes(reading.rootKey.verifyingKey, own)) return reading;
+  reading.rootKey.dispose();
+  return { ok: false, step: "other_root_key" };
+}
+
+/** What `read` takes from the stored record, or `null` if there is none. */
+async function withRecord<T>(
+  store: SecretStore,
+  read: (parsed: Parsed) => T | null,
+): Promise<T | null> {
   const bytes = await store.get("account");
   if (bytes === null) return null;
   try {
-    const parsed = parseRecord(bytes);
-    if (parsed.info.state !== "finalized" && parsed.info.state !== "signed_out") return null;
-    return fromRecord(() => crypto.restoreRootKey(parsed.root));
+    return read(parseRecord(bytes));
   } finally {
     bytes.fill(0);
   }
@@ -707,18 +847,12 @@ export async function loadSession(
   hubRootKey: Uint8Array,
 ): Promise<Session | null> {
   checkHubKey(crypto, hubRootKey);
-  const bytes = await store.get("account");
-  if (bytes === null) return null;
-  try {
-    const parsed = parseRecord(bytes);
+  return withRecord(store, (parsed) => {
     if (parsed.info.state !== "finalized") return null;
-    const keys = openKeys(crypto, hubRootKey, parsed);
-    keys.rootKey.dispose();
-    if (keys.session === null) throw new AccountRecordDamagedError();
-    return keys.session;
-  } finally {
-    bytes.fill(0);
-  }
+    const { session } = openKeys(crypto, hubRootKey, parsed);
+    if (session === null) throw new AccountRecordDamagedError();
+    return session;
+  });
 }
 
 /**
@@ -773,8 +907,30 @@ function fromRecord<T>(restore: () => T, alsoDamage?: ErrorCode): T {
   }
 }
 
+/**
+ * The encoded public half of a parsed record's root key, in a copy. A stored
+ * key that does not load makes the record damaged.
+ */
+function rootPublicOf(crypto: WhitespaceCrypto, parsed: Parsed): Uint8Array {
+  if (parsed.info.rootKey === "phrase_only") {
+    fromRecord(() => keyIdOf(crypto, parsed.root), "invalid_input");
+    return parsed.root.slice();
+  }
+  const rootKey = fromRecord(() => crypto.restoreRootKey(parsed.root));
+  try {
+    return rootKey.verifyingKey;
+  } finally {
+    rootKey.dispose();
+  }
+}
+
+/** The key id of an encoded root key. A hub's audience is its root key's key id. */
+function keyIdOf(crypto: WhitespaceCrypto, rootPublic: Uint8Array): string {
+  return toHex(crypto.hubAudience(rootPublic));
+}
+
 interface Keys {
-  readonly rootKey: RootKey;
+  readonly rootPublic: Uint8Array;
   /** `null` for a `signed_out` record. */
   readonly session: Session | null;
 }
@@ -786,8 +942,8 @@ interface Keys {
  * signed by this root key for this account and this device key.
  */
 function openKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Parsed): Keys {
-  const rootKey = fromRecord(() => crypto.restoreRootKey(parsed.root));
-  if (parsed.info.state === "signed_out") return { rootKey, session: null };
+  const rootPublic = rootPublicOf(crypto, parsed);
+  if (parsed.info.state === "signed_out") return { rootPublic, session: null };
   let session: Session | undefined;
   try {
     session = fromRecord(() => crypto.restoreSession(parsed.device, hubRootKey));
@@ -807,14 +963,13 @@ function openKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Pars
         const certificate = fromBase64(body.certificate);
         const latest = unixSeconds(maxUnixSeconds);
         return "account" in body
-          ? own.createAccountBody(certificate, rootKey.verifyingKey, latest)
-          : own.addDeviceBody(certificate, rootKey.verifyingKey, latest);
+          ? own.createAccountBody(certificate, rootPublic, latest)
+          : own.addDeviceBody(certificate, rootPublic, latest);
       }, "not_yet_valid");
       if (JSON.stringify(rebuilt) !== JSON.stringify(body)) throw new AccountRecordDamagedError();
     }
-    return { rootKey, session };
+    return { rootPublic, session };
   } catch (error: unknown) {
-    rootKey.dispose();
     session?.dispose();
     throw error;
   }
@@ -822,9 +977,7 @@ function openKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Pars
 
 /** Checks that the keys of a parsed record load and belong to it, and releases them. */
 function checkKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Parsed): void {
-  const keys = openKeys(crypto, hubRootKey, parsed);
-  keys.rootKey.dispose();
-  keys.session?.dispose();
+  openKeys(crypto, hubRootKey, parsed).session?.dispose();
 }
 
 /**
@@ -837,10 +990,11 @@ type EnrolmentBody = NewAccountBody | NewCertificateBody;
 
 /** The keys, the body and the parsed bytes of the record a call works on. */
 interface Held {
-  readonly rootKey: RootKey;
+  /** 64 lowercase hex digits. */
+  readonly rootKeyId: string;
   readonly session: Session;
   readonly body: EnrolmentBody;
-  /** The record as the call read or wrote it. Views into bytes the caller wipes. */
+  /** The record as the call read or wrote it. */
   readonly parsed: Parsed;
 }
 
@@ -910,7 +1064,7 @@ async function submit(
   const record = await acknowledge(store, held);
   // The client the app gets records no attempts.
   const client = createApiClient({ ...config, ...transportOf(options) });
-  return { ok: true, record, rootKey: held.rootKey, session: held.session, client };
+  return { ok: true, record, session: held.session, client };
 }
 
 /** How many writes a helper makes at most, the first one included. */
@@ -1029,7 +1183,7 @@ function acknowledgementMismatch(data: unknown, held: Held): AcknowledgementReas
       ? answer
       : {
           account: held.parsed.info.account,
-          root_key_id: toHex(held.rootKey.keyId),
+          root_key_id: held.rootKeyId,
           device_key_id: answer.key_id,
           recorded_at: answer.recorded_at,
         };
@@ -1046,7 +1200,7 @@ function acknowledgementMismatch(data: unknown, held: Held): AcknowledgementReas
     return "invalid_shape";
   }
   if (fields.account !== held.parsed.info.account) return "wrong_account";
-  if (fields.root_key_id !== toHex(held.rootKey.keyId)) return "wrong_root_key";
+  if (fields.root_key_id !== held.rootKeyId) return "wrong_root_key";
   if (fields.device_key_id !== toHex(held.session.deviceKeyId)) return "wrong_device_key";
   return null;
 }
@@ -1056,13 +1210,14 @@ function acknowledgementMismatch(data: unknown, held: Held): AcknowledgementReas
 // | Bytes | Field |
 // |-------|-------|
 // | 4 | magic, ASCII `wsac` |
-// | 1 | format version, 2 |
+// | 1 | format version, 3 |
 // | 1 | state: 1 pending, 2 acknowledged, 3 finalized, 4 signed out |
 // | 16 | record id |
 // | 4 | revision |
 // | 4 | attempts |
 // | 16 | account id |
-// | 4 + n | the root key's stored form |
+// | 1 | the root key's place: 1 held, 2 phrase only |
+// | 4 + n | the root key's stored form if held, else its encoded public half |
 // | 4 + n | the session's stored form; empty once signed out |
 // | 4 + n | the enrolment body (`EnrolmentBody`), UTF-8 JSON; empty once finalized |
 // | 4 | CRC-32 of every byte before it |
@@ -1072,18 +1227,24 @@ function acknowledgementMismatch(data: unknown, held: Held): AcknowledgementReas
 // that would still load. It is computed in JavaScript, so it copies no
 // secret into WebAssembly memory. It does not stop a deliberate change,
 // which a writer of the store could make in any case.
+//
+// A record of an earlier format version reads as damaged. No release wrote
+// one, so nothing converts it.
 
 const magic = [0x77, 0x73, 0x61, 0x63];
-const formatVersion = 2;
-const headerLength = 4 + 1 + 1 + 16 + 4 + 4 + 16;
+const formatVersion = 3;
+const headerLength = 4 + 1 + 1 + 16 + 4 + 4 + 16 + 1;
 const checksumLength = 4;
 const states: readonly AccountState[] = ["pending", "acknowledged", "finalized", "signed_out"];
+const places: readonly RootKeyPlace[] = ["held", "phrase_only"];
 const maxCounter = 0xffff_ffff;
 
 /**
  * The writes a record in each state may still need: acknowledge, finalize
- * and sign out. Every write keeps that many revisions free, so an attempt
- * can never use up the revisions that finalizing or signing out needs.
+ * and one more while it holds the root key, which signs out or forgets the
+ * root key. Every write keeps that many revisions free, so an attempt can
+ * never use up the revisions that the later ones need. Without the root key
+ * the last one is not needed: signing out then removes the record.
  */
 const laterWrites: Readonly<Record<AccountState, number>> = {
   pending: 3,
@@ -1098,6 +1259,7 @@ interface Header {
   readonly attempts: number;
   readonly state: AccountState;
   readonly account: Uint8Array;
+  readonly rootKey: RootKeyPlace;
 }
 
 const crcTable = (() => {
@@ -1135,6 +1297,7 @@ function encode(header: Header, parts: readonly Uint8Array[]): Uint8Array {
   view.setUint32(22, header.revision);
   view.setUint32(26, header.attempts);
   out.set(header.account, 30);
+  out[46] = places.indexOf(header.rootKey) + 1;
   let at = headerLength;
   for (const part of parts) {
     view.setUint32(at, part.length);
@@ -1154,7 +1317,7 @@ function encodeRecord(
   let root: Uint8Array | undefined;
   let device: Uint8Array | undefined;
   try {
-    root = rootKey.exportForDeviceStorage();
+    root = header.rootKey === "held" ? rootKey.exportForDeviceStorage() : rootKey.verifyingKey;
     device = session.exportForDeviceStorage();
     return encode(header, [root, device, new TextEncoder().encode(JSON.stringify(body))]);
   } finally {
@@ -1180,13 +1343,15 @@ function partsOf(parsed: Parsed): Uint8Array[] {
 
 /**
  * The next version of a parsed record: the next revision, with the given
- * changes. `attempt` counts one more attempt.
+ * changes. `attempt` counts one more attempt, and `rootPublic` takes the
+ * root key's place.
  */
 function reencode(
   parsed: Parsed,
   change: {
     readonly state?: AccountState;
     readonly attempt?: boolean;
+    readonly rootPublic?: Uint8Array;
     readonly device?: Uint8Array;
     readonly json?: Uint8Array;
   },
@@ -1195,11 +1360,17 @@ function reencode(
   const state = change.state ?? header.state;
   const revision = header.revision + 1;
   const attempts = header.attempts + (change.attempt === true ? 1 : 0);
-  if (revision + laterWrites[state] > maxCounter || attempts > maxCounter) {
+  const rootKey = change.rootPublic === undefined ? header.rootKey : "phrase_only";
+  const later = laterWrites[state] - (rootKey === "held" ? 0 : 1);
+  if (revision + later > maxCounter || attempts > maxCounter) {
     throw new RangeError("the account record's counters are at their limit");
   }
-  const next: Header = { ...header, state, revision, attempts };
-  return encode(next, [parsed.root, change.device ?? parsed.device, change.json ?? parsed.json]);
+  const next: Header = { ...header, state, revision, attempts, rootKey };
+  return encode(next, [
+    change.rootPublic ?? parsed.root,
+    change.device ?? parsed.device,
+    change.json ?? parsed.json,
+  ]);
 }
 
 /** Whether `error` is named `name`, also if it comes from another realm. */
@@ -1247,13 +1418,16 @@ function parseRecord(bytes: Uint8Array): Parsed {
   if (view.getUint32(checked) !== crc32(bytes.subarray(0, checked))) throw damaged();
   if (magic.some((b, i) => bytes[i] !== b) || bytes[4] !== formatVersion) throw damaged();
   const state = states[(bytes[5] ?? 0) - 1];
-  if (state === undefined) throw damaged();
+  const rootKey = places[(bytes[46] ?? 0) - 1];
+  if (state === undefined || rootKey === undefined) throw damaged();
+  if (state === "signed_out" && rootKey !== "held") throw damaged();
   const header: Header = {
     id: bytes.subarray(6, 22),
     revision: view.getUint32(22),
     attempts: view.getUint32(26),
     state,
     account: bytes.subarray(30, 46),
+    rootKey,
   };
   const parts: Uint8Array[] = [];
   let at = headerLength;
@@ -1286,6 +1460,7 @@ function parseRecord(bytes: Uint8Array): Parsed {
     revision: header.revision,
     attempts: header.attempts,
     state,
+    rootKey,
     account,
   });
   return { info, header, root, device, json, body };

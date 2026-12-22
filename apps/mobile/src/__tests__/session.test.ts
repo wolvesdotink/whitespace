@@ -361,7 +361,6 @@ describe("creating an account", () => {
       fetch: hub.fetch,
     });
     if (!created.ok) throw new Error("not created");
-    created.rootKey.dispose();
     created.session.dispose();
     expect((await readAccountRecord(device.store))?.state).toBe("acknowledged");
     const before = hub.requests.length;
