@@ -92,7 +92,9 @@ export function useCommentMode(
       setSending({ kind: "open", problem, kept });
       const { id, values } = messageOf(problem);
       announcer.say(id, values);
-      if (problem.kind === "not_replaceable") {
+      // `comment_deleted` to a replacement says that the hub took it once,
+      // and the replaced comment went then.
+      if (problem.kind === "not_replaceable" || problem.kind === "comment_deleted") {
         setReplacing(null);
         onNotReplaceable();
       }

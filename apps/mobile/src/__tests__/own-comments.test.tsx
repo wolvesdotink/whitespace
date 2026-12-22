@@ -227,22 +227,26 @@ it("names the replaced comment on the first send and on Try sending again", asyn
   expect(memory.sentReplaces).toEqual(["o1", "o1"]);
 });
 
-it("says that a comment can no longer be replaced, reads again, and sends the text as a new one", async () => {
-  const memory = await renderOwn(own("o1", "rephrase", "mockery"));
-  memory.queue("sendComment", refused({ kind: "not_replaceable" }));
-  const reads = memory.count("GET /comments/mine");
-  await fireEvent.press(screen.getByTestId("replace-comment"));
-  await press(en["comments.send"]);
-  expect(await screen.findByTestId("comment-problem")).toHaveTextContent(
-    en["comments.error.notReplaceable"],
-  );
-  expect(screen.queryByTestId("replacing-notice")).toBeNull();
-  expect(screen.getByLabelText(en["comments.label"])).toHaveProp("value", "Words of o1.");
-  expect(memory.count("GET /comments/mine")).toBe(reads + 1);
-  await press(en["comments.send"]);
-  await announced(en["comments.sent"]);
-  expect(memory.sentReplaces).toEqual(["o1", undefined]);
-});
+it.each([
+  ["can no longer be replaced", "not_replaceable", en["comments.error.notReplaceable"]],
+  ["was replaced by one deleted since", "comment_deleted", en["comments.error.deleted"]],
+] as const)(
+  "says that a comment %s, reads again, and sends the text as a new one",
+  async (_, kind, sentence) => {
+    const memory = await renderOwn(own("o1", "rephrase", "mockery"));
+    memory.queue("sendComment", refused({ kind }));
+    const reads = memory.count("GET /comments/mine");
+    await fireEvent.press(screen.getByTestId("replace-comment"));
+    await press(en["comments.send"]);
+    expect(await screen.findByTestId("comment-problem")).toHaveTextContent(sentence);
+    expect(screen.queryByTestId("replacing-notice")).toBeNull();
+    expect(screen.getByLabelText(en["comments.label"])).toHaveProp("value", "Words of o1.");
+    expect(memory.count("GET /comments/mine")).toBe(reads + 1);
+    await press(en["comments.send"]);
+    await announced(en["comments.sent"]);
+    expect(memory.sentReplaces).toEqual(["o1", undefined]);
+  },
+);
 
 it("leaves replacing on cancel, drops the signed comment, and keeps the text", async () => {
   const memory = await renderOwn(own("o1", "rephrase", "mockery"));

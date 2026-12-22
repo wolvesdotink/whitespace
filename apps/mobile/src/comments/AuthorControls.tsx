@@ -47,6 +47,11 @@ export function AuthorControls({
   useEffect(() => {
     if (switching.kind !== "idle" && switching.kind !== "running") refocus(toggle.current);
   }, [switching]);
+  // A request whose answer was lost may have reached the hub: once the
+  // list says what it asked for, nothing is left to try again.
+  useEffect(() => {
+    if (switching.kind === "failed" && switching.closed === closed) setSwitching({ kind: "done" });
+  }, [switching, closed]);
   const setClosed = async (next: boolean) => {
     setSwitching({ kind: "running" });
     const answer = await api.setCommentsClosed(post, next);
@@ -77,9 +82,7 @@ export function AuthorControls({
           onPress={() => void setClosed(!closed)}
         />
       </View>
-      {/* A request whose answer was lost may have reached the hub: once the
-          list says what it asked for, nothing is left to try again. */}
-      {switching.kind === "failed" && switching.closed !== closed && (
+      {switching.kind === "failed" && (
         <ProblemNotice
           testID="toggle-problem"
           problem={switching.problem}
