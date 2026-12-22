@@ -605,7 +605,6 @@ function PostEntry({
           return (
             <View
               key={key}
-              testID="unsupported-part"
               style={{
                 paddingHorizontal: inner,
                 paddingVertical: theme.space.lg,
