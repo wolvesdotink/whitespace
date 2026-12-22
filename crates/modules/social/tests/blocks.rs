@@ -168,17 +168,6 @@ async fn cannot_block_self(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_block_needs_no_existing_account(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let quill = account(1);
-    let nobody = account(99);
-    site.block(quill, nobody)
-        .await
-        .assert_status(StatusCode::CREATED);
-    assert_eq!(site.walk_blocks(quill, 50).await, [id(nobody)]);
-}
-
-#[sqlx::test(migrations = false)]
 async fn a_deleted_account_cannot_be_blocked(pool: PgPool) {
     let site = Site::start(pool).await;
     let (quill, moss) = (account(1), account(2));

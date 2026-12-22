@@ -1084,21 +1084,7 @@ pub(crate) async fn export_blocks(
     account: &AccountId,
     before: Option<u64>,
 ) -> Result<(Vec<AccountId>, Option<u64>), Failure> {
-    let upto = match before {
-        Some(position) => position_to_db(position)?.saturating_sub(1),
-        None => i64::MAX,
-    };
-    let rows = list_rows(conn, Rows::Blocks(account), upto, EXPORT_PAGE).await?;
-    let full = rows.len() == usize::try_from(EXPORT_PAGE).unwrap_or(usize::MAX);
-    let mut accounts = Vec::with_capacity(rows.len());
-    let mut last = None;
-    for (other, position) in rows {
-        accounts.push(text::account_from_db(&other)?);
-        last = Some(position_from_db(position)?);
-    }
-    let gone = deleted_among(conn, standing, &accounts).await?;
-    accounts.retain(|other| !gone.contains(other));
-    Ok((accounts, if full { last } else { None }))
+    export_rows(conn, standing, Rows::Blocks(account), before).await
 }
 
 // Likes of posts.
@@ -1608,11 +1594,23 @@ pub(crate) async fn export_page(
     list: List,
     before: Option<u64>,
 ) -> Result<(Vec<AccountId>, Option<u64>), Failure> {
+    export_rows(conn, standing, Rows::Follows(account, list), before).await
+}
+
+/// One export page of `rows`: up to [`EXPORT_PAGE`] accounts with a
+/// position below `before`, newest first, without the accounts that are
+/// deleted, and the position to read on from.
+async fn export_rows(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    rows: Rows<'_>,
+    before: Option<u64>,
+) -> Result<(Vec<AccountId>, Option<u64>), Failure> {
     let upto = match before {
         Some(position) => position_to_db(position)?.saturating_sub(1),
         None => i64::MAX,
     };
-    let rows = list_rows(conn, Rows::Follows(account, list), upto, EXPORT_PAGE).await?;
+    let rows = list_rows(conn, rows, upto, EXPORT_PAGE).await?;
     let full = rows.len() == usize::try_from(EXPORT_PAGE).unwrap_or(usize::MAX);
     let mut accounts = Vec::with_capacity(rows.len());
     let mut last = None;

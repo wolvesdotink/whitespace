@@ -754,13 +754,15 @@ impl Site {
             wrong_blocks.is_empty(),
             "block counts differ from the rows: {wrong_blocks:?}"
         );
-        let over: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM social.accounts WHERE following_count > $1")
-                .bind(i64::from(ws_social::FOLLOWING_LIMIT))
-                .fetch_one(&self.pool)
-                .await
-                .unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!(over, 0, "an account follows more than the limit");
+        let over: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM social.accounts WHERE following_count > $1 OR block_count > $2",
+        )
+        .bind(i64::from(ws_social::FOLLOWING_LIMIT))
+        .bind(i64::from(ws_social::BLOCK_LIMIT))
+        .fetch_one(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(over, 0, "an account follows or blocks more than the limit");
     }
 
     /// Waits until `n` backends in this test's database wait for a lock.

@@ -47,9 +47,9 @@ const WREN: u8 = 3;
 const FERN: u8 = 4;
 /// An account that follows quill in the second world only.
 const ROOK: u8 = 5;
-/// An account quill blocks in world 1 only, which the script does not follow.
+/// An account quill blocks in both worlds.
 const LARK: u8 = 6;
-/// An account quill blocks in world 2 only, which the script does not follow.
+/// An account quill blocks in the second world only.
 const DOVE: u8 = 7;
 /// An id that no account in either world uses.
 const NOBODY: u8 = 0x99;
@@ -115,7 +115,7 @@ async fn build(site: &Site, which: u8) {
             site.follow(fern, quill)
                 .await
                 .assert_status(StatusCode::CREATED);
-            // Quill blocks lark in this world only.
+            // Quill blocks lark alone in this world.
             site.block(quill, account(LARK))
                 .await
                 .assert_status(StatusCode::CREATED);
@@ -157,7 +157,7 @@ async fn build(site: &Site, which: u8) {
             site.follow(wren, fern)
                 .await
                 .assert_status(StatusCode::CREATED);
-            // Quill blocks dove and lark in this world only.
+            // Quill blocks dove and lark in this world.
             site.block(quill, account(DOVE))
                 .await
                 .assert_status(StatusCode::CREATED);
@@ -244,8 +244,14 @@ fn requests(template: &str, method: &str) -> Option<Vec<String>> {
 }
 
 /// The order in which the script calls the methods: reads, then the
-/// writes, then the reads again to see what the writes did.
-const ORDER: [&str; 5] = ["get", "put", "delete", "get", "put"];
+/// writes, then the reads again to see what the writes did. The first
+/// `put` pass makes no block, so the `delete` pass after it ends live
+/// follows; the last `put` pass blocks too, which ends the follows it
+/// made, and the passes after it lift the blocks and read once more.
+const ORDER: [&str; 7] = ["get", "put", "delete", "get", "put", "delete", "get"];
+
+/// The index in [`ORDER`] of the `put` pass that makes no block.
+const PUT_WITHOUT_BLOCKS: usize = 1;
 
 /// Every route of the module as (path, method), from its API description.
 fn routes(site: &Site) -> BTreeSet<(String, String)> {
@@ -282,12 +288,12 @@ async fn script(
     let never_liked = format!("/social/post-likes/{}", wrens_post().to_text());
     let reply = site.call("DELETE", &never_liked, caller).await;
     out.push((format!("delete {never_liked} before any put"), reply));
-    for method in ORDER {
+    for (pass, method) in ORDER.into_iter().enumerate() {
         // Sort follow routes before block routes within a put pass, so
         // the follows succeed before blocks prevent them.
         let mut templates: Vec<_> = routes
             .iter()
-            .filter(|(_, m)| m == method)
+            .filter(|(t, m)| m == method && !(pass == PUT_WITHOUT_BLOCKS && t.contains("/blocks")))
             .map(|(t, _)| t.as_str())
             .collect();
         if method == "put" {
