@@ -33,6 +33,8 @@ describe("generated files", () => {
     for (const [path, item] of Object.entries<Record<string, { security?: unknown[] }>>(
       spec.paths,
     )) {
+      // The client leaves out what a storage provider calls, see `forApps`.
+      if (path.startsWith("/storage/")) continue;
       for (const [method, operation] of Object.entries(item)) {
         const security = operation.security ?? spec.security ?? [];
         expected[`${method} ${path}`] = security.some(

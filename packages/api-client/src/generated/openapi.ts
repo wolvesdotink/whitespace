@@ -3375,6 +3375,11 @@ export interface components {
              */
             deleted_at: number;
         };
+        /**
+         * Format: binary
+         * @description The body of a delist page in the API description: bytes, not text.
+         */
+        DelistPageBytes: string;
         /** @description One device's stock in the count response. */
         DeviceStockEntry: {
             /** @description The device key id, 64 hex digits. */

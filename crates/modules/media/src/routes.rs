@@ -1,11 +1,13 @@
-//! The HTTP routes of the media module, mounted under `/media`.
+//! The HTTP routes of the media module: those of the app, mounted under
+//! `/media`, and the delist list of a storage provider, at the path of
+//! section 7.1 of `docs/protocol/storage-http.md`.
 //!
-//! Every route is signed and acts for the account that signed. The hub
-//! authorizes reading a manifest only for the creating account. The
+//! Every route under `/media` is signed and acts for the account that
+//! signed. The hub authorizes reading a manifest only for the creating account. The
 //! request signature does not provide transport confidentiality.
 
 use axum::extract::rejection::PathRejection;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
@@ -18,7 +20,7 @@ use ws_core::{
     AccountStanding, AppState, KeyDirectory, LimitClass, Problem, SignedRequest, limited,
 };
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
-use ws_protocol::{ContentId, SignedManifest};
+use ws_protocol::{ContentId, ProviderId, SignedManifest};
 
 use crate::env::Env;
 use crate::error::{Code, Failure};
@@ -55,6 +57,13 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
         .layer(Extension(Shared { env }))
+}
+
+/// The route a storage provider polls, at the path its protocol fixes.
+pub(crate) fn delist_router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::default()
+        .routes(limited(LimitClass::KeyDirectory, routes!(get_delistings)))
+        .layer(map_response(no_store))
 }
 
 async fn no_store(mut response: Response) -> Response {
@@ -775,4 +784,88 @@ async fn delete_manifest(
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The media type of a delist page.
+const DELIST_PAGE: &str = "application/vnd.whitespace.delist-page";
+
+/// The body of a delist page in the API description: bytes, not text.
+#[derive(ToSchema)]
+#[schema(value_type = String, format = Binary)]
+pub struct DelistPageBytes(
+    #[expect(dead_code, reason = "never built: the type only describes the body")] Vec<u8>,
+);
+
+/// The cursor of `after={cursor}`, in the one form section 7.1 of the
+/// binding allows.
+fn cursor(query: Option<&str>) -> Option<u64> {
+    let text = query?.strip_prefix("after=")?;
+    let after: u64 = text.parse().ok()?;
+    (after.to_string() == text).then_some(after)
+}
+
+/// Read a page of a storage provider's delist list.
+///
+/// A storage provider the hub does not run polls this route to learn which
+/// of its objects the hub delisted (section 7.1 of
+/// docs/protocol/storage-http.md). The answer is one signed envelope, which
+/// the provider verifies by section 16.2 of docs/protocol/storage.md: at
+/// most 1024 content ids, in the order the hub numbered them. The list
+/// starts at cursor 0, and only grows.
+///
+/// The request is not signed: anyone who knows a provider id can read
+/// which objects granted to that provider the hub delisted.
+#[utoipa::path(
+    get,
+    path = "/storage/v1/providers/{provider_id}/delistings",
+    tag = "media",
+    params(
+        ("provider_id" = String, Path, description = "The provider id, 64 lowercase hex digits."),
+        ("after" = u64, Query, description = "The cursor: 0, or the next of the page read last. Decimal, without leading zeros."),
+    ),
+    responses(
+        (
+            status = 200,
+            description = "The delist page envelope the hub grant key signed, structure type 5.",
+            body = DelistPageBytes,
+            content_type = "application/vnd.whitespace.delist-page",
+        ),
+        (
+            status = 400,
+            description = "`malformed`: the provider id is not 64 lowercase hex digits, or the \
+                           query is not one `after` with a decimal number.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`not_found`: the hub keeps no list for this provider, or `after` is \
+                           neither 0 nor the sequence number of an entry.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hosted_storage_off`: the hub runs without hosted storage, and so \
+                           without its grant key.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn get_delistings(
+    State(state): State<AppState>,
+    provider: PathParam,
+    RawQuery(query): RawQuery,
+) -> Result<Response, Failure> {
+    let provider = provider
+        .ok()
+        .and_then(|Path(text)| text::parse_hex(text.as_bytes()))
+        .map(ProviderId::from_bytes)
+        .ok_or_else(|| malformed("A provider id is 64 lowercase hex digits."))?;
+    let after = cursor(query.as_deref())
+        .ok_or_else(|| malformed("The query is after and a decimal number."))?;
+    let key = &hosted(&state)?.grant_key;
+    let page = store::delist_page(state.pool(), directory(&state)?, key, provider, after).await?;
+    Ok(([(header::CONTENT_TYPE, DELIST_PAGE)], page).into_response())
 }

@@ -1,6 +1,6 @@
 # 0005: Connecting a storage node to an account
 
-Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`), the node's HTTPS client and its reads of the hub's keys, and the upload check (`check_node` in `crates/ws-fetch`).
+Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`), the node's HTTPS client and its reads of the hub's keys, the upload check (`check_node` in `crates/ws-fetch`), and the delist list of each provider with its route.
 
 ## Decision
 
@@ -91,7 +91,6 @@ A node can lie in every answer it gives. It can say it stores what it dropped, a
 | `media/src/hosted.rs`, `fn fetch_object`, and the size question before it | Fetch through `ws-fetch`, which has `GET` and `POST` only |
 | `media/src/store.rs`, lease delivery and renewal | Deliver over HTTP, in the two steps above |
 | `media/src/store.rs`, erase and export | Include the upload target, the attempt counters and the previews |
-| `media.delisted` | A list per provider with sequence numbers, and its route |
 | `crates/modules/directory`, static providers | Read connected nodes through the trait, and keep their entries at start |
 
 ## Delisting and the law
@@ -99,7 +98,7 @@ A node can lie in every answer it gives. It can say it stores what it dropped, a
 The platform stays responsible for what the app shows (plan, "Storage providers", constraint 2). Three things enforce it:
 
 1. **The hub scans every object before publication.**
-2. **The node polls signed delist pages** (HTTP binding section 7.1), at least every five minutes. The feed and its route do not exist yet and come before any publication from a node. `ws-node` polls over HTTPS.
+2. **The node polls signed delist pages** (HTTP binding section 7.1), at least every five minutes. `ws-node` polls over HTTPS, and the hub serves a list to each provider that has one (`crates/modules/media/README.md`, "The list of each provider"). Step 9 opens a node's list with its provider record, before the first grant.
 3. **The app refuses delisted objects**, whatever the node serves. The hub names them with every manifest, and the app asks again before it shows an object it checked more than 24 hours ago (HTTP binding section 7.2).
 
 A node that is offline or hostile can serve the bytes without bound to anyone who asks it directly with the content id. It cannot make the app show them.
@@ -160,7 +159,7 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 4. **The fetcher.** Done.
 5. **`infra/` egress** for the fetcher (question 4).
 6. **The upload check as a library** over HTTPS and for a named account. Done: `check_node` in `crates/ws-fetch`. `ws-conformance` signs the same grant and lease and sends them over plain HTTP for a fixed account.
-7. **The delist feed per provider.** The node's HTTPS poll is done.
+7. **The delist feed per provider.** Done. No node has a list before step 9.
 8. **The preview store.**
 9. **The connection record**, `POST` and `DELETE /media/nodes`, the daily check, deletion and export. Needs 4 to 6.
 10. **The directory's read of connected nodes.** Needs 9.
