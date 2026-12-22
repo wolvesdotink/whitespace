@@ -143,6 +143,8 @@ export type StatementsPage = {
   readonly commentStatements: readonly Statement[];
   /** The statements about stories on the same page, newest first. */
   readonly storyStatements: readonly Statement[];
+  /** The statements about this account's profile on the same page, newest first. */
+  readonly profileStatements: readonly Statement[];
   readonly nextCursor: string | null;
 };
 
@@ -1813,14 +1815,21 @@ export class SessionController {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const { statements, comment_statements, story_statements, next_cursor } = answer.data;
+        const {
+          statements,
+          comment_statements,
+          story_statements,
+          profile_statements,
+          next_cursor,
+        } = answer.data;
         return {
           ok: true,
           value: {
             statements,
             commentStatements: comment_statements,
-            // A hub from before reports of stories sends no such list.
+            // A hub from before reports of stories or profiles sends no such list.
             storyStatements: story_statements ?? [],
+            profileStatements: profile_statements ?? [],
             nextCursor: next_cursor ?? null,
           },
         };

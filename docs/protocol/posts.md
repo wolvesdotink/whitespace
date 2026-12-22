@@ -250,7 +250,7 @@ Parsing, in this order:
 6. A manifest id with an algorithm byte other than `0x01`: `unsupported_algorithm`.
 7. Block count 0: `malformed`.
 8. Block count above 32: `over_limit`.
-9. Each block by section 8. After each block, for each original it names, in the order of its fields: `malformed` if the manifest flag is 0, and `malformed` if an earlier block, or an earlier field of the same block, names the same original (section 7.1). An image block names one original, a video block its video and its poster, an audio block its recording and its cover if it has one. A text block and an unsupported block (section 8.2) name none.
+9. Each block by section 8. After each block, for each original it names, in the order of its fields: `malformed` if the manifest flag is 0, and `malformed` if an earlier block, or an earlier field of the same block, names the same original, unless both are the cover of a recording (section 7.1). An image block names one original, a video block its video and its poster, an audio block its recording and its cover if it has one. A text block and an unsupported block (section 8.2) name none.
 10. The extension list, then no trailing bytes.
 
 A post with a manifest and no block that names an original is valid here, because a block this version does not know may show the manifest's media. The hub refuses such a post if no block uses the media (section 12).
@@ -263,9 +263,11 @@ A post carries no counts, no reference to likes, comments, views or followers, a
 
 ### 7.1 Decision: a post names each original once
 
-An original has one place in a post. It is reused, and the post `malformed`, when two fields of the post's supported blocks hold the same content id, whatever each field shows it as: two image blocks, an image block and a poster, two recordings with one cover, or the video and the poster of one block. So each original has one frame and one alt text, and a delisted original empties one place.
+An original has one place in a post. It is reused, and the post `malformed`, when two fields of the post's supported blocks hold the same content id, whatever each field shows it as: two image blocks, an image block and a poster, an image block and a cover, or the video and the poster of one block.
 
-Rejected alternative: let several blocks share a poster or a cover. An album of recordings would then need its cover once, and here it carries the cover on one recording, or a copy with other bytes on each. But a picture could then stand in one post under two alt texts, and the rule would need a list of which fields may share.
+One exception: several recordings may name the same cover. The recordings of an album have one cover, and each block shows it with its own alt text. A delisted cover then goes from each of them.
+
+Rejected alternative: no exception. An album would then carry its cover on one recording, or a copy with other bytes on each, and a later version could not allow it: readers already installed would refuse the post. Also rejected: let any fields share. A post has no use for the same picture twice, and the format never allowed it for images.
 
 ## 8. Blocks
 

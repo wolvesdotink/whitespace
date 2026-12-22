@@ -67,13 +67,16 @@ impl Block {
     /// The originals the block names, each with what the block shows it as.
     /// A text block and an unsupported block name none.
     pub(crate) fn originals(&self) -> impl Iterator<Item = (ContentId, MediaUse)> {
+        let image = |id| Some((id, MediaUse::Image));
         let (medium, picture) = match self {
             Self::Text(_) | Self::Unsupported(_) => (None, None),
-            Self::Image(block) => (None, Some(block.original)),
-            Self::Video(block) => (Some((block.original, MediaUse::Video)), Some(block.poster)),
-            Self::Audio(block) => (Some((block.original, MediaUse::Audio)), block.cover()),
+            Self::Image(block) => (None, image(block.original)),
+            Self::Video(block) => (Some((block.original, MediaUse::Video)), image(block.poster)),
+            Self::Audio(block) => (
+                Some((block.original, MediaUse::Audio)),
+                block.cover().map(|id| (id, MediaUse::Cover)),
+            ),
         };
-        let picture = picture.map(|id| (id, MediaUse::Image));
         medium.into_iter().chain(picture)
     }
 
@@ -105,8 +108,10 @@ impl Block {
 /// What a block shows an original as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MediaUse {
-    /// An image, the poster of a video or the cover of a recording.
+    /// An image or the poster of a video.
     Image,
+    /// The cover of a recording, which other recordings may share.
+    Cover,
     /// The video of a video block.
     Video,
     /// The recording of an audio block.
@@ -118,7 +123,7 @@ impl MediaUse {
     /// 10.2 of the specification.
     pub(crate) fn takes(self, media_type: MediaType) -> bool {
         match self {
-            Self::Image => media_type.is_image(),
+            Self::Image | Self::Cover => media_type.is_image(),
             Self::Video => matches!(media_type, MediaType::Mp4 | MediaType::QuickTime),
             Self::Audio => media_type == MediaType::AudioMp4,
         }

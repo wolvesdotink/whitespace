@@ -300,8 +300,8 @@ impl Post {
     /// # Errors
     ///
     /// - [`Error::Malformed`] if `blocks` is empty, names an original
-    ///   while `manifest` is `None`, or names the same original twice, in
-    ///   two blocks or as the video and the poster of one.
+    ///   while `manifest` is `None`, or names the same original twice,
+    ///   other than as the cover of several recordings.
     /// - [`Error::OverLimit`] for more than [`MAX_POST_BLOCKS`] blocks.
     pub fn new(
         account: AccountId,
@@ -483,14 +483,18 @@ fn check_count(count: usize) -> Result<(), Error> {
 
 /// Checks a block against the blocks before it: each original it names
 /// needs a manifest, and no earlier block and no other field of this one
-/// names it.
+/// names it. Only recordings share a cover.
 fn check_block(before: &[Block], block: &Block, has_manifest: bool) -> Result<(), Error> {
-    for (i, (original, _)) in block.originals().enumerate() {
+    for (i, (original, used)) in block.originals().enumerate() {
         let mut earlier = before
             .iter()
             .flat_map(Block::originals)
             .chain(block.originals().take(i));
-        if !has_manifest || earlier.any(|(other, _)| other == original) {
+        if !has_manifest
+            || earlier.any(|(other, other_use)| {
+                other == original && (used, other_use) != (MediaUse::Cover, MediaUse::Cover)
+            })
+        {
             return Err(Error::Malformed);
         }
     }
@@ -849,10 +853,12 @@ impl Verified<Post> {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU32;
+
     use ws_crypto::SignatureAlgorithm;
 
     use super::*;
-    use crate::post::{AspectRatio, ImageBlock, SignedPost, TextBlock};
+    use crate::post::{AspectRatio, AudioBlock, ImageBlock, SignedPost, TextBlock};
 
     /// A post payload written by hand: version 1, no language, no label,
     /// a manifest if `manifest`, the `blocks` as raw bytes, and no
@@ -1138,6 +1144,20 @@ mod tests {
             Err(Error::Malformed)
         );
         assert!(Post::new(account, now, manifest, vec![image(b"a"), image(b"b")]).is_ok());
+        // An album shows its cover beside each recording, and nowhere else.
+        let track = |seed: &[u8], cover: &[u8]| {
+            let track = AudioBlock::new(ContentId::of(seed), NonZeroU32::MIN, "x").unwrap();
+            Block::Audio(track.with_cover(ContentId::of(cover), "").unwrap())
+        };
+        for (blocks, allowed) in [
+            (vec![track(b"1", b"c"), track(b"2", b"c")], true),
+            (vec![track(b"1", b"c"), track(b"1", b"c")], false),
+            (vec![track(b"1", b"c"), image(b"c")], false),
+            (vec![track(b"1", b"1")], false),
+        ] {
+            let post = Post::new(account, now, manifest, blocks);
+            assert_eq!(post.err(), (!allowed).then_some(Error::Malformed));
+        }
         // A manifest without image blocks is allowed: unsupported blocks
         // may show its media.
         assert!(Post::new(account, now, manifest, vec![text()]).is_ok());

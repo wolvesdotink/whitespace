@@ -14,7 +14,8 @@ use crate::store::{self, Named};
 
 /// Writes the account's own reports, by report id, then its own
 /// complaints, by complaint id, each with what the account wrote, then
-/// its appeals, by case id, each with its decision. The format is in the
+/// its appeals, by case id, each with its decision, then the words of its
+/// profile that a decision removed, by case id. The format is in the
 /// crate README.
 pub(crate) struct ReportsExport;
 
@@ -49,18 +50,23 @@ async fn write(
                 "name": name,
                 "email": email,
             });
+            let account = content.author.map(|account| crate::hex(account.as_bytes()));
             let ids = match content.named {
-                Named::Post(id) => vec![("post_id", id)],
+                Named::Post(id) => vec![("post_id", Some(id.to_text()))],
                 Named::Comment {
                     comment_id,
                     post_id,
-                } => vec![("post_id", post_id), ("comment_id", comment_id)],
-                Named::Story(id) => vec![("story_id", id)],
+                } => vec![
+                    ("post_id", Some(post_id.to_text())),
+                    ("comment_id", Some(comment_id.to_text())),
+                ],
+                Named::Story(id) => vec![("story_id", Some(id.to_text()))],
+                Named::Profile(_) => vec![("account", account)],
             };
             if let Some(data) = data.as_object_mut() {
                 data.extend(
                     ids.into_iter()
-                        .map(|(name, id)| (name.to_owned(), id.to_text().into())),
+                        .map(|(name, id)| (name.to_owned(), id.into())),
                 );
             }
             sink.record("report", &data).await?;
@@ -130,6 +136,28 @@ async fn write(
             Some(row) if i64::try_from(page.len()) == Ok(store::BATCH) => {
                 after.clone_from(&row.0);
             }
+            _ => break,
+        }
+    }
+    let mut after = Vec::new();
+    loop {
+        let page = store::export_removed_profiles(conn, account, &after)
+            .await
+            .map_err(export_error)?;
+        for (case_id, handle, display_name, bio, decided_at) in &page {
+            let data = json!({
+                "case_id": crate::hex(case_id),
+                "handle": handle,
+                "display_name": display_name,
+                "bio": bio,
+                "decided_at": decided_at,
+            });
+            sink.record("removed_profile", &data).await?;
+        }
+        match page.last() {
+            Some(row) if i64::try_from(page.len()) == Ok(store::BATCH) => {
+                after.clone_from(&row.0);
+            }
             _ => return Ok(()),
         }
     }
@@ -153,7 +181,8 @@ impl AccountExport for ReportsExport {
 }
 
 /// The handler of `identity.account_deleted`: takes the account off the
-/// cases about its content, its reports and its complaints, which all stay.
+/// cases about its content, its reports and its complaints, which all stay,
+/// without the words of its profile.
 /// The name is older than the first and the last and stays, since
 /// deliveries are kept by it.
 pub(crate) fn unlink_on_deletion() -> Subscription {
