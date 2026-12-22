@@ -99,6 +99,7 @@ fn a_file_that_is_no_plain_sound_is_refused() {
         ("a fill element past the frame", FRAME, with(bits("110 0010 00000000"))),
         ("data past the frame", FRAME, with(bits("100 0000 1 00000001"))),
         ("an empty frame", FRAME, with(Vec::new())),
+        ("a frame with an ADTS header", FRAME, with(vec![0xFF, 0xF1, 0x50, 0x80, 0x01, 0x7F, 0xFC, 0x21])),
         ("a frame over the room of a decoder", Refusal::OverLimit(Limit::UnitSize), with(vec![0; 2 * 768 + 1])),
         ("no sound", Refusal::NoAudioTrack, fixture("no_audio.mp4")),
         ("two sounds", Refusal::MultipleAudioTracks, edited(&copy, |f| f.at("moov").repeat(b"trak"))),

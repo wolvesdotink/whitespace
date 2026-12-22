@@ -60,11 +60,12 @@ A sample is one raw data block of AAC: a row of elements, each after three bits 
 | Fill (6), data stream (4) | what it holds becomes zeros; its length stays | stays, unread |
 | Program config (5), which may hold a comment | a refusal | stays, unread |
 | Coupling channel (2), bass channel (3) | a refusal: mono and stereo have none | stays, unread |
-| One channel (0), a pair (1), end (7) | the walk stops here | |
+| One channel (0), a pair (1) | the walk stops here | |
+| End (7) | zeros up to the next byte, and a refusal if more follows, as in a frame with an ADTS header | what follows stays, unread |
 
 ffmpeg writes its name and version into a fill element at the start of the first frame and of every 256th, and the zeros take their place.
 
-**What stays.** Whatever follows the first element of a channel: fill and data stream elements there, and bytes after the end mark. An encoder pads with them, one with spectral band replication puts its data there, and any tool could write text. Where the sound ends shows only after its Huffman codes are decoded, which needs the code books and band tables of the standard, the larger part of a decoder. Decision 38 says why it is not here.
+**What stays.** Whatever follows the first element of a channel: fill and data stream elements there, and bytes after the end mark behind them. An encoder pads with them, one with spectral band replication puts its data there, and any tool could write text. Where the sound ends shows only after its Huffman codes are decoded, which needs the code books and band tables of the standard, the larger part of a decoder. Decision 38 says why it is not here.
 
 ## The segments and the playlists
 
@@ -132,7 +133,7 @@ Every leaf holds its fields and no byte more. Inside `moov` a box states its siz
 
 H.264 Baseline, Main or High profile at 8 bits and 4:2:0, progressive only, with optional AAC-LC audio (mono or stereo), in MP4 or QuickTime. One video track and at most one audio track.
 
-As audio: one track of AAC-LC at any rate of its table from 7,350 to 96,000 Hz, mono or stereo, in the same containers. Voice recorders of phones and the common tools export that. HE-AAC, xHE-AAC, Apple Lossless and more than two channels are refused as `unsupported_audio`, MP3, WAV, FLAC and Ogg files as no MP4 at all. The app can tell a person to export as AAC in an M4A file.
+As audio: one track of AAC-LC at any rate of its table from 7,350 to 96,000 Hz, mono or stereo, in the same containers. Voice recorders of phones and the common tools export that. xHE-AAC, Apple Lossless, more than two channels and HE-AAC that its header names are refused as `unsupported_audio`, MP3, WAV, FLAC and Ogg files as no MP4 at all. HE-AAC whose header says AAC-LC passes as that, and its extra data stays. The app can tell a person to export as AAC in an M4A file.
 
 ## Refusals
 
@@ -140,8 +141,8 @@ As audio: one track of AAC-LC at any rate of its table from 7,350 to 96,000 Hz, 
 |---|---|
 | `io_error` | Could not read the input, write the copy or store an object |
 | `truncated` | The file ends before the box structure does |
-| `malformed` | A structural fault: bad box size, missing required box, duplicate box, trailing bytes, tables that disagree, a zero duration, bad SPS or ESDS, dimension mismatch; for `clean_copy` and `inspect` also a sample whose units or payloads do not fill it, without a slice, or with a parameter set that `avcC` does not hold, and a frame of sound that ends within an element; for `clean_copy` also an edit that shows no sample; for `clean_copy` and `inspect` also durations that disagree |
-| `over_limit` | File size, duration, bitrate, sync gap, dimensions or moov size exceeded; for `clean_copy` and `inspect` also a time that 32 bits cannot hold, a unit or a frame of sound that is too long, and a video of too many segments |
+| `malformed` | A structural fault: bad box size, missing required box, duplicate box, trailing bytes, tables that disagree, a zero duration, bad SPS or ESDS, dimension mismatch; for `clean_copy` and `inspect` also a sample whose units or payloads do not fill it, without a slice, or with a parameter set that `avcC` does not hold, and a frame of sound that ends within an element or goes on after an end mark with no sound before it; for `clean_copy` also an edit that shows no sample; for `clean_copy` and `inspect` also durations that disagree |
+| `over_limit` | File size, duration, bitrate, sync gap, dimensions or moov size exceeded; for `clean_copy` and `inspect` also a time that 32 bits cannot hold, a unit or a frame of sound that is too long, and a file of too many segments |
 | `fragmented` | `moof` at the top level or `mvex` inside `moov` |
 | `no_video_track` | No track with handler type `vide` in a video |
 | `no_audio_track` | No track with handler type `soun` in an audio file |

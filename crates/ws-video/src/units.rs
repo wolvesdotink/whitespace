@@ -349,8 +349,17 @@ fn blank_front(frame: &mut [u8]) -> Result<(), Refusal> {
     loop {
         let kind = number(frame, &mut at, 3)?;
         let bytes = match kind {
-            // One channel, a pair of channels, or the end.
-            0 | 1 | 7 => return Ok(()),
+            // One channel, or a pair of channels.
+            0 | 1 => return Ok(()),
+            // The end, with nothing behind it but the bits up to the next
+            // byte. A frame with an ADTS header reads as one with more.
+            7 => {
+                let rest = at.next_multiple_of(8).saturating_sub(at);
+                if at.saturating_add(rest) != frame.len().saturating_mul(8) {
+                    return Err(FRAME);
+                }
+                return blank(frame, &mut at, rest);
+            }
             4 => {
                 number(frame, &mut at, 4)?; // which stream
                 let aligned = number(frame, &mut at, 1)? == 1;

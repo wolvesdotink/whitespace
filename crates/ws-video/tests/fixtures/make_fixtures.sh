@@ -283,7 +283,7 @@ PYEOF
 
 echo ""
 echo "Verifying valid fixtures decode:"
-for f in good.mp4 no_audio.mp4 quicktime.mov rotated.mp4 co64.mp4 over_dimension.mp4; do
+for f in good.mp4 no_audio.mp4 quicktime.mov rotated.mp4 co64.mp4 over_dimension.mp4 sound.m4a; do
   printf "  %s: " "$f"
   if ffmpeg -v error -i "$f" -f null - 2>&1; then
     echo "ok"
