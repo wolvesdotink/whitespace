@@ -299,6 +299,24 @@ async function hiddenHeight(page: Page): Promise<number> {
   });
 }
 
+/**
+ * Waits until the page has drawn a frame. The first call of an intersection
+ * observer comes with one, also while a test holds the page's clock, where
+ * `requestAnimationFrame` never fires.
+ */
+async function nextFrame(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        const observer = new IntersectionObserver(() => {
+          observer.disconnect();
+          done();
+        });
+        observer.observe(document.documentElement);
+      }),
+  );
+}
+
 /** How many times a full-height shot makes the viewport taller before it gives up. */
 const GROWTHS = 4;
 
@@ -319,9 +337,8 @@ async function shootFullHeight(page: Page, path: string): Promise<void> {
     for (let growth = 0; growth < GROWTHS && hidden > 0; growth++) {
       height += hidden;
       await page.setViewportSize({ width: viewport.width, height });
-      await page.evaluate(
-        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-      );
+      await nextFrame(page);
+      await nextFrame(page);
       hidden = await hiddenHeight(page);
     }
     await expect
