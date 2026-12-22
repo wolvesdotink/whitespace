@@ -8,13 +8,14 @@ use std::sync::OnceLock;
 use proptest::prelude::*;
 use proptest::sample::Index;
 use support::*;
-use ws_crypto::SigningKey;
+use ws_crypto::{ContentHash, SigningKey};
 use ws_protocol::{
     AccountId, Error, Extension, KeyId, StructureType, UnixTime,
     identity::{
         AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
-        HttpRequest, RequestNonce, RequestSignature, SignOut, SignedAccountDeletion,
-        SignedDeviceCertificate, SignedDeviceRevocation, SignedMlsKeyCertificate, SignedSignOut,
+        DeviceState, HttpRequest, RequestNonce, RequestSignature, RootKeyChange,
+        RootKeyChangeFields, SignOut, SignedAccountDeletion, SignedDeviceCertificate,
+        SignedDeviceRevocation, SignedMlsKeyCertificate, SignedRootKeyChange, SignedSignOut,
     },
     post::KeyStatus,
 };
@@ -26,7 +27,7 @@ const SIGNING_CASES: u32 = 24;
 fn cached(name: &'static str) -> &'static SigningKey {
     static KEYS: OnceLock<Vec<(&'static str, SigningKey)>> = OnceLock::new();
     let keys = KEYS.get_or_init(|| {
-        ["root", "device", "other-device", "hub"]
+        ["root", "other-root", "device", "other-device", "hub"]
             .into_iter()
             .map(|n| (n, identity_key(n)))
             .collect()
@@ -103,6 +104,36 @@ fn account_deletion() -> impl Strategy<Value = AccountDeletion> {
         .with_extensions(ext)
         .unwrap()
     })
+}
+
+/// What a root key change states, with its devices in the order of a
+/// payload.
+fn root_key_change() -> impl Strategy<Value = RootKeyChangeFields> {
+    let state = any::<bool>().prop_map(|on| {
+        if on {
+            DeviceState::GoesOn
+        } else {
+            DeviceState::Ended
+        }
+    });
+    let devices = prop::collection::btree_map(any::<[u8; 32]>(), state, 0..6);
+    let previous = any::<Option<[u8; 32]>>();
+    (any::<[u8; 16]>(), previous, time(), devices, extensions()).prop_map(
+        |(account, previous, signed_at, mut devices, extensions)| {
+            devices.insert([0x77; 32], DeviceState::GoesOn);
+            RootKeyChangeFields {
+                account: AccountId::from_bytes(account),
+                audience: audience(),
+                previous_change: previous.map(|hash| ContentHash::from_bytes(&hash).unwrap()),
+                signed_at,
+                devices: devices
+                    .into_iter()
+                    .map(|(id, s)| (KeyId::from_bytes(id), s))
+                    .collect(),
+                extensions,
+            }
+        },
+    )
 }
 
 fn flip_bit(bytes: &mut [u8], index: Index, bit: u8) {
@@ -216,6 +247,33 @@ proptest! {
         let mut bytes = signed.as_bytes().to_vec();
         flip_bit(&mut bytes, index, bit);
         prop_assert!(!opens_as_anything(&bytes, &d.account()));
+    }
+
+    /// The old root key signs the changed payloads again, so only the
+    /// parser and the new root key's acceptance stand against them.
+    #[test]
+    fn root_key_change_round_trips_and_its_payload_resists_the_old_root_key(
+        fields in root_key_change(), index in any::<Index>(), bit in 0u8..8,
+    ) {
+        let old = cached("root");
+        let verify = |signed: &SignedRootKeyChange| {
+            signed.verify(old.verifying_key(), &fields.account, &audience(), now())
+        };
+        let signed = RootKeyChange::sign(fields.clone(), old, cached("other-root")).unwrap();
+        let verified = verify(&signed).unwrap();
+        prop_assert_eq!(verified.contents().fields(), &fields);
+        let payload = verified.contents().to_payload_bytes().unwrap();
+        let again = |payload: Vec<u8>| {
+            let bytes = EnvelopeSpec::new(StructureType::RootKeyChange, payload, old).build();
+            SignedRootKeyChange::from_bytes(&bytes).and_then(|s| verify(&s)).map(|_| ())
+        };
+        prop_assert_eq!(again(payload.clone()), Ok(()));
+        prop_assert_eq!(again([&payload[..], &[0]].concat()), Err(Error::Malformed));
+        let cut = payload[..index.index(payload.len()).max(1)].to_vec();
+        prop_assert_eq!(again(cut), Err(Error::Malformed));
+        let mut flipped = payload;
+        flip_bit(&mut flipped, index, bit);
+        prop_assert!(again(flipped).is_err());
     }
 
     #[test]

@@ -4,7 +4,7 @@ Status: draft, 2026-12-12. The reference implementation is the `directory` modul
 
 This document defines how a verifier learns which keys belong to whom: the hub's own keys, the device keys and root key of each account, and the identity key and addresses of each storage provider. Every answer is a signed statement that a verifier checks itself. It is written so that anyone can build a hub, an app or a verifier from this text alone, under any licence, without our code.
 
-It covers what is signed, how it is encoded, how it is verified and how fresh it must be. It does not cover the HTTP API that carries the answers. Section 13 states what that binding must carry. Root key rotation, recovery after a compromise and key transparency are not part of version 1; section 18 lists them.
+It covers what is signed, how it is encoded, how it is verified and how fresh it must be. It does not cover the HTTP API that carries the answers. Section 13 states what that binding must carry. Recovery of an account whose root key is lost, and key transparency, are not part of version 1; section 18 lists them. Root key changes (section 8.6, and what refers to it) are designed and not built: identity section 19 gives the order of building them.
 
 The storage protocol, `docs/protocol/storage.md`, the identity protocol, `docs/protocol/identity.md`, and the posts protocol, `docs/protocol/posts.md`, are the companion documents. This document reuses their conventions, their envelope and their error codes, and refers to their sections as "storage section N", "identity section N" and "posts section N". Storage section 12 lists what a directory must answer and the requirements it must meet. This document is that directory.
 
@@ -90,15 +90,17 @@ The hub holds the directory key, so it can sign any answer. It can:
 - give a verifier that has not pinned an account a root key of its own choice, and with it device keys of its own (section 8.4);
 - give different verifiers different answers, for example the true root key to the account's own devices and a false one to new viewers (section 8.4);
 - withhold answers, so that verifiers refuse what depends on them;
+- withhold a root key change, so that verifiers go on with the old root key, and refuse what new devices of the account sign;
+- with a root key of the account that was replaced, for example from an old recovery phrase someone found, lead a verifier that pinned that key and has not seen the change to a root key of its own choice;
 - list false addresses for a provider.
 
 It cannot:
 
 - make a device key act for an account whose root key a verifier has pinned: the certificate inside every answer is checked with the pinned root key;
-- make a verifier that has pinned a root key accept another one (section 8.2);
+- make a verifier that has pinned a root key accept another one without a root key change that the pinned key signed (sections 8.2 and 8.6);
 - claim that a device key is revoked when it is not: an answer with a revocation carries the revocation envelope, signed by the root key or by the device key, and the verifier checks it;
 - tie a revocation of one device key to another device key: `revocation_mismatch` (section 11.3);
-- make a verifier that authenticated a revocation treat the key as active for that account again (section 10.4);
+- make a verifier that authenticated a revocation treat the key as active for that account again (section 10.4), with one exception. A hub that kept a root key change back can serve it later. A device revocation signed by the root key it replaces then stops counting for a device the change lists as going on (section 11.3). An honest hub never records such a change after the revocation (identity section 9.6);
 - make a verifier accept an answer older than the freshness bound (section 10);
 - move content: a provider address is a location hint, and content ids keep integrity (storage section 6.5).
 
@@ -281,7 +283,7 @@ Rejected alternative: the latest certificate decides. A network attacker could r
 
 ### 7.1 Decision: one key per answer, no signed negative answers
 
-Each key standing answer is about one device key. An answer for several keys is several answers side by side. That lets the hub sign each key once per serving interval, whoever asks and in whatever combination, and lets caches keep answers per key. Asking for every key of an account gives every answer for that account. It costs one ML-DSA-65 signature per device key per 12 hours, which the hub can afford.
+Each key standing answer is about one device key. An answer for several keys is several answers side by side. That lets the hub sign each key once per serving interval, whoever asks and in whatever combination, and lets caches keep answers per key. Asking for every key of an account gives every answer for that account, up to a cap: a hub MAY refuse a request for which it would have to sign too many. The reference hub signs at most 256 for one request and then answers 503. Asked again, it goes on with the rest. An answer costs one ML-DSA-65 signature per device key per 12 hours, which the hub can afford.
 
 A "no such key" answer is not signed. A verifier that gets no answer for a key treats it as a key the directory does not list, which is refused with `wrong_signer` wherever a lookup needs a key. A signed negative answer would only prove that the hub chose to deny the key, which a hub can do by withholding as well.
 
@@ -303,7 +305,7 @@ Structure type 49, signed by the hub directory key. The payload has these fields
 | certificate | embedded envelope | the device certificate (identity section 8), exactly as the hub recorded it |
 | revoked | `u8` | 0 no revocation recorded, 1 revoked |
 | revoked at | `u64` | only if revoked is 1: R, not before certified at, not after answered at |
-| revocation | embedded envelope | only if revoked is 1: the device revocation or sign-out (identity section 9), exactly as the hub recorded it |
+| revocation | embedded envelope | only if revoked is 1: the device revocation, the sign-out or the root key change (identity section 9) that ended the key, exactly as the hub recorded it |
 | extensions | extension list | storage section 6.6 |
 
 The answer states that at the answered at, the hub had recorded this certificate for this account at certified at, and either no revocation of its device key, or this revocation at R. The device key is the one in the certificate, and the answer is about it. The hub MUST put the first revocation it recorded for the key in the answer, with its R (identity section 9.4).
@@ -314,7 +316,7 @@ Parsing, in this order:
 2. The account, answered at and certified at fields. Certified at after answered at: `malformed`.
 3. The certificate as an embedded envelope (section 5.3).
 4. Revoked other than 0 or 1: `malformed`.
-5. If revoked is 1: the revoked at field. Before certified at or after answered at: `malformed`. Then the revocation as an embedded envelope. A structure type other than 17 (device revocation) or 18 (sign-out): `wrong_structure_type`.
+5. If revoked is 1: the revoked at field. Before certified at or after answered at: `malformed`. Then the revocation as an embedded envelope. A structure type other than 17 (device revocation), 18 (sign-out) or 20 (root key change): `wrong_structure_type`.
 6. The extension list, then no trailing bytes.
 
 The certificate's structure type is checked when it is verified (section 11.3).
@@ -342,17 +344,17 @@ A verifier keeps a pin for each account it cares about: the account id and the r
 
 1. If it holds no pin for the account, it pins the statement's root key.
 2. If it holds a pin with the same root key, nothing changes.
-3. If it holds a pin with another root key: `root_key_changed`. The pin stays as it was.
+3. If it holds a pin with another root key, it applies section 8.6. Unless the root key changes there lead from the pinned key to the statement's, the answer is `root_key_changed`, and the pin stays as it was.
 
 Verifying again at pinning time matters for a statement the verifier kept: one that verified before the verifier learned that its signer was retired or revoked pins nothing afterwards. Comparing the account matters for a statement the hub or a network attacker gives in reply to a lookup for another account: a valid statement for account B never becomes a pin for account A.
 
-A verifier MUST NOT replace a pin because of a root key statement. Version 1 has no root rotation, so a changed root key is either a hub that lies or a hub that was compromised, or an account holder who lost the root key and made a new account. The app shows the conflict to the user, and does not verify anything of the account with the new key.
+A verifier MUST NOT replace a pin because of a root key statement alone. A changed root key without the changes that lead to it is a hub that lies, a hub that was compromised, or an answer from which someone on the path removed them. The app asks again, then shows the conflict to the user, and does not verify anything of the account with the new key.
 
 A viewer SHOULD pin the root key of every account it follows, when it follows. It MAY pin any account whose posts it shows. It MUST verify every device certificate with the pinned root key (section 11.3), and an account without a pin gives `wrong_signer` at a key standing answer.
 
 ### 8.3 The account's own devices
 
-A device knows the root key of its own account: the root key signed its device certificate, so the device knows the root key's key id from the certificate's signer key id, and the root key itself from enrolment. A device SHOULD fetch the root key statement of its own account at least once a day and check it against that key id, and SHOULD fetch the key standing answers of its account and show the user every device key it does not know. A statement with another root key, or a device key the user did not add, is shown to the user at once.
+A device knows the root key of its own account: the root key signed its device certificate, so the device knows the root key's key id from the certificate's signer key id, and the root key itself from enrolment. A device SHOULD fetch the root key statement of its own account at least once a day and check it against that key id, and SHOULD read the hub's list of the account's device keys (identity section 9.7) and show the user every one it does not know. It does not ask for the key standing answers of all of them, because a thief who adds devices can push them over the cap of section 7.1. A statement with another root key, or a device key the user did not add, is shown to the user at once.
 
 This is how version 1 makes a change of root key visible to the account's devices, as identity section 18 asks. It does not make the change visible to every verifier: the hub can show the true root key to the account's devices and another one to others.
 
@@ -369,6 +371,34 @@ Storage section 12 asks that viewers learn an account's root key in a way the hu
 ### 8.5 What key transparency would add
 
 A transparency log would hold every root key statement the hub ever made, in an append-only structure that anyone can audit. Each answer would carry a proof that it is in the log, and verifiers and the account's own devices would compare the log heads they see. A hub that showed two different root keys for one account would have to put both in the log, where the account's own devices would find the false one, or fork the log, which comparing heads exposes. That closes the split view and the first-contact gap, and makes every change of root key visible to everyone, as identity section 18 asks. It needs a log format, proofs in answers, and a way for verifiers to compare heads. Version 1 leaves all of it to a later version (section 18).
+
+### 8.6 Root key changes
+
+A pin is a chain: the root keys an account had, in order, and the root key changes (identity section 9.6) between them. The last key is the current one, and sections 8.2 and 11.4 mean it when they say the pinned root key. An account whose root key never changed has a chain of one key and no change.
+
+The hub serves, next to the root key statement of an account, every change it recorded for the account, oldest first, each envelope as recorded. The hub signs nothing about them: each carries the signatures of both root keys.
+
+A verifier that gets a statement for an account, and changes with it, first verifies the statement (section 11.4). Then:
+
+1. The statement names the pinned root key: the pin stays. A chain pinned without changes, such as the own root key that a device pinned from the phrase, takes the served ones by steps 3 to 5 and 7. If they fail, it stays without them.
+2. The statement names an earlier key of the pinned chain: the statement is older than what the verifier knows. It counts as no answer, `expired`, and the pin stays.
+3. More than 32 changes: `over_limit`. No changes, with another key pinned: `root_key_changed`.
+4. It verifies each change by identity section 9.6, with the old root key the change itself names, the account, and the hub root key's id as the audience. An error there is the error here.
+5. Each change after the first names as old root key the new root key of the one before, and as previous change the BLAKE3 of its envelope; the first names 32 zero bytes. No root key appears twice. The last new root key is the one the statement names. Otherwise: `broken_chain`.
+6. With a pin that has changes, they are the first of the served ones, byte for byte. With a pin without changes, the pinned key is a root key of the served chain, at any place: it signed the change after it, which names the one before by its hash, or it accepted the last one. Otherwise: `root_key_changed`.
+7. It replaces the pinned chain with the served one, checks its revocation evidence for the account again by steps 7 and 8 of section 11.3, drops what fails, and stores all of it in one write, before it uses the new key.
+
+With no pin, steps 3 to 5 and 7 apply, and the verifier pins the whole chain. A chain from a first contact is worth what the root key in the statement is worth (section 8.4).
+
+A verifier fetches the statement and the changes again when a certificate or a revocation in an answer fails with `wrong_signer` for an account it pinned, once for each answer. An account's own device does so once a day (section 8.3), with the root key it pinned for itself in place of the signer of its certificate.
+
+What a viewer sees. If the changes verify, nothing: a new phrase is the account holder's own business. Without them, the viewer keeps the old root key. What devices that went on have signed verifies as before, because their certificates are of the old key. What a device signed that joined after the change does not, and the app says "We cannot check this right now." instead of showing it.
+
+What a hub can forge. At first contact, what it can today: a root key of its own, with devices, and now also a history of its own for it, which adds nothing. Against a verifier that pinned the current root key, nothing: the newest change commits to every earlier one and to every device in them. Against a verifier that pinned a replaced key and has not seen the change: a false change, if the hub has that key's phrase. A hub that is honest once, while the verifier asks, ends this. The reference app keeps the pins of other accounts only until it closes (`#newOthersPins` in `apps/mobile/src/session/controller.ts`), so for it each start is a first contact, and only the account's own pin lasts.
+
+Two different changes signed by one root key show that somebody besides the holder had the phrase, or that the holder tried twice. The hub records one of them (identity section 9.6). A verifier keeps the one it took first.
+
+Decision: the hub serves the changes beside the statement. Rejected alternatives: the chain inside the statement, which the hub would sign and send again twice a day, up to 1.8 MB for what does not change; only the changes after the verifier's pin, which tells the hub what each verifier has pinned; and telling followers of a change, which would make a person's security precaution public.
 
 ## 9. Providers
 
@@ -476,7 +506,7 @@ By step 4, a device key is left out when the answers that passed step 2 name mor
 
 Post verification MUST resolve signer standing from the current keyring and authenticated answers using the same now as the post verification, and MUST refuse a signer when its standing cannot be authenticated at that time.
 
-A verifier MUST keep authenticated device revocation evidence across restarts and MUST NOT treat that device key as active for that account on the strength of a later lookup or a replay. If it lacks fresh standing that accounts for the known revocation, it MUST omit the key.
+A verifier MUST keep authenticated device revocation evidence across restarts and MUST NOT treat that device key as active for that account on the strength of a later lookup or a replay. Only a root key change that it verified can end what a device revocation proves, as section 11.3 says. If it lacks fresh standing that accounts for the known revocation, it MUST omit the key.
 
 Posts section 11 asks for "signature-authenticated key standing within the directory's freshness bound for that signer, including when the hub supplies the answer directly". These steps meet that duty. The reference implementation offers them as `DirectoryState::verify_published_post`, which takes the raw record, post and manifest, the signed key standing answers and one now, and as `DirectoryState::resolve` for inspecting the standing at a time. Its `DirectoryAnswers` value, which post verification takes underneath, is built from raw answers only through `DirectoryAnswers::from_hub_records`, the trusted path for the hub's own records.
 
@@ -485,7 +515,7 @@ Posts section 11 asks for "signature-authenticated key standing within the direc
 A verifier keeps four things durably and loads them again after a restart:
 
 - every hub key certificate it added to its keyring (section 6.5);
-- its root key pins (section 8.2);
+- its root key pins, each with its chain of changes (sections 8.2 and 8.6);
 - its clock floor (section 1);
 - its revocation evidence: for each account and device key it learned was revoked, a key standing answer whose embedded envelopes prove the revocation, the answers it keeps as candidates for R, and the record of candidates it dropped above four. Each stored answer records whether it is the proof, a candidate, or both: the proof can be an answer the third rule below dropped, and restoring it as a candidate would let a restarted verifier use an R that the bound holds back.
 
@@ -505,7 +535,7 @@ The record of the third rule is needed because a dropped candidate can outlive t
 
 An honest hub reports the first R it recorded in every answer for a key (section 7.2), so a verifier that refreshes its answers keeps one candidate per directory key.
 
-When it loads evidence after a restart, a verifier checks the embedded certificate and revocation by steps 6 to 8 of section 11.3 against its pins, and keeps the fact even if the answer is stale or its hub signature fails. A stored proof record establishes the revocation fact and carries any dropped-candidate bound. An answer is eligible for restoration as a candidate only if it was stored as a candidate and either passes section 11.3 at now or fails only because its signer's certificate validity has ended. A candidate of the second kind counts only once it passes section 11.3, after the verifier learns a renewal while the answer is fresh. It loads its keyring, pins and floor before its evidence. A verifier that loses its stored state loses its evidence with it, as it loses its pins (section 8.4).
+When it loads evidence after a restart, a verifier checks the embedded certificate and revocation by steps 6 to 8 of section 11.3 against its pins, whose chains keep the replaced root keys (section 8.6), and keeps the fact even if the answer is stale or its hub signature fails. A stored proof record establishes the revocation fact and carries any dropped-candidate bound. An answer is eligible for restoration as a candidate only if it was stored as a candidate and either passes section 11.3 at now or fails only because its signer's certificate validity has ended. A candidate of the second kind counts only once it passes section 11.3, after the verifier learns a renewal while the answer is fresh. It loads its keyring, pins and floor before its evidence. A verifier that loses its stored state loses its evidence with it, as it loses its pins (section 8.4).
 
 The verifier MUST restore stored revocation evidence, including answer roles and dropped-candidate bounds, only from local state it trusts to be intact and current. It MUST NOT restore such evidence from a directory response or other untrusted input. The embedded envelopes authenticate the revocation fact, and the verifier trusts the stored record for the bound. Nothing signs the record: a changed record can relax the bound, so that a later R counts while a dropped candidate still passes section 11.3, or tighten it, so that the device key is left out until a deadline of the changer's choice. The same holds for the role stored with each answer: a changed role can make an answer that the third rule dropped a candidate again.
 
@@ -545,6 +575,15 @@ The verifier has its keyring and its pins. It MUST, in this order:
 7. Verify the certificate by identity section 8 with the pinned root key and the answer's account. This gives `wrong_structure_type`, `unsupported_algorithm`, `wrong_signer`, `bad_signature`, the payload errors, `wrong_account` or `not_yet_valid`. Then the certificate's issued at more than 300 seconds after certified at: `not_yet_valid`.
 8. If revoked is 1, for a device revocation: verify it by identity section 9.1 with the pinned root key and the answer's account, then, if it names another key id than the certificate's device key, `revocation_mismatch`. For a sign-out: verify it by identity section 9.2 with the certificate's device key and the answer's account. Then the revocation's signed at more than 300 seconds after R: `not_yet_valid`.
 
+If the root key of the account changed (section 8.6), "the pinned root key" of steps 7 and 8 is found so:
+
+- **The certificate.** Its signer is a key of the pinned chain, current or replaced: otherwise `wrong_signer`. The verifier verifies the certificate with that key. Then it goes through the changes from the one that replaced the signer on, until one does not list the device key as going on. If that one does not list it at all: `wrong_signer`. If it lists it as ended, that change ends the device key, and an answer without a revocation gives `wrong_signer`.
+- **A device revocation.** Its signer is a root key that was current after the last change that lists the device key as going on, or from the certificate's signer on if none does, and before the change that ends it, if one does: otherwise `wrong_signer`. So a replaced root key cannot revoke a device that went on.
+- **A root key change as the revocation.** It is, byte for byte, the change that ends the key in the pinned chain, which the verifier verified when it took the chain: otherwise `wrong_signer`. A verifier that has not taken the change yet fetches the changes then (section 8.6), and verifies the answer again. Its signed at more than 300 seconds after R: `not_yet_valid`.
+- **A sign-out** needs no root key.
+
+So a post, a comment or a story that the hub received before a change verifies as before: a device that went on has no revocation, and one that a change lists as ended has one with R at the change, or before if it was revoked before. No protocol of content needs a new rule. A verifier that has the change accepts no answer in which the hub hides that it ended a device.
+
 The answer then says that the certificate's device key acts for the account, with no revocation or revoked at R. The time checks come before the certificate, so a stale answer gives `expired` whatever its certificate holds, and a check that needs no network comes before one that does.
 
 Steps 7 and 8 compare the signed times inside the embedded envelopes twice: with now, by the identity protocol, and with the hub's receipt time in the answer, plus the skew. A certificate is signed before the hub records it, and a revocation or sign-out before the hub receives it, so an inner time more than the skew after the receipt time shows an answer that cannot be true. The comparison with now comes first, so an inner time more than the skew after now gives `not_yet_valid` from the identity check, whatever the receipt time.
@@ -559,7 +598,7 @@ The verifier MUST, in this order:
 4. Answered at more than 300 seconds after now: `not_yet_valid`.
 5. Now at or after answered at plus 86400 plus 300 seconds: `expired`.
 
-At pinning time the verifier MUST verify the statement again against its current keyring and current time, refuse a statement for another account with `wrong_account`, and only then apply section 8.2.
+At pinning time the verifier MUST verify the statement again against its current keyring and current time, refuse a statement for another account with `wrong_account`, and only then apply sections 8.2 and 8.6.
 
 ### 11.5 Verifying a provider entry
 
@@ -598,14 +637,15 @@ The hub MUST:
 - serve answers whose answered at is at most 43200 seconds before the time it serves them;
 - sign new answers for a device key, an account or a provider as soon as it records a change to it: a certificate, a revocation, a root key, or a provider entry change, so that no answer it serves after the change says otherwise;
 - set answered at by a clock that does not go back, the same clock by which it records R and certified at;
-- serve the same answer to everyone who asks at the same time.
+- serve the same answer to everyone who asks at the same time;
+- serve no answer for a device key if the first root key change after its certificate that does not list it as going on does not list it at all (identity section 9.6). No verifier accepts one, also if the key was revoked before that change.
 
 A later HTTP binding MUST carry:
 
 - the hub root key, for a verifier that knows its key id only;
 - the hub's current hub key certificates, all of them, so that a verifier can refresh its keyring;
-- the key standing answer for a device key id, and the answers for every device key of an account;
-- the root key statement of an account;
+- the key standing answer for a device key id, and the answers for every device key of an account, up to the cap of section 7.1;
+- the root key statement of an account, with every root key change recorded for it, oldest first (section 8.6);
 - the provider entry of a provider id;
 - several answers in one response, each as its whole envelope, with its length;
 - "no such key" as a response without a signed answer, which a verifier treats as no answer (section 7.1);
@@ -626,6 +666,7 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | routine retirement of a directory key | issued at least 87000 seconds after the hub stopped signing with it (section 6.4) |
 | freshness bound | 86400 seconds after answered at, plus the skew |
 | age of a served answer | at most 43200 seconds |
+| root key changes of an account | 0 to 32 (identity section 14) |
 | provider addresses | 1 to 4 |
 | provider address | 1 to 2048 bytes; a DNS name at most 253 bytes, each label at most 63 |
 | clock skew | 300 seconds |
@@ -642,7 +683,7 @@ An extension that changes what an answer means, such as a transparency proof a v
 
 ## 16. Error codes
 
-This document uses the codes of storage section 18 and identity section 16, and adds four. An implementation MUST agree with the vectors on whether each case is accepted, and SHOULD report the same code, which it does if it performs the checks in the order this document gives.
+This document uses the codes of storage section 18 and identity section 16, and adds four of its own. An implementation MUST agree with the vectors on whether each case is accepted, and SHOULD report the same code, which it does if it performs the checks in the order this document gives.
 
 | Code | Meaning here |
 |---|---|
@@ -651,7 +692,7 @@ This document uses the codes of storage section 18 and identity section 16, and 
 | `unknown_version` | an envelope or payload version the implementation does not know |
 | `unknown_critical_extension` | a critical extension of unknown type |
 | `unsupported_algorithm` | a key or signature of a parameter set the structure or field does not allow |
-| `wrong_structure_type` | the envelope holds another structure type than expected; also a revocation that is neither a device revocation nor a sign-out |
+| `wrong_structure_type` | the envelope holds another structure type than expected; also a revocation that is none of a device revocation, a sign-out and a root key change |
 | `wrong_signer` | the envelope names a key the keyring or pin does not allow for it; an answer signed by a retired directory key, whatever its answered at; an answer dated more than the skew before its signer's earliest issued at; no pin for the account; no answer for a key |
 | `bad_signature` | a signature does not verify |
 | `not_yet_valid` | an issued at or answered at more than the skew in the future; a device certificate issued, or a revocation signed, more than the skew after the hub's receipt time in the answer |
@@ -659,7 +700,8 @@ This document uses the codes of storage section 18 and identity section 16, and 
 | `wrong_account` | a certificate or revocation names another account than the answer; a root key statement for another account than the one the verifier asked about |
 | `wrong_provider` | a provider entry for another provider than the one looked up |
 | `revocation_mismatch` | a device revocation in an answer names another device key than the answer's certificate |
-| `root_key_changed` | a root key statement, or a pin, names another root key than the one pinned for the account |
+| `root_key_changed` | a root key statement, or a pin, names another root key than the one pinned for the account, and no root key changes lead from one to the other |
+| `broken_chain` | the root key changes served for an account do not follow one another, or do not end at the root key of its statement |
 | `role_conflict` | a hub key certificate names a key the keyring holds for another role |
 | `clock_went_back` | a verifier's reading of now is earlier than one it used before (section 1). A local error: no party sends it to another |
 
@@ -694,7 +736,7 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 These are undecided. None of them blocks version 1 of the formats. Each lists the constraints this document already puts on the answer.
 
 1. Key transparency. Section 8.5 says what it would add. Constraints: it MUST close the split view and the first-contact gap of section 8.4, MUST let the account's own devices find every root key statement made for their account, and MUST NOT depend on TLS. Proofs would come as a critical extension or a new payload version of the root key statement. A log would also expose a false root pin made with a stolen directory key before a verifier learned of the key's retirement, which version 1 cannot detect (section 4).
-2. Root key rotation and recovery for accounts (identity section 18, question 2). Until then, a changed root key is always `root_key_changed`. A rotation would need a statement that pinned verifiers accept, signed by the old root key, and a recovery would need the delay and notice that identity section 18 describes, visible under question 1.
+2. Recovery for accounts whose root key is lost (identity section 18, question 2). Section 8.6 answers the change that the old root key signs. A recovery without it stays `root_key_changed`, and would need the delay and notice that identity section 18 describes, visible under question 1. Key transparency would also show a verifier that pinned a replaced root key which change is the real one.
 3. Hub root key rotation and revocation. Version 1 replaces the hub root key only with an app update. A rotation could be a certificate of the new root key signed by the old one, with type code 52 as a candidate. A stolen hub root key can sign anything a revocation could say, so revoking it needs an app update.
 4. Withheld hub key revocations. A verifier that never receives the certificate revoking a working key keeps trusting it until the key's certificates expire, up to 90 days (section 4). A signed keyring statement would be a list of all current certificates with a time, signed by the directory key and fresh by section 10. A verifier that requires a fresh authenticated keyring statement can detect missing certificates or fail closed when the statement is withheld. It does not help against a stolen directory key, which would sign a false list, unless the root signs it, which needs the root online.
 5. Receipt times of manifests that no post or story names (section 12).
