@@ -1,6 +1,6 @@
 # ws-organisations
 
-The organisations module: organisations and their members, in the Postgres schema `organisations`. An organisation is any company, studio, label, association or other group. Its page is private until it is verified; before that only its members see it. The module knows an account only by the `AccountId` of a signed request. It depends on no other module crate and reads no other module's tables. It asks the identity module whether an account was deleted through `AccountStanding` of ws-core.
+The organisations module: organisations and their members, in the Postgres schema `organisations`. An organisation is any company, studio, label, association or other group. Its page is private until it is verified; before that only its members see it. The module knows an account only by the `AccountId` of a signed request. It depends on no other module crate and reads no other module's tables. It asks the identity module whether an account was deleted through `AccountStanding` of ws-core, and whether a block stands between two accounts through `BlockCheck` of ws-core.
 
 The crate docs (`cargo doc -p ws-organisations --open`) hold the full rules. This file is the short version.
 
@@ -13,14 +13,26 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | `POST /organisations` | The caller creates an organisation and becomes its owner. A retry with the same `creation_key` returns the existing one and compares nothing of the body: the answer shows the stored name, so it claims nothing false | 201 created, 200 already exists, 400, 401, 409, 410, 413 |
 | `GET /organisations/{id}` | One organisation the caller is a member of | 200, 400, 401, 404, 410, 413 |
 | `GET /organisations` | The organisations the caller is a member of, newest membership first, in pages | 200, 400, 401, 410, 413 |
+| `POST /organisations/{id}/invitations` | An admin or owner invites an account with a role. A repeat while the invitation is open returns it unchanged | 201 created, 200 already open, 400, 401, 403, 404, 409, 410, 413, 422 |
+| `GET /organisations/{id}/invitations` | The open invitations of the organisation (admin or owner) | 200, 400, 401, 403, 404, 410, 413 |
+| `DELETE /organisations/{id}/invitations/{invitation_id}` | An admin or owner withdraws an invitation | 204, 400, 401, 403, 404, 410, 413 |
+| `GET /organisations/{id}/members` | The members of the organisation (any member) | 200, 400, 401, 404, 410, 413 |
+| `GET /organisations/invitations` | The caller's own open invitations, in pages | 200, 400, 401, 410, 413 |
+| `POST /organisations/invitations/{id}/accept` | The caller accepts an invitation and becomes a member | 200, 400, 401, 404, 410, 413 |
+| `POST /organisations/invitations/{id}/decline` | The caller declines an invitation | 204, 400, 401, 404, 410, 413 |
 
-Rate limit classes of `ws-api`: `POST` is `organisation_write` (a write to the caller's own records, 10 per account per 10 minutes, a class of its own so creating organisations does not stop the person from editing their profile). The two reads are `account_read` (cheap reads of one's own records). See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: `POST /organisations`, `POST .../invitations` (invite), `DELETE .../invitations/...`, `POST .../accept` and `POST .../decline` are `organisation_write` (10 per account per 10 minutes). All reads are `account_read`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies:
 
 - `POST /organisations`: `{"name": "...", "description": "...", "creation_key": "<32 hex digits>"}`. A 201 also has `Location: /organisations/{id}`.
 - `GET /organisations/{id}`: `{"id": "<32 hex digits>", "name": "...", "description": "...", "created_at": <epoch>, "verified": false, "role": "owner"}`.
 - `GET /organisations`: `{"organisations": [{"id": "...", "name": "...", "role": "..."}], "next_cursor": "..."|null}`. Pages take a `cursor` and a `limit` of 1 to 100, 50 by default.
+- `POST /organisations/{id}/invitations`: `{"account": "<32 hex digits>", "role": "member"|"editor"|"admin"|"owner"}`. Answers `{"id", "organisation", "name", "role", "invited_by", "invited_at"}`.
+- `GET /organisations/{id}/invitations`: `{"invitations": [{"id", "account", "role", "invited_by", "invited_at"}], "next_cursor": "..."|null}`.
+- `GET /organisations/{id}/members`: `{"members": [{"account", "role", "joined_at"}], "next_cursor": "..."|null}`.
+- `GET /organisations/invitations`: `{"invitations": [{"id", "organisation", "name", "role", "invited_by", "invited_at"}], "next_cursor": "..."|null}`.
+- `POST /organisations/invitations/{id}/accept`: `{"organisation", "name", "role", "joined_at"}`.
 
 A retry with the same `creation_key` and a different name or description answers 200 with the stored organisation and compares nothing.
 
@@ -30,21 +42,25 @@ A `GET` with a body is refused (413). A deleted account gets 410 `account_delete
 
 A member sees the organisations it belongs to. For anyone else, and for an id that does not exist, the same 404 with the same body and headers, so the route tells nobody whether an organisation exists. No count of members anywhere.
 
+The members list is visible to every member. The invitations list is visible to admins and owners. A member below admin gets 403 `forbidden` on the invitations list, because the existing reads already tell them the organisation exists.
+
 ## Roles
 
-Stored as an integer: 0 = member, 1 = editor, 2 = admin, 3 = owner. Each includes the rights of the roles below it. Only `owner` is written today. Adding a role needs a migration to widen the `CHECK` constraint on `role`.
+Stored as an integer: 0 = member, 1 = editor, 2 = admin, 3 = owner. Each includes the rights of the roles below it. An admin or owner may invite anyone with any role below their own. Only an owner may invite an owner.
 
 ## Storage
 
-Three tables in the `organisations` schema: `organisations` with the id, name, description and creation time; `creation_keys` with the account, the client key and the organisation it made, keyed by `(account, client_key)`; and `members` with the organisation, account, role and join time. A retry with the same key returns the existing organisation. The key is the caller's account id as one part and 16 random bytes the client chose as the other, each in its own column, so two callers cannot collide and an erasure deletes the account's rows without touching the organisation.
+Four tables in the `organisations` schema: `organisations` with the id, name, description and creation time; `creation_keys` with the account, the client key and the organisation it made, keyed by `(account, client_key)`; `members` with the organisation, account, role and join time; and `invitations` with the id, organisation, invited account, role, inviter account and creation time, unique on `(organisation, account)`. An organisation holds at most 100 open invitations.
 
 ## Deleted accounts
 
-When an account is deleted, its memberships go. If the account was the last owner and no admin exists, the organisation closes: its rows go. The erasure handler already promotes the longest-serving admin to owner when the last owner leaves; when the application adds a way to give the admin role, the handler works without changes. A tie between admins is broken by `joined_at ASC, account ASC`. The erasure reads organisations `ORDER BY organisation` and locks them `ORDER BY id FOR UPDATE` before deleting memberships and counting owners, so two concurrent erasures take the same locks in the same order and cannot deadlock. After all batches, the account's creation keys are deleted in a separate transaction that holds no organisation lock. It locks them in the order of their organisations first, the order in which another erasure's cascade takes them when it closes several organisations, so it can wait for such a cascade but cannot deadlock with it.
+When an account is deleted, its memberships go. If the account was the last owner and no admin exists, the organisation closes: its rows go. The erasure handler promotes the longest-serving admin to owner when the last owner leaves. A tie between admins is broken by `joined_at ASC, account ASC`. The erasure reads organisations `ORDER BY organisation` and locks them `ORDER BY id FOR UPDATE` before deleting memberships and counting owners, so two concurrent erasures take the same locks in the same order and cannot deadlock. After all batches, the account's creation keys are deleted in a separate transaction that holds no organisation lock. It locks them in the order of their organisations first, the order in which another erasure's cascade takes them when it closes several organisations, so it can wait for such a cascade but cannot deadlock with it.
+
+After the memberships, the erasure removes the invitations the account received, in batches, locking the organisation rows in ascending id order (the same order as the membership batches). Invitations the account sent as an inviter stay: they belong to the organisation, not the person.
 
 ## Export
 
-The `organisations` section of the account export lists the account's memberships: the organisation's id, name and the role.
+The `organisations` section of the account export lists the account's memberships (organisation id, name and role) and open invitations the account received (invitation id, organisation id and name, role, who invited, when).
 
 ## Decisions
 
@@ -52,13 +68,22 @@ The `organisations` section of the account export lists the account's membership
 - **A repeat with the same key and another body answers 200 with the stored organisation and compares nothing.** The answer shows the stored name, so it claims nothing false. Rejected: a 409 for a body that differs, which needs the body's digest stored for a case only a broken client reaches.
 - **An account creates no organisation while it owns 10 or more.** An owner can do everything for an organisation, and an organisation that loses its last owner closes. Ten is enough for a person with several businesses and low enough to bound the work of closing them all when the account goes. A promotion by the deletion handler can take it above. Rejected: no limit, which lets one account create many organisations and fill the database.
 - **Roles are integers.** 0 = member, 1 = editor, 2 = admin, 3 = owner, each including the rights below. A new role between two existing ones is a new integer, with one migration to shift the ones above it, or a new column. The alternative, a text column, needs no shift but costs a comparison on every read and write, and a text the code has never seen is a valid role. Rejected: an enum type, which needs a migration to add a variant and cannot change the order.
-- **Rate limit class `organisation_write` with 10/600.** Creating an organisation inserts rows and locks the caller's standing, the same cost as a profile write. A class of its own so creating organisations does not stop the person from editing their profile. Rejected: sharing `profile_write`, which ties two unrelated actions together.
+- **Rate limit class `organisation_write` with 10/600.** Creating an organisation inserts rows and locks the caller's standing, the same cost as a profile write. A class of its own so creating organisations does not stop the person from editing their profile. Inviting, accepting, declining and withdrawing share it: 10 writes per 10 minutes is enough for an admin who invites a team of a few people, and a larger team invites over several minutes. Rejected: a class of its own for invitations, which is a separate budget for an action of the same cost.
 - **The crate is in `HOSTILE_CRATES`.** Signed requests come from anyone on the internet, and the module parses the body, the query, the path and the text itself.
+- **One neutral answer for accounts that cannot be invited.** An account that does not exist, a deleted one, the caller itself, and an account that blocks the inviter or that the inviter blocks all get the same 422 `cannot_invite_account` with the same sentence, body and headers. The inviter learns nothing about the other account from the response. Rejected: a specific code for each cause, which leaks the other account's state.
+- **The block check runs inside the transaction, without locking.** A new block committed between the check and the invitation's commit can race through. The window is narrow and the invited person can decline. Rejected: locking the blocks inside the transaction, which would couple the two modules' lock orders and add waiting.
+- **An invitation whose inviter leaves or is deleted stays.** It is the organisation's invitation. The inviter's identity is recorded but their later departure does not revoke it. Rejected: removing it, which silently undoes an action the organisation wanted.
+- **100 open invitations per organisation.** Enough for a large team and low enough to bound the rows. Rejected: no limit, which lets one admin fill the table.
+- **A member below admin gets 403 on the admin reads.** The module's existing reads already show a member that the organisation exists, so 404 would be a lie they see through. Rejected: 404, which is inconsistent with the 200 on `GET /organisations/{id}`.
+- **Accept checks that the organisation exists and the role is valid.** It does not recheck the inviter's role: the invitation is the organisation's, not the inviter's, and the inviter's later demotion does not invalidate it. Rejected: rechecking, which would couple the accept to the inviter's current state.
+- **The export includes open invitations the account received.** The hub holds them about the account, so the export's rule (what the hub holds about the account) includes them. Rejected: leaving them out, which would miss data the account can see through the API.
 
 ## Tests
 
-One test file in `tests/organisations.rs` with one test per behaviour: creating makes the owner; a repeat makes no second (with created_at on both); a non-member and a missing id get the same 404; a member reads its organisation (with created_at from creation); the list holds exactly the caller's; the ownership limit; deletion of the owner closes the organisation; the export; concurrent creations (exact status counts); list pagination; a deleted caller gets 410; a GET with a body is refused; two owners erased at once close the organisation; an erased creator leaves no byte of its id; text validation; refused cursors; promotion of the longest-serving admin and close without admin.
+`tests/organisations.rs`: creating makes the owner; a repeat makes no second; a non-member and a missing id get the same 404; a member reads its organisation; the list holds exactly the caller's; the ownership limit; deletion of the owner closes the organisation; the export; concurrent creations; list pagination; a deleted caller gets 410; a GET with a body is refused; two owners erased at once; an erased creator leaves no byte of its id; text validation; refused cursors; promotion of the longest-serving admin and close without admin.
+
+`tests/invitations.rs`: who may invite whom with which role (owner invites member, admin invites editor, only owner invites owner, member cannot invite); a repeat returns the open invitation; the neutral refusal is the same for each cause (nonexistent, deleted, self, block in both directions); the limit; accept makes a member with the role; a repeat accept; decline and withdraw; the lists and who may read them; accept after a withdrawal and after the org closed; erasure of the invited and of the inviter; the export.
 
 ## Not here yet
 
-Invitations and accepting; changing roles; a member's title; hiding a membership; editing the name and description; a picture, links, a handle or any public page; verification by website; posts and stories in the organisation's voice and its signing key; attaching posts; following; projects; money; the phone app.
+Changing roles; removing a member; leaving; a member's title; hiding a membership; editing the name and description; a picture, links, a handle or any public page; verification by website; posts and stories in the organisation's voice and its signing key; attaching posts; following; projects; money; invitations by link or by email; a notification of an invitation; the phone app.
