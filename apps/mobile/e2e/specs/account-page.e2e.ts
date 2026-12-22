@@ -197,8 +197,10 @@ test("following an account found on the Explore tab brings its posts into the fe
   await expect(page.getByText(text("block.emptyTitle"))).toBeVisible();
   await shoot(page, "blocked list empty");
 
-  // Back on the author's page: the follow control is back.
+  // Back on the author's page: the follow control is back. The step back
+  // ends before the address changes, or it would undo the new page load.
   await page.getByRole("button", { name: text("common.back") }).click();
+  await expect(page.getByRole("link", { name: text("block.listLink") })).toBeVisible();
   await openAccountPage(page, author.profile.handle);
   await expect(
     page.getByRole("button", { name: text("follow.follow"), exact: true }),
