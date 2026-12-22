@@ -397,6 +397,31 @@ describe("exporting the account", () => {
     ]);
   });
 
+  it.each(["leaves the screen", "signs out"])(
+    "saves nothing when the person %s as the answer arrives",
+    async (what) => {
+      const { saved, saveFile } = saving();
+      const loadCore = opensTo(
+        (account, hub) => header(account, hub) + record + line({ type: "end", records: 1 }),
+      );
+      const [device, hub, stop] = [newDevice(), fakeHub(crypto), new AbortController()];
+      hub.answerExportsWith(framedExport());
+      const answerLate: FetchFunction = async (input, init) => {
+        const answer = await hub.fetch(input, init);
+        if (input.endsWith("/export")) {
+          if (what === "signs out") await controller.signOut();
+          else stop.abort();
+        }
+        return answer;
+      };
+      const controller = await start(device, hub, { saveFile, loadCore }, answerLate);
+      await controller.create();
+      const { api } = signedIn(controller.getState());
+      expect((await api.exportAccount(stop.signal)).ok).toBe(false);
+      expect(saved).toEqual([]);
+    },
+  );
+
   it.each([
     [
       "names another account",

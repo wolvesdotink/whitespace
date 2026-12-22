@@ -162,7 +162,7 @@
   "exportData.body": "You get one file with what Whitespace holds about your account at the moment you ask: your account id, the public parts of your keys and your devices' certificates, your profile and handles, who you follow and who follows you, every post as you signed it, the descriptions of your photos and videos, and how much your account used Whitespace each day.",
   "exportData.leavesOut": "The file does not hold the photos and videos themselves, the numbers of your followers, or Whitespace's internal history.",
   "exportData.notBackup": "The file is not a backup: it holds no secret key, so nobody can sign in or restore your account with it. It holds your profile, your posts and who you follow, so keep it where only you can read it.",
-  "exportData.checks": "Before your browser saves it, the app checks that the file comes from Whitespace, was made for this request and arrived whole. It is a JSON Lines text file, one record per line, named whitespace-export, your account id and the date.",
+  "exportData.checks": "Before the file is saved, the app checks that it comes from Whitespace, was made for this request and arrived whole. It is a JSON Lines text file, one record per line, named whitespace-export, your account id and the date.",
   "exportData.export": "Export my data",
   "exportData.exporting": "Exporting…",
   "exportData.wait": "This can take a few minutes. Keep this screen open: leaving it stops the export.",

@@ -531,6 +531,9 @@ describe("photos", () => {
     expect(gone.slice(3)).toEqual(["first"]);
     await draft.publish(null);
     expect(gone).toHaveLength(MAX_PHOTOS + 2);
+    draft.end();
+    await draft.addPhotos([held("after the end", 1)]);
+    expect(gone.at(-1)).toBe("after the end");
   });
 
   it("frees a copy that arrives after its photo left the draft", async () => {

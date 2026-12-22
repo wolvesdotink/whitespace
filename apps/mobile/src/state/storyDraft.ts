@@ -222,6 +222,7 @@ export class StoryDraftStore {
     const kit = this.#api.photos;
     const draft = this.#draft;
     if (!this.#open() || kit === undefined || draft.kind !== "text" || draft.pick === "making") {
+      blob.release?.();
       return;
     }
     this.#set({ ...draft, pick: "making" });

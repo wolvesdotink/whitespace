@@ -179,6 +179,9 @@ export function Photo({
             // The caller owns the bytes and frees them; a phone would keep
             // a copy of its own on the disk.
             cachePolicy="memory"
+            // iOS would decode a stranger's picture in full, up to 256 MB,
+            // before it scales it to the frame. No other platform reads this.
+            enforceEarlyResizing
             accessible={false}
             accessibilityLabel=""
             contentFit={fit}

@@ -56,8 +56,7 @@ export function webPickPhotos(multiple = true): Promise<readonly PickedPhoto[]> 
 export const webPhotoEncoder: PhotoEncoder = async (source, mediaType, crop) => {
   let bitmap: ImageBitmap;
   try {
-    // A `Blob` takes only arrays over an `ArrayBuffer`.
-    const blob = new Blob([new Uint8Array(source)], { type: mediaType });
+    const blob = new Blob([source], { type: mediaType });
     bitmap = await createImageBitmap(blob, { imageOrientation: "from-image" });
   } catch {
     return null;

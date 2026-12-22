@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.IOException
@@ -30,9 +31,17 @@ class SaveFileModule : Module() {
         .addCategory(Intent.CATEGORY_OPENABLE)
         .setType(mediaType)
         .putExtra(Intent.EXTRA_TITLE, name)
-      appContext.throwingActivity.startActivityForResult(dialog, REQUEST)
+      val activity = appContext.throwingActivity
       open = Open(bytes, promise)
-    }
+      try {
+        activity.startActivityForResult(dialog, REQUEST)
+      } catch (error: Exception) {
+        open = null
+        bytes.fill(0)
+        throw error
+      }
+      // On the main thread, like the answer below: both touch `open`.
+    }.runOnQueue(Queues.MAIN)
 
     OnActivityResult { _, answer ->
       val asked = open
@@ -50,14 +59,14 @@ class SaveFileModule : Module() {
   }
 
   private fun write(asked: Open, document: Uri) {
-    val resolver = appContext.throwingActivity.contentResolver
+    val resolver = appContext.reactContext?.contentResolver
     try {
-      val out = resolver.openOutputStream(document, "wt") ?: throw IOException("no document")
+      val out = resolver?.openOutputStream(document, "wt") ?: throw IOException("no document")
       out.use { it.write(asked.bytes) }
       asked.promise.resolve(true)
     } catch (_: Exception) {
       // Half an export is worse than none.
-      runCatching { DocumentsContract.deleteDocument(resolver, document) }
+      runCatching { resolver?.let { DocumentsContract.deleteDocument(it, document) } }
       asked.promise.reject(CodedException("the document could not be written"))
     } finally {
       asked.bytes.fill(0)

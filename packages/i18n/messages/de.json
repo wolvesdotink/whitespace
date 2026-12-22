@@ -162,7 +162,7 @@
   "exportData.body": "Du bekommst eine Datei mit dem, was Whitespace in dem Moment über dein Konto hat: deine Konto-ID, die öffentlichen Teile deiner Schlüssel und die Zertifikate deiner Geräte, dein Profil und deine Handles, wem du folgst und wer dir folgt, jeden Beitrag so, wie du ihn signiert hast, die Beschreibungen deiner Fotos und Videos und wie viel dein Konto Whitespace an jedem Tag genutzt hat.",
   "exportData.leavesOut": "Die Fotos und Videos selbst, die Zahl deiner Follower und der interne Verlauf von Whitespace sind nicht in der Datei.",
   "exportData.notBackup": "Die Datei ist keine Sicherung: Sie enthält keinen geheimen Schlüssel, also kann sich damit niemand anmelden oder dein Konto wiederherstellen. Sie enthält dein Profil, deine Beiträge und wem du folgst, also bewahr sie so auf, dass nur du sie lesen kannst.",
-  "exportData.checks": "Bevor dein Browser sie speichert, prüft die App, dass die Datei von Whitespace kommt, für diese Anfrage gemacht wurde und vollständig angekommen ist. Sie ist eine Textdatei im Format JSON Lines, ein Eintrag pro Zeile, und heißt whitespace-export, gefolgt von deiner Konto-ID und dem Datum.",
+  "exportData.checks": "Bevor die Datei gespeichert wird, prüft die App, dass sie von Whitespace kommt, für diese Anfrage gemacht wurde und vollständig angekommen ist. Sie ist eine Textdatei im Format JSON Lines, ein Eintrag pro Zeile, und heißt whitespace-export, gefolgt von deiner Konto-ID und dem Datum.",
   "exportData.export": "Meine Daten exportieren",
   "exportData.exporting": "Wird exportiert …",
   "exportData.wait": "Das kann ein paar Minuten dauern. Lass diesen Bildschirm offen: Wenn du ihn verlässt, bricht der Export ab.",

@@ -108,11 +108,18 @@ export function StoryWriter({
     }
   };
 
+  const picking = useRef(false);
   const pick = async () => {
-    // The button stays on while a copy is made: one that turns off loses focus on the web.
-    if (making) return;
-    const [file] = (await kit?.pick(false)) ?? [];
-    if (file !== undefined) await storyDraft.addPhoto(file);
+    // The button stays on while the picker is open or a copy is made: one
+    // that turns off loses focus on the web.
+    if (picking.current || making) return;
+    picking.current = true;
+    try {
+      const [file] = (await kit?.pick(false)) ?? [];
+      if (file !== undefined) await storyDraft.addPhoto(file);
+    } finally {
+      picking.current = false;
+    }
   };
 
   const problem = status.kind === "open" ? status.problem : null;
