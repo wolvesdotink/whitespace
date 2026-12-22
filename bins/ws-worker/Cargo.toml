@@ -14,7 +14,6 @@ tracing.workspace = true
 ws-app.workspace = true
 ws-core.workspace = true
 ws-reviewer-http.workspace = true
-ws-web-push.workspace = true
 
 [dev-dependencies]
 sqlx = { workspace = true, features = ["macros", "migrate"] }

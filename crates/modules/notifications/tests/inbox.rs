@@ -139,6 +139,7 @@ fn not_needed<'a, T>() -> LookupFuture<'a, T> {
 /// `answer`. A push waits for `gate`.
 #[derive(Clone)]
 struct Service {
+    kind: PushKind,
     woken: Arc<Mutex<Vec<String>>>,
     answer: Arc<Mutex<Result<Wake, PushError>>>,
     gate: Arc<Gate<()>>,
@@ -146,15 +147,15 @@ struct Service {
 
 impl PushProvider for Service {
     fn kind(&self) -> PushKind {
-        PushKind::Web
+        self.kind
     }
 
     fn public_key(&self) -> Option<&str> {
-        Some("the-key")
+        (self.kind == PushKind::Web).then_some("the-key")
     }
 
     fn accepts(&self, address: &str) -> bool {
-        address.starts_with("https://push.example/")
+        address.starts_with("https://push.example/") == (self.kind == PushKind::Web)
     }
 
     fn wake<'a>(&'a self, address: &'a str) -> WakeFuture<'a> {
@@ -274,6 +275,10 @@ struct Site {
 
 impl Site {
     async fn start(pool: PgPool) -> Self {
+        Self::start_with(pool, &[PushKind::Web]).await
+    }
+
+    async fn start_with(pool: PgPool, kinds: &[PushKind]) -> Self {
         let mut registry = ModuleRegistry::new();
         registry
             .register(Notifications::new())
@@ -287,15 +292,19 @@ impl Site {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         let service = Service {
+            kind: PushKind::Web,
             woken: Arc::default(),
             answer: Arc::new(Mutex::new(Ok(Wake::Taken))),
             gate: Arc::default(),
         };
-        let state = AppState::new(pool.clone())
+        let mut state = AppState::new(pool.clone())
             .with_request_verifier(Accounts)
             .with_key_directory(Accounts)
-            .with_push_provider(service.clone())
             .with_account_standing(Standings);
+        for &kind in kinds {
+            let service = service.clone();
+            state = state.with_push_provider(Service { kind, ..service });
+        }
         let dispatcher = Dispatcher::new(state.clone(), &registry, DispatcherConfig::default())
             .unwrap_or_else(|err| panic!("{err}"));
         let (router, _) = registry.router().split_for_parts();
@@ -818,10 +827,14 @@ async fn a_target_the_hub_cannot_wake_is_refused(pool: PgPool) {
         json!({"kinds": ["web"], "application_server_key": "the-key", "registered": null})
     );
     let elsewhere = json!({"kind": "web", "endpoint": "https://a.example/"});
+    let iphone = json!({"kind": "apple", "token": "00fc"});
+    let android = json!({"kind": "google", "installation_id": "dQw4"});
     for (target, status, code) in [
         (json!({"kind": "web"}), 400, "malformed"),
         (elsewhere, 422, "push_address_refused"),
         (web(&"a".repeat(2048)), 422, "push_address_refused"),
+        (iphone, 422, "push_kind_unavailable"),
+        (android, 422, "push_kind_unavailable"),
     ] {
         let (got, body) = site.register((1, 1), target).await;
         assert_eq!((got.as_u16(), &body["code"]), (status, &json!(code)));
@@ -832,4 +845,21 @@ async fn a_target_the_hub_cannot_wake_is_refused(pool: PgPool) {
         assert_eq!(body["code"], "malformed", "{method}");
     }
     assert!(!site.has_target((1, 1)).await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_phone_is_woken_through_the_service_of_its_kind(pool: PgPool) {
+    let site = Site::start_with(pool, &PushKind::ALL).await;
+    site.devices(&[(1, 1)]).await;
+    let iphone = json!({"kind": "apple", "token": "00fc"});
+    let android = json!({"kind": "google", "installation_id": "dQw4"});
+    for (device, kind, target) in [(2, "apple", iphone), (3, "google", android)] {
+        let (status, _) = site.register((1, device), target).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, settings) = site.call("GET", "push", (1, device), Body::empty()).await;
+        assert_eq!(settings["kinds"], json!(["web", "apple", "google"]));
+        assert_eq!(settings["registered"], kind);
+    }
+    site.deliver([sign_in(4)]).await;
+    assert_eq!(site.round().await, ["00fc", "1", "dQw4"]);
 }

@@ -132,6 +132,7 @@ ws-messaging = { path = "crates/modules/messaging" }
 ws-payments = { path = "crates/modules/payments" }
 ws-organisations = { path = "crates/modules/organisations" }
 ws-projects = { path = "crates/modules/projects" }
+ws-phone-push = { path = "crates/ws-phone-push" }
 ws-process = { path = "crates/ws-process" }
 ws-protocol = { path = "crates/ws-protocol" }
 ws-reviewer-http = { path = "crates/ws-reviewer-http" }

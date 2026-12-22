@@ -39,7 +39,6 @@ ws-staff.workspace = true
 ws-storage.workspace = true
 ws-storage-http.workspace = true
 ws-stories.workspace = true
-ws-web-push.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
