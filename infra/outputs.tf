@@ -6,13 +6,15 @@ output "network_id" {
 }
 
 output "pool_servers" {
-  description = "Each pool server by name: its id, role, location and private address."
+  description = "Each pool server by name: its id, role, location and addresses."
   value = {
     for key, server in hcloud_server.pool : server.name => {
       id         = server.id
       role       = local.pool_servers[key].role
       location   = server.location
       private_ip = one(server.network[*].ip)
+      ipv4       = server.ipv4_address
+      ipv6       = server.ipv6_address
     }
   }
 }
@@ -25,10 +27,24 @@ output "pool_limits" {
 }
 
 output "database" {
-  description = "The database server's id and private address, and its volume's id."
+  description = "The database server's id and addresses, and its volume's id."
   value = {
     id         = hcloud_server.database.id
     private_ip = one(hcloud_server.database.network[*].ip)
+    ipv4       = hcloud_server.database.ipv4_address
     volume_id  = hcloud_volume.database.id
+  }
+}
+
+output "storage_volume_id" {
+  description = "Id of the volume with the files of hosted storage."
+  value       = hcloud_volume.storage.id
+}
+
+output "backup" {
+  description = "Where the backups go, over SFTP on port 23."
+  value = {
+    host = hcloud_storage_box.backup.server
+    user = hcloud_storage_box.backup.username
   }
 }

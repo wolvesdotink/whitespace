@@ -1,0 +1,6 @@
+[Unit]
+Description=Says what is overdue: backups, certificates, failed services
+
+[Service]
+Type=oneshot
+ExecStart=/opt/whitespace/check.sh
