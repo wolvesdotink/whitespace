@@ -3,6 +3,7 @@
 // or changed between two checks.
 
 import { type PushPlatform, type PushState, PushStore } from "../push/push";
+import { webPush } from "../push/webPush";
 import type { AccountApi, Outcome } from "../session/controller";
 import { memoryApi } from "../testing/memoryApi";
 
@@ -18,6 +19,8 @@ function world() {
     answer: "granted" as NotificationPermission,
     asked: 0,
     serviceDown: false,
+    /** The browser cannot end a subscription. */
+    stuck: false,
     subscription: null as string | null,
     fresh: ["https://push.example/1", "https://push.example/2"],
     key: "key" as string | null,
@@ -44,6 +47,7 @@ function world() {
       return w.subscription;
     },
     end: async () => {
+      if (w.stuck) throw new Error("the subscription stays");
       w.subscription = null;
     },
     listen: () => () => {},
@@ -141,4 +145,34 @@ it("ends what the browser no longer shows, and what another account left", async
   next.w.subscription = "https://push.example/former";
   await next.start();
   expect(next.w.subscription).toBeNull();
+});
+
+it("ends the target also when the browser cannot end its subscription", async () => {
+  const { w, store } = await turnedOn();
+  w.stuck = true;
+  await store.press("turn_off", WORDS);
+  expect([kind(store), w.target]).toEqual(["off", null]);
+});
+
+it("closes the notifications it still shows when the subscription ends", async () => {
+  const shown = [{ close: () => shown.pop() }];
+  const registration = {
+    getNotifications: async () => [...shown],
+    pushManager: { getSubscription: async () => null },
+  };
+  const page = {
+    navigator: { serviceWorker: { getRegistration: async () => registration } },
+    window: { PushManager: true, Notification: true },
+  };
+  const before = Object.getOwnPropertyDescriptors(globalThis);
+  for (const [name, value] of Object.entries(page)) {
+    Object.defineProperty(globalThis, name, { value, configurable: true });
+  }
+  try {
+    await webPush().end();
+  } finally {
+    Object.defineProperty(globalThis, "navigator", before.navigator);
+    Object.defineProperty(globalThis, "window", before.window);
+  }
+  expect(shown).toEqual([]);
 });

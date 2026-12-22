@@ -23,7 +23,7 @@ export type PushPlatform = {
    * whose notification says `words`, and resolves its address.
    */
   readonly subscribe: (key: string, words: PushWords) => Promise<string>;
-  /** Ends the subscription, if there is one. */
+  /** Ends the subscription, if there is one, and closes what this browser still shows. */
   readonly end: () => Promise<void>;
   /** Calls `onMessage` for each message of the worker. Returns a function that stops it. */
   readonly listen: (onMessage: (message: PushMessage) => void) => () => void;
@@ -120,7 +120,7 @@ export class PushStore {
     const answer = await this.#api.readPush();
     if (!answer.ok) {
       // A blocked device: its last push has done its work.
-      if (answer.problem.kind === "device_not_accepted") await push.end();
+      if (answer.problem.kind === "device_not_accepted") await push.end().catch(() => {});
       return { kind: "failed", problem: answer.problem };
     }
     const key = answer.value.application_server_key ?? null;
@@ -130,7 +130,8 @@ export class PushStore {
     const wanted = choice === null ? registered : choice !== "off";
     if (!wanted || key === null || permission !== "granted") {
       // Also ends what an account that left this browser may have left behind.
-      await push.end();
+      // The hub's target goes also when the browser fails here.
+      await push.end().catch(() => {});
       const removed = registered ? await this.#api.removePush() : null;
       if (removed?.ok === false) return { kind: "failed", problem: removed.problem };
       return { kind: key === null ? "no_key" : permission === "denied" ? "denied" : "off" };

@@ -46,8 +46,12 @@ export function storedValue<T>(
   return {
     of: (account) => ({ read: () => read(account), write: (value) => write(account, value) }),
     clear: (account) => {
-      // A storage that fails reads as empty, and holds nothing to forget.
-      if (read(account) !== null) storage?.removeItem(key);
+      if (read(account) === null) return;
+      try {
+        storage?.removeItem(key);
+      } catch {
+        // A storage that fails holds nothing this app can read back.
+      }
     },
   };
 }

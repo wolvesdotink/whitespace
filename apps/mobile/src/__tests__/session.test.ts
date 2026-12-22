@@ -443,16 +443,24 @@ describe("a record the app cannot use", () => {
     expect(await device.store.get("account")).toBeNull();
   });
 
-  it("names a record made for another hub, and removes it on request", async () => {
+  it("names a record made for another hub, and removes it on request with what this device remembers", async () => {
     const { device, hub } = setup();
     const first = await start(device, hub, otherHubRootKey);
     await first.create();
-    expect(first.getState().status).toBe("signed_in");
+    const { api, account } = signedIn(first.getState());
+    api.openedStorage().write(new Set(["s1"]));
+    api.seenStorage().write(5);
+    api.dismissedStorage().write(["k"]);
+    api.pushChoice().write("on");
     first.dispose();
     const controller = await start(device, hub);
     expect(controller.getState()).toMatchObject({ status: "damaged", reason: "other_hub" });
     await controller.removeDamaged();
     expect(controller.getState()).toMatchObject({ status: "none" });
+    expect(device.opened.of(account).read().size).toBe(0);
+    for (const value of [device.seen, device.dismissed, device.pushChoice]) {
+      expect(value.of(account).read()).toBeNull();
+    }
   });
 });
 

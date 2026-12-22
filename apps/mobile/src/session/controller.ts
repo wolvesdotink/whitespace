@@ -871,8 +871,8 @@ export class SessionController {
 
   #set(state: SessionState): void {
     const before = this.#state;
-    // The opened stories and the remembered notification id go when this
-    // tab's session ends, however it ends: by its own sign-out or deletion,
+    // What this device remembers of the account goes when this tab's session
+    // ends, however it ends: by its own sign-out or deletion,
     // or by another tab's, which this tab hears of later and may have
     // written after. From here on `live` is
     // false for the session, so nothing writes them back.
@@ -880,10 +880,7 @@ export class SessionController {
       before.status === "signed_in" &&
       !(state.status === "signed_in" && state.record === before.record)
     ) {
-      this.#ready?.opened.clear(before.account);
-      this.#ready?.seen.clear(before.account);
-      this.#ready?.dismissed.clear(before.account);
-      this.#ready?.pushChoice.clear(before.account);
+      this.#forget(before.account);
     }
     // However the account left, no push to this browser has a reader any
     // more. The hub ends its own part with the sign-out or the deletion.
@@ -892,6 +889,18 @@ export class SessionController {
     }
     this.#state = state;
     for (const listener of this.#listeners) listener();
+  }
+
+  /**
+   * Erases what this device remembers of an account that leaves it: every
+   * value kept beside the record but the onboarding progress, which can
+   * hold why the account left.
+   */
+  #forget(account: string): void {
+    this.#ready?.opened.clear(account);
+    this.#ready?.seen.clear(account);
+    this.#ready?.dismissed.clear(account);
+    this.#ready?.pushChoice.clear(account);
   }
 
   /** Loads the client core and reads the stored record. Safe to call more than once. */
@@ -1163,10 +1172,13 @@ export class SessionController {
           if (removed) {
             await forgetViewerState(env.store);
             // A record whose header still reads names its account. Of one
-            // that does not read, the step stays; it names an account no
-            // record holds, so nothing reads it again.
+            // that does not read, the step and the other values stay; they
+            // name an account no record holds, so nothing reads them again.
             const account = (await recordIn(env.core, snapshot))?.account;
-            if (account !== undefined) env.progress.clear(account);
+            if (account !== undefined) {
+              env.progress.clear(account);
+              this.#forget(account);
+            }
           }
         }
         await this.#settle({ resumePending: false });

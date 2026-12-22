@@ -33,7 +33,12 @@ export function webPush(): PushPlatform {
     },
     end: async () => {
       const registration = await navigator.serviceWorker.getRegistration(WORKER);
-      await (await registration?.pushManager.getSubscription())?.unsubscribe();
+      try {
+        await (await registration?.pushManager.getSubscription())?.unsubscribe();
+      } finally {
+        // A later account in this browser would take them for its own.
+        for (const shown of (await registration?.getNotifications()) ?? []) shown.close();
+      }
     },
     listen: (onMessage) => {
       const handler = ({ data }: MessageEvent<unknown>) => {
