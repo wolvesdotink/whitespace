@@ -14,10 +14,11 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | `GET /posts/{post_id}` | no | The post and its record | 200, 400, 404, 500, 503 |
 | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller | 204, 400, 401, 404, 410, 413 |
 | `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages | 200, 400, 500, 503 |
+| `GET /posts/explore` | no | A random sample of recent posts, in pages | 200, 400, 500, 503 |
 | `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 410, 413, 500, 503 |
 | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed | 200, 400, 401, 404, 413, 500, 503 |
 
-Rate limit classes of `ws-api`: `PUT` and `DELETE /posts/{post_id}` are `post_write` and the feed is `feed`, both limited per client and per account. The two public reads are `post_read`, limited per client only, since a viewer does not sign them. The author's read of a withheld post is `account_read`, limited per client and per account, like every signed read of the caller's own records. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: `PUT` and `DELETE /posts/{post_id}` are `post_write` and the feed is `feed`, both limited per client and per account. The three public reads, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The author's read of a withheld post is `account_read`, limited per client and per account, like every signed read of the caller's own records. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
 
@@ -26,8 +27,9 @@ Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digit
 - A creator's posts: `{"posts": [{"post_id", "post", "publication", "manifest", "display_hints", "delisted"}], "next_cursor": "…"|null, "rule": "newest_first"}`.
 - `manifest` is the envelope of the manifest the post names, exactly as the media module accepted it, or null. `display_hints` holds one entry for each original of that manifest, in the manifest's order: `{"original", "width", "height", "blurhash", "dominant_colour": "#rrggbb", "luminance"}`. `delisted` lists the content ids of that manifest's objects the hub delisted (section 16 of the storage protocol), which a viewer does not show and deletes from its cache. See "Posts with images".
 - `GET /posts/withheld/{post_id}`: the answer of `GET /posts/{post_id}` plus `"case_id"`, 32 lowercase hex digits, the case whose decision withholds the post.
+- The explore sample: the same shape as a creator's posts, with `"rule": "explore_sample"`.
 - The feed: the same, plus `"mark": "…"|null`, `"new_posts": 0..50|null` and `"caught_up": true|false|null`.
-- Cursors and marks are 18 lowercase hex digits: a kind byte (01 a creator's cursor, 02 a feed cursor, 03 a mark) and a publication sequence number as 8 bytes, big-endian. Clients pass them back unchanged.
+- Cursors and marks are 18 lowercase hex digits: a kind byte (01 a creator's cursor, 02 a feed cursor, 03 a mark, 04 an explore cursor) and 8 payload bytes, big-endian. Clients pass them back unchanged.
 
 Pages take `cursor` and `limit` (1 to 50, 20 by default). The feed also takes `since`, on any page.
 
@@ -137,7 +139,7 @@ A post whose manifest the hub no longer holds, or whose manifest's signing key m
 
 ## Order
 
-Both lists use one rule, `newest_first`: newest first by publication time, and among posts of the same second the one the hub published later first. Both come from one number. Every published post gets a hub-wide publication sequence number from a single counter row. A publication locks that row, then reads the publication time from the hub clock, and holds the row until it commits. So publications commit in the order of their numbers, no lower number becomes visible after a higher one, and the publication time never decreases as the number grows. Sorting by the number, highest first, is the rule. The order is total, and the creator controls neither the number nor the time. `src/store.rs` gives the lock order (post id, manifest, signing keys, counter, hub clock) and why it cannot deadlock with the identity module, which takes a key and then the clock and never the counter. The receipt reading comes before the counter and takes no lock, so it has no place in the order.
+The creator's posts and the following feed use one rule, `newest_first`: newest first by publication time, and among posts of the same second the one the hub published later first. The explore sample uses `explore_sample`, described below. The sequence order comes from one number. Every published post gets a hub-wide publication sequence number from a single counter row. A publication locks that row, then reads the publication time from the hub clock, and holds the row until it commits. So publications commit in the order of their numbers, no lower number becomes visible after a higher one, and the publication time never decreases as the number grows. Sorting by the number, highest first, is the rule. The order is total, and the creator controls neither the number nor the time. `src/store.rs` gives the lock order (post id, manifest, signing keys, counter, hub clock) and why it cannot deadlock with the identity module, which takes a key and then the clock and never the counter. The receipt reading comes before the counter and takes no lock, so it has no place in the order.
 
 The cost: publications commit one after another through a section that reads the clock, runs the two checks that need it, signs the record with ML-DSA-65, writes the rows and commits. The signature check of the post and the publish rule come before it.
 
@@ -188,6 +190,23 @@ A post whose signing key was revoked at or before its receipt time reads as `pos
 
 `ws-api` gives the key its signing window from its certificates: from 300 seconds before the earliest issued at up to the latest valid until, or the since of a retirement if that comes first. A new publication outside the media key's signing window returns 503 `hub_key_unusable` and commits the hub clock reading. Nothing of the post is stored, so the hub never signs a record no verifier accepts, and a system clock that steps back never makes the key usable again. A retry returns the existing publication record while its media signer remains usable for verification. If the record's signer is revoked or no longer usable, the retry returns 503 `hub_key_unusable` until a verifiable record is available. The window is fixed when the hub starts: a renewed certificate takes effect after a restart. Every publication also takes the directory module's configuration row shared. A configuration mismatch returns 503 `hub_key_unusable` before the publication transaction changes any post or publication record. Signed-request acceptance has already recorded the request's nonce, so a retry needs a fresh signed request. See the directory module's README.
 
+## Explore
+
+A random sample of recent posts, identical for every caller in the same period. How this is sorted: the hub draws the sample once per period at random, and nobody can know the order before the period is drawn. Nothing about the caller decides the order: the request is not signed, and the hub stores nothing about who looked. No count of likes, comments or follows enters.
+
+The candidates are the posts the public reads serve today (not deleted, not withheld, of accounts that exist) published in the last 24 hours. Each account contributes at most its three newest posts of the window, so an account that posted fifty times is not fifty times as likely to appear as one that posted once. A post whose device key was revoked uses one of its account's three places: the draw does not join the key directory, and the read-time checks leave such a post out of the page. The sample holds at most 500 posts. The seed changes every hour (3600 seconds), so the sample rotates hourly. A walk within one period shows each post once; a cursor from an earlier period starts the new period from the beginning.
+
+The hub draws the sample once per period and stores it. A request first checks whether the period is drawn without a lock; only on a miss does it take an advisory lock, check again and draw. The seed is 32 random bytes from the operating system, used once: the candidates are read as light rows (post id, account, sequence number), posts of deleted accounts are removed, the rows are ordered by BLAKE3(seed, post id), and the first 500 stored as `(period, position, post_id)` in one statement. The seed is dropped: it is not stored, logged or served, and nobody knows it before the period is drawn. Rows of periods older than the one before the current are deleted. A page reads stored rows in batches that double from `limit + 1` up to 1024, joined to their posts by primary key, with the same read-time checks every public read applies; a page whose rows are all servable reads one batch. The draw reads all of a day's light rows into memory once an hour: with 200,000 posts in the window, about 0.2 seconds and 150,000 rows after the per-account limit. A hub with more posts than that draws in the worker instead, which is a later change. A deleted or withheld post is checked at read time and left out of the page; its sample row is removed by the foreign key's `ON DELETE CASCADE` when the post row is deleted. An account erasure deletes the account's post rows in batches, and the cascade removes each one's sample rows with it.
+
+The constants of `src/ordering.rs`:
+
+| Name | Value | Why |
+|---|---|---|
+| `EXPLORE_WINDOW_SECS` | 86400 | 24 hours: recent enough for fresh content, wide enough for variety |
+| `EXPLORE_PERIOD_SECS` | 3600 | 1 hour: long enough that a walk finishes, short enough that the sample stays fresh |
+| `EXPLORE_MAX_SAMPLE` | 500 | About 25 full pages of 20, more than a person scrolls in an hour |
+| `EXPLORE_POSTS_PER_ACCOUNT` | 3 | Prevents one prolific account from crowding the sample |
+
 ## Decisions
 
 These are the choices of the first version. The project owner may change any of them.
@@ -235,6 +254,10 @@ These are the choices of the first version. The project owner may change any of 
 | The author's deletion of a withheld post | Kept and marked, and deleted when a reversal lifts the withholding | Ignoring it, which would let a reversal bring back a post its author deleted. Deleting it at once, which would take the object of the decision away from a complaint and from the moderator who decides it |
 | The author's view of a withheld post | `GET /posts/withheld/{post_id}`, signed, answering only the post's author and only for a post a moderation decision withholds, with the case id | The public read answering the author with the post: a cache or a proxy between hub and client could then hold a withheld post under the address everyone asks, and one route would answer two ways by who signed. A list of the caller's withheld posts: the statements of reasons already list them by post id |
 | Counts | None in any answer. `new_posts` counts posts of the page only | A creator's list is public and can be walked, so the number of public posts is not secret |
+| Explore: per-account limit | At most 3 newest posts per account in the window | Exactly 1: too restrictive for an account with varied content in the window |
+| Explore: drawn once per period | The hub draws the sample once per period with a random seed and stores it. A request reads stored rows by position | Per request from a public seed: a poster can pick their place, and every request sorts a day's posts. A seed keyed by a hub secret without a stored sample: keeps the per-request cost and the sliding walk |
+| Explore: cursor of an earlier period | Starts the new period from the beginning | Refusing with a code: the user gets an error for no good reason |
+| Explore: rate limit class | `post_read`, like the other unsigned reads | A class of its own: the cost of a page is a few rows by primary key |
 
 ## Events
 
@@ -299,10 +322,19 @@ A post's envelope names its manifest. The manifest itself is in the media module
 - `bins/ws-api/tests/clock.rs`: the media key at its last second, at valid until, after the system time goes back, and at a restart, with the real identity clock; a deployment with another media key stops an older running one from publishing and serving; a retry of a post whose media key a later deployment revoked gets 503 and leaves the record as it was, and a retry while the key is usable gets the record; a device key that a later start certifies as a hub key: its earlier post is withheld from the read and the list, a new post and a retry get `wrong_signer`, and another account's post is still served.
 - `bins/ws-api/tests/viewer.rs`: a viewer that starts with the hub root key and pins the account's root key from the root key statement verifies a served post with `DirectoryState::verify_published_post`, before and after a revocation.
 
+- `src/ordering.rs` (unit tests): the same seed gives the same explore order; another seed gives another; the order depends on nothing but the seed and the post ids.
+- `tests/explore.rs`: two requests in one period get the same order when the clock moved inside the period; with more candidates than the cap, an old post of the window can be in the sample, and no post from before the window or from the running period is; an account with ten posts has exactly its three newest; a walk with `limit=2` over which a post is deleted and another is published sees every other post once; a post withheld after the draw is not served; a walk past revoked keys finds every live post, in the drawn order; a cursor of an earlier period starts anew; `no-store` in the answer; two first requests at once draw one sample (concurrent).
+
 The tests here use stand-ins for the verifier, the key directory, the follow graph and the signing directory, in `tests/common`.
 
 ## Not here yet
 
+- Topics and places in explore. When posts carry topics, "draws equally from every topic" replaces the per-account limit.
+- Editorial collections in explore.
+- An account's choice to stay out of explore: needs an owner decision on how to present the opt-out.
+- Stories in explore.
+- The phone app's explore screen.
+- Search of posts.
 - Video posts. The hub scans no video yet, so the media module refuses manifests with video.
 - Previews (section 10.4). `derive` encodes one and the media module drops it: serving it needs storage for derived objects and a route. A viewer draws the blurhash until the original arrives.
 - A composer and rendering of images in the app. The app shows an image block as a placeholder with its alt text.
