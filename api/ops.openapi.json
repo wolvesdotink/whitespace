@@ -245,6 +245,61 @@
           }
         ]
       }
+    },
+    "/ops/volumes": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "operationId": "volumes",
+        "responses": {
+          "200": {
+            "description": "The project's volumes, by rising id, as the provider answered at most 60 seconds ago.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VolumeList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `operate_infrastructure`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider gave no list. `token_refused`: an owner must replace the token. `provider_rate_limited`, `provider_unavailable`, `servers_changed`: try again after `Retry-After`. `provider_answer_unusable`: the answer cannot be used. `Retry-After` says when the service asks the provider again, or when the provider's budget is full again if later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -338,6 +393,91 @@
             "description": "What it is doing."
           }
         }
+      },
+      "OpsVolume": {
+        "type": "object",
+        "description": "One volume of the project, as an operator sees it.",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "size_gb",
+          "location",
+          "country",
+          "created",
+          "protected"
+        ],
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "The location's country, ISO 3166-1 alpha-2."
+          },
+          "created": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was created, in seconds since the Unix epoch."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The provider's id of the volume.",
+            "minimum": 0
+          },
+          "location": {
+            "type": "string",
+            "description": "The name of its location, such as `fsn1`."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "protected": {
+            "type": "boolean",
+            "description": "Whether the provider refuses to delete it."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The label `role` that `infra/servers.tf` sets, or null."
+          },
+          "server": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The server the volume is attached to, or null.",
+            "minimum": 0
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The label `service` that `infra/servers.tf` sets, or null."
+          },
+          "size_gb": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Size in GB.",
+            "minimum": 0
+          },
+          "status": {
+            "$ref": "#/components/schemas/OpsVolumeStatus",
+            "description": "What it is doing."
+          }
+        }
+      },
+      "OpsVolumeStatus": {
+        "type": "string",
+        "description": "The status of a volume.",
+        "enum": [
+          "available",
+          "creating",
+          "unrecognised"
+        ]
       },
       "Problem": {
         "type": "object",
@@ -501,6 +641,22 @@
           "unknown",
           "unrecognised"
         ]
+      },
+      "VolumeList": {
+        "type": "object",
+        "description": "The answer of `GET /ops/volumes`.",
+        "required": [
+          "volumes"
+        ],
+        "properties": {
+          "volumes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpsVolume"
+            },
+            "description": "The volumes, by rising id."
+          }
+        }
       }
     },
     "securitySchemes": {
