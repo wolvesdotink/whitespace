@@ -236,7 +236,13 @@ fn a_bad_message_is_refused_and_the_next_one_is_read() {
     let mismatched = world.forge(&[0; 32], Some(&newer));
     let newer = world.forge(&commitment, Some(&newer));
     for (sender, bytes, outcome) in [
-        (bob, sent, Outcome::Refused(MessengerError::WrongSender)),
+        (
+            bob,
+            sent.clone(),
+            Outcome::Refused(MessengerError::WrongSender),
+        ),
+        // The key went with the refusal: a hub cannot deliver it once more.
+        (alice, sent, Outcome::Refused(MessengerError::Mls)),
         (alice, mismatched, Outcome::Refused(mismatch)),
         (alice, newer, Outcome::Unsupported),
         (alice, garbage, Outcome::Refused(MessengerError::Mls)),

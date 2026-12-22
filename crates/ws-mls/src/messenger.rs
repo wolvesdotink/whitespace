@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 
 use openmls::group::LeafNodeLifetimePolicy;
 use openmls::prelude::{
-    CreationFromExternalError, GroupId, KeyPackage, KeyPackageRef, LeafNode, Lifetime, MlsGroup,
-    MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, MlsMessageOut,
+    ContentType, CreationFromExternalError, GroupId, KeyPackage, KeyPackageRef, LeafNode, Lifetime,
+    MlsGroup, MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, MlsMessageOut,
     PURE_PLAINTEXT_WIRE_FORMAT_POLICY, ProcessedMessageContent, ProtocolMessage, RatchetTreeIn,
     Sender, StagedWelcome, WelcomeError,
     tls_codec::{Deserialize as _, Serialize as _, VLBytes},
@@ -394,7 +394,9 @@ impl<R: Records> Messenger<R> {
     /// Applies the own first commit. Only the queue says that the hub took it.
     fn confirm(&self, id: &ConversationId, bytes: &[u8]) -> Result<Outcome> {
         let (chat, mut group) = self.chat(id)?;
-        current(&group, bytes)?;
+        if current(&group, bytes)?.content_type() != ContentType::Commit {
+            return Err(MessengerError::Mls);
+        }
         let creation: Option<Creation> = self.state.get(Kind::Creation, id)?;
         if creation.is_none_or(|creation| creation.commit != bytes) {
             return Err(MessengerError::DevicesChange);
@@ -412,20 +414,24 @@ impl<R: Records> Messenger<R> {
         let (_, mut group) = self.chat(id)?;
         let message = current(&group, bytes)?;
         let message = group.process_message(&self.state, message).map_err(mls)?;
+        // The key of the message is used from here on. A refusal is an outcome
+        // and no error, so that the removal of the key is kept.
+        let refused = |error| Ok(Outcome::Refused(error));
         let leaf = match message.sender() {
             Sender::Member(index) => group.public_group().leaf(*index),
             _ => None,
         };
-        if named(leaf.ok_or(MessengerError::WrongSender)?, 0)? != sender {
-            return Err(MessengerError::WrongSender);
+        if leaf.and_then(|leaf| named(leaf, 0).ok()) != Some(sender) {
+            return refused(MessengerError::WrongSender);
         }
         let commitment = message.aad().to_vec();
         let ProcessedMessageContent::ApplicationMessage(message) = message.into_content() else {
-            return Err(MessengerError::Mls);
+            return refused(MessengerError::Mls);
         };
         let message = match open(&message.into_bytes(), &commitment) {
             Err(ws_protocol::Error::UnknownVersion) => return Ok(Outcome::Unsupported),
-            message => message?,
+            Err(error) => return refused(error.into()),
+            Ok(message) => message,
         };
         // A sender that got no answer sends a message again.
         let name = (id, sender.account.as_bytes(), message.id.as_bytes());
@@ -471,7 +477,8 @@ impl<R: Records> Messenger<R> {
         let epoch = group.epoch().as_u64();
         let old: Option<Chat> = self.state.get(Kind::Conversation, id)?;
         let later = old.is_none_or(|old| old.epoch < epoch && old.with == *with.as_bytes());
-        if *group.group_id() != name || !later {
+        let extended = group.extensions().iter().next().is_some();
+        if *group.group_id() != name || epoch == 0 || extended || !later {
             return Err(MessengerError::Mls);
         }
         self.state.remove(Kind::Creation, id)?;
@@ -573,9 +580,12 @@ fn lifetime(now: UnixTime, days: u64) -> Lifetime {
     Lifetime::init(now.as_secs().saturating_sub(3600), after(now, days))
 }
 
-/// Reads a message of the group's epoch.
+/// Reads a message of this group and of its epoch.
 fn current(group: &MlsGroup, bytes: &[u8]) -> Result<ProtocolMessage> {
     let message: ProtocolMessage = message(bytes)?.try_into_protocol_message().map_err(mls)?;
+    if message.group_id() != group.group_id() {
+        return Err(MessengerError::Mls);
+    }
     match message.epoch().cmp(&group.epoch()) {
         Ordering::Less => Err(MessengerError::Mls),
         Ordering::Equal => Ok(message),
