@@ -230,6 +230,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
             content={story.content}
             onStep={go}
             store={images}
+            wanted={focused}
             caption={intl.formatMessage(
               { id: "stories.published" },
               { ago: agoOf(api, story, intl) },
@@ -390,7 +391,7 @@ function DeleteStory({
 function ReportStory({ id, author, onAsk }: { id: string; author: string; onAsk: () => void }) {
   const intl = useIntl();
   const router = useRouter();
-  const { confirming, ask, cancel, trigger } = useConfirmation(id);
+  const { confirming, ask, cancel, close, trigger } = useConfirmation(id);
   const label = intl.formatMessage({ id: NAMED_LABELS.reportStory.label });
   return confirming ? (
     <Confirm
@@ -399,7 +400,7 @@ function ReportStory({ id, author, onAsk }: { id: string; author: string; onAsk:
       cancelLabel={intl.formatMessage({ id: "common.cancel" })}
       onConfirm={() => {
         // Closed first, so a second press opens no second form.
-        cancel();
+        close();
         router.push(reportStoryHref(id));
       }}
       onCancel={cancel}

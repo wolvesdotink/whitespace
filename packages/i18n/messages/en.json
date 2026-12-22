@@ -622,7 +622,7 @@
   "statements.appealRejected": "A moderator read your comment again on {date, date, long}. It stays unpublished.",
   "statements.byPerson": "A person decided. No automated means were used, neither to find the {content, select, comment {comment} story {story} other {post}} nor to decide.",
   "statements.automated": "Automated means were used, to find the {content, select, comment {comment} story {story} other {post}} or to decide.",
-  "statements.mediaDelisted": "If it had photos, they were taken off Whitespace too. Whitespace no longer serves them anywhere, also not in other posts, and the same photos cannot be uploaded again.",
+  "statements.mediaDelisted": "If it had photos, they were taken off Whitespace too. Whitespace no longer serves them anywhere, also not in other posts or stories, and the same photos cannot be uploaded again.",
   "statements.mediaKept": "{content, select, story {If it had a photo, this decision did not ban the photo itself from Whitespace.} other {This decision did not take its photos off Whitespace.}}",
   "statements.reversedMediaStaysOff": "Reversing the removal did not bring them back.",
   "statements.postTitle": "The removed post",

@@ -245,8 +245,10 @@ it("starts paused with reduced motion, moves on when the story on screen stops b
 it("reports the story on screen when asked, and stands still under the form", async () => {
   jest.useFakeTimers({ doNotFake: ["Date"] });
   try {
-    const last = story("s3", "Boats are out.", 60);
+    const last = imageStory("s3", STORY_IMAGE, 60);
     const memory = memoryApi(world([FIRST, SECOND, last]));
+    const picture = jest.fn(async () => await new Promise<never>(() => {}));
+    memory.world.images.set("img1", picture);
     await renderStories(memory, B, {
       "report/story/[story]": () => (
         <ReportScreen api={memory.api} subject={{ kind: "story", story: SECOND.id }} />
@@ -271,15 +273,17 @@ it("reports the story on screen when asked, and stands still under the form", as
     await fireEvent.press(button(en["report.open"]));
     expect(screen).toHavePathname(`/report/story/${SECOND.id}`);
     await wait();
-    // The story ends under the form: nothing says so, and the next one does
-    // not count as opened, until the person is back.
+    // The story ends under the form: nothing says so, and the next one is
+    // not fetched and does not count as opened, until the person is back.
     memory.world.time = SECOND.expiresAt - 300;
     await wait();
     expect(screen).toHavePathname(`/report/story/${SECOND.id}`);
     expect(screen.getByTestId("announcements")).not.toHaveTextContent(en["stories.endedNext"]);
     expect(isOpened()).toBe(false);
+    expect(picture).not.toHaveBeenCalled();
     await fireEvent.press(button(en["common.cancel"]));
-    expect(await screen.findByText(textOf(last))).toBeOnTheScreen();
+    expect(await screen.findByTestId("story-image")).toBeOnTheScreen();
+    expect(picture).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("announcements")).toHaveTextContent(en["stories.endedNext"]);
     expect(isOpened()).toBe(true);
   } finally {
