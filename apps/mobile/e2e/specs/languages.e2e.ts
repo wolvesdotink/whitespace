@@ -112,7 +112,7 @@ test.describe("the feed screens in German", () => {
 
     await openTab(page, "tabs.explore", de);
     await expect(
-      page.getByRole("heading", { name: text("find.title", undefined, de) }),
+      page.getByRole("heading", { name: text("search.title", undefined, de) }),
     ).toBeVisible();
     await expectNoHorizontalOverflow(page, "explore");
     await shoot(page, "explore");

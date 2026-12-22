@@ -1,11 +1,9 @@
-// The account's own lists of followers and followed accounts, and the
-// field on the Explore tab that opens a page by handle.
+// The account's own lists of followers and followed accounts.
 
 import { MESSAGES } from "@whitespace/i18n";
 import { Stack } from "expo-router";
 import { fireEvent, screen, within } from "expo-router/testing-library";
 import { AccessibilityInfo } from "react-native";
-import { FindByHandle } from "../people/FindByHandle";
 import { PeopleList } from "../people/PeopleList";
 import { inSentence, LONG_HANDLE, LONG_NAME, RTL_NAME } from "../testing/fixtures";
 import { memoryApi, profileOf, refused, type World } from "../testing/memoryApi";
@@ -208,73 +206,5 @@ describe("the following list", () => {
     await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
     expect(await screen.findByText(RTL_NAME)).toBeOnTheScreen();
     expect(listReads(memory)).toBe(2);
-  });
-});
-
-describe("finding a page by handle", () => {
-  async function renderFind(look: Look = {}) {
-    const memory = memoryApi(world());
-    await renderScreens(memory.api, { index: FindByHandle }, "/", look);
-    return memory;
-  }
-  const field = () => screen.getByLabelText(en["find.label"]);
-
-  it("opens the page of a handle typed with an @ and capitals, and asks the hub nothing itself", async () => {
-    const memory = await renderFind();
-    await fireEvent.changeText(field(), "@Noa");
-    expect(memory.requests).toEqual([]);
-    await fireEvent.press(screen.getByRole("button", { name: en["find.open"] }));
-    expect(screen).toHavePathname("/u/noa");
-  });
-
-  it("takes a handle with spaces before its @", async () => {
-    await renderFind();
-    await fireEvent.changeText(field(), "  @noa ");
-    await fireEvent.press(screen.getByRole("button", { name: en["find.open"] }));
-    expect(screen).toHavePathname("/u/noa");
-  });
-
-  it("says what is wrong with a handle only after a try, and stays", async () => {
-    await renderFind();
-    await fireEvent.changeText(field(), "no spaces");
-    expect(screen.queryByText(en["profileForm.error.handleFormat"])).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: en["find.open"] }));
-    expect(await screen.findByText(en["profileForm.error.handleFormat"])).toBeOnTheScreen();
-    expect(screen).toHavePathname("/");
-    // Typing again clears the sentence until the next try.
-    await fireEvent.changeText(field(), "no.spaces");
-    expect(screen.queryByText(en["profileForm.error.handleFormat"])).toBeNull();
-  });
-
-  it("refuses an empty field and says why", async () => {
-    await renderFind();
-    await fireEvent.press(screen.getByRole("button", { name: en["find.open"] }));
-    expect(await screen.findByText(en["profileForm.error.handleTooShort"])).toBeOnTheScreen();
-    expect(screen).toHavePathname("/");
-  });
-
-  it("checks the handle on the keyboard's go key too, and opens nothing for a wrong one", async () => {
-    await renderFind();
-    await fireEvent.changeText(field(), "no spaces");
-    await fireEvent(field(), "submitEditing");
-    expect(await screen.findByText(en["profileForm.error.handleFormat"])).toBeOnTheScreen();
-    expect(screen).toHavePathname("/");
-  });
-
-  it("opens the page from the keyboard's go key", async () => {
-    await renderFind();
-    await fireEvent.changeText(field(), "noa");
-    await fireEvent(field(), "submitEditing");
-    expect(screen).toHavePathname("/u/noa");
-  });
-
-  it("speaks German", async () => {
-    await renderFind({ locale: "de" });
-    expect(screen.getByRole("heading", { name: de["find.title"] })).toBeOnTheScreen();
-    expect(
-      screen.getByText(
-        "Was du hier eingibst, wird erst beim Öffnen der Seite gesendet. Die App speichert nichts davon.",
-      ),
-    ).toBeOnTheScreen();
   });
 });

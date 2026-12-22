@@ -58,7 +58,12 @@ describe("the account's own likes", () => {
       ]),
     });
     expect(likeRequests(hub)).toEqual([
-      { method: "GET", path: "/social/post-likes", signed: true },
+      {
+        method: "GET",
+        path: "/social/post-likes",
+        query: `post_ids=${P1}%2C${P2}`,
+        signed: true,
+      },
     ]);
   });
 
@@ -183,7 +188,7 @@ describe("the author's list of who likes a post", () => {
     });
     expect(likeRequests(hub)).toEqual([
       { method: "GET", path: `/social/post-likes/${P1}/likers`, signed: true },
-      { method: "GET", path: `/social/post-likes/${P1}/likers`, signed: true },
+      { method: "GET", path: `/social/post-likes/${P1}/likers`, query: "cursor=n", signed: true },
     ]);
   });
 
