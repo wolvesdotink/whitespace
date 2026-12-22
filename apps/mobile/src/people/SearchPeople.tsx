@@ -1,5 +1,13 @@
 import { Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
-import { type ReactElement, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  memo,
+  type ReactElement,
+  type Ref,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { type FocusTarget, refocus } from "../components/focus";
@@ -56,7 +64,6 @@ export function SearchPeople({
 }) {
   const intl = useIntl();
   const theme = useTheme();
-  const linkTo = useLinkTo();
   const { announcer } = storesFor(api);
 
   const [value, setValue] = useState("");
@@ -315,19 +322,11 @@ export function SearchPeople({
       {hasResults && (
         <View style={{ gap: theme.space.md }} testID="search-results">
           {profiles.map((profile) => (
-            <View
+            <ResultRow
               key={profile.account}
               ref={profile.account === landing?.account ? focusRef : undefined}
-              tabIndex={-1}
-            >
-              <Panel gap="sm">
-                <BylineView
-                  byline={bylineOf({ kind: "profile", profile }, intl, (handle) =>
-                    linkTo(pageHref(handle, profile.account)),
-                  )}
-                />
-              </Panel>
-            </View>
+              profile={profile}
+            />
           ))}
 
           {list.kind === "done" && list.moreLoading && (
@@ -364,3 +363,25 @@ export function SearchPeople({
     </View>
   );
 }
+
+/** One result. It renders again only when its own props change, not with every key typed above it. */
+const ResultRow = memo(function ResultRow({
+  profile,
+  ref,
+}: {
+  profile: PublicProfile;
+  ref: Ref<FocusTarget> | undefined;
+}) {
+  const intl = useIntl();
+  const linkTo = useLinkTo();
+  const byline = bylineOf({ kind: "profile", profile }, intl, (handle) =>
+    linkTo(pageHref(handle, profile.account)),
+  );
+  return (
+    <View ref={ref} tabIndex={-1}>
+      <Panel gap="sm">
+        <BylineView byline={byline} />
+      </Panel>
+    </View>
+  );
+});

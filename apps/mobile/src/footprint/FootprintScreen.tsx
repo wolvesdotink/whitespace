@@ -1,6 +1,6 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, type Ref, useEffect, useMemo, useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
@@ -118,24 +118,9 @@ export function FootprintScreen({ read }: { read: FootprintReader }) {
       )}
       {days.length > 0 && (
         <View role="list" testID="footprint-days" style={{ gap: theme.space.md }}>
-          {days.map((day) => {
-            const texts = dayTexts(intl, day);
-            // The item is the list's own child, so a screen reader counts
-            // it, and it is what takes focus after "Show more".
-            return (
-              <View
-                key={day.day}
-                ref={day.id === landing?.id ? focusRef : undefined}
-                tabIndex={-1}
-                testID={`footprint-day-${day.day}`}
-                role="listitem"
-                accessible
-                accessibilityLabel={texts.sentence}
-              >
-                <DayRow texts={texts} />
-              </View>
-            );
-          })}
+          {days.map((day) => (
+            <DayRow key={day.id} ref={day.id === landing?.id ? focusRef : undefined} day={day} />
+          ))}
         </View>
       )}
       {moreState.kind === "idle" && (
@@ -170,36 +155,49 @@ function Explain({ intl }: { intl: IntlShape }) {
   );
 }
 
-type DayTexts = {
-  readonly dayLabel: string;
-  readonly stored: string;
-  readonly served: string;
-  /** The whole day in one sentence, for a screen reader. */
-  readonly sentence: string;
-};
-
-function dayTexts(intl: IntlShape, day: UsageDay): DayTexts {
+/**
+ * One day, as one sentence for a screen reader. The item is the list's own
+ * child, so a screen reader counts it, and it is what takes focus after
+ * "Show more". It renders again only when its own props change, not with
+ * every further page.
+ */
+const DayRow = memo(function DayRow({
+  day,
+  ref,
+}: {
+  day: UsageDay;
+  ref: Ref<FocusTarget> | undefined;
+}) {
+  const intl = useIntl();
+  const theme = useTheme();
   const stored = sizeText(intl, averageBytes(day.storedByteSeconds));
   const served = sizeText(intl, day.servedBytes);
   const calDay = dayOf(day.day);
-  const dayLabel = calDay !== null ? formatDay(intl, calDay) : day.day;
-  const sentence = intl.formatMessage({ id: "footprint.day" }, { day: dayLabel, stored, served });
-  return { dayLabel, stored, served, sentence };
-}
-
-function DayRow({ texts }: { texts: DayTexts }) {
-  const intl = useIntl();
-  const theme = useTheme();
+  const label = calDay !== null ? formatDay(intl, calDay) : day.day;
   return (
-    <Panel gap="sm">
-      <Text variant="label">{texts.dayLabel}</Text>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", gap: theme.space.md }}>
-        <Text>{intl.formatMessage({ id: "footprint.stored" }, { size: texts.stored })}</Text>
-        <Text>{intl.formatMessage({ id: "footprint.served" }, { size: texts.served })}</Text>
-      </View>
-    </Panel>
+    <View
+      ref={ref}
+      tabIndex={-1}
+      testID={`footprint-day-${day.day}`}
+      role="listitem"
+      accessible
+      accessibilityLabel={intl.formatMessage(
+        { id: "footprint.day" },
+        { day: label, stored, served },
+      )}
+    >
+      <Panel gap="sm">
+        <Text variant="label">{label}</Text>
+        <View
+          style={{ flexDirection: "row", justifyContent: "space-between", gap: theme.space.md }}
+        >
+          <Text>{intl.formatMessage({ id: "footprint.stored" }, { size: stored })}</Text>
+          <Text>{intl.formatMessage({ id: "footprint.served" }, { size: served })}</Text>
+        </View>
+      </Panel>
+    </View>
   );
-}
+});
 
 function sizeText(intl: IntlShape, bytes: bigint): string {
   const result = formatBytes(intl.locale, bytes);
