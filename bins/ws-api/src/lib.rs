@@ -291,8 +291,9 @@ impl Modify for SignatureScheme {
                  covers the method, the path, the canonical query, the BLAKE3 hash of the body, \
                  the account, the key id, the time, a nonce and the hub's audience. A refused \
                  signature gets 401 with a problem whose code says why. While a moderator's \
-                 suspension of the account runs, a request that publishes, follows or \
-                 uploads gets 403 `account_suspended` with its end in `until`.",
+                 suspension of the account runs, a request that publishes, follows, \
+                 uploads or otherwise reaches other people gets 403 `account_suspended` with \
+                 its end in `until`.",
             ))),
         );
     }

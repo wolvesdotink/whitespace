@@ -86,11 +86,12 @@ impl Site {
         (post, case_id)
     }
 
-    /// Removes the content of the case as illegal, and suspends its author
-    /// until `until`, if given.
+    /// Removes the content of the case as illegal with its media, and
+    /// suspends its author until `until`, if given.
     async fn remove(&self, case_id: &str, until: Option<u64>) -> (StatusCode, Value) {
         let decision = json!({"outcome": "removed", "ground": "illegal", "law": "Section 130",
-                              "explanation": "It calls for violence.", "suspend_until": until});
+                              "explanation": "It calls for violence.", "delist_media": true,
+                              "suspend_until": until});
         let path = format!("/moderation/cases/{case_id}/decision");
         self.staff("POST", &path, Some(decision)).await
     }
@@ -116,12 +117,22 @@ impl Site {
         assert_eq!(status, StatusCode::CREATED, "{answer}");
     }
 
-    /// What the author's statement about the case says of a suspension.
-    async fn suspended_until(&self, case_id: &str) -> Value {
+    /// Suspends the author without a decision.
+    async fn suspend(&self, pool: &PgPool) {
+        let identity = IdentityDirectory::with_clock(self.clock.clone());
+        let until = UnixTime::from_secs(self.setup.now().as_secs() + DAY);
+        let mut tx = ok(pool.begin().await);
+        let suspended = identity.suspend(&mut tx, &self.author.account, [7; 16], until);
+        assert!(matches!(suspended.await, Ok(true)));
+        ok(tx.commit().await);
+    }
+
+    /// The member `name` of the author's statement about the case.
+    async fn stated(&self, case_id: &str, name: &str) -> Value {
         let read = self.own("/moderation/statements").await;
         let mut all = read["statements"].as_array().into_iter().flatten();
         let found = all.find(|s| s["case_id"] == *case_id);
-        found.unwrap_or_else(|| panic!("no statement: {read}"))["suspended_until"].clone()
+        found.unwrap_or_else(|| panic!("no statement: {read}"))[name].clone()
     }
 
     /// Whether the hub lets the author follow the reporter.
@@ -229,7 +240,7 @@ async fn a_suspended_account_publishes_nothing_and_keeps_its_reads_and_its_right
     ok(ok(worker).run_until_idle().await);
     let told = site.own("/notifications/mine").await;
     assert!(told.to_string().contains("\"account_suspended\""), "{told}");
-    assert_eq!(site.suspended_until(&case_id).await, json!(until));
+    assert_eq!(site.stated(&case_id, "suspended_until").await, json!(until));
     let (_, log) = site.staff("GET", "/staff/log", None).await;
     assert!(log.to_string().contains("\"account_suspend\""), "{log}");
 
@@ -256,12 +267,7 @@ async fn a_publication_under_way_fails_after_the_decision(pool: PgPool) {
         while ok(sqlx::query_scalar::<_, i64>(waiting).fetch_one(&pool).await) < 2 {
             tokio::task::yield_now().await;
         }
-        let identity = IdentityDirectory::with_clock(site.clock.clone());
-        let until = UnixTime::from_secs(site.setup.now().as_secs() + DAY);
-        let mut tx = ok(pool.begin().await);
-        let suspended = identity.suspend(&mut tx, &site.author.account, [7; 16], until);
-        assert!(matches!(suspended.await, Ok(true)));
-        ok(tx.commit().await);
+        site.suspend(&pool).await;
         ok(held.commit().await);
     };
     let (posted, commented, ()) = tokio::join!(
@@ -285,7 +291,8 @@ async fn a_suspension_ends_at_its_time_or_with_the_decision(pool: PgPool) {
     assert!(deleted.status.is_success(), "{:?}", deleted.body);
     let (_, decided) = site.remove(&case_id, Some(until)).await;
     assert_eq!(decided["withheld"], json!(false));
-    assert_eq!(site.suspended_until(&case_id).await, json!(until));
+    assert_eq!(site.stated(&case_id, "suspended_until").await, json!(until));
+    assert_eq!(site.stated(&case_id, "media_delisted").await, json!(false));
 
     site.clock.set(until - 1);
     assert!(!site.follows().await);
@@ -299,4 +306,44 @@ async fn a_suspension_ends_at_its_time_or_with_the_decision(pool: PgPool) {
     assert!(!site.follows().await);
     site.reverse(&longer).await;
     assert!(site.follows().await);
+}
+
+/// The author is an admin of a group of the reporter and invited to another.
+#[sqlx::test(migrations = false)]
+async fn a_suspended_admin_takes_back_only_what_is_their_own(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let Site {
+        author,
+        reporter,
+        setup,
+        ..
+    } = &site;
+    let (one, two) = (setup.device().await, setup.device().await);
+    let post = async |by: &Device, path: &str, body: Value| {
+        let reply = site.send(by, "POST", path, &body).await;
+        format!("{path}/{}", text_of(&reply.json()["id"]))
+    };
+    let new = |key: &str| json!({"name": "A", "creation_key": key.repeat(16)});
+    let admin = |whom: &Device| json!({"account": id(whom), "role": "admin"});
+    let mut removals = Vec::new();
+    for module in ["/organisations", "/projects"] {
+        let group = post(reporter, module, new("11")).await;
+        let open = format!("{group}/invitations");
+        let accept = post(reporter, &open, admin(author)).await + "/accept";
+        setup.call(author, "POST", &accept).await;
+        let other = post(reporter, module, new("22")).await + "/invitations";
+        removals.extend([
+            (format!("{group}/members/{}", id(reporter)), 403),
+            (post(reporter, &open, admin(&one)).await, 403),
+            (post(author, &open, admin(&two)).await, 204),
+            (post(reporter, &other, admin(author)).await, 204),
+            (format!("{group}/members/{}", id(author)), 204),
+        ]);
+    }
+    site.suspend(&pool).await;
+    for (path, status) in removals {
+        let reply = setup.call(author, "DELETE", &path).await;
+        assert_eq!(reply.status, status, "{path}: {:?}", reply.body);
+        assert!(status == 204 || reply.json()["code"] == "account_suspended");
+    }
 }

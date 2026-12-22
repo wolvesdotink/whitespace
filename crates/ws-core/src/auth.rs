@@ -66,7 +66,7 @@ use serde::de::DeserializeOwned;
 use sqlx::PgPool;
 use tracing::error;
 use ws_protocol::identity::{CanonicalQuery, SIGNATURE_HEADER};
-use ws_protocol::{AccountId, KeyId};
+use ws_protocol::{AccountId, KeyId, UnixTime};
 
 use crate::{AccountLimit, AppState, OpenToSuspended, Problem, RateLimited};
 
@@ -98,12 +98,30 @@ pub const SIGNATURE_SECURITY_SCHEME: &str = "whitespace_signature";
 pub struct Caller {
     account: AccountId,
     key_id: KeyId,
+    suspended: Option<Suspended>,
 }
 
 impl Caller {
     /// A caller. Only a [`RequestVerifier`] should create one.
     pub fn new(account: AccountId, key_id: KeyId) -> Self {
-        Self { account, key_id }
+        Self {
+            account,
+            key_id,
+            suspended: None,
+        }
+    }
+
+    /// The same caller, whose account is suspended until `until`, if given.
+    pub fn with_suspension(mut self, until: Option<UnixTime>) -> Self {
+        self.suspended = until.map(|until| Suspended { until });
+        self
+    }
+
+    /// Refuses a suspended account. For a handler whose route is open to
+    /// one ([`LimitClass::open_to_suspended`](crate::LimitClass::open_to_suspended))
+    /// and of which some requests reach others.
+    pub fn refuse_suspended(&self) -> Result<(), Suspended> {
+        self.suspended.map_or(Ok(()), Err)
     }
 
     /// The account the request acts for.
@@ -114,6 +132,25 @@ impl Caller {
     /// The key id of the device key that signed the request.
     pub fn key_id(&self) -> KeyId {
         self.key_id
+    }
+}
+
+/// The refusal of a request that a suspended account may not send: 403
+/// `account_suspended`, with the end of the suspension as `until`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Suspended {
+    until: UnixTime,
+}
+
+impl From<Suspended> for Problem {
+    fn from(suspended: Suspended) -> Self {
+        Problem::new(StatusCode::FORBIDDEN)
+            .with_code("account_suspended")
+            .with_detail(
+                "A moderator suspended the account until the time in until. The statement \
+                 of reasons is at GET /moderation/statements.",
+            )
+            .with_until(suspended.until)
     }
 }
 

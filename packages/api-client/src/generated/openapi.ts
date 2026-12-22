@@ -4836,7 +4836,7 @@ export interface components {
              * @description For the ground `illegal` only: also suspend the content's author
              *     until this time, in seconds since the Unix epoch, 1 to 184 days from
              *     now. Only an author with an earlier removal of illegal content that
-             *     stands and was decided before this case opened can be suspended.
+             *     stands and was decided at or before the opening of this case can be suspended.
              *     Absent or null means no suspension.
              */
             suspend_until?: number | null;
@@ -6207,7 +6207,8 @@ export interface components {
              * @description Whether the decision delisted the post's media: the hub issues no
              *     grant for the bytes, in any post, and its provider stops serving
              *     them and never stores them again. Always false for a comment and a
-             *     profile, which have no media.
+             *     profile, which have no media, and for a post or a story that was gone
+             *     before the decision.
              */
             media_delisted: boolean;
             /** @description What was decided. */

@@ -17177,7 +17177,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "For the ground `illegal` only: also suspend the content's author\nuntil this time, in seconds since the Unix epoch, 1 to 184 days from\nnow. Only an author with an earlier removal of illegal content that\nstands and was decided before this case opened can be suspended.\nAbsent or null means no suspension."
+            "description": "For the ground `illegal` only: also suspend the content's author\nuntil this time, in seconds since the Unix epoch, 1 to 184 days from\nnow. Only an author with an earlier removal of illegal content that\nstands and was decided at or before the opening of this case can be suspended.\nAbsent or null means no suspension."
           }
         },
         "additionalProperties": false
@@ -19583,7 +19583,7 @@
           },
           "media_delisted": {
             "type": "boolean",
-            "description": "Whether the decision delisted the post's media: the hub issues no\ngrant for the bytes, in any post, and its provider stops serving\nthem and never stores them again. Always false for a comment and a\nprofile, which have no media."
+            "description": "Whether the decision delisted the post's media: the hub issues no\ngrant for the bytes, in any post, and its provider stops serving\nthem and never stores them again. Always false for a comment and a\nprofile, which have no media, and for a post or a story that was gone\nbefore the decision."
           },
           "outcome": {
             "$ref": "#/components/schemas/Outcome",
@@ -20128,7 +20128,7 @@
         "type": "apiKey",
         "in": "header",
         "name": "Whitespace-Signature",
-        "description": "A request signed by a device key, as section 10 of docs/protocol/identity.md defines: base64url without padding of the signature block. The signature covers the method, the path, the canonical query, the BLAKE3 hash of the body, the account, the key id, the time, a nonce and the hub's audience. A refused signature gets 401 with a problem whose code says why. While a moderator's suspension of the account runs, a request that publishes, follows or uploads gets 403 `account_suspended` with its end in `until`."
+        "description": "A request signed by a device key, as section 10 of docs/protocol/identity.md defines: base64url without padding of the signature block. The signature covers the method, the path, the canonical query, the BLAKE3 hash of the body, the account, the key id, the time, a nonce and the hub's audience. A refused signature gets 401 with a problem whose code says why. While a moderator's suspension of the account runs, a request that publishes, follows, uploads or otherwise reaches other people gets 403 `account_suspended` with its end in `until`."
       }
     }
   },

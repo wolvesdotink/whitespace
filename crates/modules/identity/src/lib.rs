@@ -185,7 +185,7 @@ pub use routes::{
 };
 pub use store::RESERVATION_LIFETIME_SECS;
 pub use text::parse_key_id;
-pub use verifier::{ACCOUNT_SUSPENDED, IdentityVerifier};
+pub use verifier::IdentityVerifier;
 
 /// The identity module.
 pub struct Identity {

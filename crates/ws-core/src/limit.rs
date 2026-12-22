@@ -243,26 +243,29 @@ impl LimitClass {
     /// to a route of the class. The identity module's
     /// [`RequestVerifier`](crate::RequestVerifier) refuses every other one.
     ///
-    /// Reads are open, and so is `DELETE`, which takes back what the account
-    /// put there. A new class needs its answer here before it compiles.
+    /// Reads are open. A new class needs its answer here before it compiles.
+    /// A route that is open here and lets some requests reach others refuses
+    /// those itself, with
+    /// [`Caller::refuse_suspended`](crate::Caller::refuse_suspended).
     pub fn open_to_suspended(self, method: &Method) -> bool {
-        if matches!(*method, Method::GET | Method::HEAD | Method::DELETE) {
+        if matches!(*method, Method::GET | Method::HEAD) {
             return true;
         }
         match self {
             // What others see, what reaches them unasked, and what costs
-            // the hub storage or work for either.
+            // the hub storage or work for either. In these classes `DELETE`
+            // takes back what the account put there, or its membership.
             LimitClass::ProfileWrite
             | LimitClass::Follow
             | LimitClass::Like
             | LimitClass::PostWrite
-            | LimitClass::MediaGrant
             | LimitClass::MediaManifest
             | LimitClass::CommentWrite
+            | LimitClass::InvitationWrite => *method == Method::DELETE,
+            LimitClass::MediaGrant
             | LimitClass::OrganisationWrite
             | LimitClass::WebsiteCheck
             | LimitClass::ProjectWrite
-            | LimitClass::InvitationWrite
             | LimitClass::PaymentSetup
             | LimitClass::SupportWrite
             | LimitClass::GroupCreate
