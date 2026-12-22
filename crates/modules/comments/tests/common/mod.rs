@@ -1163,18 +1163,14 @@ impl Site {
     pub async fn wait_for_lock_waiter(&self) {
         let waits = "SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING (pid)
              WHERE a.datname = current_database() AND NOT l.granted)";
-        let waited = async {
-            while !sqlx::query_scalar::<_, bool>(waits)
-                .fetch_one(&self.pool)
-                .await
-                .unwrap_or_else(|err| panic!("{err}"))
-            {
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        for _ in 0..6000 {
+            let waiting = sqlx::query_scalar(waits).fetch_one(&self.pool).await;
+            if waiting.unwrap_or_else(|err| panic!("{err}")) {
+                return;
             }
-        };
-        tokio::time::timeout(std::time::Duration::from_secs(30), waited)
-            .await
-            .unwrap_or_else(|_| panic!("no backend ever waited for a lock"));
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("no backend ever waited for a lock");
     }
 
     /// Lifts every block.

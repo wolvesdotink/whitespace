@@ -237,7 +237,7 @@ fn documents_the_social_routes() {
         (
             "/social/post-likes/{post_id}",
             "put",
-            &["200", "400", "401", "404", "410", "413", "429"][..],
+            &["200", "400", "401", "404", "409", "410", "413", "429"][..],
         ),
         (
             "/social/post-likes/{post_id}",

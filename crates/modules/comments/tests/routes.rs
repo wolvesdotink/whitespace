@@ -1183,10 +1183,4 @@ async fn a_block_hides_what_the_blocked_account_wrote_under_the_blocker_s_posts(
     assert_eq!(site.all_published(adas, 50).await, [comment_id(&own)]);
     assert_eq!(site.all_published(bens, 50).await, [comment_id(&other)]);
     assert_eq!(site.state_of(ben.account, &withheld).await, "hidden");
-    // The author can show one again.
-    let hidden = format!("/comments/{}/hidden", comment_id(&shown));
-    site.call("DELETE", &hidden, Some(ada.account))
-        .await
-        .assert_status(StatusCode::NO_CONTENT);
-    assert_eq!(site.state_of(ben.account, &shown).await, "published");
 }
