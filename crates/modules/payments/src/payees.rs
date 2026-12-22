@@ -145,9 +145,11 @@ pub(crate) fn erase_on_deletion() -> Subscription {
         // when the person left.
         let erase = "WITH gone AS (UPDATE payments.payees \
                          SET account = NULL, deleted_at = $2 WHERE account = $1 RETURNING payee) \
-                     UPDATE payments.support s SET next_try = 0 FROM payments.payments p, gone \
-                     WHERE p.id = s.payment AND gone.payee IN (s.giver, p.payee) \
-                         AND p.charge_id IS NULL AND NOT s.ended";
+                     UPDATE payments.support s SET next_try = 0 FROM payments.payments p \
+                     WHERE p.id = s.payment AND p.charge_id IS NULL AND NOT s.ended \
+                         AND s.payment IN ( \
+                             SELECT payment FROM payments.support JOIN gone ON giver = payee \
+                             UNION ALL SELECT id FROM payments.payments JOIN gone USING (payee))";
         let erase = sqlx::query(erase).bind(&account.as_bytes()[..]);
         let erase = erase.bind(delivery.occurred_at.unix_timestamp());
         let erased = erase.execute(state.pool()).await.map(|_| ());

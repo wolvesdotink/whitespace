@@ -172,7 +172,7 @@ async fn give(
 /// Only its giver reads it. Everybody else gets the answer of an unknown id.
 #[utoipa::path(
     get, path = "/support/{id}", tag = "payments",
-    params(("id" = String, Path, description = "The payment, 32 hex digits.")),
+    params(("id" = String, Path, description = "The payment, 32 lowercase hex digits.")),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The payment.", body = SupportView),

@@ -94,7 +94,7 @@ async fn close(
         // A request may still wait for the provider and store its session.
         (None, None) => {
             let left = due.expires_at.saturating_sub(seconds(now));
-            return Ok(Some(left).filter(|left| *left > 0));
+            return Ok(Some(left.min(LEASE)).filter(|left| *left > 0));
         }
     };
     if !due.entered {

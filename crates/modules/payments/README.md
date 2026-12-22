@@ -66,7 +66,7 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 
 **One payment is paid once.** The hub stores the payment, then asks for a session, then stores that session as the payment's only one. A session whose answer got lost, or that came second, stays open at the provider, but its address reached nobody. A repeat of the request answers the stored session, whatever else changed meanwhile, and `support_closed` once nobody can pay in it. The same id with another recipient, amount, visibility or giver is `payment_id_taken`. After a new id, the hub cannot know that a person meant the same payment, so a client keeps the id until it has an answer.
 
-**`cannot_receive` never says why.** It is one answer for an unknown or deleted account, the caller's own, one that is not `enabled`, one with a block in either direction, and one that reached its cap. A reason would tell of a block, or how much somebody got today.
+**`cannot_receive` never says why.** It is one answer for an unknown or deleted account, the caller's own, one that is not `enabled`, one with a block in either direction, and one that reached its cap. A reason would tell of a block, or how much somebody got today. The giver's own refusals, `payment_id_taken` and `support_limit_reached`, come before those reasons, but after the question whether the account exists: anyone can look that up at the hub, also that it was deleted.
 
 **The caps** hold for 24 hours after the end of a session. They count what was paid, also when it went back later, and each session until the provider says that it ended unpaid. The binary that builds the `PaymentService` sets both. The one for a recipient has to be well above the one for a giver, or one person could keep others from giving with sessions they do not pay.
 
@@ -162,9 +162,9 @@ That waiting keeps three answers open, none of which the row could give once it 
 - The lawyer's question 9 and the tax adviser's question 2: how long the statement and the country are kept.
 - What becomes of the connected account. The hub alone starts its payouts, so money on it needs the id. The trait has no call that closes an account.
 
-Build step 15 carries the answers out.
+The answers come after build step 15, which has the export and the deletion.
 
-**The open sessions** of the account end at the provider, both those it gave in and those it would have received from. The deletion marks its payments that are neither paid nor ended, in the statement that takes the account off its row, and the worker closes them: it ends the session, or finds that the giver paid. A payment without a session waits until its end, since a request may still store one. Rejected: calling the provider in the handler of the deletion, where the name would stay for as long as the provider is down.
+**The open sessions** of the account end at the provider, both those it gave in and those it would have received from. The deletion marks its payments that are neither paid nor ended, in the statement that takes the account off its row, and the worker closes them: it ends the session, or finds that the giver paid. A payment without a session is looked at again until its end, since a request may still store one. Rejected: calling the provider in the handler of the deletion, where the name would stay for as long as the provider is down.
 
 **A charge that lands afterwards goes back.** A charge the hub first sees when an account of the payment is deleted is marked `give_back`, its intent is `held`, and the worker refunds it. That includes one paid just before the deletion whose event came after, since the hub cannot tell the two apart. The worker looks in the provider's list of refunds first, and the provider refuses a second refund of a charge, so a lost answer or a crash leads to one refund. A refusal is told to staff and tried again each day.
 
