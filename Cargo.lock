@@ -4869,6 +4869,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-video"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "thiserror",
+]
+
+[[package]]
 name = "ws-worker"
 version = "0.1.0"
 dependencies = [
