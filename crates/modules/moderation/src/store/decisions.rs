@@ -210,6 +210,12 @@ impl Restrictions<'_> {
                 }
                 (None, _) | (_, None) => false,
             },
+            Named::Organisation { .. } => {
+                return Err(Failure::invalid_decision(
+                    "/outcome",
+                    "This version cannot remove an organisation yet.",
+                ));
+            }
         })
     }
 
@@ -231,6 +237,7 @@ impl Restrictions<'_> {
                     self.profiles.lift(tx, account, case_id).await?;
                 }
             }
+            Named::Organisation { .. } => {}
         }
         Ok(())
     }
@@ -292,7 +299,7 @@ pub(crate) async fn decide(
         }
         (
             Ruling::AppealUpheld | Ruling::AppealRejected,
-            Named::Post(_) | Named::Story(_) | Named::Profile(_),
+            Named::Post(_) | Named::Story(_) | Named::Profile(_) | Named::Organisation { .. },
         ) => return Err(Failure::Internal("an appeal case names no comment")),
     };
     // Listed with the decision, so the list holds the media if and only if
@@ -465,18 +472,27 @@ fn refuse_outcome_family(started_by: StartedBy, ruling: &Ruling) -> Result<(), F
     Ok(())
 }
 
-/// Refuses a removal of a comment or a profile that delists media, at
-/// `pointer`: neither has any.
+/// Refuses a removal of a comment, a profile or an organisation that delists
+/// media, at `pointer`: none of them has any.
 pub(super) fn refuse_delisting(
     content: &Content,
     decision: &Decision,
     pointer: &'static str,
 ) -> Result<(), Failure> {
     match content.named {
-        Named::Comment { .. } | Named::Profile(_) if decision.ruling.delists_media() => Err(
-            Failure::invalid_decision(pointer, "A comment or a profile has no media to delist."),
-        ),
-        Named::Comment { .. } | Named::Post(_) | Named::Story(_) | Named::Profile(_) => Ok(()),
+        Named::Comment { .. } | Named::Profile(_) | Named::Organisation { .. }
+            if decision.ruling.delists_media() =>
+        {
+            Err(Failure::invalid_decision(
+                pointer,
+                "Only a post or a story has media to delist.",
+            ))
+        }
+        Named::Comment { .. }
+        | Named::Post(_)
+        | Named::Story(_)
+        | Named::Profile(_)
+        | Named::Organisation { .. } => Ok(()),
     }
 }
 
@@ -555,7 +571,9 @@ pub(super) async fn record_decision(
     .await?;
     let account = author(stored)?.map(|author| hex(author.as_bytes()));
     let published = match (withheld, &content.named, account) {
-        (false, _, _) | (true, Named::Comment { .. } | Named::Profile(_), None) => Ok(()),
+        (false, _, _)
+        | (true, Named::Comment { .. } | Named::Profile(_), None)
+        | (true, Named::Organisation { .. }, _) => Ok(()),
         (true, Named::Story(_), account) => {
             let event = StoryRemoved {
                 case_id: hex(&case_id),

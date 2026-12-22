@@ -36,11 +36,12 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
-    AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldProfile, HeldStory,
-    LookupFuture, MediaDelisting, ModuleRegistry, Problem, ProfileWords, PublishedComments,
-    PublishedPosts, PublishedProfiles, PublishedStories, RequestVerifier, StaffCaller, StaffId,
-    StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Standing,
-    UnverifiedRequest, VerifyFuture,
+    AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldOrganisation, HeldProfile,
+    HeldStory, LookupFuture, MediaDelisting, ModuleRegistry, OrganisationWords, Problem,
+    ProfileWords, PublishedComments, PublishedOrganisations, PublishedPosts, PublishedProfiles,
+    PublishedStories, RequestVerifier, StaffCaller, StaffId, StaffLog, StaffLogEntry,
+    StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Standing, UnverifiedRequest,
+    VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -428,6 +429,28 @@ impl PublishedProfiles for NoProfiles {
     }
 }
 
+/// Holds no organisation: `bins/ws-api/tests/organisation_reports.rs` runs
+/// the cases of organisations against the real module.
+pub struct NoOrganisations;
+
+impl PublishedOrganisations for NoOrganisations {
+    fn lock_shown<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<OrganisationWords>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn held_organisation<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<HeldOrganisation>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
 /// Records each post whose media a decision lists, on the decision's
 /// connection.
 pub struct Delisting;
@@ -606,6 +629,7 @@ impl Site {
             .with_published_comments(Comments)
             .with_published_stories(NoStories)
             .with_published_profiles(NoProfiles)
+            .with_published_organisations(NoOrganisations)
             .with_media_delisting(Delisting)
             .with_account_standing(Standings)
             .with_account_suspension(NoSuspensions)

@@ -8,7 +8,7 @@ use ws_protocol::AccountId;
 
 use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
 use super::decisions::{Decided, decided};
-use super::{Content, PAGE, Person, Received, content, id16, received};
+use super::{Content, PAGE, Person, Received, content, content_columns, id16, received};
 use crate::error::Failure;
 use crate::{Complaint, Ground, Outcome, Party, StartedBy, hex};
 
@@ -42,8 +42,10 @@ pub(crate) async fn statements(
     after: Option<TimePosition>,
 ) -> Result<Vec<Statement>, Failure> {
     let (decided_at, case_id) = after.unzip();
-    let rows = sqlx::query(
-        "SELECT c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio,
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        content_columns!(),
+        ",
                 d.case_id, d.outcome, d.ground, d.law, d.rule, d.explanation, d.started_by,
                 d.automated, d.reach, d.ends_at,
                 d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until
@@ -53,7 +55,7 @@ pub(crate) async fn statements(
            AND ($2::bigint IS NULL OR (d.decided_at, d.case_id) < ($2, $3))
          ORDER BY d.decided_at DESC, d.case_id DESC
          LIMIT $4",
-    )
+    ))
     .bind(&author.as_bytes()[..])
     .bind(decided_at)
     .bind(case_id.as_ref().map(|id| &id[..]))
@@ -162,9 +164,10 @@ pub(crate) async fn own_reports(
 ) -> Result<Vec<OwnReport>, Failure> {
     let (account, digest) = reporter.columns();
     let (received_at, report_id) = after.unzip();
-    let rows = sqlx::query(
-        "SELECT r.report_id, r.received_at, r.case_id,
-                c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio,
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        content_columns!(),
+        ", r.report_id, r.received_at, r.case_id,
                 d.outcome, d.ground, d.automated, d.decided_at
          FROM moderation.reports r JOIN moderation.cases c USING (case_id)
               LEFT JOIN moderation.decisions d USING (case_id)
@@ -172,7 +175,7 @@ pub(crate) async fn own_reports(
            AND ($2::bigint IS NULL OR (r.received_at, r.report_id) < ($2, $3))
          ORDER BY r.received_at DESC, r.report_id DESC
          LIMIT $4",
-    )
+    ))
     .bind(account)
     .bind(received_at)
     .bind(report_id.as_ref().map(|id| &id[..]))

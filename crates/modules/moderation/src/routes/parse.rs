@@ -93,31 +93,37 @@ pub(super) fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
             .transpose()
             .map_err(|_| malformed("A post, comment or story id is 66 lowercase hex digits."))
     };
-    let account = body
-        .account
-        .as_deref()
-        .map(|text| {
-            parse_hex::<16>(text.as_bytes())
-                .map(AccountId::from_bytes)
-                .ok_or_else(|| malformed("An account id is 32 lowercase hex digits."))
-        })
-        .transpose()?;
+    let short = |text: &Option<String>| {
+        text.as_deref()
+            .map(|text| parse_hex::<16>(text.as_bytes()))
+            .map(|id| {
+                id.ok_or_else(|| {
+                    malformed("The id of an account or an organisation is 32 lowercase hex digits.")
+                })
+            })
+            .transpose()
+    };
     let named = match (
         id(&body.post_id)?,
         id(&body.comment_id)?,
         id(&body.story_id)?,
-        account,
+        short(&body.account)?,
+        short(&body.organisation_id)?,
     ) {
-        (Some(post_id), None, None, None) => Reported::Post(post_id),
-        (Some(post_id), Some(comment_id), None, None) => Reported::Comment {
+        (Some(post_id), None, None, None, None) => Reported::Post(post_id),
+        (Some(post_id), Some(comment_id), None, None, None) => Reported::Comment {
             comment_id,
             post_id,
         },
-        (None, None, Some(story_id), None) => Reported::Story(story_id),
-        (None, None, None, Some(account)) => Reported::Profile(account),
+        (None, None, Some(story_id), None, None) => Reported::Story(story_id),
+        (None, None, None, Some(account), None) => {
+            Reported::Profile(AccountId::from_bytes(account))
+        }
+        (None, None, None, None, Some(id)) => Reported::Organisation(id),
         _ => {
             return Err(malformed(
-                "A report names a post, a comment with its post, a story, or a profile's account.",
+                "A report names a post, a comment with its post, a story, a profile's \
+                 account, or an organisation.",
             ));
         }
     };

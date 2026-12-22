@@ -1425,6 +1425,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/cases/{case_id}/organisation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The organisation a case names. Requires `moderate`.
+         * @description The words its public page had when the case opened, which the case is
+         *     about, beside what it says now, or `gone` once the organisation closed.
+         *     `state` says who reads the page now. The answer never says who belongs to
+         *     the organisation. Every read writes an entry `case_read` to the staff log
+         *     before it answers.
+         */
+        get: operations["get_case_organisation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/cases/{case_id}/profile": {
         parameters: {
             query?: never;
@@ -1561,7 +1585,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Report a post, a comment, a story or a profile without an account.
+         * Report a post, a comment, a story, a profile or an organisation without an
+         *     account.
          * @description Takes what `POST /moderation/reports` takes, by the same rules, with a
          *     `request_id` the client chose, and not signed. The answer carries a code,
          *     the only way to read what became of the report: the hub stores its digest,
@@ -1608,25 +1633,26 @@ export interface paths {
          * The reports the caller sent, and what became of each.
          * @description Each report the caller sent, newest first, with its id and the time
          *     the hub received it, as the confirmation gave them, the post it named,
-         *     the comment and the post it stands under, the story, or the account whose
-         *     profile it named, the reports of each kind but posts in a list of their own,
+         *     the comment and the post it stands under, the story, the account whose
+         *     profile it named, or the organisation, the reports of each kind but posts in a list of their own,
          *     and the decision of its case once a moderator decided it: when, no
          *     action or removed, for a removal whether as illegal or as against the
          *     guideline, that a person decided, and whether the platform takes a
          *     complaint about it. It never names the author of a post, a comment or a
-         *     story, the words a profile had, another report
+         *     story, the words a profile or an organisation had, another report
          *     or how many there are, the moderator, or the case. Reading writes
          *     nothing. Pass `cursor` from the last page for the next.
          */
         get: operations["list_own_reports"];
         put?: never;
         /**
-         * Report a post, a comment, a story or a profile.
+         * Report a post, a comment, a story, a profile or an organisation.
          * @description The signed-in caller tells the platform that a published post, a comment
-         *     others can see under it, a live story, or the profile of an account is
-         *     illegal or breaks the guideline. A report of a profile is about the words
-         *     it shows when the hub takes the report: once its owner changes them, a
-         *     report opens a case of its own. A report of illegal content is a notice of
+         *     others can see under it, a live story, the profile of an account, or the
+         *     public page of an organisation is illegal or breaks the guideline. A report
+         *     of a profile or an organisation is about the words it shows when the hub
+         *     takes the report: once its owner changes them, a report opens a case of its
+         *     own. A report of illegal content is a notice of
          *     article 16 of the Digital Services Act: it states good faith and, outside child sexual abuse
          *     material, gives the reporter's name and email address. The report opens a
          *     case for the content, or joins its open case. The answer is the reporter's
@@ -3474,6 +3500,24 @@ export interface components {
             next_cursor?: string | null;
         };
         /**
+         * @description The organisation a case names: the words the case is about, beside what
+         *     its page says now. A page is not signed, so the hub vouches for both.
+         */
+        CaseOrganisation: {
+            now?: components["schemas"]["OrganisationWords"] | null;
+            /** @description The organisation's id, 32 lowercase hex digits. */
+            organisation_id: string;
+            /** @description The words its public page had when the case opened. */
+            reported: components["schemas"]["OrganisationWords"];
+            /** @description Who reads its page now. */
+            state: components["schemas"]["CaseOrganisationState"];
+        };
+        /**
+         * @description Who reads the page of the organisation a case names now.
+         * @enum {string}
+         */
+        CaseOrganisationState: "shown" | "unverified" | "gone";
+        /**
          * @description The profile a case names: the words the case is about, beside what the
          *     profile says now. A profile is not signed, so the hub vouches for both.
          */
@@ -3846,19 +3890,25 @@ export interface components {
          * @description What kind of content a case names.
          * @enum {string}
          */
-        ContentKind: "post" | "comment" | "story" | "profile";
+        ContentKind: "post" | "comment" | "story" | "profile" | "organisation";
         /** @description The content a case names. */
         ContentRef: {
             /**
              * @description The account id of the author of the post or the story, of the
              *     comment's writer, or of the profile, 32 lowercase hex digits, or null
-             *     once the hub deleted that account.
+             *     once the hub deleted that account. Always null for an organisation,
+             *     which has owners and no author.
              */
             author?: string | null;
             /** @description For a comment only: the comment id, 66 lowercase hex digits. */
             comment_id?: string | null;
             /** @description What kind of content. */
             kind: components["schemas"]["ContentKind"];
+            /**
+             * @description For an organisation only: its id, 32 lowercase hex digits. Read its
+             *     words through `GET /moderation/cases/{case_id}/organisation`.
+             */
+            organisation_id?: string | null;
             /**
              * @description The post id, 66 lowercase hex digits: the post, or the post the
              *     comment stands under. Read the post through `GET /posts/{post_id}`
@@ -5117,10 +5167,11 @@ export interface components {
             rule?: components["schemas"]["ReportCategory"] | null;
         };
         /**
-         * @description A report of a post, of a comment under a post, of a story, or of a
-         *     profile. It names a post by `post_id`, a comment by `post_id` and
-         *     `comment_id`, a story by `story_id` alone, and a profile by `account`
-         *     alone.
+         * @description A report of a post, of a comment under a post, of a story, of a profile,
+         *     or of an organisation. It names a post by `post_id`, a comment by
+         *     `post_id` and `comment_id`, and with one member alone a story by
+         *     `story_id`, a profile by `account` and an organisation by
+         *     `organisation_id`.
          */
         NewReport: {
             /**
@@ -5162,6 +5213,11 @@ export interface components {
              *     only, and then required: the reporter's name, 1 to 200 characters.
              */
             name?: string | null;
+            /**
+             * @description For a report of an organisation: its id, 32 lowercase hex digits. The
+             *     report is about the words its public page shows when the hub takes it.
+             */
+            organisation_id?: string | null;
             /**
              * @description The post id, 66 lowercase hex digits, as the posts routes name a
              *     post: the post reported, or the post the reported comment stands
@@ -5413,6 +5469,19 @@ export interface components {
             website?: string | null;
         };
         /**
+         * @description The words of an organisation's page: what its owners wrote and its public
+         *     page shows. The hub vouches for them, since a page is not signed.
+         */
+        OrganisationWords: {
+            /** @description The description, empty when there is none. */
+            description: string;
+            legal_notice?: components["schemas"]["LegalNotice"] | null;
+            /** @description The name. */
+            name: string;
+            /** @description The website, an https origin, or null. */
+            website?: string | null;
+        };
+        /**
          * @description What a moderator decided of the content. Suspending the author is a
          *     part of a removal. Closing accounts is a later change.
          * @enum {string}
@@ -5454,6 +5523,25 @@ export interface components {
         /** @description The caller's storage node. */
         OwnNodeView: {
             node: components["schemas"]["NodeView"] | null;
+        };
+        /**
+         * @description A report of an organisation the caller sent, with the decision of its
+         *     case.
+         */
+        OwnOrganisationReport: {
+            decision?: components["schemas"]["OwnReportDecision"] | null;
+            /** @description The organisation the report named, 32 lowercase hex digits. */
+            organisation_id: string;
+            /**
+             * Format: int64
+             * @description When the hub received the report, in seconds since the Unix epoch.
+             */
+            received_at: number;
+            /**
+             * @description The report id, 32 lowercase hex digits, as the confirmation gave
+             *     it.
+             */
+            report_id: string;
         };
         /** @description A report of a profile the caller sent, with the decision of its case. */
         OwnProfileReport: {
@@ -5589,6 +5677,8 @@ export interface components {
              *     opaque.
              */
             next_cursor?: string | null;
+            /** @description The reports of organisations, newest first, apart for the same reason. */
+            organisation_reports: components["schemas"]["OwnOrganisationReport"][];
             /** @description The reports of profiles, newest first, apart for the same reason. */
             profile_reports: components["schemas"]["OwnProfileReport"][];
             /** @description The reports of posts, newest first. */
@@ -11059,8 +11149,76 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; the outcome is `removed` on an organisation's case, whose page this version cannot remove; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_case_organisation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case id, 32 lowercase hex digits. */
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organisation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseOrganisation"];
+                };
+            };
+            /** @description `malformed`: the case id does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_not_found`: no case has this id. `organisation_not_found`: the case names no organisation. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11449,7 +11607,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment or a profile delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`); the content is an organisation, whose page this version cannot remove (`/outcome`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -11518,7 +11676,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`, `comment_not_found`, `story_not_found` or `profile_not_found`, as for `POST /moderation/reports`. */
+            /** @description `post_not_found`, `comment_not_found`, `story_not_found`, `profile_not_found` or `organisation_not_found`, as for `POST /moderation/reports`. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -11715,7 +11873,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. */
+            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one and one that never was. */
             404: {
                 headers: {
                     [name: string]: unknown;

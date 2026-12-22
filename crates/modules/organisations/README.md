@@ -57,6 +57,10 @@ The members list is visible to every member. The invitations list is visible to 
 
 Someone who is neither a member nor invited gets the answer an organisation that does not exist gives, from every route but the page of a verified one, and never waits for an organisation's lock, which would tell of it by a late answer.
 
+## Reports
+
+Anyone can report a public page. The [moderation module](../moderation/README.md) asks for its words through `PublishedOrganisations` of ws-core, which `OrganisationRecords` implements, and keeps a copy with the case. It learns nothing of an organisation without a public page, and nothing of members.
+
 ## Roles
 
 Stored as an integer: 0 = member, 1 = editor, 2 = admin, 3 = owner. Each includes the rights of the roles below it. An admin or owner may invite anyone with any role up to their own, and may set any role up to their own on a member whose current role is not above theirs. Only an owner may invite or change an owner. A member may lower their own role, and an owner only when another owner remains.
@@ -73,7 +77,7 @@ The hub opens no transaction and holds no lock while it fetches. Afterwards the 
 
 Five tables in the `organisations` schema: `organisations` with the id, name, description, creation time, legal notice, website, code and time of the last check; `verified_websites` with the website, the one organisation it is verified for and the time; `creation_keys` with the account, the client key and the organisation it made, keyed by `(account, client_key)`; `members` with the organisation, account, role and join time; and `invitations` with the id, organisation, invited account, role, inviter account (nullable) and creation time, unique on `(organisation, account)`. An organisation holds at most 100 open invitations.
 
-Locks are taken in this order: account standings (shared), organisation rows (`FOR UPDATE` to invite, to change or end a membership, to set the legal notice, the website or a verification, and to erase, `FOR SHARE` to accept), invitation rows, rows of verified websites. A write reads the caller's role after it holds the organisation's lock. An erasure takes organisation rows in ascending id order, so two never deadlock.
+Locks are taken in this order: account standings (shared), organisation rows (`FOR UPDATE` to invite, to change or end a membership, to set the legal notice, the website or a verification, and to erase, `FOR SHARE` to accept and to report a public page), invitation rows, rows of verified websites. A write reads the caller's role after it holds the organisation's lock. An erasure takes organisation rows in ascending id order, so two never deadlock.
 
 ## Deleted accounts
 

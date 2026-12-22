@@ -16,7 +16,7 @@ use axum::body::Bytes;
 use axum::http::Method;
 use sqlx::{PgConnection, PgPool};
 use tokio::time::Instant;
-use ws_core::{AccountStanding, RateLimited, begin_write_as, hex};
+use ws_core::{AccountStanding, LegalNotice, RateLimited, begin_write_as, hex};
 use ws_fetch::{
     Answer, CheckedAddress, FetchError, FetchRequest, Fetcher, Slots, check_address,
     deadline_for_size,
@@ -24,7 +24,6 @@ use ws_fetch::{
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
-use crate::routes::LegalNotice;
 use crate::store::{Organisation, ROLE_OWNER, lock_for_member, not_a_member, random_id, read};
 
 /// Where a website holds the code. The path never holds the code, so a site

@@ -40,6 +40,8 @@
 //! - [`PublishedProfiles`]: the words of an account's profile, from the
 //!   profiles module, which also withholds a profile for a moderation
 //!   decision through it and lifts that again on a reversal.
+//! - [`PublishedOrganisations`]: the words of an organisation's page, from
+//!   the organisations module.
 //! - [`StoryCases`]: which stories a moderation case still needs, from the
 //!   moderation module, so that the stories module keeps them past their
 //!   end.
@@ -51,7 +53,9 @@ use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
 
+use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Postgres, Transaction};
+use utoipa::ToSchema;
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::AppState;
@@ -1204,6 +1208,81 @@ pub trait HubDirectory: Any + Send + Sync + 'static {
     /// the configuration row, or that decides again by the answers of a
     /// later call that passed the check, gets the retained set.
     fn certified_hub_keys(&self, ids: &[KeyId]) -> Vec<KeyId>;
+}
+
+/// Who answers for an organisation, in its owner's words. The body of
+/// `PUT /organisations/{id}/legal-notice`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LegalNotice {
+    /// The name of the legal entity: one line, 1 to 300 grapheme clusters.
+    pub entity: String,
+    /// The postal address: 1 to 300 grapheme clusters, at most 5 line
+    /// breaks.
+    pub address: String,
+    /// How to reach it, such as an email address and a phone number: 1 to
+    /// 300 grapheme clusters, at most 5 line breaks.
+    pub contact: String,
+}
+
+/// The words of an organisation's page: what its owners wrote and its public
+/// page shows. The hub vouches for them, since a page is not signed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct OrganisationWords {
+    /// The name.
+    pub name: String,
+    /// The description, empty when there is none.
+    pub description: String,
+    /// The website, an https origin, or null.
+    pub website: Option<String>,
+    /// Who answers for the organisation, or null.
+    pub legal_notice: Option<LegalNotice>,
+}
+
+/// Who reads the page of an organisation now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrganisationStanding {
+    /// Everyone with an account.
+    Shown,
+    /// Its members alone: it is not verified, or no longer.
+    Unverified,
+}
+
+/// An organisation as [`PublishedOrganisations::held_organisation`]
+/// answers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldOrganisation {
+    /// What its page says now.
+    pub words: OrganisationWords,
+    /// Who reads it.
+    pub standing: OrganisationStanding,
+}
+
+/// The pages of organisations, for the moderation module, which keeps cases
+/// about them. As with [`PublishedProfiles`], a case is about the words the
+/// page had. No answer tells who belongs to an organisation.
+///
+/// The organisations module implements it. Every method runs on the caller's
+/// connection, inside the caller's transaction, at `READ COMMITTED`. The
+/// methods that lock come after [`AccountStanding::lock_standing`] and before
+/// any lock of the caller's own schema.
+pub trait PublishedOrganisations: Any + Send + Sync + 'static {
+    /// The words of the public page of `organisation`, or `None` when it has
+    /// none or does not exist. Every change of the page waits until the
+    /// caller's transaction ends. Without a public page the call never waits
+    /// for a lock, so its time tells nobody that the organisation exists.
+    fn lock_shown<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<OrganisationWords>>;
+
+    /// `organisation` as it is now, for a moderator who reads the case about
+    /// it, or `None` once it closed. Locks nothing.
+    fn held_organisation<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<HeldOrganisation>>;
 }
 
 #[cfg(test)]

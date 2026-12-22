@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use ws_core::LegalNotice;
 
 /// The body of `POST /organisations`.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -47,20 +48,6 @@ pub struct OrganisationView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub role: Option<String>,
-}
-
-/// Who answers for an organisation, in its owner's words. The body of
-/// `PUT /organisations/{id}/legal-notice`.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct LegalNotice {
-    /// The name of the legal entity: one line, 1 to 300 grapheme clusters.
-    pub entity: String,
-    /// The postal address: 1 to 300 grapheme clusters, at most 5 line
-    /// breaks.
-    pub address: String,
-    /// How to reach it, such as an email address and a phone number: 1 to
-    /// 300 grapheme clusters, at most 5 line breaks.
-    pub contact: String,
 }
 
 /// The body of `PUT /organisations/{id}/website`.

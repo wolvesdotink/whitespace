@@ -7,9 +7,9 @@ use ws_core::{AppState, Problem, SignedRequest};
 use ws_protocol::ContentId;
 
 use super::bodies::{
-    AppealReceived, ComplaintReceived, NewAppeal, NewComplaint, NewReport, OwnProfileReport,
-    OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportReceived,
-    Statement, StatementList,
+    AppealReceived, ComplaintReceived, NewAppeal, NewComplaint, NewReport, OwnOrganisationReport,
+    OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport,
+    ReplacingRemoval, ReportReceived, Statement, StatementList,
 };
 use super::parse::{
     malformed, next_cursor, parse_complaint, parse_report, read_time_cursor, time_cursor,
@@ -19,13 +19,14 @@ use crate::error::Failure;
 use crate::store::{self, Named, OwnDecision, Person, Verdict};
 use crate::{Ground, Outcome, hex};
 
-/// Report a post, a comment, a story or a profile.
+/// Report a post, a comment, a story, a profile or an organisation.
 ///
 /// The signed-in caller tells the platform that a published post, a comment
-/// others can see under it, a live story, or the profile of an account is
-/// illegal or breaks the guideline. A report of a profile is about the words
-/// it shows when the hub takes the report: once its owner changes them, a
-/// report opens a case of its own. A report of illegal content is a notice of
+/// others can see under it, a live story, the profile of an account, or the
+/// public page of an organisation is illegal or breaks the guideline. A report
+/// of a profile or an organisation is about the words it shows when the hub
+/// takes the report: once its owner changes them, a report opens a case of its
+/// own. A report of illegal content is a notice of
 /// article 16 of the Digital Services Act: it states good faith and, outside child sexual abuse
 /// material, gives the reporter's name and email address. The report opens a
 /// case for the content, or joins its open case. The answer is the reporter's
@@ -43,7 +44,7 @@ use crate::{Ground, Outcome, hex};
         (status = 200, description = "The caller reported this content in its open case before: the first report, unchanged.", body = ReportReceived),
         (status = 400, description = "`malformed`: the body is not JSON of this shape, names an unknown category or ground, names no content or two, or an id does not parse. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
-        (status = 404, description = "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one and one that never was.", body = Problem, content_type = PROBLEM),
         (status = 410, description = "`account_deleted`: the hub deleted the caller's account.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_report`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; good faith is missing or false on an illegal report, or given on another; a name and email address are missing or malformed on an illegal report outside child sexual abuse, or given on another.", body = Problem, content_type = PROBLEM),
     ),
@@ -190,6 +191,8 @@ pub(super) async fn list_statements(
             Named::Comment { .. } => &mut list.comment_statements,
             Named::Story(_) => &mut list.story_statements,
             Named::Profile(_) => &mut list.profile_statements,
+            // Its case has no author, so no statement is about one.
+            Named::Organisation { .. } => continue,
         }
         .push(statement_view(statement));
     }
@@ -228,13 +231,13 @@ fn verdict_columns(verdict: Verdict) -> (Outcome, Option<Ground>) {
 ///
 /// Each report the caller sent, newest first, with its id and the time
 /// the hub received it, as the confirmation gave them, the post it named,
-/// the comment and the post it stands under, the story, or the account whose
-/// profile it named, the reports of each kind but posts in a list of their own,
+/// the comment and the post it stands under, the story, the account whose
+/// profile it named, or the organisation, the reports of each kind but posts in a list of their own,
 /// and the decision of its case once a moderator decided it: when, no
 /// action or removed, for a removal whether as illegal or as against the
 /// guideline, that a person decided, and whether the platform takes a
 /// complaint about it. It never names the author of a post, a comment or a
-/// story, the words a profile had, another report
+/// story, the words a profile or an organisation had, another report
 /// or how many there are, the moderator, or the case. Reading writes
 /// nothing. Pass `cursor` from the last page for the next.
 #[utoipa::path(
@@ -269,6 +272,7 @@ pub(super) fn report_list(page: Vec<store::OwnReport>) -> OwnReportList {
         comment_reports: Vec::new(),
         story_reports: Vec::new(),
         profile_reports: Vec::new(),
+        organisation_reports: Vec::new(),
         next_cursor,
     };
     for report in page {
@@ -300,6 +304,15 @@ pub(super) fn report_list(page: Vec<store::OwnReport>) -> OwnReportList {
                     report_id,
                     received_at,
                     account: account.map(|account| hex(account.as_bytes())),
+                    decision,
+                });
+                continue;
+            }
+            Named::Organisation { id, .. } => {
+                list.organisation_reports.push(OwnOrganisationReport {
+                    report_id,
+                    received_at,
+                    organisation_id: hex(&id),
                     decision,
                 });
                 continue;

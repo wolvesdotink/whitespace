@@ -2,8 +2,8 @@
 //! on and their decisions, in the Postgres schema `moderation`.
 //!
 //! A person, with or without an account, reports a published post, a comment
-//! others can see under one, a live story, or the words an account's profile
-//! shows. The report
+//! others can see under one, a live story, or the words that an account's
+//! profile or an organisation's public page shows. The report
 //! opens a case for the content, or joins the open case it already has: one
 //! open case per piece of content. Staff who
 //! hold the permission `moderate` read the queue of open cases and each case
@@ -50,7 +50,7 @@
 //!
 //! | Route | What it does |
 //! |---|---|
-//! | `POST /moderation/reports` | The signed-in caller reports a post, a comment, a story or a profile |
+//! | `POST /moderation/reports` | The signed-in caller reports a post, a comment, a story, a profile or an organisation |
 //! | `POST /moderation/open-reports` | The same without an account: the answer gives a code |
 //! | `POST /moderation/open-reports/state` | The report a code stands for, with its case's decision |
 //! | `GET /moderation/cases` | The open cases, `illegal` first, then oldest first |
@@ -58,6 +58,7 @@
 //! | `GET /moderation/cases/{case_id}/comment` | The comment a case names, in any state, or that it is gone |
 //! | `GET /moderation/cases/{case_id}/story` | The story a case names, also after its end, or that it is gone |
 //! | `GET /moderation/cases/{case_id}/profile` | The words a case about a profile is about, beside what it says now |
+//! | `GET /moderation/cases/{case_id}/organisation` | The words a case about an organisation is about, beside what its page says now |
 //! | `POST /moderation/cases/{case_id}/decision` | Decides the case |
 //! | `GET /moderation/statements` | The statements of reasons about the caller's own content |
 //! | `GET /moderation/reports` | The caller's own reports, each with its case's decision |
@@ -102,13 +103,14 @@ use ws_core::{AccountExport, AppState, LookupFuture, Migration, Module, StoryCas
 use ws_protocol::ContentId;
 
 pub use routes::{
-    AppealReceived, CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseProfile,
-    CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView,
-    ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
-    Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS, NewAppeal, NewComplaint,
-    NewComplaintDecision, NewDecision, NewRemoval, NewReport, OwnProfileReport, OwnReport,
-    OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived,
-    ReportView, Statement, StatementList,
+    AppealReceived, CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseOrganisation,
+    CaseOrganisationState, CaseProfile, CaseProfileState, CaseProfileWords, CaseStory,
+    CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
+    ComplaintSummary, ComplaintView, Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS,
+    NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewRemoval, NewReport,
+    OwnOrganisationReport, OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList,
+    OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement,
+    StatementList,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -311,6 +313,8 @@ closed_set! {
         /// The profile of its author, by the words it had when the case
         /// opened.
         Profile = "profile",
+        /// An organisation, by the words its page had when the case opened.
+        Organisation = "organisation",
     }
 }
 
@@ -425,6 +429,11 @@ impl Module for Moderation {
                 15,
                 "reports without an account",
                 include_str!("../migrations/0015_open_reports.sql"),
+            ),
+            Migration::new(
+                19,
+                "cases of organisations",
+                include_str!("../migrations/0019_organisation_cases.sql"),
             ),
         ]
     }

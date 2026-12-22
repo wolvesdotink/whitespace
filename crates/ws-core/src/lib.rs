@@ -207,9 +207,10 @@ pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{
     AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY, BlockCheck,
     CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment,
-    HeldManifest, HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords,
-    LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting,
-    ObjectHints, ProfileWords, PublishedComments, PublishedPosts, PublishedProfiles,
+    HeldManifest, HeldOrganisation, HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory,
+    KeyRecords, LegalNotice, LookupError, LookupFuture, ManifestReceipt, ManifestRecords,
+    ManifestUsers, MediaDelisting, ObjectHints, OrganisationStanding, OrganisationWords,
+    ProfileWords, PublishedComments, PublishedOrganisations, PublishedPosts, PublishedProfiles,
     PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
     StoryCases, StoryStanding, without_blocked,
 };

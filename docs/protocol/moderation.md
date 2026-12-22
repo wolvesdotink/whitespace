@@ -1,8 +1,8 @@
 # Whitespace moderation requests, version 1
 
-What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, what the reporter reads of the decision, how either complains about it, and how a moderator decides the complaint. A report, a read of the statements, a read of one's own reports and a complaint are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report, case and complaint ids 32 digits, post, comment and story ids 66. Times are seconds since the Unix epoch.
+What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, what the reporter reads of the decision, how either complains about it, and how a moderator decides the complaint. A report, a read of the statements, a read of one's own reports and a complaint are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report, case complaint and organisation ids 32 digits, post, comment and story ids 66. Times are seconds since the Unix epoch.
 
-## 1. Reporting a post, a comment, a story or a profile
+## 1. Reporting a post, a comment, a story, a profile or an organisation
 
 `POST /moderation/reports`, signed by the reporter's account:
 
@@ -14,7 +14,8 @@ What a client sends to report content, what staff who moderate read and decide, 
 
 - `comment_id` is sent for a report of a comment only: the comment, which stands under the post `post_id` names. A client finds a comment through `GET /comments/by-post/{post_id}`, so it knows both. Without `comment_id` the report is of the post.
 - `story_id` is sent for a report of a story only, and then without `post_id` and `comment_id`: `{"story_id": "01b3...7d", "category": "hate", ...}`. `post_id` is required for a post and a comment.
-- `account` is sent for a report of a profile only, and then without the other three ids: `{"account": "6a1d...0f", "category": "harassment", ...}`, the account whose profile it is.
+- `account` is sent for a report of a profile only, and then without another id: `{"account": "6a1d...0f", "category": "harassment", ...}`, the account whose profile it is.
+- `organisation_id` is sent for a report of an organisation only, and then without another id: `{"organisation_id": "c4d2...90", "category": "fraud", ...}`.
 - `category` is one of `violence_or_threat`, `harassment`, `hate`, `sexual_content`, `child_sexual_abuse`, `self_harm`, `fraud`, `intellectual_property`, `privacy`, `spam`, `other`.
 - `ground` is `illegal` or `guideline`.
 - `explanation` is 1 to 2000 characters, not only white space, with no control character but line feed and tab.
@@ -26,6 +27,8 @@ The hub takes a report of a comment that anyone can see under the post: a publis
 The hub takes a report of a story that is live when the report arrives: published less than 86400 seconds before by the hub clock, neither deleted nor withheld, of an account the hub has not deleted. It checks neither the story's signing key nor its manifest's expiry time.
 
 The hub takes a report of a profile that everyone can read when the report arrives. The report is about the words the profile has at that moment, its handle, display name and bio: a profile is not signed, and its owner can change it at any time. The hub keeps these words with the case, so a change after the report takes nothing from it. A report after a change is about other words and opens a case of its own, also by an account whose report of the earlier words is still open.
+
+The hub takes a report of an organisation whose page everyone with an account can read when the report arrives, a verified one. As for a profile, the report is about the words the page has at that moment, its name, description, website and legal notice. The hub keeps them with the case, and a report after a change opens a case of its own.
 
 The answer, 201 for a new report and 200 when the account reported this content in its open case before (the first report, unchanged):
 
@@ -44,6 +47,7 @@ A person without an account sends the same body to `POST /moderation/open-report
 | `comment_not_found` | 404 | For a report of a comment: no comment that the hub takes a report of (see above) has this id under this post. A comment the hub never received, one that waits for review, was sent back or held, one the post's author hid, one its writer deleted, one under another post, under a post the hub does not serve, or of a deleted account all get this same answer |
 | `story_not_found` | 404 | For a report of a story: no live story has this id. One that ended, was deleted, is withheld, or is of a deleted account all get this same answer |
 | `profile_not_found` | 404 | For a report of a profile: the hub shows no profile of this account. An account without a profile, one whose profile a moderator removed, a deleted account and an id no account has all get this same answer |
+| `organisation_not_found` | 404 | For a report of an organisation: no organisation with this id has a public page. An unverified one, one that closed and an id no organisation has all get this same answer |
 | `account_deleted` | 410 | The hub deleted the reporter's account |
 | `invalid_report` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/good_faith`, `/name` or `/email` |
 
@@ -96,9 +100,9 @@ The answer, 201 for a new report and 200 when the hub took a report with this `r
  "next_cursor": null}
 ```
 
-A case of a comment names the comment's writer as `author`, the post it stands under as `post_id`, and the comment as `comment_id`, which a case of a post does not have: `{"kind": "comment", "author": "6a1d...0f", "post_id": "01a4...9e", "comment_id": "01d6...0c"}`. The case does not copy the comment; staff read it at `GET /moderation/cases/{case_id}/comment` (section 3.1). A case of a story and one of a profile name theirs as sections 3.2 and 3.3 show.
+A case of a comment names the comment's writer as `author`, the post it stands under as `post_id`, and the comment as `comment_id`, which a case of a post does not have: `{"kind": "comment", "author": "6a1d...0f", "post_id": "01a4...9e", "comment_id": "01d6...0c"}`. The case does not copy the comment; staff read it at `GET /moderation/cases/{case_id}/comment` (section 3.1). A case of a story, of a profile and of an organisation name theirs as sections 3.2 to 3.4 show.
 
-`author` is null once the hub deleted that account: the case stays, here and in section 3, and names nobody. A client shows that the account was deleted.
+`author` is null once the hub deleted that account: the case stays, here and in section 3, and names nobody. A client shows that the account was deleted. A case of an organisation never has an author.
 
 `invalid_cursor` (400) refuses a cursor that does not parse, `malformed` (400) more than one.
 
@@ -168,6 +172,25 @@ A case of a profile names its account: `{"kind": "profile", "author": "6a1d...0f
 
 `malformed`, `case_not_found`, the staff refusals and the entry `case_read` are those of section 3; a case of anything else answers `profile_not_found` (404).
 
+### 3.4 The organisation a case names
+
+A case of an organisation names it as `{"kind": "organisation", "author": null, "organisation_id": "c4d2...90"}`. Two open cases can name one organisation, each about other words. `GET /moderation/cases/{case_id}/organisation` gives staff with `moderate` the words the case is about beside what the page says now:
+
+```json
+{"organisation_id": "c4d2...90", "state": "shown",
+ "reported": {"name": "Fern Works", "description": "The reported words",
+              "website": "https://example.org",
+              "legal_notice": {"entity": "Fern Works Ltd", "address": "1 Example Street",
+                               "contact": "office@example.org"}},
+ "now": {"name": "Fern Works", "description": "The reported words",
+         "website": "https://example.org", "legal_notice": null}}
+```
+
+- `state` is `shown`, to everyone with an account; `unverified`, so that its members alone read `now`; or `gone`, closed, and `now` is then null.
+- `reported` holds the words the page had when the case opened. A client MUST show them as the reported words, and MUST say so when `now` differs. They stay with the case when the organisation closes.
+
+`malformed`, `case_not_found`, the staff refusals and the entry `case_read` are those of section 3; a case of anything else answers `organisation_not_found` (404).
+
 ## 4. Deciding a case
 
 `POST /moderation/cases/{case_id}/decision`. The body holds the facts of a statement of reasons that the moderator gives (article 17(3) of the Digital Services Act):
@@ -177,11 +200,11 @@ A case of a profile names its account: `{"kind": "profile", "author": "6a1d...0f
  "delist_media": true, "explanation": "The post calls for violence against a group."}
 ```
 
-- `outcome` is `no_action` or `removed` for a report case, the content is no longer shown; `appeal_upheld` or `appeal_rejected` for an appeal case (see section 4.1). An appeal case takes only appeal outcomes and a report case only report outcomes; the wrong family is refused with `invalid_decision`.
+- `outcome` is `no_action` or `removed` for a report case, the content is no longer shown; `appeal_upheld` or `appeal_rejected` for an appeal case (see section 4.1). An appeal case takes only appeal outcomes and a report case only report outcomes; the wrong family is refused with `invalid_decision`. So is `removed` on a case of an organisation, whose page this version cannot remove.
 - `ground` is sent with `removed` only, and is then required: `illegal` or `guideline`.
 - `law` is sent with the ground `illegal` only, and is then required: the law the content breaks, 1 to 200 characters on one line, not only white space, with no control character and no line or paragraph separator.
 - `rule` is sent with the ground `guideline` only, and is then required: the guideline rule the content breaks, one of the categories of section 1.
-- `delist_media` is true only with the ground `illegal` on a case of a post or a story, and absent or false otherwise; absent means false. True on a removal that withheld the content delists every object of the content's media (section 5). A comment and a profile have no media.
+- `delist_media` is true only with the ground `illegal` on a case of a post or a story, and absent or false otherwise; absent means false. True on a removal that withheld the content delists every object of the content's media (section 5). A comment, a profile and an organisation have no media.
 - `suspend_until` is sent with the ground `illegal` only: the decision also suspends the content's author until this time, in seconds since the Unix epoch, 1 to 184 days from now by the hub clock. Absent or null means no suspension.
 - `explanation` is required for every outcome, written for the person who will read it, with the rule of a report's explanation: 1 to 2000 characters, not only white space, with no control character but line feed and tab.
 
@@ -213,7 +236,7 @@ A removed profile is shown to nobody but its owner, and to staff through its cas
 | `case_closed` | 409 | A moderator decided this case before, and this is not the same decision of the same moderator; a decision that differs only in `delist_media` or `suspend_until` is another decision |
 | `cannot_publish` | 409 | An `appeal_upheld` decision on a comment that can no longer be published: the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post. The case stays open so the moderator can reject the appeal |
 | `no_prior_warning` | 409 | `suspend_until` for an author without the warning described above. The case stays open, so the moderator can remove the content without a suspension |
-| `invalid_decision` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/ground`, `/law`, `/rule`, `/suspend_until`, also when the author's account is gone, or `/delist_media`, which a case of a comment or a profile refuses as true whatever its state. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report case's outcomes, and the reverse |
+| `invalid_decision` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/ground`, `/law`, `/rule`, `/suspend_until`, also when the author's account is gone, or `/delist_media`, which a case of a comment, a profile or an organisation refuses as true whatever its state. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report case's outcomes, and the reverse |
 
 Each decision writes an entry `case_decide` to the staff log, and one with `delist_media` that withheld the post an entry `media_delist`, and one with `suspend_until` an entry `account_suspend`, all naming the case; a repeated decision writes none. The route also answers the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the decision's entry was written, and the decision is then not recorded.
 
@@ -295,6 +318,8 @@ The reports of comments are listed apart, in `comment_reports`, each with `comme
 The reports of stories are listed apart for the same reason, in `story_reports`, each with `story_id` in place of `post_id`. They count in the same 50.
 
 The reports of profiles are listed apart too, in `profile_reports`, each with `account`, the account the report named, in place of `post_id`, and null once the hub deleted that account. They count in the same 50. No entry holds the words of the profile: they are the case's, and the reporter does not read the case.
+
+The reports of organisations are listed apart too, in `organisation_reports`, each with `organisation_id` in place of `post_id`, by the same rules.
 
 `report_id` and `received_at` are what the confirmation of section 1 gave, `post_id` the post the report named. `decision` is null while the report's case is open. Once a moderator decides it: `decided_at`, `outcome` and `automated` as section 4 answers them; `ground`, for `removed`, whether the post was removed as illegal or as against the guideline, and null for `no_action`; `complaint` where the signer's own complaint against the decision stands (section 8.2); `reversed_at` when a moderator reversed the decision on a complaint, or null while it stands. It never says who complained. A client that shows a decision whose `reversed_at` is not null MUST say that the decision was reversed on that day and no longer applies, and MUST NOT show it as a decision that stands.
 
@@ -413,7 +438,7 @@ A reversal of a reporter's complaint against no action removes the post from the
 | `malformed` | 400 | The complaint id does not parse, or the body is not JSON of this shape, has another member, or names an unknown outcome |
 | `complaint_not_found` | 404 | No complaint has this id |
 | `complaint_decided` | 409 | A moderator decided this complaint before, and this is not the same decision of the same moderator |
-| `invalid_decision` | 422 | A member breaks a rule; `pointer` names it: `/reasons`; a member of the removal by the rules of section 4, such as `/removal/law`, or `/removal/delist_media` on a case of a comment or a profile; or `/removal` when it is missing on the first reversal of a reporter's complaint against no action, or sent with anything else, a later reversal of the same decision included |
+| `invalid_decision` | 422 | A member breaks a rule; `pointer` names it: `/reasons`; a member of the removal by the rules of section 4, such as `/removal/law`, or `/removal/delist_media` on a case of a comment, a profile or an organisation; `/outcome` for a removal of an organisation's page; or `/removal` when it is missing on the first reversal of a reporter's complaint against no action, or sent with anything else, a later reversal of the same decision included |
 | `reversal_not_built` | 422 | `reversed` on a reporter's complaint against a removal, of a post or a comment: reversing it changes the ground of a removal, which this version does not build. `reversed` on a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed. Nothing changes and the complaint stays open |
 | `busy` | 503 | The open case of the post or the comment changed on every attempt the hub made. Nothing changes; ask again after `Retry-After` |
 

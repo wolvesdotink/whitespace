@@ -8,23 +8,24 @@ use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ws_core::{
-    AppState, CommentStanding, LookupError, Problem, StaffRequest, StoryStanding, require,
+    AppState, CommentStanding, LookupError, OrganisationStanding, Problem, StaffRequest,
+    StoryStanding, require,
 };
 use ws_protocol::{KeyId, UnixTime};
 
 use super::bodies::{
-    CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseProfile, CaseProfileState,
-    CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList,
-    ComplaintSummary, ComplaintView, Contact, DecisionView, NewComplaintDecision, NewDecision,
-    ReportView,
+    CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseOrganisation,
+    CaseOrganisationState, CaseProfile, CaseProfileState, CaseStory, CaseStoryState, CaseSummary,
+    CaseView, ComplaintDecisionView, ComplaintList, ComplaintSummary, ComplaintView, Contact,
+    DecisionView, NewComplaintDecision, NewDecision, ReportView,
 };
 use super::parse::{
     EXPLANATION_MAX_CHARS, bounded, case_id_of, cursor, invalid_cursor, malformed, next_cursor,
     one_cursor, parse_decision, parse_hex, parse_removal, read_cursor,
 };
 use super::{
-    PROBLEM, answer, comments, content_ref, profiles, restrictions, staff_log, standing, stories,
-    wired, words_view,
+    PROBLEM, answer, comments, content_ref, organisations, profiles, restrictions, staff_log,
+    standing, stories, wired, words_view,
 };
 use crate::error::{Code, Failure};
 use crate::hex;
@@ -379,6 +380,52 @@ pub(super) async fn get_case_profile(
     }))
 }
 
+/// The organisation a case names. Requires `moderate`.
+///
+/// The words its public page had when the case opened, which the case is
+/// about, beside what it says now, or `gone` once the organisation closed.
+/// `state` says who reads the page now. The answer never says who belongs to
+/// the organisation. Every read writes an entry `case_read` to the staff log
+/// before it answers.
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}/organisation",
+    tag = "moderation",
+    params(("case_id" = String, Path, description = "The case id, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The organisation.", body = CaseOrganisation),
+        (status = 400, description = "`malformed`: the case id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `organisation_not_found`: the case names no organisation.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn get_case_organisation(
+    State(state): State<AppState>,
+    case_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<CaseOrganisation>, Failure> {
+    let (id, reported, now) = store::read_case_organisation(
+        state.pool(),
+        staff_log(&state)?,
+        organisations(&state)?,
+        staff.caller(),
+        case_id_of(case_id)?,
+    )
+    .await?;
+    Ok(Json(CaseOrganisation {
+        organisation_id: hex(&id),
+        state: match now.as_ref().map(|held| held.standing) {
+            Some(OrganisationStanding::Shown) => CaseOrganisationState::Shown,
+            Some(OrganisationStanding::Unverified) => CaseOrganisationState::Unverified,
+            None => CaseOrganisationState::Gone,
+        },
+        reported,
+        now: now.map(|held| held.words),
+    }))
+}
+
 /// Decide a case. Requires `moderate`.
 ///
 /// The moderator decides no action, or that the content is no longer shown,
@@ -425,7 +472,7 @@ pub(super) async fn get_case_profile(
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; the outcome is `removed` on an organisation's case, whose page this version cannot remove; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn decide_case(
@@ -545,7 +592,7 @@ pub(super) async fn list_complaints(
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`complaint_not_found`: no complaint has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`complaint_decided`: a moderator decided this complaint before, other than this.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment or a profile delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`); the content is an organisation, whose page this version cannot remove (`/outcome`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.", body = Problem, content_type = PROBLEM),
         (status = 503, description = "`busy`: the open case of the post or the comment changed on every attempt; ask again after `Retry-After`.", body = Problem, content_type = PROBLEM),
     ),
 )]

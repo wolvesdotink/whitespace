@@ -51,7 +51,7 @@ async fn write(
                 "email": email,
             });
             let account = content.author.map(|account| crate::hex(account.as_bytes()));
-            let ids = match content.named {
+            let ids = match &content.named {
                 Named::Post(id) => vec![("post_id", Some(id.to_text()))],
                 Named::Comment {
                     comment_id,
@@ -62,6 +62,9 @@ async fn write(
                 ],
                 Named::Story(id) => vec![("story_id", Some(id.to_text()))],
                 Named::Profile(_) => vec![("account", account)],
+                Named::Organisation { id, .. } => {
+                    vec![("organisation_id", Some(crate::hex(id)))]
+                }
             };
             if let Some(data) = data.as_object_mut() {
                 data.extend(

@@ -9,7 +9,9 @@ use ws_protocol::AccountId;
 
 use super::decisions::{Decision, Restrictions, decision_of, log_decision, refuse_delisting};
 use super::reversal::{Removed, Reversal, remove_on_reversal};
-use super::{Content, PAGE, Written, begin, content, db_now, id16, lock_active, random_id};
+use super::{
+    Content, PAGE, Written, begin, content, content_columns, db_now, id16, lock_active, random_id,
+};
 use crate::error::{Code, Failure};
 use crate::{ComplaintOutcome, Outcome, Party, hex};
 
@@ -158,12 +160,13 @@ pub(crate) async fn open_complaints(
     pool: &PgPool,
     after: Option<i64>,
 ) -> Result<Vec<OpenComplaint>, Failure> {
-    let rows = sqlx::query(
-        "SELECT k.complaint_id, k.case_id, k.party, k.received_at, k.seq,
-                c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        content_columns!(),
+        ", k.complaint_id, k.case_id, k.party, k.received_at, k.seq
          FROM moderation.complaints k JOIN moderation.cases c USING (case_id)
          WHERE k.state = 'open' AND k.seq > $1 ORDER BY k.seq LIMIT $2",
-    )
+    ))
     .bind(after.unwrap_or(0))
     .bind(PAGE)
     .fetch_all(pool)
@@ -245,13 +248,14 @@ async fn decide_complaint_once(
     // Case id, party, the case's content, the moderator and outcome of its
     // decision, and whether the complaint is decided, which never changes
     // back.
-    let row = sqlx::query(
-        "SELECT k.case_id, k.party, c.kind, c.author, c.content_id, c.post_id, c.handle,
-                c.display_name, c.bio, d.staff, d.outcome, k.state = 'decided' AS decided
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        content_columns!(),
+        ", k.case_id, k.party, d.staff, d.outcome, k.state = 'decided' AS decided
          FROM moderation.complaints k JOIN moderation.decisions d USING (case_id)
               JOIN moderation.cases c USING (case_id)
          WHERE k.complaint_id = $1",
-    )
+    ))
     .bind(&complaint_id[..])
     .fetch_optional(&mut *tx)
     .await?;

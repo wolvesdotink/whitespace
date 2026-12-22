@@ -1,18 +1,21 @@
-//! What staff read: the queue, a case, and the comment, the story or the
-//! profile a case names; and which stories the cases still need.
+//! What staff read: the queue, a case, and the comment, the story, the
+//! profile or the organisation a case names; and which stories the cases still need.
 
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
-    AccountStanding, CommentStanding, HeldComment, HeldProfile, HeldStory, LookupError,
-    ProfileWords, PublishedComments, PublishedProfiles, PublishedStories, StaffAction, StaffCaller,
-    StaffLog, StaffLogEntry, StaffResource,
+    AccountStanding, CommentStanding, HeldComment, HeldOrganisation, HeldProfile, HeldStory,
+    LookupError, OrganisationWords, ProfileWords, PublishedComments, PublishedOrganisations,
+    PublishedProfiles, PublishedStories, StaffAction, StaffCaller, StaffLog, StaffLogEntry,
+    StaffResource,
 };
 use ws_protocol::{AccountId, ContentId};
 
 use super::complaints::{ComplaintDecided, complaint_decided};
 use super::decisions::{Decided, decision_of};
-use super::{Content, Named, PAGE, begin, case_content, content, id16, started_by};
+use super::{
+    Content, Named, PAGE, begin, case_content, content, content_columns, id16, started_by,
+};
 use crate::error::{Code, Failure};
 use crate::{CaseState, Category, Ground, Party, StartedBy};
 
@@ -39,8 +42,8 @@ pub(crate) async fn queue(pool: &PgPool, after: Option<Position>) -> Result<Vec<
     // full page, so no page sorts the whole queue. An appeal's case has no
     // reports and stands in the second half.
     let (illegal, seq) = after.unwrap_or((true, 0));
-    let rows = sqlx::query(
-        "WITH page AS (
+    let rows = sqlx::query(concat!(
+        "WITH queued AS (
              (SELECT c.*, true AS illegal FROM moderation.cases c
               WHERE c.state = 'open' AND $1 AND c.seq > $2
                 AND EXISTS (SELECT FROM moderation.reports r
@@ -52,12 +55,13 @@ pub(crate) async fn queue(pool: &PgPool, after: Option<Position>) -> Result<Vec<
                 AND NOT EXISTS (SELECT FROM moderation.reports r
                                 WHERE r.case_id = c.case_id AND r.ground = 'illegal')
               ORDER BY c.seq LIMIT $3))
-         SELECT case_id, kind, author, content_id, post_id, handle, display_name, bio,
-                started_by, opened_at,
-                (SELECT count(*) FROM moderation.reports r WHERE r.case_id = page.case_id) AS reports,
-                illegal, seq
-         FROM page ORDER BY NOT illegal, seq LIMIT $3",
-    )
+         SELECT ",
+        content_columns!(),
+        ", c.case_id, c.started_by, c.opened_at,
+                (SELECT count(*) FROM moderation.reports r WHERE r.case_id = c.case_id) AS reports,
+                c.illegal, c.seq
+         FROM queued c ORDER BY NOT c.illegal, c.seq LIMIT $3",
+    ))
     .bind(illegal)
     .bind(seq)
     .bind(PAGE)
@@ -142,11 +146,11 @@ pub(crate) async fn read_case(
     case_id: [u8; 16],
 ) -> Result<Option<Case>, Failure> {
     let mut tx = begin(pool).await?;
-    let row = sqlx::query(
-        "SELECT kind, author, content_id, post_id, handle, display_name, bio, started_by, state,
-                opened_at
-         FROM moderation.cases WHERE case_id = $1",
-    )
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        content_columns!(),
+        ", c.started_by, c.state, c.opened_at FROM moderation.cases c WHERE c.case_id = $1"
+    ))
     .bind(&case_id[..])
     .fetch_optional(&mut *tx)
     .await?;
@@ -211,7 +215,7 @@ pub(crate) async fn read_case_comment(
     let (content, started_by) = case_content(&mut tx, case_id).await?;
     let comment_id = match content.named {
         Named::Comment { comment_id, .. } => comment_id,
-        Named::Post(_) | Named::Story(_) | Named::Profile(_) => {
+        Named::Post(_) | Named::Story(_) | Named::Profile(_) | Named::Organisation { .. } => {
             return Err(Failure::refuse(
                 Code::CommentNotFound,
                 "The case names no comment.",
@@ -252,7 +256,7 @@ pub(crate) async fn read_case_story(
     let (content, _) = case_content(&mut tx, case_id).await?;
     let story_id = match content.named {
         Named::Story(story_id) => story_id,
-        Named::Post(_) | Named::Comment { .. } | Named::Profile(_) => {
+        Named::Post(_) | Named::Comment { .. } | Named::Profile(_) | Named::Organisation { .. } => {
             return Err(Failure::refuse(
                 Code::StoryNotFound,
                 "The case names no story.",
@@ -297,7 +301,7 @@ pub(crate) async fn read_case_profile(
     let (content, _) = case_content(&mut tx, case_id).await?;
     let words = match content.named {
         Named::Profile(words) => words,
-        Named::Post(_) | Named::Comment { .. } | Named::Story(_) => {
+        Named::Post(_) | Named::Comment { .. } | Named::Story(_) | Named::Organisation { .. } => {
             return Err(Failure::refuse(
                 Code::ProfileNotFound,
                 "The case names no profile.",
@@ -316,6 +320,34 @@ pub(crate) async fn read_case_profile(
         reported,
         now,
     })
+}
+
+/// The id of the organisation the case `case_id` is about, the words the case
+/// is about, and the organisation as its module holds it now, `None` once it
+/// closed. Writes the entry `case_read` as [`read_case_comment`] does.
+/// Refuses an unknown case with `case_not_found` and a case of other content
+/// with `organisation_not_found`, and then writes nothing.
+pub(crate) async fn read_case_organisation(
+    pool: &PgPool,
+    log: &dyn StaffLog,
+    organisations: &dyn PublishedOrganisations,
+    caller: StaffCaller,
+    case_id: [u8; 16],
+) -> Result<([u8; 16], OrganisationWords, Option<HeldOrganisation>), Failure> {
+    let mut tx = begin(pool).await?;
+    let (content, _) = case_content(&mut tx, case_id).await?;
+    let (id, reported) = match content.named {
+        Named::Organisation { id, words } => (id, words),
+        Named::Post(_) | Named::Comment { .. } | Named::Story(_) | Named::Profile(_) => {
+            return Err(Failure::refuse(
+                Code::OrganisationNotFound,
+                "The case names no organisation.",
+            ));
+        }
+    };
+    let now = organisations.held_organisation(&mut tx, &id).await?;
+    commit_read(tx, log, caller, case_id).await?;
+    Ok((id, reported, now))
 }
 
 /// How long a decided case still needs its story: article 20(1) of the

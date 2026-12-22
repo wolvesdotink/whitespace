@@ -97,6 +97,7 @@ mod error;
 mod export;
 mod invitations;
 mod members;
+mod moderation;
 mod routes;
 mod store;
 mod text;
@@ -108,10 +109,11 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use error::Code;
+pub use moderation::OrganisationRecords;
 pub use routes::{
-    AcceptView, CreateInput, InvitationPage, InvitationView, InviteInput, LegalNotice, MemberEntry,
-    MemberPage, OrgInvitationEntry, OrgInvitationPage, OrganisationEntry, OrganisationPage,
-    OrganisationView, SetRoleInput, WebsiteCode, WebsiteInput,
+    AcceptView, CreateInput, InvitationPage, InvitationView, InviteInput, MemberEntry, MemberPage,
+    OrgInvitationEntry, OrgInvitationPage, OrganisationEntry, OrganisationPage, OrganisationView,
+    SetRoleInput, WebsiteCode, WebsiteInput,
 };
 pub use verification::{ReadFuture, WebsiteReader};
 

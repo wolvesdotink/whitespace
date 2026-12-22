@@ -26,7 +26,8 @@ pub(super) const REPORT_BODY_LIMIT: usize =
 /// The largest body with a code, which has 32 digits.
 pub(super) const CODE_BODY_LIMIT: usize = 256;
 
-/// Report a post, a comment, a story or a profile without an account.
+/// Report a post, a comment, a story, a profile or an organisation without an
+/// account.
 ///
 /// Takes what `POST /moderation/reports` takes, by the same rules, with a
 /// `request_id` the client chose, and not signed. The answer carries a code,
@@ -42,7 +43,7 @@ pub(super) const CODE_BODY_LIMIT: usize = 256;
         (status = 201, description = "The hub took the report now.", body = ReportReceived),
         (status = 200, description = "The hub took a report with this `request_id` before: that report, unchanged, with its code.", body = ReportReceived),
         (status = 400, description = "`malformed`: as for `POST /moderation/reports`, or `request_id` is missing or does not parse.", body = Problem, content_type = PROBLEM),
-        (status = 404, description = "`post_not_found`, `comment_not_found`, `story_not_found` or `profile_not_found`, as for `POST /moderation/reports`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`post_not_found`, `comment_not_found`, `story_not_found`, `profile_not_found` or `organisation_not_found`, as for `POST /moderation/reports`.", body = Problem, content_type = PROBLEM),
         (status = 413, description = "The body is larger than any valid report.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_report`, as for `POST /moderation/reports`.", body = Problem, content_type = PROBLEM),
     ),
