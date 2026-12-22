@@ -31,6 +31,7 @@ import CommentsScreen from "../app/post-comments/[post]";
 import ProjectScreen from "../app/project/[project]";
 import RecoveryPhraseScreen from "../app/recovery-phrase";
 import ReportScreen from "../app/report/[post]";
+import ReportProfileScreen from "../app/report/profile/[account]";
 import ReportStoryScreen from "../app/report/story/[story]";
 import OpenReportScreen from "../app/report-content";
 import ReportsScreen from "../app/reports";
@@ -57,6 +58,7 @@ export const ROUTES = {
   "post-comments/[post]": CommentsScreen,
   "hidden-comments/[post]": HiddenCommentsScreen,
   "report/[post]": ReportScreen,
+  "report/profile/[account]": ReportProfileScreen,
   "report/story/[story]": ReportStoryScreen,
   "report-content": OpenReportScreen,
   "account-stories/[account]": StoriesScreen,

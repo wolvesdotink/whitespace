@@ -221,6 +221,8 @@ export function fakeHub(
       // No report and no statement, in the shape from before those of stories.
       case "GET /moderation/reports":
         return answer(200, { reports: [], comment_reports: [], next_cursor: null });
+      case "POST /moderation/reports":
+        return answer(201, { report_id: "3".repeat(32), received_at: now });
       case "GET /moderation/statements":
         return answer(200, { statements: [], comment_statements: [], next_cursor: null });
       case "GET /profiles/by-account/{account}": {
