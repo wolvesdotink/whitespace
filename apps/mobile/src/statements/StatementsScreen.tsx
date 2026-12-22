@@ -123,7 +123,8 @@ function RemovedProfile({ words }: { words: NonNullable<Statement["profile"]> })
 /**
  * The content a statement is about: a comment's text, or a post's text and
  * the alt texts of its images, never the images, with a sentence in the
- * place of each part this version cannot show.
+ * place of each part this version cannot show, and the label of a post that
+ * is advertising.
  */
 function RemovedContent({
   content,
@@ -173,6 +174,9 @@ function RemovedContent({
   const images = shown.parts.some((part) => part.kind === "image");
   return (
     <>
+      {shown.paidPartnership && (
+        <Text variant="label">{intl.formatMessage({ id: "advertising.label" })}</Text>
+      )}
       {shown.parts.map((part, index) =>
         part.kind === "text" ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: a post never changes, so its parts keep their places.
