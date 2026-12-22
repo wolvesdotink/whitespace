@@ -1,6 +1,6 @@
 [package]
 name = "ws-fetch"
-description = "Guarded HTTPS fetcher for a storage node's address: address validation, DNS range checks, TLS, size and time limits."
+description = "Guarded HTTPS fetcher for an address a stranger named: address validation, DNS range checks, TLS, size and time limits."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

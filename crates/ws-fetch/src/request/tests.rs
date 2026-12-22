@@ -204,12 +204,12 @@ async fn a_node_cannot_redirect_compress_overrun_or_cut_an_answer() {
         // The cap is 8. The first is refused by its declared length: the
         // body never comes.
         (
-            "200 OK\r\nContent-Length: 9\r\n\r\n",
-            Err(FetchError::TooLarge),
+            "404 Not Found\r\nContent-Length: 9\r\n\r\n",
+            Err(FetchError::TooLarge(404)),
         ),
         (
             "200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n123456789\r\n0\r\n\r\n",
-            Err(FetchError::TooLarge),
+            Err(FetchError::TooLarge(200)),
         ),
         (
             "200 OK\r\nContent-Length: 8\r\n\r\ncut",

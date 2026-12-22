@@ -1,6 +1,7 @@
-//! Guarded HTTPS fetcher for a storage node's address.
+//! Guarded HTTPS fetcher for an address a stranger named.
 //!
-//! The hub fetches from an address a stranger chose. [`Fetcher::fetch`]
+//! The hub fetches from a storage node or an organisation's website, whose
+//! address a stranger chose. [`Fetcher::fetch`]
 //! makes one `GET` or `POST` under the rules of
 //! `docs/decisions/0005-connect-a-node.md`, "Fetcher rules for the hub":
 //! [`check_address`] takes only `https`, a DNS name and port 443, every
@@ -8,8 +9,8 @@
 //! goes to a checked address, TLS verifies the name, no redirect is
 //! followed, and size, time and [`Slots`] are bounded.
 //!
-//! Nothing calls this crate yet. The media module will use it to fetch
-//! objects from a connected node and to deliver leases.
+//! The organisations module checks a website with it. The media module will
+//! fetch objects from a connected node and deliver leases with it.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
