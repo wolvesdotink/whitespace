@@ -3,7 +3,7 @@
 // the hub.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, screen } from "expo-router/testing-library";
+import { act, fireEvent, screen } from "expo-router/testing-library";
 import { useState } from "react";
 import { Linking } from "react-native";
 import LegalRoute from "../app/legal-texts/[document]";
@@ -201,6 +201,19 @@ it("asks for the invitation before it offers an account, and holds nothing else 
   await fireEvent.changeText(screen.getByLabelText(en["welcome.invitation"]), "10ab cdef");
   await fireEvent.press(await button(en["welcome.create"]));
   expect(onCreate.mock.calls).toEqual([[TERMS, "10ab cdef"]]);
+});
+
+it("goes by the last answer about who can sign up, and offers another try without waiting for one", async () => {
+  const slow = deferred<SignUp>();
+  signUp = slow.promise;
+  hub("lost", { status: 200, body: TERMS });
+  await open("/");
+  const again = await button(en["common.tryAgain"]);
+  signUp = "everybody";
+  await fireEvent.press(again);
+  await button(en["welcome.create"]);
+  await act(async () => slow.resolve("nobody"));
+  expect(screen.queryByText(en["welcome.closed"])).toBeNull();
 });
 
 it("says that nobody can sign up, and still offers the sign-in, the texts and the report", async () => {

@@ -131,7 +131,7 @@ export function Welcome({
   problem: Problem | null;
   /**
    * Gets the terms the person accepted, or nothing on a server that
-   * publishes none, and the invitation code where the hub asks for one.
+   * publishes none, and the invitation code if there is one to send.
    */
   onCreate: (terms?: LegalText, invitation?: string) => void;
 }) {
@@ -144,7 +144,12 @@ export function Welcome({
   const refused = problem?.kind === "invitation" ? problem : null;
   // A refusal is newer than what the screen read.
   const closed = read === "nobody" || problem?.kind === "sign_up_closed";
-  const invited = !closed && (read === "invited" || refused !== null);
+  // Once a refusal asked for the code, the field stays for the next try.
+  const [asked, setAsked] = useState(false);
+  if (refused !== null && !asked) setAsked(true);
+  const invited = !closed && (read === "invited" || asked);
+  // A link's code goes along also when the screen could not read the setting.
+  const sent = invited || (read === "unread" && code !== "") ? code : undefined;
   // The hub refused the terms this screen holds. Each refusal is a new problem.
   useEffect(() => {
     if (problem?.kind === "terms_changed") retry();
@@ -162,18 +167,14 @@ export function Welcome({
             disabled={busy}
           />
           {!closed && <Agreement terms={terms} />}
-          {!closed && terms.kind !== "loading" && read !== undefined && (
+          {!closed && terms.kind !== "loading" && (failed || read !== undefined) && (
             <PillButton
               variant="primary"
               label={intl.formatMessage({ id: label })}
               onPress={
                 failed
                   ? retry
-                  : () =>
-                      onCreate(
-                        terms.kind === "ready" ? terms.text : undefined,
-                        invited ? code : undefined,
-                      )
+                  : () => onCreate(terms.kind === "ready" ? terms.text : undefined, sent)
               }
               disabled={busy || (invited && !failed && code.trim() === "")}
             />

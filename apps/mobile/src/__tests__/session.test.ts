@@ -429,6 +429,14 @@ describe("creating an account", () => {
     },
   );
 
+  it("keeps the keys when the creation gets a refusal that only a reservation can get", async () => {
+    const { device, hub } = setup();
+    hub.queue("POST /identity/accounts", problem(403, "invitation_unknown"));
+    const controller = await start(device, hub);
+    await controller.create();
+    expect(controller.getState().status).toBe("pending");
+  });
+
   it("goes on with an account another tab got while the hub refused the terms here", async () => {
     const { device, hub } = setup();
     const fetch: FakeHub["fetch"] = async (url, init) => {

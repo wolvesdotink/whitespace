@@ -58,6 +58,12 @@ describe("following", () => {
   });
 });
 
+it("reads a refusal of an invitation only from a 403", async () => {
+  const over = { kind: "invitation", why: "over" };
+  expect(await refusal(403, "invitation_over")).toEqual(over);
+  expect(await refusal(409, "invitation_over")).toEqual({ kind: "refused" });
+});
+
 it("says until when the account is suspended, on a screen that knows nothing of it", async () => {
   const found = await refusal(403, "account_suspended", "signed", undefined, 1_767_225_600);
   expect(messageOf(found)).toEqual({

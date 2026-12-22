@@ -1625,6 +1625,7 @@ export class SessionController {
     if (!result.ok) {
       // A failed reservation kept nothing: the person is back at the start.
       // A failed creation kept the record, which `#settle` reads as pending.
+      const creation = result.step === "account" && result.record.rootKey === "held";
       const problem =
         result.step === "deleted"
           ? problemOfSignIn(result)
@@ -1632,17 +1633,15 @@ export class SessionController {
             ? problemOfThrown(result.error)
             : problemOf(
                 result.error,
-                result.step === "reservation"
-                  ? undefined
-                  : result.record.rootKey === "held"
-                    ? "creation"
-                    : "sign_in",
+                result.step === "reservation" ? undefined : creation ? "creation" : "sign_in",
               );
       // The hub's refusal closed the reservation, so these keys can never
       // have an account, and the person reads the terms again or needs another
       // invitation. If another tab got the account first, the app goes on
       // with it.
-      const closed = problem.kind === "terms_changed" || problem.kind === "invitation";
+      const closed =
+        problem.kind === "terms_changed" ||
+        (creation && problem.kind === "invitation" && problem.why === "over");
       if (closed && result.step === "account") {
         if (result.record.state !== "pending") {
           await this.#settle({ resumePending: false });

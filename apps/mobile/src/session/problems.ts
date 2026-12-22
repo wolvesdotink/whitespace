@@ -501,9 +501,11 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "creation" && error.status === 409 && code === "terms_not_current") {
         return { kind: "terms_changed" };
       }
-      if (code === "sign_up_closed") return { kind: "sign_up_closed" };
-      if (code === "invitation_unknown") return { kind: "invitation", why: "unknown" };
-      if (code === "invitation_over") return { kind: "invitation", why: "over" };
+      if (error.status === 403) {
+        if (code === "sign_up_closed") return { kind: "sign_up_closed" };
+        if (code === "invitation_unknown") return { kind: "invitation", why: "unknown" };
+        if (code === "invitation_over") return { kind: "invitation", why: "over" };
+      }
       if (
         (context === "creation" || context === "sign_in") &&
         FINAL_CREATION_REFUSALS.some((r) => r.status === error.status && r.code === code)
