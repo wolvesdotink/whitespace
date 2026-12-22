@@ -56,6 +56,7 @@
   "welcome.title": "Welcome to Whitespace",
   "welcome.body": "Share photos, videos and text with the people who follow you. No ads, and no feed that decides for you.",
   "welcome.pageNeedsAccount": "The page you opened needs an account. Once you have one here, the app takes you there.",
+  "welcome.formNeedsAccount": "The page you opened needs an account.",
   "welcome.keys": "Your account starts with two keys that this device makes: one that proves the account is yours, and one for this device. Whitespace never gets them.",
   "welcome.create": "Create an account",
   "welcome.signIn": "I already have an account",

@@ -34,6 +34,7 @@ jest.mock("../legal/useLegalText", () => ({
 
 const en = MESSAGES.en;
 const PAGE = "/u/aurelia";
+const BY_ACCOUNT = "GET /profiles/by-account/{account}";
 const POST = `/post-comments/${signedPage().posts[0]?.post_id}`;
 
 let crypto: WhitespaceCrypto;
@@ -77,6 +78,7 @@ const environmentOf = (hub: FakeHub, device: TestDevice, channel: SessionChannel
 
 it.each([
   ["an account's page", PAGE, "GET /profiles/aurelia"],
+  ["the account behind an old handle", `/u/old.name?account=${AUTHOR}`, BY_ACCOUNT],
   ["what an account published", PAGE, "GET /posts/by-account/{account}"],
   ["a post", POST, "GET /posts/{post_id}"],
 ])("says that %s is for people who are signed in, without a retry", async (_, url, route) => {
@@ -133,14 +135,22 @@ it("shows a visitor an account's page and a post, keeps nothing of it, and leads
 it.each([
   ["a tab", "/explore", en["explore.empty"]],
   ["a page over the tabs", "/following", en["people.emptyTitle"]],
-  ["the deletion", "/delete-account", en["feed.emptyTitle"], "/"],
-])("says that %s needs an account, and leads there or home", async (_, url, shown, path = url) => {
+])("says that %s needs an account, and leads there", async (_, url, shown) => {
   await open(url);
   expect(await screen.findByText(en["welcome.pageNeedsAccount"])).toBeOnTheScreen();
   await createAccount(en);
   await fillProfile(en, "quill", "Quill");
   expect(await screen.findByText(shown)).toBeOnTheScreen();
-  expect(screen).toHavePathname(path);
+  expect(screen).toHavePathname(url);
+});
+
+it("says that the deletion needs an account, promises no way there, and leads home", async () => {
+  await open("/delete-account");
+  expect(await screen.findByText(en["welcome.formNeedsAccount"])).toBeOnTheScreen();
+  await createAccount(en);
+  await fillProfile(en, "quill", "Quill");
+  expect(await screen.findByText(en["feed.emptyTitle"])).toBeOnTheScreen();
+  expect(screen).toHavePathname("/");
 });
 
 it("forgets the page once the visitor goes back from it, and once a session ends during onboarding", async () => {
