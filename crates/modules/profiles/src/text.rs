@@ -46,6 +46,29 @@ pub(crate) fn account_from_db(bytes: &[u8]) -> Result<AccountId, Failure> {
         .map_err(|_| Failure::Internal("an account id of the wrong length in the database"))
 }
 
+/// Parses lowercase hex bytes of any length into a `Vec<u8>`.
+pub(crate) fn parse_hex_vec(text: &[u8]) -> Option<Vec<u8>> {
+    fn digit(c: u8) -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            _ => None,
+        }
+    }
+    if !text.len().is_multiple_of(2) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(text.len() / 2);
+    let mut i = 0;
+    while i < text.len() {
+        let high = digit(text[i])?;
+        let low = digit(text[i + 1])?;
+        out.push((high << 4) | low);
+        i += 2;
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
