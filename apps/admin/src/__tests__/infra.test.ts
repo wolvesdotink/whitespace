@@ -354,7 +354,7 @@ const hiddenServer: readonly OpsServer[] = [{ ...server("example", "hub"), name:
 
 test.each<[string, OpsVolume, readonly OpsServer[] | null, string[]]>([
   [
-    "both labels",
+    "both labels, attached to a listed server",
     volume("example", "database"),
     listedServers,
     [
@@ -402,19 +402,6 @@ test.each<[string, OpsVolume, readonly OpsServer[] | null, string[]]>([
       "Created Nov 2, 2026, 9:30 AM",
       "Deletion is not protected.",
       "No labels: the declared infrastructure did not make this volume.",
-      "Attached to server example-hub-1.",
-    ],
-  ],
-  [
-    "attached to a listed server",
-    volume("example", "database"),
-    listedServers,
-    [
-      "50 GB",
-      "Location fsn1, country DE",
-      "Created Nov 2, 2026, 9:30 AM",
-      "Deletion is protected.",
-      "For service example, role database",
       "Attached to server example-hub-1.",
     ],
   ],

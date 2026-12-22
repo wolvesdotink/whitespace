@@ -243,7 +243,7 @@ The browser test fails on any violation the page reports.
 - **"Reboot" stays usable after every answer.** The service keeps an accepted or unknown outcome for five minutes and answers from it, unless it restarted meanwhile. Rejected: holding the button off after a lost answer or a provider failure, which the page could only time by the device's clock.
 - **One column.** The screens use `Screen` of the design system, a centred column of readable width that also works at 360 wide. Rejected for now: a layout of its own for wide windows, a new component that one section does not need.
 - **The two lists read apart.** A failure of the servers list does not hide the volumes, and a failure of the volumes list does not hide the servers, so an operator always sees what the service answered. Rejected: one read that fails both lists at once, which would hide a working list behind a broken one.
-- **A volume declared by its `service` label, as a server is.** The labels `service` and `role` are what `infra/` sets on both servers and volumes, so the same test tells whether the resource is declared. Rejected: a separate flag in the answer, which the service does not carry.
+- **A volume shows its `service` and `role` labels as a server's row does.** They are the labels `infra/` sets on both, and only a volume with neither says that the declared infrastructure did not make it. Rejected: a separate flag in the answer, which the service does not carry.
 - **No action on a volume.** Resizing, attaching, detaching and deleting are later changes, each with its own safeguards. Rejected: offering them now, before the service's routes for them exist.
 
 ## Not here

@@ -95,6 +95,13 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
     const volumeOk = { current: false };
     setServerRead({ kind: "loading" });
     setVolumeRead({ kind: "loading" });
+    // Both lists can meet the same refusal: one read of the staff member is enough.
+    let meRead = false;
+    const readMeOnce = () => {
+      if (meRead) return;
+      meRead = true;
+      void readMe();
+    };
     const announceSettled = () => {
       if (readingServers.current || readingVolumes.current || attempt === 0) return;
       if (serverOk.current && volumeOk.current) announce("infra.read_again");
@@ -110,7 +117,7 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
       } else {
         const refusal = infraRefusalOf(answer.error);
         setServerRead({ kind: "refused", refusal, retryAt: retryAt(answer.error) });
-        if (readsMeAgain(refusal)) void readMe();
+        if (readsMeAgain(refusal)) readMeOnce();
       }
       announceSettled();
     });
@@ -123,7 +130,7 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
       } else {
         const refusal = infraRefusalOf(answer.error);
         setVolumeRead({ kind: "refused", refusal, retryAt: retryAt(answer.error) });
-        if (readsMeAgain(refusal)) void readMe();
+        if (readsMeAgain(refusal)) readMeOnce();
       }
       announceSettled();
     });
