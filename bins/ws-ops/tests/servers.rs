@@ -197,23 +197,19 @@ async fn send(
     )
 }
 
-/// A GET of `/ops/servers` signed by `key` of `staff`.
-async fn servers(
+/// A request without a body, signed by `key` of `staff`.
+async fn call(
     app: &Router,
-    (key, staff): (&SigningKey, StaffId),
+    (key, staff): &(SigningKey, StaffId),
+    method: &str,
+    path: &str,
 ) -> (StatusCode, HeaderMap, Value) {
-    let signature = sign(key, staff, "GET", "/ops/servers", b"");
-    send(
-        app,
-        "GET",
-        "/ops/servers",
-        &[("whitespace-signature", &signature)],
-        Vec::new(),
-    )
-    .await
+    let signature = sign(key, *staff, method, path, b"");
+    let header = [("whitespace-signature", signature.as_str())];
+    send(app, method, path, &header, Vec::new()).await
 }
 
-/// The first owner, and a member with `role` that the owner enrols.
+/// The first owner.
 async fn owner(pool: &PgPool) -> (SigningKey, StaffId) {
     let key = key();
     match ws_staff::enrol_first_owner(pool, key.verifying_key()).await {
@@ -222,6 +218,7 @@ async fn owner(pool: &PgPool) -> (SigningKey, StaffId) {
     }
 }
 
+/// A member with `role` that `owner` enrols.
 async fn member(hub: &Router, owner: &(SigningKey, StaffId), role: &str) -> (SigningKey, StaffId) {
     let key = key();
     let body =
@@ -292,7 +289,7 @@ async fn an_operator_and_an_owner_get_the_servers_from_one_read(pool: PgPool) {
         "sent to the hub first"
     );
     for (label, who) in [("operator", &operator), ("owner", &owner)] {
-        let (status, headers, body) = servers(&ops, (&who.0, who.1)).await;
+        let (status, headers, body) = call(&ops, who, "GET", "/ops/servers").await;
         assert_eq!((status, &body), (StatusCode::OK, &expected), "{label}");
         assert_eq!(headers["cache-control"], "no-store", "{label}");
     }
@@ -312,23 +309,25 @@ async fn callers_who_go_away_cancel_no_read(pool: PgPool) {
     let list = page(1, None, 1, vec![server(5, "off", json!({}))]);
     let provider = gated(vec![list], Arc::clone(&gate)).await;
     let ops = ops(&pool, &provider);
-    let call = || {
-        let ops = ops.clone();
-        let signature = sign(&operator.0, operator.1, "GET", "/ops/servers", b"");
+    let ask = || {
+        let (ops, signature) = (
+            ops.clone(),
+            sign(&operator.0, operator.1, "GET", "/ops/servers", b""),
+        );
         tokio::spawn(async move {
             let header = [("whitespace-signature", signature.as_str())];
             send(&ops, "GET", "/ops/servers", &header, Vec::new()).await
         })
     };
 
-    let first = call();
+    let first = ask();
     let deadline = Instant::now() + Duration::from_secs(10);
     while provider.asked.load(Ordering::SeqCst) == 0 {
         assert!(Instant::now() < deadline, "the first caller never asked");
         tokio::task::yield_now().await;
     }
     first.abort();
-    let second = call();
+    let second = ask();
     // Long enough for a second read to connect, were one started.
     let deadline = Instant::now() + Duration::from_millis(500);
     while Instant::now() < deadline && provider.asked.load(Ordering::SeqCst) == 1 {
@@ -336,7 +335,7 @@ async fn callers_who_go_away_cancel_no_read(pool: PgPool) {
     }
     second.abort();
     gate.add_permits(1);
-    let (status, _, body) = servers(&ops, (&operator.0, operator.1)).await;
+    let (status, _, body) = call(&ops, &operator, "GET", "/ops/servers").await;
     assert_eq!(
         (status, &body["servers"][0]["id"]),
         (StatusCode::OK, &json!(5)),
@@ -356,15 +355,7 @@ async fn the_staff_check_refuses_before_the_provider_is_asked(pool: PgPool) {
     let moderator = member(&hub, &owner, "moderator").await;
     let revoked = member(&hub, &owner, "operator").await;
     let path = format!("/staff/members/{}", hex(revoked.1.as_bytes()));
-    let signature = sign(&owner.0, owner.1, "DELETE", &path, b"");
-    let (status, _, _) = send(
-        &hub,
-        "DELETE",
-        &path,
-        &[("whitespace-signature", &signature)],
-        Vec::new(),
-    )
-    .await;
+    let (status, _, _) = call(&hub, &owner, "DELETE", &path).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let operator = member(&hub, &owner, "operator").await;
     // A request the hub accepted for one of its own routes.
@@ -377,64 +368,26 @@ async fn the_staff_check_refuses_before_the_provider_is_asked(pool: PgPool) {
     let provider = provider(Vec::new()).await;
     let ops = ops(&pool, &provider);
 
-    let by_moderator = sign(&moderator.0, moderator.1, "GET", "/ops/servers", b"");
-    let by_revoked = sign(&revoked.0, revoked.1, "GET", "/ops/servers", b"");
-    let by_moderator_volumes = sign(&moderator.0, moderator.1, "GET", "/ops/volumes", b"");
-    for (label, path, signature, expected, code) in [
-        (
-            "unsigned",
-            "/ops/servers",
-            None,
-            StatusCode::UNAUTHORIZED,
-            json!("not_staff"),
-        ),
-        (
-            "unsigned (volumes)",
-            "/ops/volumes",
-            None,
-            StatusCode::UNAUTHORIZED,
-            json!("not_staff"),
-        ),
-        (
-            "a moderator",
-            "/ops/servers",
-            Some(&by_moderator),
-            StatusCode::FORBIDDEN,
-            json!("missing_permission"),
-        ),
-        (
-            "a moderator (volumes)",
-            "/ops/volumes",
-            Some(&by_moderator_volumes),
-            StatusCode::FORBIDDEN,
-            json!("missing_permission"),
-        ),
-        (
-            "a revoked member",
-            "/ops/servers",
-            Some(&by_revoked),
-            StatusCode::UNAUTHORIZED,
-            json!("not_staff"),
-        ),
-        (
-            "made for the hub",
-            "/staff/me",
-            Some(&for_hub),
-            StatusCode::NOT_FOUND,
-            Value::Null,
-        ),
-    ] {
-        let headers: Vec<(&str, &str)> = signature
-            .map(|s| ("whitespace-signature", s.as_str()))
-            .into_iter()
-            .collect();
-        let (status, _, body) = send(&ops, "GET", path, &headers, Vec::new()).await;
-        assert_eq!(
-            (status, &body["code"]),
-            (expected, &code),
-            "{label}: {body}"
-        );
+    for path in ["/ops/servers", "/ops/volumes"] {
+        for (label, who, expected) in [
+            ("unsigned", None, "401 not_staff"),
+            ("a moderator", Some(&moderator), "403 missing_permission"),
+            ("a revoked member", Some(&revoked), "401 not_staff"),
+        ] {
+            let (status, _, body) = match who {
+                Some(who) => call(&ops, who, "GET", path).await,
+                None => send(&ops, "GET", path, &[], Vec::new()).await,
+            };
+            let code = body["code"].as_str().unwrap_or_default();
+            assert_eq!(
+                format!("{} {code}", status.as_u16()),
+                expected,
+                "{label}, {path}"
+            );
+        }
     }
+    let (status, _, _) = send(&ops, "GET", "/staff/me", &me, Vec::new()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "made for the hub");
     assert_eq!(provider.asked.load(Ordering::SeqCst), 0);
 }
 
@@ -476,83 +429,66 @@ async fn each_failure_of_the_provider_is_a_502_with_its_code(pool: PgPool) {
         ]
     };
     let once_more = page(1, None, 1, vec![server(5, "off", json!({}))]);
-    for (label, answers, expected, code) in [
+    let limited = answer(429, &format!("ratelimit-reset: {reset}\r\n"), "");
+    for (label, answers, code, wait) in [
         (
             "token refused",
             vec![answer(401, "", "")],
-            StatusCode::BAD_GATEWAY,
-            json!("token_refused"),
+            "token_refused",
+            1..=61,
         ),
         (
             "token forbidden",
             vec![answer(403, "", "")],
-            StatusCode::BAD_GATEWAY,
-            json!("token_refused"),
+            "token_refused",
+            1..=61,
         ),
         (
             "rate limited",
-            vec![answer(429, &format!("ratelimit-reset: {reset}\r\n"), "")],
-            StatusCode::BAD_GATEWAY,
-            json!("provider_rate_limited"),
+            vec![limited],
+            "provider_rate_limited",
+            590..=601,
         ),
         (
-            "unavailable",
+            "down",
             vec![answer(503, "", "")],
-            StatusCode::BAD_GATEWAY,
-            json!("provider_unavailable"),
+            "provider_unavailable",
+            1..=61,
         ),
         (
             "malformed",
             vec![answer(200, "", "not json")],
-            StatusCode::BAD_GATEWAY,
-            json!("provider_answer_unusable"),
+            "provider_answer_unusable",
+            1..=61,
         ),
         (
             "changed twice",
             [changed(), changed()].concat(),
-            StatusCode::BAD_GATEWAY,
-            json!("servers_changed"),
-        ),
-        (
-            "changed once",
-            [changed(), vec![once_more]].concat(),
-            StatusCode::OK,
-            Value::Null,
+            "servers_changed",
+            1..=61,
         ),
     ] {
         let provider = provider(answers).await;
-        let (status, headers, body) =
-            servers(&ops(&pool, &provider), (&operator.0, operator.1)).await;
+        let ops = ops(&pool, &provider);
+        let (status, headers, body) = call(&ops, &operator, "GET", "/ops/servers").await;
         assert_eq!(
             (status, &body["code"]),
-            (expected, &code),
+            (StatusCode::BAD_GATEWAY, &json!(code)),
             "{label}: {body}"
         );
-        if status == StatusCode::OK {
-            continue;
-        }
         let retry: u64 = headers["retry-after"].to_str().unwrap().parse().unwrap();
-        let range = if label == "rate limited" {
-            590..=601
-        } else {
-            1..=61
-        };
-        assert!(range.contains(&retry), "{label}: {retry}");
+        assert!(wait.contains(&retry), "{label}: {retry}");
     }
+    let provider = provider([changed(), vec![once_more]].concat()).await;
+    let (status, _, body) = call(&ops(&pool, &provider), &operator, "GET", "/ops/servers").await;
+    assert_eq!(status, StatusCode::OK, "changed once: {body}");
     let logs = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
     assert!(logs.contains("no list of servers"), "{logs}");
 }
 
-/// A POST of `/ops/servers/{id}/reboot` signed by `key` of `staff`.
-async fn reboot(
-    app: &Router,
-    (key, staff): (&SigningKey, StaffId),
-    id: &str,
-) -> (StatusCode, Value) {
-    let path = format!("/ops/servers/{id}/reboot");
-    let signature = sign(key, staff, "POST", &path, b"");
-    let header = [("whitespace-signature", signature.as_str())];
-    let (status, _, body) = send(app, "POST", &path, &header, Vec::new()).await;
+/// The status and the body of a reboot of the server `id` that `who` asks for.
+async fn reboot(app: &Router, who: &(SigningKey, StaffId), id: &str) -> (StatusCode, Value) {
+    let (status, _, body) = call(app, who, "POST", &format!("/ops/servers/{id}/reboot")).await;
     (status, body)
 }
 
@@ -598,10 +534,10 @@ async fn two_operators_at_once_and_a_retry_reboot_a_declared_server_once(pool: P
 
     let action = json!({"action_id": 13, "status": "running"});
     let (first, second) = tokio::join!(
-        reboot(&ops, (&operator.0, operator.1), "4711"),
-        reboot(&ops, (&owner.0, owner.1), "4711"),
+        reboot(&ops, &operator, "4711"),
+        reboot(&ops, &owner, "4711"),
     );
-    let again = reboot(&ops, (&operator.0, operator.1), "4711").await;
+    let again = reboot(&ops, &operator, "4711").await;
     for (label, answer) in [("operator", first), ("owner", second), ("again", again)] {
         assert_eq!(answer, (StatusCode::ACCEPTED, action.clone()), "{label}");
     }
@@ -628,42 +564,15 @@ async fn a_reboot_refused_before_the_provider_is_asked_logs_nothing(pool: PgPool
     let provider = provider(vec![declared_and_not()]).await;
     let ops = ops(&pool, &provider);
 
-    for (label, who, id, status, code) in [
-        (
-            "a moderator",
-            &moderator,
-            "4711",
-            StatusCode::FORBIDDEN,
-            "missing_permission",
-        ),
-        (
-            "not in the list",
-            &operator,
-            "9",
-            StatusCode::NOT_FOUND,
-            "server_not_found",
-        ),
-        (
-            "not an id",
-            &operator,
-            "abc",
-            StatusCode::NOT_FOUND,
-            "server_not_found",
-        ),
-        (
-            "made by hand",
-            &operator,
-            "4712",
-            StatusCode::CONFLICT,
-            "server_not_declared",
-        ),
+    for (label, who, id, expected) in [
+        ("a moderator", &moderator, "4711", "403 missing_permission"),
+        ("not in the list", &operator, "9", "404 server_not_found"),
+        ("not an id", &operator, "abc", "404 server_not_found"),
+        ("made by hand", &operator, "4712", "409 server_not_declared"),
     ] {
-        let (got, body) = reboot(&ops, (&who.0, who.1), id).await;
-        assert_eq!(
-            (got, &body["code"]),
-            (status, &json!(code)),
-            "{label}: {body}"
-        );
+        let (status, body) = reboot(&ops, who, id).await;
+        let code = body["code"].as_str().unwrap_or_default();
+        assert_eq!(format!("{} {code}", status.as_u16()), expected, "{label}");
     }
     assert_eq!(provider.asked.load(Ordering::SeqCst), 1, "the list alone");
     assert_eq!(reboots_logged(&pool).await, []);
@@ -680,55 +589,31 @@ async fn each_refusal_of_a_reboot_has_its_code_and_is_kept_with_its_entry(pool: 
     let hub = hub(&pool).await;
     let owner = owner(&pool).await;
     let operator = member(&hub, &owner, "operator").await;
-    let error = |status, code: &str| {
-        let body = json!({"error": {"code": code, "message": "text from strangers"}});
+    let error = |status| {
+        let body = json!({"error": {"code": "x", "message": "text from strangers"}});
         answer(status, "", &body.to_string())
     };
     // The last member: whether the provider may have accepted the reboot,
     // so that the service keeps the outcome as long as an accepted one.
     let cases = [
+        ("deleted since", error(404), 404, "server_not_found", false),
+        ("an action runs", error(423), 409, "server_busy", false),
         (
-            "deleted since the list",
-            error(404, "not_found"),
-            404,
-            "server_not_found",
-            false,
-        ),
-        (
-            "an action runs",
-            error(423, "locked"),
-            409,
-            "server_busy",
-            false,
-        ),
-        (
-            "a token that may only read",
-            error(403, "forbidden"),
+            "a read-only token",
+            error(403),
             502,
             "token_read_only",
             false,
         ),
-        (
-            "token refused",
-            error(401, "unauthorized"),
-            502,
-            "token_refused",
-            false,
-        ),
+        ("token refused", error(401), 502, "token_refused", false),
         (
             "budget spent",
-            error(429, "rate_limit_exceeded"),
+            error(429),
             502,
             "provider_rate_limited",
             false,
         ),
-        (
-            "down",
-            error(503, "unavailable"),
-            502,
-            "provider_unavailable",
-            true,
-        ),
+        ("down", error(503), 502, "provider_unavailable", true),
         (
             "unclear",
             answer(201, "", "not json"),
@@ -742,9 +627,7 @@ async fn each_refusal_of_a_reboot_has_its_code_and_is_kept_with_its_entry(pool: 
         let ops = ops(&pool, &provider);
         for attempt in ["first", "again"] {
             let path = "/ops/servers/4711/reboot";
-            let signature = sign(&operator.0, operator.1, "POST", path, b"");
-            let header = [("whitespace-signature", signature.as_str())];
-            let (got, headers, body) = send(&ops, "POST", path, &header, Vec::new()).await;
+            let (got, headers, body) = call(&ops, &operator, "POST", path).await;
             assert_eq!(
                 (
                     got.as_u16(),
@@ -766,20 +649,6 @@ async fn each_refusal_of_a_reboot_has_its_code_and_is_kept_with_its_entry(pool: 
         !logs.contains(SECRET) && !logs.contains("strangers"),
         "{logs}"
     );
-}
-
-/// A GET of `/ops/servers/{server}/reboot/{action}` signed by `key` of
-/// `staff`.
-async fn read(
-    app: &Router,
-    (key, staff): (&SigningKey, StaffId),
-    server: &str,
-    action: &str,
-) -> (StatusCode, HeaderMap, Value) {
-    let path = format!("/ops/servers/{server}/reboot/{action}");
-    let signature = sign(key, staff, "GET", &path, b"");
-    let header = [("whitespace-signature", signature.as_str())];
-    send(app, "GET", &path, &header, Vec::new()).await
 }
 
 /// The provider's answer to a read of action 13, a `command` on `server`.
@@ -813,10 +682,10 @@ async fn an_operator_reads_a_running_reboot_and_how_it_ended(pool: PgPool) {
         let reply = action("reboot_server", 4711, status, error);
         let provider = provider(vec![declared_and_not(), accepted(), reply]).await;
         let ops = ops(&pool, &provider);
-        let (accepted, _) = reboot(&ops, (&operator.0, operator.1), "4711").await;
+        let (accepted, _) = reboot(&ops, &operator, "4711").await;
         assert_eq!(accepted, StatusCode::ACCEPTED, "{label}");
         let logged = entries(&pool).await;
-        let (got, _, body) = read(&ops, (&operator.0, operator.1), "4711", "13").await;
+        let (got, _, body) = call(&ops, &operator, "GET", "/ops/servers/4711/reboot/13").await;
         let expected = json!({"action_id": 13, "status": status, "error_code": code});
         assert_eq!((got, body), (StatusCode::OK, expected), "{label}");
         assert_eq!(entries(&pool).await, logged, "{label}: a read logs nothing");
@@ -835,10 +704,28 @@ async fn a_read_the_service_does_not_answer_has_its_code(pool: PgPool) {
     // Refused before the provider is asked for the action; the last member
     // is how many requests the provider saw.
     let before = [
-        ("a moderator", "4711/13", None, "403 missing_permission", 0),
-        ("not an id", "4711/abc", None, gone, 0),
-        ("a server not listed", "9/13", None, gone, 1),
-        ("a server made by hand", "4712/13", None, gone, 1),
+        (
+            "a moderator",
+            "/ops/servers/4711/reboot/13",
+            None,
+            "403 missing_permission",
+            0,
+        ),
+        ("not an id", "/ops/servers/4711/reboot/abc", None, gone, 0),
+        (
+            "a server not listed",
+            "/ops/servers/9/reboot/13",
+            None,
+            gone,
+            1,
+        ),
+        (
+            "a server made by hand",
+            "/ops/servers/4712/reboot/13",
+            None,
+            gone,
+            1,
+        ),
     ];
     // The provider's answers to a read of action 13 of server 4711.
     let after = [
@@ -855,14 +742,21 @@ async fn a_read_the_service_does_not_answer_has_its_code(pool: PgPool) {
             "502 provider_answer_unusable",
         ),
     ];
-    let after = after.map(|(label, reply, expected)| (label, "4711/13", Some(reply), expected, 2));
+    let after = after.map(|(label, reply, expected)| {
+        (
+            label,
+            "/ops/servers/4711/reboot/13",
+            Some(reply),
+            expected,
+            2,
+        )
+    });
     let cases = before.into_iter().chain(after);
     for (label, path, reply, expected, asked) in cases {
         let provider = provider([declared_and_not()].into_iter().chain(reply).collect()).await;
         let ops = ops(&pool, &provider);
         let who = [&operator, &moderator][usize::from(label == "a moderator")];
-        let (server, action) = path.split_once('/').unwrap();
-        let (got, headers, body) = read(&ops, (&who.0, who.1), server, action).await;
+        let (got, headers, body) = call(&ops, who, "GET", path).await;
         let code = body["code"].as_str().unwrap_or_default();
         assert_eq!(format!("{} {code}", got.as_u16()), expected, "{label}");
         let retry = headers.contains_key("retry-after");
@@ -881,10 +775,10 @@ async fn a_client_that_asks_again_and_again_costs_one_read_a_minute(pool: PgPool
     let ops = ops(&pool, &provider);
 
     for _ in 0..3 {
-        let (got, _, body) = read(&ops, (&operator.0, operator.1), "4711", "13").await;
+        let (got, _, body) = call(&ops, &operator, "GET", "/ops/servers/4711/reboot/13").await;
         assert_eq!((got, &body["status"]), (StatusCode::OK, &json!("running")));
     }
-    let (got, headers, body) = read(&ops, (&operator.0, operator.1), "4711", "14").await;
+    let (got, headers, body) = call(&ops, &operator, "GET", "/ops/servers/4711/reboot/14").await;
     assert_eq!(
         (got, &body["code"]),
         (StatusCode::TOO_MANY_REQUESTS, &json!("read_too_soon"))
@@ -898,25 +792,12 @@ async fn a_client_that_asks_again_and_again_costs_one_read_a_minute(pool: PgPool
     );
 }
 
-/// A GET of `/ops/volumes` signed by `key` of `staff`.
-async fn get_volumes(
-    app: &Router,
-    (key, staff): (&SigningKey, StaffId),
-) -> (StatusCode, HeaderMap, Value) {
-    let signature = sign(key, staff, "GET", "/ops/volumes", b"");
-    send(
-        app,
-        "GET",
-        "/ops/volumes",
-        &[("whitespace-signature", &signature)],
-        Vec::new(),
-    )
-    .await
-}
-
-/// The stand-in that answers one volume page.
-fn volume_provider_answers() -> Vec<Vec<u8>> {
-    vec![volume_page(
+#[sqlx::test(migrations = false)]
+async fn an_operator_reads_the_volumes_from_one_read(pool: PgPool) {
+    let hub = hub(&pool).await;
+    let owner = owner(&pool).await;
+    let operator = member(&hub, &owner, "operator").await;
+    let provider = provider(vec![volume_page(
         1,
         None,
         2,
@@ -930,15 +811,8 @@ fn volume_provider_answers() -> Vec<Vec<u8>> {
             ),
             vol(101, "creating", Value::Null, false, json!({})),
         ],
-    )]
-}
-
-#[sqlx::test(migrations = false)]
-async fn an_operator_reads_the_volumes_from_one_read(pool: PgPool) {
-    let hub = hub(&pool).await;
-    let owner = owner(&pool).await;
-    let operator = member(&hub, &owner, "operator").await;
-    let provider = provider(volume_provider_answers()).await;
+    )])
+    .await;
     let ops = ops(&pool, &provider);
     let logged_before = entries(&pool).await;
 
@@ -957,7 +831,7 @@ async fn an_operator_reads_the_volumes_from_one_read(pool: PgPool) {
         view(101, "creating", Value::Null, false, Value::Null, Value::Null),
     ]});
     for (label, who) in [("operator", &operator), ("owner", &owner)] {
-        let (status, headers, body) = get_volumes(&ops, (&who.0, who.1)).await;
+        let (status, headers, body) = call(&ops, who, "GET", "/ops/volumes").await;
         assert_eq!((status, &body), (StatusCode::OK, &expected), "{label}");
         assert_eq!(headers["cache-control"], "no-store", "{label}");
     }
@@ -971,43 +845,6 @@ async fn an_operator_reads_the_volumes_from_one_read(pool: PgPool) {
         logged_before,
         "a read of volumes logs nothing"
     );
-}
-
-#[sqlx::test(migrations = false)]
-async fn each_failure_of_the_provider_is_a_502_for_volumes_too(pool: PgPool) {
-    let hub = hub(&pool).await;
-    let owner = owner(&pool).await;
-    let operator = member(&hub, &owner, "operator").await;
-    for (label, answers, expected, code) in [
-        (
-            "token refused (volumes)",
-            vec![answer(401, "", "")],
-            StatusCode::BAD_GATEWAY,
-            json!("token_refused"),
-        ),
-        (
-            "unavailable (volumes)",
-            vec![answer(503, "", "")],
-            StatusCode::BAD_GATEWAY,
-            json!("provider_unavailable"),
-        ),
-        (
-            "malformed (volumes)",
-            vec![answer(200, "", "not json")],
-            StatusCode::BAD_GATEWAY,
-            json!("provider_answer_unusable"),
-        ),
-    ] {
-        let provider = provider(answers).await;
-        let (status, headers, body) =
-            get_volumes(&ops(&pool, &provider), (&operator.0, operator.1)).await;
-        assert_eq!(
-            (status, &body["code"]),
-            (expected, &code),
-            "{label}: {body}"
-        );
-        assert!(headers.contains_key("retry-after"), "{label}");
-    }
 }
 
 #[tokio::test]

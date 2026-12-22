@@ -128,7 +128,12 @@ export function DecisionForm({
           <SendControls
             sending={sending}
             question={(body) => questionOf(t, body, kind)}
-            words={{ submit: "decide.submit", confirm: "decide.confirm", lost: "decide.lost" }}
+            words={{
+              submit: "decide.submit",
+              confirm: "decide.confirm",
+              sending: "decide.sending",
+              lost: "decide.lost",
+            }}
             values={{ kind }}
             onSubmit={ask}
           />

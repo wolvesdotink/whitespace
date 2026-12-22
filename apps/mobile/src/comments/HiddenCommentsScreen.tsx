@@ -5,6 +5,7 @@ import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
+import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { listMore, listStatus } from "../page/lists";
 import { Timeline, type TimelineStatus } from "../page/Timeline";
@@ -44,7 +45,7 @@ export function HiddenCommentsScreen({ api, post }: { api: AccountApi; post: str
       (comment: PostComment, writer: string) => (
         <CommentAction
           labels={NAMED_LABELS.showComment}
-          writer={writer}
+          values={{ name: isolate(writer) }}
           run={async () => {
             const answer = await api.setCommentHidden(comment.id, false);
             if (!answer.ok) return answer;

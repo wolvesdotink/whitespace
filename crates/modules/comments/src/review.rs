@@ -1,5 +1,5 @@
 //! The review of comments: a loop the worker runs, which hands waiting
-//! comments to the [`CommentReviewer`] of the app state and records its
+//! comments to the [`ws_core::CommentReviewer`] of the app state and records its
 //! verdicts.
 //!
 //! # The queue's data

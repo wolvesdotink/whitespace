@@ -22,6 +22,7 @@
 //! operator's file of manual entries, [`ManualFile`].
 
 mod manual;
+mod new_entry;
 pub(crate) mod plan;
 pub(crate) mod store;
 pub(crate) mod totals;
@@ -33,6 +34,7 @@ use std::pin::Pin;
 use time::Date;
 
 pub use manual::{MAX_FILE_BYTES, ManualFile};
+pub(crate) use new_entry::NewEntry;
 
 /// The largest amount of one entry, in minor units, either way: 10^12, ten
 /// billion units of the currency. It keeps every sum of the ledger far
@@ -44,6 +46,10 @@ pub(crate) const MAX_NOTE_CHARS: usize = 500;
 
 /// The longest entry id, in bytes.
 pub(crate) const MAX_ID_BYTES: usize = 64;
+
+/// The most refusals one take-in lists. The rest of the source is still
+/// checked, but an operator who sees 50 needs to look at the file anyway.
+pub(crate) const MAX_REFUSALS: usize = 50;
 
 /// A calendar month, from 0001-01 to 9999-12.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

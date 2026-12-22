@@ -4,7 +4,6 @@ import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
 import {
   appealCommentNotice,
-  appealCommentNoticeValues,
   type CaseSummary,
   type CommentShown,
   type ContentRef,
@@ -186,9 +185,8 @@ test.each<[string, CommentShown | null, string | null]>([
   ],
   ["the read still running", null, null],
 ])("the appeal comment notice for %s", (_, shown, expected) => {
-  const id = appealCommentNotice(shown);
-  const values = appealCommentNoticeValues(shown);
-  expect(id === null ? null : intl.formatMessage({ id }, values)).toBe(expected);
+  const [id, values] = appealCommentNotice(shown) ?? [];
+  expect(id === undefined ? null : intl.formatMessage({ id }, values)).toBe(expected);
 });
 
 test("every block of a post is a text shown, an image counted or a part named as not shown", () => {
