@@ -10,7 +10,9 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main goes on: a cancelled one saves no cache, and every pull
+  # request then builds cold. Of the runs that wait, GitHub keeps the newest.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -277,6 +279,13 @@ jobs:
     # A cold Rust cache takes most of it. The browser suite has a limit of
     # its own below.
     timeout-minutes: 30
+    # Two machines, because this job is the longest of a run. Each runs half
+    # of the browser suite, and the other steps are shared out so that both
+    # take about as long. Both build the same, and the first saves the cache.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     services:
       postgres:
         # Keep the image in step with compose.yaml.
@@ -295,6 +304,8 @@ jobs:
     env:
       # The test hub creates a database of its own on this server.
       DATABASE_URL: postgres://whitespace:whitespace@localhost:5432/whitespace
+      # As in the rust job: a smaller build, and a smaller cache.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -302,6 +313,8 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ matrix.part == 1 }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -316,8 +329,10 @@ jobs:
         run: |
           cargo build --locked -p ws-api --example test_hub
           cargo build --locked -p ws-ops --example test_ops
-      - run: pnpm --filter @whitespace/crypto test:hub
-      - run: pnpm --filter @whitespace/mobile test:hub
+      - if: ${{ matrix.part == 1 }}
+        run: pnpm --filter @whitespace/crypto test:hub
+      - if: ${{ matrix.part == 1 }}
+        run: pnpm --filter @whitespace/mobile test:hub
       - name: Read the Playwright version
         id: playwright
         working-directory: apps/mobile
@@ -340,15 +355,16 @@ jobs:
           else
             pnpm exec playwright install --with-deps chromium-headless-shell
           fi
-      - name: Run the browser suite
+      - name: Run half of the browser suite
         timeout-minutes: 14
-        run: pnpm --filter @whitespace/mobile test:e2e
+        run: pnpm --filter @whitespace/mobile test:e2e --shard=${{ matrix.part }}/2
         env:
           # Expo CLI sends anonymous usage data unless this is set.
           EXPO_NO_TELEMETRY: "1"
       # The admin app's one path, through the same harness. Its screenshots
       # land with the suite's, under apps/mobile/e2e/output/screens/setup.
       - name: Run the admin app's browser test
+        if: ${{ matrix.part == 2 }}
         timeout-minutes: 10
         run: pnpm --filter @whitespace/admin test:e2e
         env:
@@ -357,7 +373,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: web-e2e
+          name: web-e2e-${{ matrix.part }}
           path: |
             apps/mobile/e2e/output/screens
             apps/mobile/e2e/output/results
