@@ -269,28 +269,6 @@ async fn publish(setup: &Setup, signer: &Device, envelope: &[u8]) {
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
 }
 
-/// The revocation of `device` by its account's root key, at the hub's
-/// time, as a request to the identity routes.
-fn revocation(setup: &Setup, device: &Device) -> Request<Body> {
-    let envelope = ws_protocol::identity::DeviceRevocation::new(
-        device.account,
-        KeyId::of(device.key.verifying_key()),
-        setup.now(),
-    )
-    .sign(&device.root)
-    .unwrap_or_else(|err| panic!("{err}"));
-    let body = json!({"revocation": URL_SAFE_NO_PAD.encode(envelope.as_bytes())}).to_string();
-    common::devices::request(
-        "POST",
-        &format!(
-            "/identity/accounts/{}/revocations",
-            hex(device.account.as_bytes())
-        ),
-        body,
-        None,
-    )
-}
-
 fn ids(body: &Value) -> Vec<String> {
     body["posts"]
         .as_array()
@@ -332,7 +310,7 @@ async fn a_post_revoked_between_its_read_and_the_directory_is_not_served(pool: P
     let (plain, gated, interjection) = hubs(pool, &clock).await;
     let posts = two_posts(&plain, &clock).await;
 
-    interjection.set(&plain.app, revocation(&plain, &posts.newer_device));
+    interjection.set(&plain.app, plain.sign_out(&posts.newer_device));
     let reply = gated
         .send(get(&format!(
             "/posts/{}",
@@ -350,7 +328,7 @@ async fn an_account_list_reads_again_when_the_directory_withholds_a_post(pool: P
     let (plain, gated, interjection) = hubs(pool, &clock).await;
     let posts = two_posts(&plain, &clock).await;
 
-    interjection.set(&plain.app, revocation(&plain, &posts.newer_device));
+    interjection.set(&plain.app, plain.sign_out(&posts.newer_device));
     let path = format!("/posts/by-account/{}?limit=1", hex(posts.author.as_bytes()));
     let reply: Reply = gated.send(get(&path)).await;
     assert!(interjection.is_spent());
@@ -377,7 +355,7 @@ async fn the_feed_reads_again_when_the_directory_withholds_a_post(pool: PgPool) 
     let reply = plain.call(&reader, "PUT", &follow).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
 
-    interjection.set(&plain.app, revocation(&plain, &posts.newer_device));
+    interjection.set(&plain.app, plain.sign_out(&posts.newer_device));
     let mark = mark.as_str().unwrap_or_else(|| panic!("no mark"));
     let reply = gated
         .call(&reader, "GET", &format!("/posts/feed?limit=1&since={mark}"))
@@ -462,7 +440,7 @@ async fn an_account_list_sees_an_enrollment_and_a_revocation_made_during_it(pool
     assert_eq!(common::hub::list(&reply.json()["answers"]).len(), 2);
 
     // Now a revocation during the list.
-    interjection.set(&plain.app, revocation(&plain, &quill));
+    interjection.set(&plain.app, plain.sign_out(&quill));
     let reply = gated.send(get(&path)).await;
     assert!(interjection.is_spent());
     assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);

@@ -728,15 +728,16 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Revoke a device key with the root key.
+         * Revoke a device key of the account.
          * @description The hub verifies the revocation with the account's root key, as section
          *     9.1 of the identity protocol says, and records it only if the revoked
          *     key id is a device key of this account. It takes effect at R, the time
          *     the hub records it. From then on the hub refuses every request signed
          *     by the key, and never certifies the key again.
          *
-         *     Not signed: the revocation, signed by the root key, is the authority.
-         *     A user who lost every device still holds the root key and can revoke.
+         *     Signed by another device key of the account, one that is not new (section
+         *     9.7).
+         *
          *     If the key was revoked before, the first revocation stands and the hub
          *     answers 200 with its kind and R. The answer names nothing else: the
          *     certificate and the revocation come from the key directory.
@@ -8770,7 +8771,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevocationReceipt"];
                 };
             };
-            /** @description The account id, the body or the revocation does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
+            /** @description The account id, the body, the revocation or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8779,8 +8780,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The revocation is not signed by the account's root key (`wrong_signer`, `bad_signature`), names another account, or revokes a key id that is not a device key of this account (`wrong_account`). */
-            403: {
+            /** @description The request signature was refused: `missing_signature`, `wrong_signer`, `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`. */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8788,8 +8789,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `unknown_account`: no account has this id. */
-            404: {
+            /** @description `wrong_signer`: the revocation is not signed by the account's root key, or revokes the device key that signed the request, which signs out instead. `bad_signature`: it does not verify. `wrong_account`: the request acts for another account, or the revocation names another account or a key id that is not a device key of this one. `device_too_new`: the device key that signed the request is new. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8815,7 +8816,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `device_keys`. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

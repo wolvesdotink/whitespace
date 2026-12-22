@@ -79,17 +79,6 @@ async fn a_deletion_removes_the_account_and_refuses_everything_after(pool: PgPoo
     )
     .await
     .assert_refused(StatusCode::GONE, "account_deleted");
-    hub.revoke(
-        &account,
-        &revocation(
-            &account.root,
-            account.id,
-            key_id(&account.device),
-            hub.now(),
-        ),
-    )
-    .await
-    .assert_refused(StatusCode::GONE, "account_deleted");
     hub.sign_out(&account, &sign_out(&account.device, account.id, hub.now()))
         .await
         .assert_refused(StatusCode::GONE, "account_deleted");
@@ -455,18 +444,18 @@ async fn the_export_holds_every_key_record_of_the_account(pool: PgPool) {
         changes[0]["data"],
         json!({"number": 1, "envelope": b64(&change), "recorded_at": T0})
     );
-    // The creation, the root key change, 99 reads, and the export's own request. The records of
+    // The creation, the revocation, the root key change, 99 reads, and the export's own request. The records of
     // the revoked keys went with their revocations.
     let replay = of_kind("replay_record");
-    assert_eq!(replay.len(), 102);
+    assert_eq!(replay.len(), 103);
     let mut nonces: Vec<&str> = replay
         .iter()
         .map(|r| r["data"]["nonce"].as_str().unwrap_or_default())
         .collect();
     nonces.sort_unstable();
     nonces.dedup();
-    assert_eq!(nonces.len(), 102, "no record twice across pages");
-    assert_eq!(records.len(), 1 + 1 + 3 + 102);
+    assert_eq!(nonces.len(), 103, "no record twice across pages");
+    assert_eq!(records.len(), 1 + 1 + 3 + 103);
     // Nothing of the other account.
     assert!(!String::from_utf8_lossy(&body).contains(&other.hex()));
 

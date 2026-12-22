@@ -191,12 +191,9 @@ async fn a_creation_retry_matches_only_the_creation_certificate(pool: PgPool) {
     assert_eq!(reply.assert_status(StatusCode::OK), &acknowledgement);
 
     // Once that device is revoked, its creation certificate is refused too.
-    hub.revoke(
-        &account,
-        &revocation(&account.root, account.id, key_id(&account.device), T0),
-    )
-    .await
-    .assert_status(StatusCode::CREATED);
+    hub.sign_out(&account, &sign_out(&account.device, account.id, T0))
+        .await
+        .assert_status(StatusCode::CREATED);
     hub.complete(account.id, &original, &account.device)
         .await
         .assert_refused(CONFLICT, "revoked");
@@ -348,12 +345,9 @@ async fn create_account_refuses_taken_and_revoked_device_keys(pool: PgPool) {
     assert_eq!(accounts, 1);
 
     // Once the key is revoked, the code says so.
-    hub.revoke(
-        &first,
-        &revocation(&first.root, first.id, key_id(&first.device), T0),
-    )
-    .await
-    .assert_status(StatusCode::CREATED);
+    hub.sign_out(&first, &sign_out(&first.device, first.id, T0))
+        .await
+        .assert_status(StatusCode::CREATED);
     hub.complete(
         second,
         &certificate(&root, second, &first.device, T0),
@@ -527,12 +521,9 @@ async fn add_certificate_refuses_what_section_8_refuses(pool: PgPool) {
     .assert_refused(CONFLICT, "key_in_use");
 
     // A revoked key is never certified again, not even for its account.
-    hub.revoke(
-        &account,
-        &revocation(&account.root, account.id, key_id(&account.device), T0),
-    )
-    .await
-    .assert_status(StatusCode::CREATED);
+    hub.sign_out(&account, &sign_out(&account.device, account.id, T0))
+        .await
+        .assert_status(StatusCode::CREATED);
     hub.add_certificate(
         &account,
         &certificate(&account.root, account.id, &account.device, T0),
@@ -748,8 +739,8 @@ async fn a_copy_of_a_request_of_a_revoked_key_is_refused_by_its_standing(pool: P
     assert_eq!(replay_records_of(&pool, key_id(&laptop)).await, 2);
 
     // Revoking both keys deletes their replay records.
-    for key in [key_id(&account.device), key_id(&laptop)] {
-        hub.revoke(&account, &revocation(&account.root, account.id, key, T0))
+    for key in [&account.device, &laptop] {
+        hub.sign_out(&account, &sign_out(key, account.id, T0))
             .await
             .assert_status(StatusCode::CREATED);
     }
@@ -806,13 +797,10 @@ async fn a_revoked_enrolment_copy_is_refused_as_revoked_when_the_replay_clock_is
     // second after their time windows ended, which moves the replay clock
     // there.
     hub.clock.set(T0 + 301);
-    for key in [key_id(&account.device), key_id(&laptop)] {
-        hub.revoke(
-            &account,
-            &revocation(&account.root, account.id, key, T0 + 301),
-        )
-        .await
-        .assert_status(StatusCode::CREATED);
+    for key in [&account.device, &laptop] {
+        hub.sign_out(&account, &sign_out(key, account.id, T0 + 301))
+            .await
+            .assert_status(StatusCode::CREATED);
     }
     assert_eq!(stored_clock(&pool).await, T0 + 301);
 
@@ -846,9 +834,8 @@ async fn a_revoked_enrolment_copy_is_refused_as_revoked_when_the_replay_clock_is
 async fn revocation_records_r_and_stops_the_key(pool: PgPool) {
     let hub = Hub::start(pool).await;
     let account = hub.create_account().await;
-    let phone = &account.device;
-    let laptop = device_key();
-    hub.add_device(&account, &laptop).await;
+    let phone = &device_key();
+    hub.add_device(&account, phone).await;
 
     hub.clock.advance(20);
     let envelope = revocation(&account.root, account.id, key_id(phone), T0);
@@ -887,7 +874,7 @@ async fn revocation_records_r_and_stops_the_key(pool: PgPool) {
     hub.read_keys(&account, phone)
         .await
         .assert_refused(UNAUTHORIZED, "wrong_signer");
-    let keys = hub.read_keys(&account, &laptop).await;
+    let keys = hub.read_keys(&account, &account.device).await;
     let listed = keys.assert_status(StatusCode::OK)["devices"]
         .as_array()
         .and_then(|devices| devices.iter().find(|d| d["key_id"] == body["key_id"]))
@@ -936,7 +923,9 @@ async fn revocation_refuses_what_section_9_1_refuses(pool: PgPool) {
     let hub = Hub::start(pool).await;
     let account = hub.create_account().await;
     let other = hub.create_account().await;
-    let target = key_id(&account.device);
+    let laptop = device_key();
+    hub.add_device(&account, &laptop).await;
+    let target = key_id(&laptop);
     let good = revocation(&account.root, account.id, target, T0);
 
     let cases: Vec<(Vec<u8>, StatusCode, &str)> = vec![
@@ -980,23 +969,26 @@ async fn revocation_refuses_what_section_9_1_refuses(pool: PgPool) {
             UNPROCESSABLE,
             "not_yet_valid",
         ),
+        (
+            revocation(&account.root, account.id, key_id(&account.device), T0),
+            FORBIDDEN,
+            "wrong_signer",
+        ),
     ];
     for (envelope, status, code) in cases {
         hub.revoke(&account, &envelope)
             .await
             .assert_refused(status, code);
     }
-    let unknown = Account {
-        id: AccountId::from_bytes([3; 16]),
-        root: root_key(),
-        device: device_key(),
-    };
-    hub.revoke(&unknown, &good)
+    // A new device asks, for one that is not new.
+    let older = revocation(&account.root, account.id, key_id(&account.device), T0);
+    let request = hub.revocation_request(&account, &older, &laptop);
+    hub.send(request)
         .await
-        .assert_refused(NOT_FOUND, "unknown_account");
+        .assert_refused(FORBIDDEN, "device_too_new");
 
     // None of that revoked anything.
-    hub.read_keys(&account, &account.device)
+    hub.read_keys(&account, &laptop)
         .await
         .assert_status(StatusCode::OK);
 }

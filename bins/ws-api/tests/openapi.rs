@@ -72,7 +72,7 @@ fn documents_the_identity_routes_and_the_signature_scheme() {
         ("/identity/reservations", "post", false),
         ("/identity/accounts", "post", true),
         ("/identity/accounts/{account}/certificates", "post", true),
-        ("/identity/accounts/{account}/revocations", "post", false),
+        ("/identity/accounts/{account}/revocations", "post", true),
         ("/identity/accounts/{account}/sign-outs", "post", false),
         ("/identity/accounts/{account}/keys", "get", true),
     ] {

@@ -234,11 +234,11 @@ async fn create_an_account_add_a_device_publish_verify_and_sign_out(pool: PgPool
         Err(ErrorCode::WrongSigner)
     );
 
-    // 7. The root key revokes the second device. The route is unsigned.
+    // 7. The root key revokes the second device, and the first one asks.
     let revocation = ok(root.revoke_device(&account, &second.device_key_id(), now().as_secs()));
     let path = format!("/identity/accounts/{}/revocations", first.account_text());
     let receipt = assert_status(
-        &call(&setup, None, "POST", &path, &revocation.body).await,
+        &call(&setup, Some(&first), "POST", &path, &revocation.body).await,
         StatusCode::CREATED,
     );
     assert_eq!(receipt["key_id"], hex(&second.device_key_id()));

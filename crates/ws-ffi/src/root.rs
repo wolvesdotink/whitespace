@@ -151,7 +151,7 @@ impl RootKey {
     /// Signs a device revocation (identity section 9.1): this root key
     /// revokes the device key with key id `device_key_id` of `account`.
     /// Returns the envelope and the JSON body of `POST
-    /// /identity/accounts/{account}/revocations`, which is not signed.
+    /// /identity/accounts/{account}/revocations`. Another device key signs it.
     ///
     /// `signed_at` is the device's clock. The revocation takes effect when
     /// the hub records it, not at `signed_at` (identity section 9.4).

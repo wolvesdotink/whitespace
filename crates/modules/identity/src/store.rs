@@ -56,7 +56,7 @@
 //! | [`create_account`] | | inserts it | inserts one | last | |
 //! | [`add_device`] | | `FOR SHARE` first | inserts one, or one `FOR NO KEY UPDATE` | last | |
 //! | [`accept_request`], [`record_revocation`] of a sign-out | | | one `FOR NO KEY UPDATE` | last | |
-//! | [`record_revocation`] of a device revocation | | `FOR SHARE` first | one `FOR NO KEY UPDATE` | last | |
+//! | [`record_revocation`] of a device revocation | | `FOR SHARE` first | the revoked one and the one that asks `FOR NO KEY UPDATE`, in key id order | last | |
 //! | [`record_root_key_change`] | | `FOR NO KEY UPDATE` first | every one `FOR NO KEY UPDATE`, in key id order | last | |
 //! | [`lock_key_standing`], [`lock_recorded_device`], for another module | | | one `FOR SHARE` | the caller's, last | |
 //! | [`lock_standing`], for another module | | `FOR SHARE`, in id order, before any lock of the caller | | the caller's, last | |
@@ -625,12 +625,12 @@ async fn record_nonce(
     Ok(Ok(()))
 }
 
-/// A revocation or sign-out to record: its kind, the root key that signed
-/// it, if it is no sign-out, the envelope as received, and its signed at.
+/// A revocation or sign-out to record: for a device revocation the root key
+/// that signed it and the device key that signed the request, the envelope as
+/// received, and its signed at.
 #[derive(Clone, Copy)]
 pub(crate) struct NewRevocationRecord<'a> {
-    pub(crate) kind: RevocationKind,
-    pub(crate) root_key: Option<&'a [u8]>,
+    pub(crate) asked: Option<(&'a [u8], KeyId)>,
     pub(crate) envelope: &'a [u8],
     pub(crate) signed_at: UnixTime,
 }
@@ -1113,11 +1113,12 @@ fn unpublished(err: ws_core::Error) -> Failure {
 /// R does not change.
 ///
 /// Takes the lock of the account first if the root key signed, and checks
-/// that key again. Then takes the key's lock and reads the hub clock for
-/// R. A request of the key is therefore accepted before R is recorded, or
-/// sees the revocation and is refused. A new record whose `signed_at` is more than
-/// the clock skew after R is refused with `not_yet_valid`, and the
-/// refusal commits the clock reading.
+/// that key again. Then takes the locks of the revoked key and of the key that
+/// asks, in key id order, reads the hub clock for R, and checks the asking key
+/// again (section 9.7). A request of either key is therefore accepted before
+/// this step, or after it. A new record whose `signed_at` is more than the
+/// clock skew after R is refused with `not_yet_valid`. A refusal after the
+/// reading commits it.
 pub(crate) async fn record_revocation(
     pool: &PgPool,
     account: &AccountId,
@@ -1126,23 +1127,31 @@ pub(crate) async fn record_revocation(
     env: &Env,
 ) -> Result<(Device, bool), Failure> {
     let NewRevocationRecord {
-        kind,
-        root_key,
+        asked,
         envelope,
         signed_at,
     } = *revocation;
     hook!(env, RevocationVerified);
     let mut tx = begin(pool).await?;
-    if let Some(root_key) = root_key {
+    let mut keys = vec![key_id.as_bytes().to_vec()];
+    let mut kind = RevocationKind::SignOut;
+    if let Some((root_key, signer)) = asked {
         lock_current_root_key(&mut tx, account, root_key).await?;
+        keys.push(signer.as_bytes().to_vec());
+        kind = RevocationKind::DeviceRevocation;
     }
-    let owner: Option<Vec<u8>> = sqlx::query_scalar(
-        "SELECT account FROM identity.device_keys WHERE key_id = $1 FOR NO KEY UPDATE",
+    let rows: Vec<AgeRow> = sqlx::query_as(
+        "SELECT d.key_id, d.recorded_at, d.key_id = a.creation_key_id
+         FROM identity.device_keys d JOIN identity.accounts a ON a.account = d.account
+         WHERE d.key_id = ANY($1) AND d.account = $2
+         ORDER BY d.key_id FOR NO KEY UPDATE OF d",
     )
-    .bind(&key_id.as_bytes()[..])
-    .fetch_optional(&mut *tx)
+    .bind(&keys)
+    .bind(&account.as_bytes()[..])
+    .fetch_all(&mut *tx)
     .await?;
-    if owner.as_deref() != Some(&account.as_bytes()[..]) {
+    let row = |key: &KeyId| rows.iter().find(|row| row.0 == key.as_bytes());
+    if row(key_id).is_none() {
         // Section 9.1: record nothing, not even a time.
         return Err(Failure::refuse(
             Code::WrongAccount,
@@ -1151,14 +1160,19 @@ pub(crate) async fn record_revocation(
         ));
     }
     let clock = hub_clock(&mut tx, env).await?;
+    let may_ask = match asked {
+        Some((_, signer)) if is_revoked(&mut tx, &signer).await? => Err(signer_ended()),
+        Some((_, signer)) => check_asking(row(&signer).ok_or_else(signer_ended)?, clock),
+        None => Ok(()),
+    };
     // A key revoked before keeps its first record, so nothing new is
-    // recorded and nothing is checked.
+    // recorded and nothing more is checked.
     let dated = if is_revoked(&mut tx, key_id).await? {
         Ok(())
     } else {
         check_dated(signed_at, clock, kind.what())
     };
-    if let Err(refusal) = dated {
+    if let Err(refusal) = may_ask.and(dated) {
         tx.commit().await?;
         return Err(refusal);
     }
@@ -1193,6 +1207,23 @@ pub(crate) async fn record_revocation(
     hook!(env, RevocationRecorded);
     tx.commit().await?;
     Ok((device, inserted == 1))
+}
+
+/// A device key: its id, when the hub recorded it, and whether it created the
+/// account.
+type AgeRow = (Vec<u8>, i64, bool);
+
+/// Refuses a device revocation that a new device key asks for: a revocation
+/// that waits (section 9.7) is not built yet.
+fn check_asking(signer: &AgeRow, clock: UnixTime) -> Result<(), Failure> {
+    if new_until(from_db(signer.1)?, signer.2, clock).is_none() {
+        return Ok(());
+    }
+    Err(Failure::refuse(
+        Code::DeviceTooNew,
+        Place::Content,
+        "The device key that signed the request is new. A new device cannot revoke another one.",
+    ))
 }
 
 fn signer_ended() -> Failure {

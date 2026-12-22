@@ -107,7 +107,6 @@ async fn a_request_accepted_before_a_revocation_stands(pool: PgPool) {
     let account = hub.create_account().await;
     let other = device_key();
     hub.add_device(&account, &other).await;
-    let device = key_id(&account.device);
 
     // The request records its nonce and stops before it commits, holding
     // the key's lock.
@@ -122,10 +121,10 @@ async fn a_request_accepted_before_a_revocation_stands(pool: PgPool) {
     // The revocation waits for that lock.
     let revocation = tokio::spawn({
         let hub = hub.clone();
-        let envelope = revocation(&account.root, account.id, device, T0);
-        let path = format!("/identity/accounts/{}/revocations", account.hex());
+        let envelope = sign_out(&account.device, account.id, T0);
+        let path = format!("/identity/accounts/{}/sign-outs", account.hex());
         async move {
-            hub.post(&path, serde_json::json!({"revocation": b64(&envelope)}))
+            hub.post(&path, serde_json::json!({"sign_out": b64(&envelope)}))
                 .await
         }
     });
@@ -147,7 +146,6 @@ async fn a_request_accepted_before_a_revocation_stands(pool: PgPool) {
 async fn a_revocation_recorded_while_a_request_is_in_flight_refuses_it(pool: PgPool) {
     let (hub, gates) = gated_hub(pool.clone()).await;
     let account = hub.create_account().await;
-    let device = key_id(&account.device);
 
     // The request has looked up the key, which was not revoked then, and
     // verified its signature. It stops before the acceptance step.
@@ -159,7 +157,7 @@ async fn a_revocation_recorded_while_a_request_is_in_flight_refuses_it(pool: PgP
     });
     verified.reached().await;
 
-    hub.revoke(&account, &revocation(&account.root, account.id, device, T0))
+    hub.sign_out(&account, &sign_out(&account.device, account.id, T0))
         .await
         .assert_status(StatusCode::CREATED);
     verified.release();
@@ -194,7 +192,6 @@ async fn a_revocation_committed_while_a_request_waits_for_the_lock_refuses_it(po
     // not see the revocation.
     let (hub, gates) = gated_hub(repeatable_read_pool(&pool).await).await;
     let account = hub.create_account().await;
-    let device = key_id(&account.device);
 
     // The revocation is recorded and holds the key's lock. Revoking leaves
     // the key's row as it is, and the hub clock does not move, so the
@@ -202,10 +199,10 @@ async fn a_revocation_committed_while_a_request_waits_for_the_lock_refuses_it(po
     let recorded = gates.arm(Point::RevocationRecorded);
     let revocation = tokio::spawn({
         let hub = hub.clone();
-        let envelope = revocation(&account.root, account.id, device, T0);
-        let path = format!("/identity/accounts/{}/revocations", account.hex());
+        let envelope = sign_out(&account.device, account.id, T0);
+        let path = format!("/identity/accounts/{}/sign-outs", account.hex());
         async move {
-            hub.post(&path, serde_json::json!({"revocation": b64(&envelope)}))
+            hub.post(&path, serde_json::json!({"sign_out": b64(&envelope)}))
                 .await
         }
     });
@@ -232,21 +229,48 @@ async fn a_revocation_committed_while_a_request_waits_for_the_lock_refuses_it(po
     assert_eq!(accepted, 0);
 }
 
-/// Revokes `device` of `account` and stops once the revocation is recorded,
+/// The device that asks for a revocation signs out after its request was
+/// accepted. The step that would record the revocation sees that.
+#[sqlx::test(migrations = false)]
+async fn a_device_that_ended_meanwhile_revokes_no_other(pool: PgPool) {
+    let (hub, gates) = gated_hub(pool).await;
+    let account = hub.create_account().await;
+    let laptop = device_key();
+    hub.add_device(&account, &laptop).await;
+    let envelope = revocation(&account.root, account.id, key_id(&laptop), T0);
+    let request = hub.revocation_request(&account, &envelope, &account.device);
+    let verified = gates.arm(Point::RevocationVerified);
+    let reply = tokio::spawn({
+        let hub = hub.clone();
+        async move { hub.send(request).await }
+    });
+    verified.reached().await;
+    hub.sign_out(&account, &sign_out(&account.device, account.id, T0))
+        .await
+        .assert_status(StatusCode::CREATED);
+    verified.release();
+    let reply = reply.await.unwrap_or_else(|err| panic!("{err}"));
+    reply.assert_refused(StatusCode::UNAUTHORIZED, "wrong_signer");
+    hub.read_keys(&account, &laptop)
+        .await
+        .assert_status(StatusCode::OK);
+}
+
+/// Signs `device` of `account` out and stops once the sign-out is recorded,
 /// holding the key's lock. Returns the task and the gate to release it.
 async fn pause_revocation(
     hub: &Hub,
     gates: &super::Gates,
     account: &Account,
-    device: ws_protocol::KeyId,
+    device: &ws_crypto::SigningKey,
 ) -> (tokio::task::JoinHandle<Reply>, std::sync::Arc<super::Gate>) {
     let recorded = gates.arm(Point::RevocationRecorded);
     let task = tokio::spawn({
         let hub = hub.clone();
-        let envelope = revocation(&account.root, account.id, device, T0);
-        let path = format!("/identity/accounts/{}/revocations", account.hex());
+        let envelope = sign_out(device, account.id, T0);
+        let path = format!("/identity/accounts/{}/sign-outs", account.hex());
         async move {
-            hub.post(&path, serde_json::json!({"revocation": b64(&envelope)}))
+            hub.post(&path, serde_json::json!({"sign_out": b64(&envelope)}))
                 .await
         }
     });
@@ -265,7 +289,7 @@ async fn an_enrolment_retry_that_waited_for_a_revocation_is_refused(pool: PgPool
         .assert_status(StatusCode::CREATED);
 
     // The revocation of the laptop is recorded and holds the key's lock.
-    let (revoking, recorded) = pause_revocation(&hub, &gates, &account, key_id(&laptop)).await;
+    let (revoking, recorded) = pause_revocation(&hub, &gates, &account, &laptop).await;
 
     // A retry of the enrolment, signed again, finds the key recorded and
     // waits for its lock.
@@ -302,8 +326,7 @@ async fn a_creation_retry_that_waited_for_a_revocation_is_refused(pool: PgPool) 
     let account = Account { id, root, device };
 
     // The revocation of the creation key is recorded and holds its lock.
-    let (revoking, recorded) =
-        pause_revocation(&hub, &gates, &account, key_id(&account.device)).await;
+    let (revoking, recorded) = pause_revocation(&hub, &gates, &account, &account.device).await;
 
     // A retry of the creation, signed again, finds the account created with
     // this certificate and waits for the key's lock.
@@ -635,15 +658,7 @@ async fn the_hub_clock_does_not_go_back_with_the_system_time(pool: PgPool) {
 
     // Recorded times do not go back either.
     let revoked = hub
-        .revoke(
-            &account,
-            &revocation(
-                &account.root,
-                account.id,
-                key_id(&account.device),
-                T0 - 1000,
-            ),
-        )
+        .sign_out(&account, &sign_out(&account.device, account.id, T0 - 1000))
         .await;
     assert_eq!(
         revoked.assert_status(StatusCode::CREATED)["recorded_at"],
@@ -729,19 +744,6 @@ async fn a_statement_dated_past_the_recording_clock_is_refused(pool: PgPool) {
         .await
         .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "not_yet_valid");
     assert_eq!(row_counts(&pool).await, before);
-    assert_eq!(stored_clock(&pool).await, T0);
-
-    // Revocation.
-    hub.clock.set(ahead);
-    let envelope = revocation(&account.root, account.id, key_id(&account.device), ahead);
-    let request = post_request(
-        &format!("/identity/accounts/{}/revocations", account.hex()),
-        &serde_json::json!({"revocation": b64(&envelope)}).to_string(),
-    );
-    send_then_set_clock_at(&hub, &gates, Point::RevocationVerified, request, T0)
-        .await
-        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "not_yet_valid");
-    assert_eq!(revocation_count(&pool).await, 0);
     assert_eq!(stored_clock(&pool).await, T0);
 
     // Sign-out.

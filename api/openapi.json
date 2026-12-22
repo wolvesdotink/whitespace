@@ -2627,8 +2627,8 @@
         "tags": [
           "identity"
         ],
-        "summary": "Revoke a device key with the root key.",
-        "description": "The hub verifies the revocation with the account's root key, as section\n9.1 of the identity protocol says, and records it only if the revoked\nkey id is a device key of this account. It takes effect at R, the time\nthe hub records it. From then on the hub refuses every request signed\nby the key, and never certifies the key again.\n\nNot signed: the revocation, signed by the root key, is the authority.\nA user who lost every device still holds the root key and can revoke.\nIf the key was revoked before, the first revocation stands and the hub\nanswers 200 with its kind and R. The answer names nothing else: the\ncertificate and the revocation come from the key directory.",
+        "summary": "Revoke a device key of the account.",
+        "description": "The hub verifies the revocation with the account's root key, as section\n9.1 of the identity protocol says, and records it only if the revoked\nkey id is a device key of this account. It takes effect at R, the time\nthe hub records it. From then on the hub refuses every request signed\nby the key, and never certifies the key again.\n\nSigned by another device key of the account, one that is not new (section\n9.7).\n\nIf the key was revoked before, the first revocation stands and the hub\nanswers 200 with its kind and R. The answer names nothing else: the\ncertificate and the revocation come from the key directory.",
         "operationId": "revoke",
         "parameters": [
           {
@@ -2673,7 +2673,17 @@
             }
           },
           "400": {
-            "description": "The account id, the body or the revocation does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`.",
+            "description": "The account id, the body, the revocation or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request signature was refused: `missing_signature`, `wrong_signer`, `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2683,17 +2693,7 @@
             }
           },
           "403": {
-            "description": "The revocation is not signed by the account's root key (`wrong_signer`, `bad_signature`), names another account, or revokes a key id that is not a device key of this account (`wrong_account`).",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "`unknown_account`: no account has this id.",
+            "description": "`wrong_signer`: the revocation is not signed by the account's root key, or revokes the device key that signed the request, which signs out instead. `bad_signature`: it does not verify. `wrong_account`: the request acts for another account, or the revocation names another account or a key id that is not a device key of this one. `device_too_new`: the device key that signed the request is new.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2723,7 +2723,7 @@
             }
           },
           "429": {
-            "description": "`rate_limited`: the client sent too many requests of the rate limit class `device_keys`. The response includes `Retry-After` in seconds.",
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2733,7 +2733,12 @@
             }
           }
         },
-        "x-whitespace-limit-class": "device_keys"
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "own_keys"
       }
     },
     "/identity/accounts/{account}/root-key-changes": {

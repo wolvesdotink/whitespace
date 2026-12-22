@@ -599,12 +599,26 @@ impl Hub {
             .assert_status(StatusCode::CREATED);
     }
 
-    pub async fn revoke(&self, account: &Account, envelope: &[u8]) -> Reply {
-        self.post(
+    /// The request with which `signer` asks for the revocation `envelope`.
+    pub fn revocation_request(
+        &self,
+        account: &Account,
+        envelope: &[u8],
+        signer: &SigningKey,
+    ) -> Request<Body> {
+        self.signed_post(
             &format!("/identity/accounts/{}/revocations", account.hex()),
-            json!({"revocation": b64(envelope)}),
+            &json!({"revocation": b64(envelope)}),
+            signer,
+            account.id,
         )
-        .await
+    }
+
+    /// Sends the revocation `envelope` from the device that created the
+    /// account, which is never new.
+    pub async fn revoke(&self, account: &Account, envelope: &[u8]) -> Reply {
+        let request = self.revocation_request(account, envelope, &account.device);
+        self.send(request).await
     }
 
     /// A change of the account's root key to `new_root`, signed now, after

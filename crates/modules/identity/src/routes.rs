@@ -47,7 +47,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::OwnKeys, routes!(account_keys)))
         .routes(limited(LimitClass::OwnKeys, routes!(change_root_key)))
         .routes(limited(LimitClass::DeviceKeys, routes!(add_certificate)))
-        .routes(limited(LimitClass::DeviceKeys, routes!(revoke)))
+        .routes(limited(LimitClass::OwnKeys, routes!(revoke)))
         .routes(limited(LimitClass::DeviceKeys, routes!(sign_out)))
         .routes(limited(
             LimitClass::AccountDeletion,
@@ -888,7 +888,7 @@ async fn enrol(
     Ok((created_or_ok(created), Json(device_view(&recorded))))
 }
 
-/// Revoke a device key with the root key.
+/// Revoke a device key of the account.
 ///
 /// The hub verifies the revocation with the account's root key, as section
 /// 9.1 of the identity protocol says, and records it only if the revoked
@@ -896,8 +896,9 @@ async fn enrol(
 /// the hub records it. From then on the hub refuses every request signed
 /// by the key, and never certifies the key again.
 ///
-/// Not signed: the revocation, signed by the root key, is the authority.
-/// A user who lost every device still holds the root key and can revoke.
+/// Signed by another device key of the account, one that is not new (section
+/// 9.7).
+///
 /// If the key was revoked before, the first revocation stands and the hub
 /// answers 200 with its kind and R. The answer names nothing else: the
 /// certificate and the revocation come from the key directory.
@@ -907,29 +908,35 @@ async fn enrol(
     tag = "identity",
     params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
     request_body = NewRevocation,
+    security(("whitespace_signature" = [])),
     responses(
         (status = 201, description = "The revocation was recorded.", body = RevocationReceipt),
         (status = 200, description = "The key was revoked before.", body = RevocationReceipt),
         (
             status = 400,
-            description = "The account id, the body or the revocation does not parse: \
-                           `malformed`, `over_limit`, `unknown_version`, \
+            description = "The account id, the body, the revocation or the signature header does \
+                           not parse: `malformed`, `over_limit`, `unknown_version`, \
                            `unknown_critical_extension`, `unsupported_algorithm`, \
                            `wrong_structure_type`.",
             body = Problem,
             content_type = "application/problem+json",
         ),
         (
-            status = 403,
-            description = "The revocation is not signed by the account's root key \
-                           (`wrong_signer`, `bad_signature`), names another account, or revokes \
-                           a key id that is not a device key of this account (`wrong_account`).",
+            status = 401,
+            description = "The request signature was refused: `missing_signature`, \
+                           `wrong_signer`, `wrong_account`, `bad_signature`, `not_yet_valid`, \
+                           `expired` or `replayed`.",
             body = Problem,
             content_type = "application/problem+json",
         ),
         (
-            status = 404,
-            description = "`unknown_account`: no account has this id.",
+            status = 403,
+            description = "`wrong_signer`: the revocation is not signed by the account's root \
+                           key, or revokes the device key that signed the request, which signs \
+                           out instead. `bad_signature`: it does not verify. `wrong_account`: \
+                           the request acts for another account, or the revocation names another \
+                           account or a key id that is not a device key of this one. \
+                           `device_too_new`: the device key that signed the request is new.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -951,29 +958,41 @@ async fn revoke(
     State(state): State<AppState>,
     Extension(shared): Extension<Shared>,
     Path(account): Path<String>,
-    body: Bytes,
-) -> Result<(StatusCode, Json<RevocationReceipt>), Problem> {
-    let account = account_id(&account)?;
-    let root_key = root_key_of(&state, &account).await?;
-    let request: NewRevocation = json(&body)?;
+    signed: SignedRequest,
+) -> Result<(StatusCode, Json<RevocationReceipt>), Response> {
+    revoke_device(&state, &shared, &account, &signed)
+        .await
+        .map_err(refused)
+}
+
+async fn revoke_device(
+    state: &AppState,
+    shared: &Shared,
+    account: &str,
+    signed: &SignedRequest,
+) -> Result<(StatusCode, Json<RevocationReceipt>), Failure> {
+    let account = own_account(account, signed)?;
+    let root_key = root_key_of(state, &account).await?;
+    let request: NewRevocation = json(signed.body())?;
     let bytes = envelope(&request.revocation, "revocation")?;
     let verified = SignedDeviceRevocation::from_bytes(&bytes)
         .and_then(|signed| signed.verify(&root_key, &account, shared.env.now()))
         .map_err(|err| Failure::protocol(err, Place::Content, "revocation"))?;
+    let (key, signer) = (verified.contents().device_key(), signed.caller().key_id());
+    if key == signer {
+        return Err(Failure::refuse(
+            Code::WrongSigner,
+            Place::Content,
+            "A device does not revoke its own key. It signs out.",
+        ));
+    }
     let record = NewRevocationRecord {
-        kind: RevocationKind::DeviceRevocation,
-        root_key: Some(root_key.as_bytes()),
+        asked: Some((root_key.as_bytes(), signer)),
         envelope: &bytes,
         signed_at: verified.contents().signed_at(),
     };
-    let (device, created) = store::record_revocation(
-        state.pool(),
-        &account,
-        &verified.contents().device_key(),
-        &record,
-        &shared.env,
-    )
-    .await?;
+    let (device, created) =
+        store::record_revocation(state.pool(), &account, &key, &record, &shared.env).await?;
     Ok((created_or_ok(created), Json(receipt(&device)?)))
 }
 
@@ -1069,8 +1088,7 @@ async fn sign_out(
         .verify(&stored_key(&key_bytes)?, &account, shared.env.now())
         .map_err(|err| Failure::protocol(err, Place::Content, "sign-out"))?;
     let record = NewRevocationRecord {
-        kind: RevocationKind::SignOut,
-        root_key: None,
+        asked: None,
         envelope: &bytes,
         signed_at: verified.contents().signed_at(),
     };

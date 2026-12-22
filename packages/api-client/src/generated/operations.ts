@@ -219,7 +219,7 @@ export const operationTable = {
   },
   "/identity/accounts/{account}/revocations": {
     "post": {
-      "signed": false,
+      "signed": true,
       "success": {
         "200": "json",
         "201": "json"

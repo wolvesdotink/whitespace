@@ -6,7 +6,9 @@ use axum::http::StatusCode;
 use serde_json::json;
 use sqlx::PgPool;
 use ws_core::{KeyDirectory, KeyRecords, Module, RecordedRevocation, RecordedRootKey};
+use ws_crypto::SigningKey;
 use ws_protocol::UnixTime;
+use ws_protocol::limits::NEW_DEVICE_SECS;
 
 use super::common::*;
 use super::gated_hub;
@@ -19,10 +21,20 @@ async fn joined<T>(handle: tokio::task::JoinHandle<T>) -> T {
 
 /// Sends `envelope` as a root key change in a task of its own.
 fn spawn_change(hub: &Hub, account: &Account, envelope: &[u8]) -> tokio::task::JoinHandle<Reply> {
+    spawn_change_by(hub, account, envelope, &account.device)
+}
+
+/// As [`spawn_change`], in a request signed by `signer`.
+fn spawn_change_by(
+    hub: &Hub,
+    account: &Account,
+    envelope: &[u8],
+    signer: &SigningKey,
+) -> tokio::task::JoinHandle<Reply> {
     let request = hub.signed_post(
         &format!("/identity/accounts/{}/root-key-changes", account.hex()),
         &json!({"change": b64(envelope)}),
-        &account.device,
+        signer,
         account.id,
     );
     let hub = hub.clone();
@@ -42,9 +54,18 @@ async fn a_change_that_commits_first_refuses_what_the_old_root_key_signed(pool: 
     let (id, path) = (account.id, format!("/identity/accounts/{}", account.hex()));
     let new_root = root_key();
     let envelope = hub.root_key_change(&account, &new_root, None, &[&account.device, &kept], &[]);
+    let revoked = revocation(&account.root, id, key_id(&kept), T0);
+    let verified = gates.arm(Point::RevocationVerified);
+    let request = hub.revocation_request(&account, &revoked, &account.device);
+    let revoked = tokio::spawn({
+        let hub = hub.clone();
+        async move { hub.send(request).await }
+    });
+    verified.reached().await;
     let recorded = gates.arm(Point::ChangeRecorded);
     let change = spawn_change(&hub, &account, &envelope);
     recorded.reached().await;
+    verified.release();
 
     let new_device = device_key();
     let enrolment = hub.signed_post(
@@ -53,13 +74,10 @@ async fn a_change_that_commits_first_refuses_what_the_old_root_key_signed(pool: 
         &new_device,
         id,
     );
-    let revoked = revocation(&account.root, id, key_id(&kept), T0);
-    let revoked = json!({"revocation": b64(&revoked)}).to_string();
     let deleted = deletion(&account.root, id, &hub.audience, T0);
     let deleted = json!({"deletion": b64(&deleted)}).to_string();
-    let refused: Vec<_> = [
+    let mut refused: Vec<_> = [
         enrolment,
-        post_request(&format!("{path}/revocations"), &revoked),
         post_request(&format!("{path}/deletion"), &deleted),
     ]
     .into_iter()
@@ -68,6 +86,7 @@ async fn a_change_that_commits_first_refuses_what_the_old_root_key_signed(pool: 
         tokio::spawn(async move { hub.send(request).await })
     })
     .collect();
+    refused.push(revoked);
     let lookup = tokio::spawn({
         let clock = hub.clock.clone();
         async move {
@@ -189,25 +208,44 @@ async fn a_change_sees_what_committed_before_its_step(pool: PgPool) {
 }
 
 /// The system clock is ahead when the hub verifies a change, and back when it
-/// records it. No verifier would accept the change with that time.
+/// records it: a change with a time that no verifier would accept yet, and one
+/// from a device that is new again.
 #[sqlx::test(migrations = false)]
-async fn a_change_dated_past_the_recording_clock_is_refused(pool: PgPool) {
+async fn a_change_counts_by_the_clock_that_records_it(pool: PgPool) {
     let (hub, gates) = gated_hub(pool).await;
     let account = hub.create_account().await;
-    hub.clock.set(T0 + 301);
-    let envelope = hub.root_key_change(&account, &root_key(), None, &[&account.device], &[]);
-    hub.clock.set(T0);
-    let accepted = gates.arm(Point::RequestAccepted);
-    let change = spawn_change(&hub, &account, &envelope);
-    accepted.reached().await;
-    hub.clock.set(T0 + 301);
-    let verified = gates.arm(Point::ChangeVerified);
-    accepted.release();
-    verified.reached().await;
-    hub.clock.set(T0);
-    verified.release();
-    let reply = joined(change).await;
-    reply.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "not_yet_valid");
+    let new = device_key();
+    hub.add_device(&account, &new).await;
+    for (signer, ahead, signed_at, status, code) in [
+        (
+            &account.device,
+            301,
+            T0 + 301,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "not_yet_valid",
+        ),
+        (
+            &new,
+            NEW_DEVICE_SECS,
+            T0,
+            StatusCode::FORBIDDEN,
+            "device_too_new",
+        ),
+    ] {
+        hub.clock.set(signed_at);
+        let envelope = hub.root_key_change(&account, &root_key(), None, &[signer], &[]);
+        hub.clock.set(T0);
+        let accepted = gates.arm(Point::RequestAccepted);
+        let change = spawn_change_by(&hub, &account, &envelope, signer);
+        accepted.reached().await;
+        hub.clock.set(T0 + ahead);
+        let verified = gates.arm(Point::ChangeVerified);
+        accepted.release();
+        verified.reached().await;
+        hub.clock.set(T0);
+        verified.release();
+        joined(change).await.assert_refused(status, code);
+    }
 }
 
 /// Another module dates something by the hub clock while it holds a key, also

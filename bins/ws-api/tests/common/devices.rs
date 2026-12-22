@@ -16,10 +16,8 @@ use ws_api::config::HostedConfig;
 use ws_api::config::Limits;
 use ws_api::hosted::Hosted;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::identity::{
-    Audience, DeviceCertificate, DeviceRevocation, HttpRequest, RequestSignature,
-};
-use ws_protocol::{AccountId, KeyId, UnixTime};
+use ws_protocol::identity::{Audience, DeviceCertificate, HttpRequest, RequestSignature, SignOut};
+use ws_protocol::{AccountId, UnixTime};
 
 use ws_api::HubKeySettings;
 use ws_core::{HubDirectory, KeyRecords, ModuleRegistry};
@@ -477,21 +475,22 @@ impl Setup {
         (second, request)
     }
 
-    /// Revokes `device`'s key through the identity routes, and returns R.
-    pub async fn revoke(&self, device: &Device) -> u64 {
-        let revocation = DeviceRevocation::new(
-            device.account,
-            KeyId::of(device.key.verifying_key()),
-            self.now(),
-        )
-        .sign(&device.root)
-        .unwrap_or_else(|err| panic!("{err}"));
+    /// The request that signs `device` out now.
+    pub fn sign_out(&self, device: &Device) -> Request<Body> {
+        let signed = SignOut::new(device.account, self.now())
+            .sign(&device.key)
+            .unwrap_or_else(|err| panic!("{err}"));
         let path = format!(
-            "/identity/accounts/{}/revocations",
+            "/identity/accounts/{}/sign-outs",
             hex(device.account.as_bytes())
         );
-        let body = json!({"revocation": URL_SAFE_NO_PAD.encode(revocation.as_bytes())}).to_string();
-        let reply = self.send(request("POST", &path, body, None)).await;
+        let body = json!({"sign_out": URL_SAFE_NO_PAD.encode(signed.as_bytes())}).to_string();
+        request("POST", &path, body, None)
+    }
+
+    /// Ends `device`'s key with its sign-out, and returns R.
+    pub async fn revoke(&self, device: &Device) -> u64 {
+        let reply = self.send(self.sign_out(device)).await;
         assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
         reply.json()["recorded_at"].as_u64().unwrap_or_default()
     }
