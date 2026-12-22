@@ -80,4 +80,23 @@ impl Site {
         let id = reply.body["id"].as_str().unwrap();
         format!("/{project}/invitations/{id}")
     }
+
+    /// `PUT /projects/{id}/members/{account}` as `caller`.
+    pub async fn set_role(&self, caller: u8, project: &str, target: u8, role: &str) -> Reply {
+        let path = member(project, target);
+        self.tell("PUT", account(caller), &path, json!({"role": role}))
+            .await
+    }
+
+    /// The role of `who`, as the page of `project` shows it to them.
+    pub async fn role(&self, who: u8, project: &str) -> String {
+        let reply = self.ask("GET", account(who), &format!("/{project}")).await;
+        let body = reply.assert_status(StatusCode::OK);
+        body["role"].as_str().unwrap().to_owned()
+    }
+}
+
+/// The path of the member of `seed`, below `/projects`.
+pub fn member(project: &str, seed: u8) -> String {
+    format!("/{project}/members/{}", hex(account(seed).as_bytes()))
 }

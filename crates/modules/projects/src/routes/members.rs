@@ -1,0 +1,190 @@
+//! The routes of a project's members.
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use ws_core::{
+    AppState, PathId, PathIds, Problem, SignedRequest, hex, no_query, page_query, path_ids,
+};
+use ws_protocol::AccountId;
+
+use super::bodies::{ProjectMemberEntry, ProjectMemberPage, ProjectSetRoleInput};
+use super::{malformed, project_id, standing};
+use crate::error::{Code, Failure};
+use crate::{members, store};
+
+fn entry((account, role, joined_at): members::Member) -> ProjectMemberEntry {
+    ProjectMemberEntry {
+        account: hex(&account),
+        role: store::role_name(role).to_owned(),
+        joined_at: joined_at.unix_timestamp(),
+    }
+}
+
+/// The members of a project.
+///
+/// For every member, newest first, in pages, with no count.
+#[utoipa::path(
+    get,
+    path = "/{id}/members",
+    tag = "projects",
+    params(
+        ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
+        ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before. Without it, the first page."),
+        ("limit" = Option<u32>, Query, description = "How many entries a page holds at most, by default 50.", minimum = 1, maximum = 100),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "One page of the project's members.", body = ProjectMemberPage),
+        (status = 400, description = "`invalid_cursor`, `invalid_limit`, or `malformed`: an id or another parameter is wrong.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(super) async fn list_project_members(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Json<ProjectMemberPage>, Failure> {
+    let project = project_id(path)?;
+    let (after, limit) = page_query::<Code>(&signed, members::CURSOR)?;
+    let page = members::list(
+        state.pool(),
+        standing(&state)?,
+        &signed.caller().account(),
+        &project,
+        after,
+        limit,
+    )
+    .await?;
+    Ok(Json(ProjectMemberPage {
+        members: page.items.into_iter().map(entry).collect(),
+        next_cursor: page.next,
+    }))
+}
+
+/// Set a member's role, or hand the project over.
+///
+/// The owner or an admin makes a member who is not the owner `contributor`
+/// or `admin`, and any member but the owner may lower their own role. The
+/// owner hands the project over by making another member `owner`, and
+/// becomes an admin. The role a member already has changes nothing.
+#[utoipa::path(
+    put,
+    path = "/{id}/members/{account}",
+    tag = "projects",
+    params(
+        ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
+        ("account" = String, Path, description = "The member, 32 lowercase hex digits."),
+    ),
+    request_body = ProjectSetRoleInput,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The membership after the change.", body = ProjectMemberEntry),
+        (status = 400, description = "`malformed`: an id or the body does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: the caller's role does not allow this change.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: the project does not exist, or the caller or the account is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`last_owner`: the owner hands the project over before they step down. `project_archived`.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`invalid_role`: the role does not exist, or only the owner may give it.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(super) async fn set_project_member_role(
+    State(state): State<AppState>,
+    path: PathIds,
+    signed: SignedRequest,
+) -> Result<Json<ProjectMemberEntry>, Failure> {
+    let (project, account) = path_ids::<Code>(path)?;
+    no_query::<Code>(&signed)?;
+    let input: ProjectSetRoleInput = serde_json::from_slice(signed.body())
+        .map_err(|_| malformed("The body is not a valid JSON object with role."))?;
+    let role = store::parse_role(&input.role).ok_or_else(|| {
+        Failure::refuse(Code::InvalidRole, "role is contributor, admin or owner.")
+    })?;
+    let joined_at = members::set_role(
+        state.pool(),
+        standing(&state)?,
+        &signed.caller().account(),
+        &project,
+        &AccountId::from_bytes(account),
+        role,
+    )
+    .await?;
+    Ok(Json(entry((account, role, joined_at))))
+}
+
+/// Remove a member from a project.
+///
+/// The owner or an admin removes a member who is not the owner. A caller
+/// who is not a member gets 204 whatever exists, and so does a repeat.
+#[utoipa::path(
+    delete,
+    path = "/{id}/members/{account}",
+    tag = "projects",
+    params(
+        ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
+        ("account" = String, Path, description = "The member, 32 lowercase hex digits."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The account is not a member any more."),
+        (status = 400, description = "`malformed`: an id does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: the caller is a contributor, or the account is the owner.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`last_owner`: the owner tries to remove themselves. `project_archived`.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(super) async fn remove_project_member(
+    State(state): State<AppState>,
+    path: PathIds,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let (project, account) = path_ids::<Code>(path)?;
+    no_query::<Code>(&signed)?;
+    members::remove(
+        state.pool(),
+        standing(&state)?,
+        &signed.caller().account(),
+        &project,
+        &AccountId::from_bytes(account),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Leave a project.
+///
+/// A member ends their own membership. The owner hands the project over or
+/// archives it first. A caller who is not a member gets 204.
+#[utoipa::path(
+    post,
+    path = "/{id}/leave",
+    tag = "projects",
+    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The caller is not a member any more."),
+        (status = 400, description = "`malformed`: the id does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`last_owner`: the caller is the owner of a project that is not archived.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(super) async fn leave_project(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let project = project_id(path)?;
+    no_query::<Code>(&signed)?;
+    let caller = signed.caller().account();
+    members::leave(state.pool(), standing(&state)?, &caller, &project).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

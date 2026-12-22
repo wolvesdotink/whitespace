@@ -105,13 +105,16 @@ pub(crate) fn is_ml_kem_1024_key(bytes: &[u8]) -> bool {
     EncapsulationKey::from_bytes(&[&[ML_KEM_1024_ENCAPSULATION_KEY_TAG], bytes].concat()).is_ok()
 }
 
-/// Whether the first field of `node`, an encryption key or a parent node, is
-/// an ML-KEM-1024 key. OpenMLS shows the bytes of these keys only in the TLS
-/// form.
+/// The first field of `node`: the encryption key of a leaf, or the key of a
+/// parent node. OpenMLS shows the bytes of these keys only in the TLS form.
+pub(crate) fn first_key(node: &impl Serialize) -> Option<VLBytes> {
+    let bytes = node.tls_serialize_detached().ok()?;
+    VLBytes::tls_deserialize(&mut &bytes[..]).ok()
+}
+
+/// Whether [`first_key`] of `node` is an ML-KEM-1024 key.
 fn starts_with_ml_kem_1024_key(node: &impl Serialize) -> bool {
-    node.tls_serialize_detached()
-        .and_then(|bytes| VLBytes::tls_deserialize(&mut &bytes[..]))
-        .is_ok_and(|key| is_ml_kem_1024_key(key.as_slice()))
+    first_key(node).is_some_and(|key| is_ml_kem_1024_key(key.as_slice()))
 }
 
 /// Checks every leaf in a group (messaging section 5.3), and that the

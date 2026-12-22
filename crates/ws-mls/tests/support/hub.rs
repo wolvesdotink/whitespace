@@ -71,11 +71,17 @@ pub fn group_info(client: &CertifiedClient) -> Vec<u8> {
     let group = client.group().public_group();
     let end = (group.confirmation_tag(), client.leaf_index().u32());
     let content = (group.group_context(), 0_u8, end);
-    let content = content.tls_serialize_detached().expect("serialize");
-    let signature = sign_with_label(&client.identity.signer, "GroupInfoTBS", &content);
+    sign_group_info(
+        client,
+        &content.tls_serialize_detached().expect("serialize"),
+    )
+}
+
+pub fn sign_group_info(client: &CertifiedClient, content: &[u8]) -> Vec<u8> {
+    let signature = sign_with_label(&client.identity.signer, "GroupInfoTBS", content);
     let signature = VLBytes::new(signature).tls_serialize_detached();
     // The version and the wire format of an `MLSMessage`.
-    [&[0, 1, 0, 4], &content[..], &signature.expect("serialize")].concat()
+    [&[0, 1, 0, 4], content, &signature.expect("serialize")].concat()
 }
 
 /// A commit of `client` that it has not merged, and its welcome.

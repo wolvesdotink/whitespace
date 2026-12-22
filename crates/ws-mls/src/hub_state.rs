@@ -125,6 +125,9 @@ impl StoredTree {
             };
             nodes.push(node.unwrap_or_default());
         }
+        if leaf_nodes.len() != parent_nodes.len().saturating_add(1) {
+            return Err(HubError::BrokenState);
+        }
         Ok(Self {
             tree: StoredNodes {
                 leaf_nodes,

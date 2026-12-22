@@ -26,24 +26,32 @@ pub fn account(n: u8) -> AccountId {
 
 /// A certified MLS client: a device key (ML-DSA-65) certifies the
 /// MLS key, and the leaf carries the certificate in extension 0xF001.
-pub struct CertifiedClient {
+pub struct CertifiedClient<P = Provider> {
     pub account: AccountId,
     pub device_key: SigningKey,
     pub identity: ws_mls::MlsIdentity,
-    pub provider: Provider,
+    pub provider: P,
     pub group: Option<MlsGroup>,
 }
 
 impl CertifiedClient {
     /// A new certified device for `account`.
     pub fn new(account: AccountId) -> Self {
+        Self::with_provider(account, ws_mls::provider().expect("provider"))
+    }
+}
+
+impl<P: OpenMlsProvider> CertifiedClient<P> {
+    /// A new certified device for `account` that keeps its state in
+    /// `provider`.
+    pub fn with_provider(account: AccountId, provider: P) -> Self {
         let device_key = SigningKey::generate(SignatureAlgorithm::MlDsa65).expect("random source");
         let identity = ws_mls::new_mls_identity(&device_key, account, NOW).expect("mls identity");
         Self {
             account,
             device_key,
             identity,
-            provider: ws_mls::provider().expect("provider"),
+            provider,
             group: None,
         }
     }
@@ -229,13 +237,18 @@ pub fn sign_with_label(signer: &DeviceSigner, label: &str, content: &[u8]) -> Ve
 }
 
 /// `package` with the ML-KEM key at `at` replaced by bytes that fail the
-/// FIPS 203 modulus check, signed again by `signer`. The leaf's signature,
-/// an empty extension list and the package's signature end the package, each
-/// signature with a two-byte length.
+/// FIPS 203 modulus check, signed again by `signer`.
 pub fn with_broken_key(package: &[u8], at: usize, signer: &DeviceSigner) -> Vec<u8> {
+    with_key(package, at, &[0xff; 1568], signer)
+}
+
+/// `package` with `key` as the ML-KEM key at `at`, signed again by `signer`.
+/// The leaf's signature, an empty extension list and the package's signature
+/// end the package, each signature with a two-byte length.
+pub fn with_key(package: &[u8], at: usize, key: &[u8], signer: &DeviceSigner) -> Vec<u8> {
     let sign = |label, content: &[u8]| sign_with_label(signer, label, content);
     let mut bytes = package.to_vec();
-    bytes[at..at + 1568].fill(0xff);
+    bytes[at..at + 1568].copy_from_slice(key);
     let package_end = bytes.len() - 4629;
     let leaf_end = package_end - 1 - 4629;
     let signature = sign("LeafNodeTBS", &bytes[ENCRYPTION_KEY_AT - 2..leaf_end]);

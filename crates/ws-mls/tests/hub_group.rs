@@ -3,16 +3,51 @@
 mod support;
 
 use openmls::prelude::{
-    tls_codec::{Serialize as _, VLBytes},
+    tls_codec::{Deserialize as _, Serialize as _, VLBytes},
     *,
 };
 use support::hub::*;
-use support::{CertifiedClient, NOW, account, lookup_for, serialize, sign_with_label};
+use support::{
+    CertifiedClient, ENCRYPTION_KEY_AT, NOW, account, lookup_for, serialize, serialize_key_package,
+    sign_with_label, with_key,
+};
 use ws_mls::{CIPHERSUITE, CheckedCommit, CommitChange, GroupDevice, HubError, HubGroup};
+use ws_protocol::post::KeyStatus;
 use ws_protocol::{AccountId, UnixTime};
 
 fn client(n: u8) -> CertifiedClient {
     CertifiedClient::new(account(n))
+}
+
+/// Epoch 0 of `client` with its leaf in the second place of the tree and a
+/// blank in the first, with every hash and signature right.
+fn behind_a_blank(client: &CertifiedClient) -> (Vec<u8>, Vec<u8>) {
+    let hash = |parts: &[&[u8]]| {
+        let crypto = client.provider.crypto();
+        let hash = crypto.hash(HashType::Sha2_384, &parts.concat());
+        hash.expect("hash")
+    };
+    let leaf = client.group().public_group().leaf(client.leaf_index());
+    let leaf = leaf.expect("a leaf").tls_serialize_detached();
+    let leaf = leaf.expect("serialize");
+    // The kind of a node, the index of a leaf, and whether the node is there
+    // (RFC 9420, section 7.8). A hash has its length of 48 before it.
+    let blank = hash(&[&[1, 0, 0, 0, 0, 0]]);
+    let placed = hash(&[&[1, 0, 0, 0, 1, 1], &leaf]);
+    let root = hash(&[&[2, 0, 48], &blank, &[48], &placed]);
+
+    let info = group_info(client);
+    let mut content = info[4..info.len() - 4629].to_vec();
+    let context = client.group().public_group().group_context();
+    let old = context.tree_hash();
+    let place = content.windows(48).position(|window| window == old);
+    let place = place.expect("the tree hash");
+    content[place..place + 48].copy_from_slice(&root);
+    *content.last_mut().expect("the signer's leaf") = 1;
+    // Two blanks, then a node that is a leaf.
+    let nodes = VLBytes::new([&[0, 0, 1, 1], &leaf[..]].concat());
+    let tree = nodes.tls_serialize_detached().expect("serialize");
+    (sign_group_info(client, &content), tree)
 }
 
 fn device(client: &CertifiedClient, leaf: u32) -> GroupDevice {
@@ -154,8 +189,10 @@ fn the_hub_follows_a_group_through_its_life() {
     let empty = commit(&mut tablet, &[], &[]);
     let refused = hub.check(&tablet, &empty, &[]).err();
     assert_eq!(refused, Some(HubError::NotAMember));
-    let refused = hub.load().leave(&key_id(&bob), &[&leave[0], &leave[1]]);
-    assert_eq!(refused, Err(HubError::NotAMember));
+    for messages in [&[&leave[0][..], &leave[1]][..], &[]] {
+        let refused = hub.load().leave(&key_id(&bob), messages);
+        assert_eq!(refused, Err(HubError::NotAMember));
+    }
 
     for proposal in &leave {
         alice.receive(proposal).expect("proposal");
@@ -339,7 +376,20 @@ fn a_refused_commit_has_the_code_of_its_fault() {
     };
     at(&new_key).expect("accepted");
     assert_eq!(code(at(&good)), "malformed");
+    let mut of_a_revoked_device = alice.device_key_answer();
+    of_a_revoked_device.status = KeyStatus::RevokedAt(NOW);
+    let revoked = hub.load();
+    let revoked = revoked.check_commit(&of_a_revoked_device, &new_key.0, None, NOW);
+    assert_eq!(code(revoked), "not_a_member");
     let without_welcome = (bytes.clone(), None);
+    // The suite follows the version and the wire format.
+    let mut classical = welcome.clone().expect("welcome");
+    classical[4..6].copy_from_slice(&[0, 1]);
+    let with_a_classical_welcome = (bytes.clone(), Some(classical));
+    // It names no key package and has one byte of group info.
+    let suite = u16::from(CIPHERSUITE).to_be_bytes();
+    let for_nobody = [&[0, 1, 0, 3][..], &suite, &[0, 1, 0]].concat();
+    let with_an_empty_welcome = (new_key.0.clone(), Some(for_nobody));
     let with_another_welcome = (bytes.clone(), other.1);
     let with_a_welcome_for_nobody = (new_key.0, welcome);
     let too_long = (vec![0; 1024 * 1024 + 1], None);
@@ -357,6 +407,9 @@ fn a_refused_commit_has_the_code_of_its_fault() {
     assert_eq!(check(&alice, &without_welcome), "malformed");
     assert_eq!(check(&alice, &with_another_welcome), "malformed");
     assert_eq!(check(&alice, &with_a_welcome_for_nobody), "malformed");
+    assert_eq!(check(&alice, &with_an_empty_welcome), "malformed");
+    let classical = check(&alice, &with_a_classical_welcome);
+    assert_eq!(classical, "post_quantum_guard");
     assert_eq!(check(&bob, &of_a_proposal_past_the_hub), "malformed");
     assert_eq!(check(&alice, &broken_path_key), "malformed");
     assert_eq!(check(&alice, &external_sender), "forbidden_proposal");
@@ -366,6 +419,32 @@ fn a_refused_commit_has_the_code_of_its_fault() {
     assert_eq!(check(&alice, &certified_by_eve), "wrong_signer");
     // The directory does not list the device that the commit adds.
     assert_eq!(code(hub.check(&alice, &good, &[])), "wrong_signer");
+}
+
+#[test]
+fn no_new_leaf_takes_the_key_of_a_parent_node() {
+    let own = ws_mls::capabilities;
+    let (mut hub, mut alice, mut bob) = pair();
+    let (mut carol, dave) = (client(3), client(4));
+    let add = commit(&mut alice, &[package(&carol, own())], &[]);
+    hub.commit(&mut alice, &add, &[&carol]);
+    bob.receive(&add.0).expect("commit");
+    let tree = hub.load().tree().expect("tree");
+    join(&mut carol, &add.1.expect("welcome"), &tree);
+
+    // Carol's own path leaves the node above Alice and Bob as it is.
+    let group = carol.group().public_group();
+    let (_, parent) = group.treesync().full_parents().next().expect("a parent");
+    let parent = parent.tls_serialize_detached().expect("serialize");
+    let package = serialize_key_package(&package(&dave, own()));
+    let signer = &dave.identity.signer;
+    let package = with_key(&package, ENCRYPTION_KEY_AT, &parent[2..1570], signer);
+    let package = KeyPackageIn::tls_deserialize_exact(package).expect("package");
+    let crypto = dave.provider.crypto();
+    let package = package.validate(crypto, ProtocolVersion::Mls10);
+    let copied = commit(&mut carol, &[package.expect("valid alone")], &[]);
+    alice.receive(&copied.0).expect("OpenMLS takes the commit");
+    assert_eq!(code(hub.check(&carol, &copied, &[&dave])), "malformed");
 }
 
 #[test]
@@ -413,6 +492,10 @@ fn a_group_starts_with_the_creators_leaf_alone() {
     let external_pub = alice.group().export_group_info(crypto, signer, false);
     let external_pub = serialize(&external_pub.expect("group info"));
     assert_eq!(create(&alice, &(external_pub, tree.clone())), "malformed");
+    assert_eq!(create(&alice, &behind_a_blank(&alice)), "malformed");
+    let long = vec![0; 256 * 1024 + 1];
+    assert_eq!(create(&alice, &(long.clone(), tree.clone())), "over_limit");
+    assert_eq!(create(&alice, &(info.clone(), long)), "over_limit");
     let mut forged = info.clone();
     *forged.last_mut().expect("a signature") ^= 1;
     assert_eq!(create(&alice, &(forged, tree.clone())), "bad_signature");
@@ -434,6 +517,7 @@ fn a_leave_holds_the_leaves_of_the_sender_alone() {
     let own = removal(&mut bob, second);
     hub.load().leave(&bobs, &[&own]).expect("leave");
     assert_eq!(leave(&[]), "malformed");
+    assert_eq!(leave(&[&vec![0; 32 * 1024 + 1]]), "over_limit");
     assert_eq!(leave(&[&removal(&mut bob, first)]), "forbidden_proposal");
     assert_eq!(leave(&[&removal(&mut alice, second)]), "not_a_member");
     drop_pending(&mut bob);

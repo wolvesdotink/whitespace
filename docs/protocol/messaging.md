@@ -1,6 +1,6 @@
 # Whitespace messaging protocol, version 1
 
-Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, and verifies credentials. `crates/modules/messaging` stores key packages on the hub, with publishing, fetching, deletion, the last-resort package and the seven checks of section 6.1. `ws_mls::HubGroup` decides what the hub accepts for a group, and the module takes new groups and commits and puts them into the queue of each device. It carries no application messages and serves no tree yet, and there is no persistent MLS state.
+Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, verifies credentials, and keeps a device's MLS state sealed at rest. `crates/modules/messaging` stores key packages on the hub, with publishing, fetching, deletion, the last-resort package and the seven checks of section 6.1. `ws_mls::HubGroup` decides what the hub accepts for a group, and the module takes new groups and commits and puts them into the queue of each device. It carries no application messages and serves no tree yet.
 
 This document defines how devices exchange end-to-end encrypted messages through the hub: the MLS groups that carry conversations, the keys and credentials that bind MLS to the identity protocol, the delivery of ciphertext, the plaintext format inside application messages, encrypted attachments, backups and reporting abuse. It is written so that anyone can build a client or a hub from this text alone, under any licence, without our code.
 
@@ -417,7 +417,7 @@ Decision: the hub keeps undelivered entries for 30 days and then drops them, and
 
 Decision: the hub serves the ratchet tree instead of putting it in the welcome (decision 0002, item 5). Rejected alternative: the tree in the welcome. It is about 1.5 MB at 100 leaves, once per welcome, which is too much on mobile networks.
 
-The device that creates a group uploads the tree of epoch 0, which is its own leaf, and the signed `GroupInfo` of epoch 0, without the `external_pub` extension. The group context has no extensions: section 8.7 lets no commit change them, and every member would have to live with what the creator put there. The hub needs the `GroupInfo` and not the leaf alone: the signature of a handshake message covers the group context, whose transcript hash runs over the confirmation tag of every epoch from 0 (RFC 9420, sections 6.1, 8.2 and 11), and the hub cannot compute that first tag. From there it advances the public group state with each commit it accepts. OpenMLS does this with `PublicGroup`.
+The device that creates a group uploads the tree of epoch 0, which is its own leaf as the first and only node, and the signed `GroupInfo` of epoch 0, without the `external_pub` extension. The group context has no extensions: section 8.7 lets no commit change them, and every member would have to live with what the creator put there. The hub needs the `GroupInfo` and not the leaf alone: the signature of a handshake message covers the group context, whose transcript hash runs over the confirmation tag of every epoch from 0 (RFC 9420, sections 6.1, 8.2 and 11), and the hub cannot compute that first tag. From there it advances the public group state with each commit it accepts. OpenMLS does this with `PublicGroup`.
 
 The hub keeps the tree of an epoch while a welcome of that epoch waits: not acknowledged, not expired (section 8.5), and not overtaken. A later commit that removes the welcomed device, or a later welcome for it into the same group, ends the wait, and the hub drops the old welcome. So a group never keeps more trees than it has leaves, however often a member adds and removes the same device.
 
@@ -432,8 +432,8 @@ The hub checks, before it accepts anything:
 3. The epoch in the message is the group's current one. An earlier one gives `stale_epoch` for an application message and `epoch_conflict` for a commit or proposal, a later one `future_epoch`.
 4. For a `PublicMessage`: the sender leaf is the leaf of the device that signed the request, the signature verifies with that leaf's key, and the message applies to the hub's tree by RFC 9420, section 12.2.
 5. For a commit: the sender is a member, not an external joiner, and the proposals are Adds, by value and at most 32, and Removes. Anything else gives `forbidden_proposal`: an Update, a pre-shared key, a ReInit, an external init or a change of the group context extensions. One hostile member could otherwise commit an external sender, on which every honest member's guard fails. An empty commit, which updates the committer's leaf, is allowed.
-6. Every new leaf, in an Add or in the commit's path, passes sections 5.3 and 6.1, so that no hostile member can commit a leaf that the others refuse. The path keeps the account of the committer's leaf, and every key in it is an ML-KEM-1024 key (section 5.3).
-7. The commit respects blocks, message requests (section 7.2), waiting leaves (section 7.8) and the size of the group (section 7.5), and brings one welcome that covers every added device.
+6. Every new leaf, in an Add or in the commit's path, passes sections 5.3 and 6.1, so that no hostile member can commit a leaf that the others refuse. The path keeps the account of the committer's leaf, and every key in it is an ML-KEM-1024 key (section 5.3). No two nodes of the tree the commit leads to have the same encryption key: OpenMLS refuses to join a group with such a tree.
+7. The commit respects blocks, message requests (section 7.2), waiting leaves (section 7.8) and the size of the group (section 7.5), and brings one welcome of our cipher suite that covers every added device, or none if it adds no device.
 8. For an application message: the `authenticated_data` field is exactly 32 bytes (the franking commitment, section 12.2). Otherwise: `malformed`.
 
 A message that fails is refused and the epoch does not advance. The members make checks 5 and 6 as well, against a hostile hub.
@@ -711,6 +711,8 @@ The statement of reasons of moderation section 6, which never says who reported.
 | MLS application message ciphertext | 256 KiB |
 | MLS commit | 1 MiB, at most 32 Adds (section 7.5) |
 | MLS welcome | 256 KiB, without the tree (section 8.6) |
+| MLS proposal to leave (section 7.8) | 32 KiB |
+| Group info and tree of epoch 0 (section 8.6) | 256 KiB each |
 | Ratchet tree fetch | 2 MiB (section 8.6) |
 | Plaintext text message | 10000 bytes of UTF-8, 2000 grapheme clusters |
 | Attachment blob (encrypted) | 100 MiB |
@@ -843,7 +845,7 @@ Each step is small enough for one change and states what it needs from the ones 
 
 3. **Key packages in the hub.** Done, apart from two limits named below. `crates/modules/messaging` has the routes to publish, fetch, count and delete key packages. `ws_mls::verify_key_package` runs the seven checks of section 6.1. The hub hands out one package per device that is not revoked, a regular one once and the last-resort package when no regular one is left. A block in either direction answers as nothing there. A package past its lifetime is not handed out; its row goes at the account's next publish or with the account, not on the day it expires as section 6.5 asks. The rate limits are 100 publish or delete requests per hour and 50 fetches per hour, both per account. Not built: the limit of 2 fetches per source account per target device per day (section 6.4), so one account can use up the regular packages of another account's devices and leave them with the last-resort package; and the message request setting (section 7.2). Needs: step 2.
 
-4. **Persistent, encrypted MLS state on the device.** `openmls_sqlite_storage` or a custom `StorageProvider`, encrypted at rest (decision 0002, item 4). It keeps the private keys of the last-resort package (section 6.3). Needs: step 2.
+4. **Persistent, encrypted MLS state on the device.** Done in `crates/ws-mls`, without the adapters for each platform's store. `DeviceState` keeps the groups, the MLS signing key and the private keys of the key packages, those of the last-resort package included (section 6.3), sealed under a key the app holds. One operation is one atomic write, and it is on disk before the device sends or acknowledges anything. The type's documentation says what the platform's store must do, what the store still shows and what holds when an old copy comes back. Nothing detects such a copy yet: step 5 can, when the hub knows of a later acknowledgement than the device does. Needs: step 2.
 
 5. **Delivery, commit ordering and the hub-served tree.** Needs: step 3. In two halves:
 

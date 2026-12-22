@@ -4603,6 +4603,7 @@ dependencies = [
  "thiserror",
  "ws-crypto",
  "ws-protocol",
+ "zeroize",
 ]
 
 [[package]]

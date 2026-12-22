@@ -26,6 +26,7 @@ async fn a_creator_owns_the_project_and_a_repeat_returns_it(pool: PgPool) {
             "description": "A project",
             "created_at": created_at,
             "is_private": true,
+            "archived_at": null,
             "role": "owner",
         })
     );
@@ -37,6 +38,23 @@ async fn a_creator_owns_the_project_and_a_repeat_returns_it(pool: PgPool) {
     assert_eq!(repeat.assert_status(StatusCode::OK), body);
     let read = site.ask("GET", alice, &format!("/{id}")).await;
     assert_eq!(read.assert_status(StatusCode::OK), body);
+}
+
+/// The answer to a creation can arrive late or never, also after the
+/// project came and went.
+#[sqlx::test]
+async fn a_repeat_makes_no_second_project_after_the_first_is_gone(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let alice = account(1);
+    let first = site.create(alice, "Alpha", "", 1).await;
+    let body = first.assert_status(StatusCode::CREATED);
+    let id = body["id"].as_str().unwrap();
+    for route in ["archive", "leave"] {
+        let reply = site.ask("POST", alice, &format!("/{id}/{route}")).await;
+        assert_eq!(reply.status, StatusCode::NO_CONTENT, "{route}");
+    }
+    let repeat = site.create(alice, "Alpha", "", 1).await;
+    repeat.assert_refused(StatusCode::NOT_FOUND, "not_found");
 }
 
 #[sqlx::test]

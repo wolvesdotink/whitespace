@@ -820,6 +820,7 @@ pub async fn export(site: &Site, account: AccountId) -> Vec<Value> {
     ws_core::write_bundle(
         &mut tx,
         &Standings,
+        None,
         &site.registry.account_exports(),
         &account,
         &header,
