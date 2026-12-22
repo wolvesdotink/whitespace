@@ -73,6 +73,10 @@ async fn search_matches_handle_prefix_and_name_words(pool: PgPool) {
             vec!["urluser"],
             "URL-like query finds name",
         ),
+        // The parser makes lexemes of these that hold `/`, `:` and `!`:
+        // a query spliced into the search unquoted fails on them.
+        ("http://example.com/a!b", vec![], "URL with a path"),
+        ("foo.bar:8080", vec![], "host with a port"),
         ("!!!", vec![], "punctuation-only query"),
         ("zzz", vec![], "no match"),
     ];
