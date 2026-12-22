@@ -7,7 +7,7 @@ import { router } from "expo-router";
 import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
 import type { PropsWithChildren } from "react";
 import { COSTS_PATH } from "../costs/routes";
-import { legalHref } from "../legal/routes";
+import { FREE_SOFTWARE_PATH, legalHref } from "../legal/routes";
 import { storedSeen } from "../notifications/seen";
 import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
@@ -90,5 +90,8 @@ it("opens by its address while the session loads, and shows the months again wit
   globals.fetch = () => Promise.reject(new TypeError("connection reset"));
   await act(() => router.push(legalHref("contact")));
   expect(await screen.findByRole("heading", { name: en["legal.contact"] })).toBeOnTheScreen();
+  expect(screen.queryByTestId("session-loading")).toBeNull();
+  await act(() => router.push(FREE_SOFTWARE_PATH));
+  expect(await screen.findByRole("heading", { name: en["freeSoftware.title"] })).toBeOnTheScreen();
   expect(screen.queryByTestId("session-loading")).toBeNull();
 });

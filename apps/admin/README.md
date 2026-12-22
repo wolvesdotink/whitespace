@@ -232,6 +232,7 @@ The browser test fails on any violation the page reports.
 ## Decisions
 
 - **The same stack as the app people post with.** Expo's web export with expo-router, `packages/ui`, `packages/i18n` and `packages/crypto`, for the web only. Rejected: a second interface stack, such as Vite with plain React DOM, which would need components, tests and accessibility work of its own. The owner may decide otherwise.
+- **The page of free software open to everyone.** Each visitor gets a copy of the packages with the page, signed in or not, so `/free-software` stands outside the steps. It shows the same file as the app people post with. Rejected: a file of its own for this app, which would repeat most of the other.
 - **The hub on its own origin.** The page calls the hub's address, which the policy names, as a deployment on two origins would. Rejected: forwarding the hub's routes through the admin app's origin, which would make `connect-src 'self'` but puts a proxy in front of every staff request.
 - **The messages in `packages/i18n`, apart.** `packages/i18n/messages/admin` holds them, and `@whitespace/i18n/admin` loads them, so the app people post with does not ship them. The two string tests of `apps/mobile` cover this app too. Rejected: copies of the two tests here, which would drift.
 - **A key made on request, not on opening.** The app makes a key when the member asks, so opening the page leaves nothing behind. Rejected: a key made on the first visit, which every visitor would leave in the browser.

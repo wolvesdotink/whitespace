@@ -28,7 +28,7 @@ import { Announcements } from "../components/Announcements";
 import { UnloadGuard } from "../compose/UnloadGuard";
 import { COSTS_PATH } from "../costs/routes";
 import { I18nProvider } from "../i18n/I18nProvider";
-import { LEGAL_PATH } from "../legal/routes";
+import { FREE_SOFTWARE_PATH, LEGAL_PATH } from "../legal/routes";
 import { DocumentTitle } from "../navigation/DocumentTitle";
 import { OPEN_REPORT_PATH } from "../report/openReport";
 import { needsOnboarding, SessionProvider, useSession } from "../session/SessionProvider";
@@ -222,7 +222,7 @@ function Navigation() {
   // be: a link to one does not wait for the client core.
   const pathname = usePathname();
   const open =
-    [COSTS_PATH, OPEN_REPORT_PATH].some((path) => path === pathname) ||
+    [COSTS_PATH, FREE_SOFTWARE_PATH, OPEN_REPORT_PATH].some((path) => path === pathname) ||
     pathname.startsWith(LEGAL_PATH);
   const loading = state.status === "loading" && !open;
   const covered = useRef<ComponentRef<typeof View>>(null);
@@ -435,11 +435,11 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "deleteAccount.title" }) }}
         />
       </Stack.Protected>
-      {/* The platform's costs, its operator's legal texts and a report
-          without an account are public: open in every state. A guard
-          that closes falls back to the first open route in the router's
-          order (groups, then shorter names), so a public route needs a
-          name longer than "welcome". */}
+      {/* The platform's costs, its operator's legal texts, a report
+          without an account and the licences are public: open in every
+          state. A guard that closes falls back to the first open route in
+          the router's order (groups, then shorter names), so a public
+          route needs a name longer than "welcome". */}
       <Stack.Screen
         name="platform-costs"
         options={{ title: intl.formatMessage({ id: "costs.title" }) }}
@@ -448,6 +448,10 @@ function Routes({
       <Stack.Screen
         name="report-content"
         options={{ title: intl.formatMessage({ id: "openReport.title" }) }}
+      />
+      <Stack.Screen
+        name="free-software"
+        options={{ title: intl.formatMessage({ id: "freeSoftware.title" }) }}
       />
     </Stack>
   );

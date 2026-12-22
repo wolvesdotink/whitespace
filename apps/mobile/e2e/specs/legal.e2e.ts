@@ -39,3 +39,20 @@ test("a stranger reads the terms, then signs up past the words about age and ter
   await page.goBack();
   await createAccount(page);
 });
+
+test("a stranger reads the licences, which load only with their page", async ({ page, shoot }) => {
+  const loads: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/notices-")) loads.push(request.url());
+  });
+  await openApp(page, "/");
+  await expectWelcome(page);
+  expect(loads).toEqual([]);
+  await page.getByRole("link", { name: text("freeSoftware.title") }).click();
+  await page.getByRole("button", { name: `${text("freeSoftware.text")}: Whitespace` }).click();
+  await expect(page.getByText("Version 3, 19 November 2007")).toBeVisible();
+  expect(loads).toHaveLength(1);
+  await expectNoHorizontalOverflow(page, "free software");
+  await expectAccessible(page, "free software");
+  await shoot(page, "free software");
+});

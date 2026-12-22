@@ -1,5 +1,5 @@
 import { PillButton, Screen, Text, ThemeProvider, useTheme } from "@whitespace/ui";
-import { router, Slot } from "expo-router";
+import { router, Slot, usePathname } from "expo-router";
 import { View } from "react-native";
 import { DeviceProvider, type Me, useDevice } from "../device/DeviceProvider";
 import { AdminIntl, useText } from "../i18n";
@@ -20,14 +20,33 @@ export default function RootLayout() {
   );
 }
 
-/** The steps until the hub accepts this device, then the sections its roles allow. */
+/**
+ * The steps until the hub accepts this device, then the sections its roles
+ * allow. The page of free software stands outside: it opens to everyone.
+ */
 function Shell() {
   const t = useText();
   const { step, announcement } = useDevice();
+  const open = usePathname() === "/free-software";
+  const href = open ? "/" : "/free-software";
   return (
     <>
       <Screen>
-        {step.kind === "signed_in" ? <SignedIn me={step.me} /> : <Steps step={step} />}
+        {step.kind === "signed_in" ? (
+          <SignedIn me={step.me} />
+        ) : open ? (
+          <Slot />
+        ) : (
+          <Steps step={step} />
+        )}
+        <View style={{ alignItems: "flex-start" }}>
+          <PillButton
+            role="link"
+            href={href}
+            onPress={() => router.navigate(href)}
+            label={t(open ? "home.title" : "free_software.title")}
+          />
+        </View>
       </Screen>
       <View
         testID="announcement"
