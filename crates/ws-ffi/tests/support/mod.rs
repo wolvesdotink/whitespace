@@ -9,7 +9,7 @@
 #![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 use serde_json::{Value, json};
-use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_protocol::directory::{
     HubKeyCertificate, HubKeyRole, HubKeyState, KeyStanding, ProviderEntry, Revocation,
     RootKeyStatement, SignedKeyStanding,
@@ -32,6 +32,11 @@ pub const NOW: u64 = 1_800_000_000;
 /// An obvious test seed.
 fn key(algorithm: SignatureAlgorithm, byte: u8) -> SigningKey {
     SigningKey::from_random_seed(algorithm, &[byte; 32])
+}
+
+/// The stored form of the root key made from the seed byte `byte`.
+pub fn stored_root_key(byte: u8) -> Vec<u8> {
+    [b"wsks\x01\x01".as_slice(), &[byte; 32]].concat()
 }
 
 /// An envelope of `structure` around `payload`, signed deterministically.
@@ -99,6 +104,10 @@ pub struct Fixture {
     pub account: AccountId,
     pub account_root_key: Vec<u8>,
     pub root_key_statement: Vec<u8>,
+    /// The stored form of the root key that takes over in the tests of root
+    /// key changes, and the statement that names it.
+    pub successor_root_key: Vec<u8>,
+    pub successor_statement: Vec<u8>,
     /// A post by a device key in good standing.
     pub active: Published,
     /// A post by a device key that the root key revoked before the hub
@@ -114,6 +123,10 @@ pub struct Fixture {
     /// seconds. Not in the JSON.
     pub short_story: PublishedStory,
 }
+
+/// The seed bytes of the account's root key and of its successor.
+pub const ACCOUNT_ROOT: u8 = 0xb1;
+const SUCCESSOR: u8 = 0xb4;
 
 /// The seeded keys every fixture signs with.
 struct Keys {
@@ -132,7 +145,7 @@ impl Keys {
             hub_root: key(SignatureAlgorithm::MlDsa87, 0xa1),
             directory: key(SignatureAlgorithm::MlDsa65, 0xa2),
             media: key(SignatureAlgorithm::MlDsa65, 0xa3),
-            account_root: key(SignatureAlgorithm::MlDsa87, 0xb1),
+            account_root: key(SignatureAlgorithm::MlDsa87, ACCOUNT_ROOT),
             device: key(SignatureAlgorithm::MlDsa65, 0xb2),
             lost_device: key(SignatureAlgorithm::MlDsa65, 0xb3),
             account: AccountId::from_bytes([0xac; 16]),
@@ -175,13 +188,12 @@ impl Keys {
     }
 
     fn root_key_statement(&self, now: u64) -> Vec<u8> {
-        let statement = RootKeyStatement::new(
-            self.account,
-            self.account_root.verifying_key(),
-            at(now, -3_600),
-            at(now, -60),
-        )
-        .unwrap();
+        self.statement_naming(self.account_root.verifying_key(), now)
+    }
+
+    fn statement_naming(&self, root_key: &VerifyingKey, now: u64) -> Vec<u8> {
+        let statement =
+            RootKeyStatement::new(self.account, root_key, at(now, -3_600), at(now, -60)).unwrap();
         envelope(
             StructureType::RootKeyStatement,
             &statement.to_payload_bytes().unwrap(),
@@ -574,6 +586,7 @@ impl Fixture {
             k.standing(NOW, &k.device, None),
         );
 
+        let successor = key(SignatureAlgorithm::MlDsa87, SUCCESSOR);
         let standing = k.standing(NOW, &k.device, None);
         let image_story = k.publish_story(NOW, 86_400, standing.clone());
         let short_story = k.publish_story(NOW, 1_200, standing);
@@ -584,6 +597,8 @@ impl Fixture {
             account: k.account,
             account_root_key: k.account_root.verifying_key().as_bytes().to_vec(),
             root_key_statement: k.root_key_statement(NOW),
+            successor_root_key: stored_root_key(SUCCESSOR),
+            successor_statement: k.statement_naming(successor.verifying_key(), NOW),
             active,
             revoked,
             image,
@@ -604,6 +619,9 @@ impl Fixture {
             "account": hex(self.account.as_bytes()),
             "account_root_key": hex(&self.account_root_key),
             "root_key_statement": hex(&self.root_key_statement),
+            "stored_root_key": hex(&stored_root_key(ACCOUNT_ROOT)),
+            "successor_root_key": hex(&self.successor_root_key),
+            "successor_statement": hex(&self.successor_statement),
             "active": published(&self.active),
             "revoked": published(&self.revoked),
             "image": published(&self.image),

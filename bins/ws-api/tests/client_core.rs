@@ -201,7 +201,12 @@ async fn create_an_account_add_a_device_publish_verify_and_sign_out(pool: PgPool
             .await,
         StatusCode::OK,
     );
-    ok(viewer.pin_root_key(&account, &unb64(&statement["statement"]), hub_now.as_secs()));
+    ok(viewer.pin_root_key(
+        &account,
+        &unb64(&statement["statement"]),
+        vec![],
+        hub_now.as_secs(),
+    ));
     for certificate in list(&read["directory"]["hub_key_certificates"]) {
         ok(viewer.add_hub_key_certificate(&certificate, hub_now.as_secs()));
     }

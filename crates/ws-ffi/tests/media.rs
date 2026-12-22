@@ -409,7 +409,7 @@ fn ready() -> ViewerState {
         state.add_hub_key_certificate(certificate, NOW).unwrap();
     }
     state
-        .pin_root_key(f.account.as_bytes(), &f.root_key_statement, NOW)
+        .pin_root_key(f.account.as_bytes(), &f.root_key_statement, vec![], NOW)
         .unwrap();
     state
 }
@@ -420,7 +420,7 @@ fn verify_image_post(
 ) -> ws_ffi::Result<ws_ffi::VerifiedPost> {
     let state = ready();
     for (account, statement) in &post.root_key_statements {
-        state.pin_root_key(account, statement, NOW).unwrap();
+        state.pin_root_key(account, statement, vec![], NOW).unwrap();
     }
     state.verify_post(
         &post.published.record,

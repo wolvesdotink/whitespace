@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use serde_json::Value;
 use support::{Boundary, CommentAnswers, Fixture, MAX_JS_TIME, NOW, unhex};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_ffi::{BlockKind, ErrorCode, ViewerState};
+use ws_ffi::{BlockKind, ErrorCode, RootKey, ViewerState};
 
 fn code<T: core::fmt::Debug>(result: ws_ffi::Result<T>) -> ErrorCode {
     result.unwrap_err().code()
@@ -21,7 +21,7 @@ fn ready(f: &Fixture) -> ViewerState {
         state.add_hub_key_certificate(certificate, NOW).unwrap();
     }
     state
-        .pin_root_key(f.account.as_bytes(), &f.root_key_statement, NOW)
+        .pin_root_key(f.account.as_bytes(), &f.root_key_statement, vec![], NOW)
         .unwrap();
     state
 }
@@ -231,7 +231,7 @@ fn without_a_pin_the_signer_has_no_standing() {
 }
 
 #[test]
-fn a_pin_never_changes() {
+fn a_pin_changes_to_no_unrelated_root_key() {
     let f = Fixture::build();
     let state = ready(&f);
     let other = ws_ffi::RootKey::generate().unwrap();
@@ -241,7 +241,7 @@ fn a_pin_never_changes() {
     );
     // A statement for the account asked about, given for another account.
     assert_eq!(
-        code(state.pin_root_key(&[0xbd; 16], &f.root_key_statement, NOW)),
+        code(state.pin_root_key(&[0xbd; 16], &f.root_key_statement, vec![], NOW)),
         ErrorCode::WrongAccount
     );
     // A device key is not a root key.
@@ -328,6 +328,77 @@ fn stored_state_round_trips_and_refuses_damage() {
 }
 
 #[test]
+fn a_pin_follows_root_key_changes_and_is_stored_with_them() {
+    let f = Fixture::build();
+    let state = ready(&f);
+    let account = f.account.as_bytes();
+    let (kept, lost) = (f.active.device_key_id, f.revoked.device_key_id);
+    verify(&state, &f.revoked, NOW).unwrap_err();
+
+    let first = RootKey::restore(&support::stored_root_key(support::ACCOUNT_ROOT)).unwrap();
+    let second = RootKey::generate().unwrap();
+    let third = RootKey::restore(&f.successor_root_key).unwrap();
+    let change = |from: &RootKey, to: &RootKey, previous, end| {
+        let keep = vec![kept.as_bytes().to_vec()];
+        from.change(account, &f.hub_root_key, to, previous, keep, end, NOW - 300)
+            .unwrap()
+    };
+    let one = change(&first, &second, None, vec![lost.as_bytes().to_vec()]);
+    let two = change(&second, &third, Some(one.clone()), vec![]);
+    let follow = |state: &ViewerState, changes| {
+        state.pin_root_key(account, &f.successor_statement, changes, NOW)
+    };
+    assert_eq!(code(follow(&state, vec![])), ErrorCode::RootKeyChanged);
+    assert_eq!(
+        code(follow(&state, vec![two.clone()])),
+        ErrorCode::BrokenChain
+    );
+    follow(&state, vec![one, two.clone()]).unwrap();
+
+    let stored = state.export_for_device_storage();
+    let restored = ViewerState::restore(&f.hub_root_key, &stored, NOW).unwrap();
+    assert_eq!(restored.export_for_device_storage(), stored);
+    assert_eq!(
+        restored.pinned_root_key(account).unwrap(),
+        Some(third.verifying_key())
+    );
+    // The replaced root key certified both devices. One goes on, and the
+    // other had been revoked before the change that ended it.
+    assert!(verify(&restored, &f.active, NOW).is_ok());
+    assert!(restored.knows_revocation(account, lost.as_bytes()).unwrap());
+
+    // A change that lists the lost device nowhere takes its evidence out of
+    // the stored form too, which would not load with it.
+    let state = ready(&f);
+    verify(&state, &f.revoked, NOW).unwrap_err();
+    follow(&state, vec![change(&first, &third, None, vec![])]).unwrap();
+    let stored = state.export_for_device_storage();
+    let restored = ViewerState::restore(&f.hub_root_key, &stored, NOW).unwrap();
+    assert!(!restored.knows_revocation(account, lost.as_bytes()).unwrap());
+    assert!(verify(&restored, &f.active, NOW).is_ok());
+}
+
+#[test]
+fn a_state_stored_before_root_key_changes_loads_with_all_it_knew() {
+    // Written by the last version of this crate that stored version 1.
+    const STORED: &[u8] =
+        include_bytes!("../../../packages/crypto/test/fixtures/viewer-state-v1.bin");
+    let f = Fixture::build();
+    let account = f.account.as_bytes();
+    let state = ViewerState::restore(&f.hub_root_key, STORED, 0).unwrap();
+    assert_eq!(state.clock_floor(), NOW);
+    assert_eq!(
+        state.pinned_root_key(account).unwrap(),
+        Some(f.account_root_key.clone())
+    );
+    let lost = f.revoked.device_key_id;
+    assert!(state.knows_revocation(account, lost.as_bytes()).unwrap());
+    assert!(verify(&state, &f.active, NOW).is_ok());
+    // An older version of this crate refuses what this one writes.
+    assert_eq!((STORED[4], state.export_for_device_storage()[4]), (1, 2));
+}
+
+#[test]
 fn hub_key_certificates_are_checked() {
     let f = Fixture::build();
     let state = ViewerState::new(&f.hub_root_key).unwrap();
@@ -361,7 +432,7 @@ fn the_boundary_answers_verify_with_their_times() {
         state.add_hub_key_certificate(certificate, b.now).unwrap();
     }
     state
-        .pin_root_key(f.account.as_bytes(), &b.root_key_statement, b.now)
+        .pin_root_key(f.account.as_bytes(), &b.root_key_statement, vec![], b.now)
         .unwrap();
     let times = |p: &support::Published| {
         let post = verify(&state, p, b.now).unwrap();
@@ -469,7 +540,12 @@ fn comments_verify_as_the_vectors_say_against_signed_answers() {
             state.add_hub_key_certificate(certificate, now).unwrap();
         }
         state
-            .pin_root_key(answers.account.as_bytes(), &answers.root_key_statement, now)
+            .pin_root_key(
+                answers.account.as_bytes(),
+                &answers.root_key_statement,
+                vec![],
+                now,
+            )
             .unwrap();
         let result =
             state.verify_comment(&record, &comment, vec![answers.standing], &requested, now);
@@ -551,6 +627,7 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
                 .pin_root_key(
                     answers.account.as_bytes(),
                     &answers.root_key_statement,
+                    vec![],
                     answered,
                 )
                 .unwrap();

@@ -7,12 +7,13 @@ use std::sync::{Mutex, PoisonError};
 
 use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::directory::SignedProviderEntry;
-use ws_protocol::directory::{DirectoryState, HubKeyring, RootKeyPins, SignedRootKeyStatement};
+use ws_protocol::directory::{
+    DirectoryState, HubKeyring, RootKeyChain, RootKeyPins, SignedRootKeyStatement,
+};
+use ws_protocol::identity::{Audience, ROOT_KEY_ALGORITHM};
 use ws_protocol::post::Block;
 use ws_protocol::story::{PublishedStory, StoryContent};
-use ws_protocol::{
-    AccountId, ContentId, KeyId, Manifest, ObjectEntry, ProviderId, TimeFloor, UnixTime,
-};
+use ws_protocol::{ContentId, KeyId, Manifest, ObjectEntry, ProviderId, TimeFloor, UnixTime};
 
 use self::stored::{MAGIC, Stored, VERSION, put_len, write_list};
 use crate::encoding::{self, hex};
@@ -31,8 +32,8 @@ use crate::{
 /// type leaves to its caller:
 ///
 /// - It keeps the bytes the protocol says to store: every hub key
-///   certificate it added, every pin, the floor and the revocation
-///   evidence. [`export_for_device_storage`](Self::export_for_device_storage)
+///   certificate it added, every pin with its root key changes, the floor
+///   and the revocation evidence. [`export_for_device_storage`](Self::export_for_device_storage)
 ///   writes them as one byte string and [`restore`](Self::restore) reads
 ///   them back in the order directory section 10.4 asks for: keyring,
 ///   pins, floor, evidence.
@@ -59,7 +60,6 @@ struct Inner {
     state: DirectoryState,
     floor: TimeFloor,
     certificates: Vec<Vec<u8>>,
-    pins: Vec<(AccountId, Vec<u8>)>,
 }
 
 impl Inner {
@@ -86,7 +86,6 @@ impl ViewerState {
                 state: DirectoryState::new(HubKeyring::new(&root)?, RootKeyPins::new()),
                 floor: TimeFloor::new(UnixTime::from_secs(0)),
                 certificates: Vec::new(),
-                pins: Vec::new(),
             },
         ))
     }
@@ -106,11 +105,13 @@ impl ViewerState {
 
     /// Loads a state from the bytes that
     /// [`export_for_device_storage`](Self::export_for_device_storage)
-    /// returned, for the hub whose root key is `hub_root_key`.
+    /// returned, in this version of the crate or an earlier one, for the hub
+    /// whose root key is `hub_root_key`.
     ///
     /// Each hub key certificate is verified again with the hub root key,
-    /// and the embedded certificate and revocation of each piece of
-    /// evidence again against the pins (directory section 10.4). The pins,
+    /// the root key changes of each pin again up to its root key, and the
+    /// embedded certificate and revocation of each piece of evidence again
+    /// against the pins (directory section 10.4). The root keys of the pins,
     /// the floor, and the roles and bounds of the evidence are taken as
     /// stored.
     ///
@@ -135,12 +136,12 @@ impl ViewerState {
             keyring.add(certificate, now)?;
         }
         let mut pins = RootKeyPins::new();
-        let mut pin_list = Vec::with_capacity(parsed.pins.len());
-        for (account, key) in &parsed.pins {
-            let account = encoding::account(account)?;
-            let key = encoding::verifying_key(key, ws_protocol::identity::ROOT_KEY_ALGORITHM)?;
-            pins.insert(account, &key)?;
-            pin_list.push((account, key.as_bytes().to_vec()));
+        let audience = Audience::of(&root);
+        for pin in &parsed.pins {
+            let account = encoding::account(pin.account)?;
+            let key = encoding::verifying_key(pin.root_key, ROOT_KEY_ALGORITHM)?;
+            let chain = RootKeyChain::verify(&account, &key, &pin.changes, &audience, now)?;
+            pins.insert_chain(account, chain)?;
         }
         let mut state = DirectoryState::new(keyring, pins).with_clock_floor(now);
         for record in &parsed.evidence {
@@ -152,7 +153,6 @@ impl ViewerState {
                 state,
                 floor,
                 certificates: parsed.certificates.iter().map(|c| c.to_vec()).collect(),
-                pins: pin_list,
             },
         ))
     }
@@ -169,11 +169,14 @@ impl ViewerState {
         out.extend_from_slice(self.hub.as_bytes());
         out.extend_from_slice(&inner.floor.value().as_secs().to_be_bytes());
         write_list(&mut out, inner.certificates.iter().map(Vec::as_slice));
-        put_len(&mut out, inner.pins.len());
-        for (account, key) in &inner.pins {
+        let pins = inner.state.pins().iter();
+        put_len(&mut out, pins.len());
+        for (account, chain) in pins {
+            let key = chain.root_key().as_bytes();
             out.extend_from_slice(account.as_bytes());
             put_len(&mut out, key.len());
             out.extend_from_slice(key);
+            write_list(&mut out, chain.changes().iter().map(|c| c.as_bytes()));
         }
         write_list(&mut out, evidence.iter().map(Vec::as_slice));
         let checksum = ContentHash::of(&out);
@@ -206,25 +209,42 @@ impl ViewerState {
     }
 
     /// Pins the root key that the hub's root key statement `envelope`
-    /// names for `account`, or checks it against the pin (directory
-    /// section 8.2). `account` is the account the viewer asked about.
+    /// names for `account`, checks it against the pin, or follows `changes`
+    /// to it from the pin (directory sections 8.2 and 8.6). `account` is the
+    /// account the viewer asked about, and `changes` are the root key change
+    /// envelopes the hub served with the statement, oldest first.
+    ///
+    /// Persist the state afterwards as one: the pin, its changes and the
+    /// revocation evidence that still holds under it belong together.
     ///
     /// # Errors
     ///
     /// The envelope and verification errors of directory section 11.4,
     /// [`WrongAccount`](ErrorCode::WrongAccount) for a statement about
-    /// another account, and [`RootKeyChanged`](ErrorCode::RootKeyChanged)
-    /// if another root key is pinned. On an error no pin changes.
-    pub fn pin_root_key(&self, account: &[u8], envelope: &[u8], system_time: u64) -> Result<()> {
+    /// another account, [`Expired`](ErrorCode::Expired) for one that names
+    /// a root key the pin shows as replaced, the errors of a change,
+    /// [`OverLimit`](ErrorCode::OverLimit) for too many of them,
+    /// [`BrokenChain`](ErrorCode::BrokenChain) if they do not lead to the
+    /// statement's root key, and
+    /// [`RootKeyChanged`](ErrorCode::RootKeyChanged) if another root key is
+    /// pinned and they do not lead on from it. On an error no pin changes.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "bindings pass lists of byte strings by value"
+    )]
+    pub fn pin_root_key(
+        &self,
+        account: &[u8],
+        envelope: &[u8],
+        changes: Vec<Vec<u8>>,
+        system_time: u64,
+    ) -> Result<()> {
         let account = encoding::account(account)?;
         let statement = SignedRootKeyStatement::from_bytes(envelope)?;
+        let changes: Vec<&[u8]> = changes.iter().map(Vec::as_slice).collect();
         let mut inner = self.lock();
         let now = inner.now(system_time);
-        let verified = inner.state.pin(&account, &statement, &[], now)?;
-        let key = verified.contents().root_key().as_bytes().to_vec();
-        if !inner.pins.iter().any(|(a, _)| *a == account) {
-            inner.pins.push((account, key));
-        }
+        inner.state.pin(&account, &statement, &changes, now)?;
         Ok(())
     }
 
@@ -243,12 +263,8 @@ impl ViewerState {
     /// pinned.
     pub fn pin_own_root_key(&self, account: &[u8], root_key: &[u8]) -> Result<()> {
         let account = encoding::account(account)?;
-        let key = encoding::verifying_key(root_key, ws_protocol::identity::ROOT_KEY_ALGORITHM)?;
-        let mut inner = self.lock();
-        inner.state.insert_pin(account, &key)?;
-        if !inner.pins.iter().any(|(a, _)| *a == account) {
-            inner.pins.push((account, key.as_bytes().to_vec()));
-        }
+        let key = encoding::verifying_key(root_key, ROOT_KEY_ALGORITHM)?;
+        self.lock().state.insert_pin(account, &key)?;
         Ok(())
     }
 
