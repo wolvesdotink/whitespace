@@ -8,6 +8,7 @@ import { useSession } from "../../session/SessionProvider";
  */
 export default function ProfileScreen() {
   const { state } = useSession();
-  if (state.status === "signed_in") return <OwnProfileScreen api={state.api} />;
+  if (state.status === "signed_in")
+    return <OwnProfileScreen key={state.api.account} api={state.api} />;
   return <AccountNeeded icon="user" />;
 }

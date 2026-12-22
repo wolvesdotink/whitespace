@@ -18,5 +18,7 @@ export default function ReportRoute() {
   const comment = Array.isArray(params.comment) ? "" : params.comment;
   const subject: Subject =
     comment === undefined ? { kind: "post", post } : { kind: "comment", post, comment };
-  return <ReportScreen key={`${post}:${comment ?? ""}`} api={api} subject={subject} />;
+  return (
+    <ReportScreen key={`${api.account}/${post}:${comment ?? ""}`} api={api} subject={subject} />
+  );
 }

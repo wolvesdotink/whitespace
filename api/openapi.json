@@ -7766,6 +7766,107 @@
         "x-whitespace-limit-class": "project_write"
       }
     },
+    "/projects/invitations": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Your open project invitations.",
+        "description": "Newest first, in pages. Leaves out an invitation when a block stands\nbetween the caller and its inviter.",
+        "operationId": "list_my_project_invitations",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many entries a page holds at most, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the caller's open invitations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectInvitationPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`, `invalid_limit`, or `malformed`: the query has another parameter, or one twice.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/projects/{id}": {
       "get": {
         "tags": [
@@ -7808,6 +7909,620 @@
           },
           "401": {
             "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: the project does not exist, or the caller is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/projects/{id}/invitations": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "The open invitations of a project.",
+        "description": "For the owner and the admins, newest first, in pages.",
+        "operationId": "list_project_invitations",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many entries a page holds at most, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the project's open invitations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectInvitationPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`, `invalid_limit`, or `malformed`: an id or another parameter is wrong.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller is a contributor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: the project does not exist, or the caller is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Invite a person to the project.",
+        "description": "The owner or an admin invites an account as `contributor` or `admin`.\nWhile an invitation for the account is open, a repeat returns it\nunchanged. An account that does not exist, a deleted one, the caller and\nan account with a block between it and the caller get the same refusal.",
+        "operationId": "invite_to_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectInviteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The invitation that is already open.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectInvitation"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The person is invited.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The path of the invitation."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectInvitation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the id or the body does not parse, or the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller is a contributor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: the project does not exist, or the caller is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`already_a_member`, or `invitation_limit_reached`: the project has 100 open invitations.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_role`: the role is not `contributor` or `admin`. `cannot_invite_account`: this account cannot be invited.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/projects/{id}/invitations/{invitation_id}": {
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Decline or withdraw an invitation.",
+        "description": "The invited person declines, or the owner or an admin withdraws. A\ncaller who is not a member gets 204 whatever exists, and so does a\nrepeat.",
+        "operationId": "remove_project_invitation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "invitation_id",
+            "in": "path",
+            "description": "The invitation, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The caller has no such invitation to answer or withdraw any more."
+          },
+          "400": {
+            "description": "`malformed`: an id does not parse, or the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller is a contributor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/projects/{id}/invitations/{invitation_id}/accept": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Accept an invitation.",
+        "description": "The caller becomes a member with the offered role. A repeat answers\nwith the membership.",
+        "operationId": "accept_project_invitation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "invitation_id",
+            "in": "path",
+            "description": "The invitation, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller is a member.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectAcceptView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: an id does not parse, or the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`invitation_not_found`: no open invitation with this id for the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/projects/{id}/members": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "The members of a project.",
+        "description": "For every member, newest first, in pages, with no count.",
+        "operationId": "list_project_members",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many entries a page holds at most, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the project's members.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectMemberPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`, `invalid_limit`, or `malformed`: an id or another parameter is wrong.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13949,6 +14664,35 @@
           }
         }
       },
+      "ProjectAcceptView": {
+        "type": "object",
+        "description": "The membership of a person who accepted an invitation.",
+        "required": [
+          "project",
+          "name",
+          "role",
+          "joined_at"
+        ],
+        "properties": {
+          "joined_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the caller joined, in seconds since the Unix epoch."
+          },
+          "name": {
+            "type": "string",
+            "description": "The project's name."
+          },
+          "project": {
+            "type": "string",
+            "description": "The project, 32 lowercase hex digits."
+          },
+          "role": {
+            "type": "string",
+            "description": "The caller's role."
+          }
+        }
+      },
       "ProjectEntry": {
         "type": "object",
         "description": "One project in a list.",
@@ -13970,6 +14714,140 @@
           "role": {
             "type": "string",
             "description": "The caller's role."
+          }
+        }
+      },
+      "ProjectInvitation": {
+        "type": "object",
+        "description": "One open invitation, as the invited person and the project see it.",
+        "required": [
+          "id",
+          "project",
+          "name",
+          "account",
+          "role",
+          "invited_at"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The invited account, 32 lowercase hex digits."
+          },
+          "id": {
+            "type": "string",
+            "description": "The invitation, 32 lowercase hex digits."
+          },
+          "invited_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds since the Unix epoch."
+          },
+          "invited_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who invited, or null when the hub deleted that account."
+          },
+          "name": {
+            "type": "string",
+            "description": "The project's name."
+          },
+          "project": {
+            "type": "string",
+            "description": "The project, 32 lowercase hex digits."
+          },
+          "role": {
+            "type": "string",
+            "description": "The offered role."
+          }
+        }
+      },
+      "ProjectInvitationPage": {
+        "type": "object",
+        "description": "One page of open invitations.",
+        "required": [
+          "invitations"
+        ],
+        "properties": {
+          "invitations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectInvitation"
+            },
+            "description": "The invitations of this page, newest first."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page."
+          }
+        }
+      },
+      "ProjectInviteInput": {
+        "type": "object",
+        "description": "The body of `POST /projects/{id}/invitations`.",
+        "required": [
+          "account",
+          "role"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account to invite, 32 lowercase hex digits."
+          },
+          "role": {
+            "type": "string",
+            "description": "The role: `contributor` or `admin`."
+          }
+        }
+      },
+      "ProjectMemberEntry": {
+        "type": "object",
+        "description": "One member of a project.",
+        "required": [
+          "account",
+          "role",
+          "joined_at"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account, 32 lowercase hex digits."
+          },
+          "joined_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the person joined, in seconds since the Unix epoch."
+          },
+          "role": {
+            "type": "string",
+            "description": "The role."
+          }
+        }
+      },
+      "ProjectMemberPage": {
+        "type": "object",
+        "description": "One page of a project's members.",
+        "required": [
+          "members"
+        ],
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectMemberEntry"
+            },
+            "description": "The members of this page, newest first."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page."
           }
         }
       },

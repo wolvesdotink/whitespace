@@ -36,6 +36,8 @@ export class StoryRowStore {
   readonly #listeners = new Set<() => void>();
   /** Counts the reads: a newer read drops the answers of the last. */
   #read = 0;
+  /** The accounts dropped since the last read began: its answer may still name them. */
+  readonly #dropped = new Set<string>();
   readonly #readRow: AccountApi["readStoryRow"];
   readonly #bylines: (accounts: readonly string[]) => Promise<Map<string, Byline>>;
 
@@ -61,6 +63,7 @@ export class StoryRowStore {
    */
   async read(): Promise<void> {
     const read = ++this.#read;
+    this.#dropped.clear();
     const answer = await this.#readRow();
     if (read !== this.#read) return;
     if (!answer.ok) {
@@ -70,7 +73,23 @@ export class StoryRowStore {
     const first = answer.value.slice(0, ROW_STEP);
     const shown = await this.#entries(first);
     if (read !== this.#read) return;
-    this.#set({ shown, rest: answer.value.slice(ROW_STEP), loadingMore: false });
+    this.#show(shown, answer.value.slice(ROW_STEP));
+  }
+
+  /**
+   * Takes `account` out of the row, also out of the answer of a read that
+   * runs: this account no longer follows it. A step of "More stories" that
+   * runs is dropped, and the next press asks again.
+   */
+  drop(account: string): void {
+    this.#dropped.add(account);
+    const { shown, rest } = this.#snapshot;
+    if ([...shown, ...rest].some((entry) => entry.account === account)) this.#show(shown, rest);
+  }
+
+  #show(shown: readonly StoryRowEntry[], rest: readonly StoryRowAccount[]): void {
+    const kept = (entry: StoryRowAccount) => !this.#dropped.has(entry.account);
+    this.#set({ shown: shown.filter(kept), rest: rest.filter(kept), loadingMore: false });
   }
 
   /**

@@ -5,5 +5,5 @@ import { useAccountApi } from "../session/SessionProvider";
 export default function ExportDataScreen() {
   const api = useAccountApi();
   if (api === null) return null;
-  return <ExportScreen api={api} />;
+  return <ExportScreen key={api.account} api={api} />;
 }

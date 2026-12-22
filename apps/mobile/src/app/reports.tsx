@@ -5,5 +5,5 @@ import { useAccountApi } from "../session/SessionProvider";
 export default function ReportsRoute() {
   const api = useAccountApi();
   if (api === null) return null;
-  return <ReportsScreen api={api} />;
+  return <ReportsScreen key={api.account} api={api} />;
 }

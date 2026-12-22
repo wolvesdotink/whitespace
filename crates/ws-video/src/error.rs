@@ -37,8 +37,8 @@ impl core::fmt::Display for Limit {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Refusal {
-    /// Could not read the file.
-    #[error("could not read the file: {0}")]
+    /// Could not read the file, or not write its copy.
+    #[error("could not read or write the file: {0}")]
     Io(String),
     /// The file ends before the box structure does.
     #[error("the file is cut off")]
@@ -83,6 +83,9 @@ pub enum Refusal {
     /// Boxes outside the allowlist are present (hub entry point only).
     #[error("the file holds boxes outside the allowlist")]
     NonAllowlistBoxes,
+    /// The file is not what `clean_copy` writes (hub entry point only).
+    #[error("the file is not a clean copy")]
+    NotACleanCopy,
 }
 
 impl Refusal {
@@ -104,6 +107,7 @@ impl Refusal {
             Self::UnsupportedEditList => "unsupported_edit_list",
             Self::UnsupportedAudio(_) => "unsupported_audio",
             Self::NonAllowlistBoxes => "non_allowlist_boxes",
+            Self::NotACleanCopy => "not_a_clean_copy",
         }
     }
 }
