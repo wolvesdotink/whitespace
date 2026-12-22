@@ -84,7 +84,7 @@ it.each([
   const own = profileOf(OWN, "quill", "Quill");
   memory.queue("readProfile", {
     ok: true,
-    value: { ...own, updated_at: own.created_at, held_handles: [] },
+    value: { ...own, updated_at: own.created_at, removed_fields: [], held_handles: [] },
   });
   const { api } = memory;
   await renderScreens(

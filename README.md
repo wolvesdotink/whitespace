@@ -567,8 +567,8 @@ The profiles module in `crates/modules/profiles` keeps the public face of an acc
 
 | Route | Signed | Does |
 |---|---|---|
-| `PUT /profiles/me` | yes | Creates or replaces the caller's profile |
-| `GET /profiles/me` | yes | Returns the caller's profile, with its held handles, when the handle can change again and the case that removed it |
+| `PUT /profiles/me` | yes | Creates the caller's profile or changes the members the body names |
+| `GET /profiles/me` | yes | Returns the caller's profile, with its held handles, when the handle can change again and each value a moderation decision removed, with its case |
 | `DELETE /profiles/me` | yes | Deletes the caller's profile and holds its handle |
 | `GET /profiles/{handle}` | no | Returns a profile by handle, in any case |
 | `GET /profiles/{handle}/account` | no | Returns the account id of a handle and nothing else |
