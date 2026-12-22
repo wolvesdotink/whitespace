@@ -10,7 +10,7 @@ name: iOS
 # runner was dropped. So it runs only for a change that
 # can reach the native build: the app's and the packages' files outside their
 # sources, tests, messages and documents (app.json, each package.json, the
-# assets prebuild reads), the lockfile and this file. The Debug build below
+# assets prebuild reads), the Rust crates, the lockfiles and this file. The Debug build below
 # skips the JavaScript bundle, so a change of TypeScript sources, tests,
 # messages or documents alone cannot change what this job compiles. The lists
 # leave folders out, they do not name what is in: a new folder or file starts
@@ -27,6 +27,10 @@ on:
       - "!packages/*/test/**"
       - "!packages/i18n/messages/**"
       - "!**/*.md"
+      - crates/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
@@ -42,6 +46,10 @@ on:
       - "!packages/*/test/**"
       - "!packages/i18n/messages/**"
       - "!**/*.md"
+      - crates/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
@@ -104,6 +112,17 @@ jobs:
           pod --version
           node --version
       - run: pnpm install --frozen-lockfile
+      # crates/ws-native, for the one target the build below takes. The
+      # toolchain is the one rust-toolchain.toml pins.
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the native client core
+        run: apps/mobile/scripts/build-native.sh ios
+        env:
+          IOS_TARGETS: aarch64-apple-ios-sim
       # The ios folder is not committed. Prebuild creates it from app.json:
       # the project and the scheme are named after the app's name,
       # "Whitespace". --no-install skips pod install, which the step after

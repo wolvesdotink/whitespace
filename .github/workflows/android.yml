@@ -2,12 +2,16 @@ name: Android
 
 # Builds the Android development build, so a change that breaks native code
 # is caught before it merges. It takes far longer than the other checks, so it
-# runs only when the app, its packages or this file change.
+# runs only when the app, its packages, the Rust crates or this file change.
 on:
   pull_request:
     paths:
       - apps/mobile/**
       - packages/**
+      - crates/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
@@ -17,6 +21,10 @@ on:
     paths:
       - apps/mobile/**
       - packages/**
+      - crates/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
@@ -50,6 +58,18 @@ jobs:
           distribution: temurin
           java-version: 17
       - run: pnpm install --frozen-lockfile
+      # crates/ws-native. The toolchain is the one rust-toolchain.toml pins,
+      # and the NDK the one React Native 0.88 builds with, which sdkmanager
+      # checks against Google's index.
+      - name: Install the Rust toolchain and the NDK
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.1.12297006"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the native client core
+        run: apps/mobile/scripts/build-native.sh android
       # The android folder is not committed. Prebuild creates it from app.json.
       - name: Generate the Android project
         working-directory: apps/mobile

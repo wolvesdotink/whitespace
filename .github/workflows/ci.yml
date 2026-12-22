@@ -316,6 +316,8 @@ jobs:
         run: |
           cargo build --locked -p ws-api --example test_hub
           cargo build --locked -p ws-ops --example test_ops
+      # The unit tests once more, against the native library of the phone app.
+      - run: pnpm --filter @whitespace/crypto test:native
       - run: pnpm --filter @whitespace/crypto test:hub
       - run: pnpm --filter @whitespace/mobile test:hub
       - name: Read the Playwright version
