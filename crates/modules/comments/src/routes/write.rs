@@ -10,7 +10,7 @@ use ws_protocol::comment::SignedComment;
 
 use super::bodies::{NewComment, OwnComment, own_view};
 use super::parse::{COMMENT_ID, POST_ID, PathParam, malformed, no_body, path_id, pick};
-use super::{directory, hub, media_key, posts, standing};
+use super::{blocks, directory, hub, media_key, posts, standing};
 use crate::error::{Code, Failure};
 use crate::store::{self, Collaborators, Sent};
 use crate::text;
@@ -39,8 +39,10 @@ use crate::text;
 ///    publish rule: `invalid_characters`, `not_normalized`,
 ///    `invalid_format`, `cluster_too_long`, `too_long` above 2000
 ///    grapheme clusters or 10000 bytes. Then `comments_closed` if the
-///    post's author turned comments off. Then `too_many_waiting` if the
-///    caller has 20 comments waiting for review; a replacement counts.
+///    post's author turned comments off, and `comment_not_allowed` if a
+///    block stands between the caller and that author. Then
+///    `too_many_waiting` if the caller has 20 comments waiting for review;
+///    a replacement counts.
 /// 8. With `replaces`: `comment_not_found` if the caller has no comment
 ///    of that id, `not_replaceable` unless it was sent back or is
 ///    unreviewable, and answers the same post. The hub deletes it.
@@ -108,7 +110,8 @@ use crate::text;
                            waiting for review; nothing is stored, and the caller can delete \
                            one or wait until one is reviewed. `comments_closed`: the post's \
                            author turned comments off for the post; nothing is stored and no \
-                           review runs.",
+                           review runs. `comment_not_allowed`: a block between the caller and \
+                           the post's author prevents the comment; nothing is stored.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -178,6 +181,7 @@ pub(super) async fn put_comment(
         hub: hub(&state)?,
         posts: posts(&state)?,
         standing: standing(&state)?,
+        blocks: blocks(&state)?,
         media_key: media_key(&state)?,
     };
     let sent = store::send(

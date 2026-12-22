@@ -1,7 +1,7 @@
 //! The review queue and its verdicts.
 
 use sqlx::PgPool;
-use ws_core::{AccountStanding, KeyDirectory, PublishedPosts, Standing, Verdict};
+use ws_core::{AccountStanding, BlockCheck, KeyDirectory, PublishedPosts, Standing, Verdict};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::{State, begin, is_closed, lock_switch_shared, publish_comment};
@@ -45,14 +45,16 @@ pub(crate) enum Applied {
     /// The comment was no longer waiting: another review decided first,
     /// or the writer deleted it. Nothing changed.
     Gone,
-    /// The post or an account is deleted, or comments are closed for the
-    /// post. The comment stays waiting until the cause is gone, and the
-    /// review asks again only after [`MAX_REVIEW_DELAY`].
+    /// The post or an account is deleted, comments are closed for the post,
+    /// or a block stands between the writer and the post's account. The
+    /// comment stays waiting until the cause is gone, and the review asks
+    /// again only after [`MAX_REVIEW_DELAY`].
     Deferred,
 }
 
 /// How long, in seconds, the review leaves a comment whose writer, post or
-/// post's account is deleted, or whose post's comments are closed.
+/// post's account is deleted, whose post's comments are closed, or whose
+/// writer a block keeps from commenting there.
 pub(crate) const MAX_REVIEW_DELAY: u64 = 3600;
 
 /// The hub clock now, read without storing or locking anything.
@@ -155,7 +157,8 @@ pub(crate) const CLAIM: &str = "WITH due AS (
 ///
 /// Takes the post id and the standing of the writer and of the post's
 /// account first, so a deletion of either commits before, and the comment
-/// is deferred, or after, and its handler sees the verdict. A pass takes
+/// is deferred, or after, and its handler sees the verdict. The same holds
+/// for a block between the two. A pass takes
 /// the post's row of `commented_posts`, gives the next position, and
 /// stamps the publication time from the hub clock.
 pub(crate) async fn apply(
@@ -163,6 +166,7 @@ pub(crate) async fn apply(
     directory: &dyn KeyDirectory,
     posts: &dyn PublishedPosts,
     standing: &dyn AccountStanding,
+    blocks: &dyn BlockCheck,
     due: &Due,
     verdict: Verdict,
 ) -> Result<Applied, Failure> {
@@ -174,6 +178,9 @@ pub(crate) async fn apply(
                 .lock_standing(&mut tx, &[due.account, author])
                 .await?;
             standings.contains(&Standing::Deleted)
+                || blocks
+                    .lock_blocked_between(&mut tx, &due.account, &author)
+                    .await?
         }
     };
     lock_switch_shared(&mut tx, &due.post_id).await?;
@@ -330,8 +337,7 @@ pub(crate) async fn record_health(
 }
 
 /// Puts off the review of `due` until `until`, if it still waits, without
-/// counting a failure: its writer, post or post's account is deleted, or
-/// comments are closed for the post.
+/// counting a failure: [`may_publish`] said no.
 pub(crate) async fn defer(pool: &PgPool, due: &Due, until: UnixTime) -> Result<(), Failure> {
     sqlx::query(
         "UPDATE comments.comments SET review_after = $2
@@ -346,12 +352,14 @@ pub(crate) async fn defer(pool: &PgPool, due: &Due, until: UnixTime) -> Result<(
 
 /// Whether the hub may still publish a comment of `writer` on `post_id`:
 /// the post is published, neither the writer nor the post's account is
-/// deleted, and comments are not closed for the post. Locks nothing;
+/// deleted, no block stands between them, and comments are not closed for
+/// the post. Locks nothing;
 /// [`apply`] decides again under its locks.
 pub(crate) async fn may_publish(
     pool: &PgPool,
     posts: &dyn PublishedPosts,
     standing: &dyn AccountStanding,
+    blocks: &dyn BlockCheck,
     writer: &AccountId,
     post_id: &ContentId,
 ) -> Result<bool, Failure> {
@@ -366,6 +374,7 @@ pub(crate) async fn may_publish(
         .deleted(&mut conn, &[*writer, *author])
         .await?
         .is_empty()
+        || blocks.blocked_between(&mut conn, writer, author).await?
     {
         return Ok(false);
     }

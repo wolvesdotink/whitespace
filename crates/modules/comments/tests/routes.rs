@@ -1110,3 +1110,83 @@ async fn a_verdict_under_a_closed_post_defers_the_comment(pool: sqlx::PgPool) {
     assert_eq!(site.state_of(ada.account, &envelope).await, "waiting");
     assert!(site.page(p, "").await.comment_ids().is_empty());
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_block_refuses_comments_both_ways_also_one_that_waited_for_it(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let ada = site.writer(account(1), 1).await;
+    let ben = site.writer(account(2), 2).await;
+    let (adas, bens) = (post("of ada"), post("of ben"));
+    site.publish_post(adas, ada.account).await;
+    site.publish_post(bens, ben.account).await;
+
+    let mut block = site.pool.begin().await.unwrap();
+    TestBlockCheck::block(&mut *block, ada.account, ben.account).await;
+    let (sender, writer) = (site.clone(), ben.account);
+    let envelope = ben.comment(adas, "In the moment of the block.");
+    let sent = tokio::spawn(async move { sender.comment(writer, &envelope).await });
+    site.wait_for_lock_waiter().await;
+    block.commit().await.unwrap();
+    sent.await
+        .unwrap()
+        .assert_refused(StatusCode::CONFLICT, "comment_not_allowed");
+
+    site.comment(ada.account, &ada.comment(bens, "Nor this way."))
+        .await
+        .assert_refused(StatusCode::CONFLICT, "comment_not_allowed");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_block_hides_what_the_blocked_account_wrote_under_the_blocker_s_posts(
+    pool: sqlx::PgPool,
+) {
+    let site = Site::start(pool).await;
+    let ada = site.writer(account(1), 1).await;
+    let ben = site.writer(account(2), 2).await;
+    let (adas, bens) = (post("of ada"), post("of ben"));
+    site.publish_post(adas, ada.account).await;
+    site.publish_post(bens, ben.account).await;
+    let (shown, withheld) = (ben.comment(adas, "One."), ben.comment(adas, "Two."));
+    let (own, other) = (ada.comment(adas, "Mine."), ada.comment(bens, "Yours."));
+    for (who, envelope) in [
+        (&ben, &shown),
+        (&ben, &withheld),
+        (&ada, &own),
+        (&ada, &other),
+    ] {
+        site.comment(who.account, envelope)
+            .await
+            .assert_status(StatusCode::ACCEPTED);
+    }
+    site.review_until_idle().await;
+    let case = [7; 16];
+    assert!(site.withhold(&comment_id(&withheld), case).await);
+    let publish = async || {
+        let event = ws_core::AccountBlocked {
+            blocker: hex(ada.account.as_bytes()),
+            blocked: hex(ben.account.as_bytes()),
+        };
+        let mut tx = site.pool.begin().await.unwrap();
+        ws_core::publish(&mut tx, &event).await.unwrap();
+        tx.commit().await.unwrap();
+        site.run_outbox().await;
+    };
+
+    // An event that arrives after the block was lifted changes nothing.
+    publish().await;
+    assert_eq!(site.state_of(ben.account, &shown).await, "published");
+
+    TestBlockCheck::block(&site.pool, ada.account, ben.account).await;
+    publish().await;
+    site.unblock().await;
+    site.lift(&comment_id(&withheld), case).await;
+    assert_eq!(site.all_published(adas, 50).await, [comment_id(&own)]);
+    assert_eq!(site.all_published(bens, 50).await, [comment_id(&other)]);
+    assert_eq!(site.state_of(ben.account, &withheld).await, "hidden");
+    // The author can show one again.
+    let hidden = format!("/comments/{}/hidden", comment_id(&shown));
+    site.call("DELETE", &hidden, Some(ada.account))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(site.state_of(ben.account, &shown).await, "published");
+}

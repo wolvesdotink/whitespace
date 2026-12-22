@@ -107,6 +107,7 @@ impl Module for Comments {
         vec![
             export::erase_on_deletion(),
             export::remove_on_post_deletion(),
+            export::hide_on_block(),
         ]
     }
 

@@ -24,7 +24,7 @@ use axum::response::Response;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AppState, HubDirectory, HubRecordSigner, KeyDirectory, LimitClass,
+    AccountStanding, AppState, BlockCheck, HubDirectory, HubRecordSigner, KeyDirectory, LimitClass,
     PublishedPosts, limited,
 };
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
@@ -94,6 +94,12 @@ fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
     state
         .account_standing()
         .ok_or(Failure::Internal("the app has no account standing"))
+}
+
+fn blocks(state: &AppState) -> Result<&dyn BlockCheck, Failure> {
+    state
+        .block_check()
+        .ok_or(Failure::Internal("the app has no block check"))
 }
 
 fn hub(state: &AppState) -> Result<&dyn HubDirectory, Failure> {
