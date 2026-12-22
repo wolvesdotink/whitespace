@@ -72,9 +72,16 @@ name=whitespace-$WS_APP_VERSION-$WS_APP_BUILD-$(git rev-parse --short=12 HEAD)
 # Metro keeps its cache there, and does not know that an EXPO_PUBLIC_ value changed.
 TMPDIR=$(mktemp -d)
 export TMPDIR
-# Prebuild rewrites two scripts of package.json.
-cp apps/mobile/package.json "$TMPDIR/package.json"
-trap 'cp "$TMPDIR/package.json" "$root/apps/mobile/package.json"; rm -rf "$TMPDIR"' EXIT
+trap 'rm -rf "$TMPDIR"' EXIT
+
+prebuild() {
+  # It rewrites two scripts of package.json.
+  cp package.json "$TMPDIR/package.json"
+  local ended=0
+  pnpm exec expo prebuild --platform "$1" --clean --no-install || ended=$?
+  cp "$TMPDIR/package.json" package.json
+  return $ended
+}
 
 holds_hub() {
   for value in "$EXPO_PUBLIC_HUB_ROOT_KEY" "$WS_HUB_URL"; do
@@ -85,7 +92,7 @@ holds_hub() {
 if [ "$what" = android ]; then
   apps/mobile/scripts/build-native.sh android
   cd apps/mobile
-  pnpm exec expo prebuild --platform android --clean --no-install
+  prebuild android
   # Prebuild signs a release with a key everybody has. Lint misses the push
   # texts in the default language, which modules/push holds, not the app.
   cat >>android/app/build.gradle <<'GRADLE'
@@ -118,7 +125,7 @@ fi
 
 IOS_TARGETS=${IOS_TARGETS:-aarch64-apple-ios} apps/mobile/scripts/build-native.sh ios
 cd apps/mobile
-pnpm exec expo prebuild --platform ios --clean --no-install
+prebuild ios
 (cd ios && pod install)
 if [ "$what" = ios ]; then
   # Xcode makes the certificate and the profile at Apple with this key.
