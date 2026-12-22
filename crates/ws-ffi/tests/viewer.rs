@@ -709,6 +709,13 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
             assert_eq!(code, refused, "{name} at {at}");
         }
     }
+    // Nor does another story stand in for the one the case names.
+    let named = ws_protocol::ContentId::of(b"another story").to_bytes();
+    let result = read(text, NOW, NOW, None, Some(&named));
+    assert_eq!(
+        result.err().map(|e| e.code()),
+        Some(ErrorCode::PublicationMismatch)
+    );
 }
 
 /// The creator can sign a manifest that expires before the story's day is
