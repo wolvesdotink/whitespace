@@ -16,7 +16,11 @@ public class SaveFileModule: Module {
     OnCreate { try? FileManager.default.removeItem(at: self.folder) }
 
     AsyncFunction("save") { (name: String, _: String, bytes: Data, promise: Promise) in
-      guard self.dialog == nil, let screen = self.appContext?.utilities?.currentViewController()
+      // On a screen that shows or closes a sheet, `present` does nothing and
+      // says nothing.
+      guard self.dialog == nil, let screen = self.appContext?.utilities?.currentViewController(),
+        screen.presentedViewController == nil, !screen.isBeingPresented, !screen.isBeingDismissed,
+        screen.viewIfLoaded?.window != nil
       else {
         promise.reject("ERR_SAVE", "no screen to show the dialog on")
         return
@@ -26,6 +30,7 @@ public class SaveFileModule: Module {
         let file = self.folder.appendingPathComponent(name)
         try bytes.write(to: file, options: .completeFileProtection)
         let dialog = SaveDialog { saved in
+          guard self.dialog != nil else { return }
           try? FileManager.default.removeItem(at: self.folder)
           self.dialog = nil
           promise.resolve(saved)
