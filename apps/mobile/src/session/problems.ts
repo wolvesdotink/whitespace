@@ -583,6 +583,10 @@ export function searchProblemOf(error: ApiError): Problem {
   return problemOf(error);
 }
 
+/** Whether the hub refused the text of a search: the same text again gets the same answer. */
+export const refusesText = ({ kind }: Problem) =>
+  kind === "query_too_short" || kind === "search_malformed";
+
 /** A `Retry-After` HTTP-date or delay in seconds, as seconds since the Unix epoch. */
 function retryAtOf(header: string | null, now: number = Date.now()): number | undefined {
   if (header === null) return undefined;

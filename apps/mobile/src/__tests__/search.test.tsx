@@ -32,6 +32,9 @@ function SearchScreen() {
 async function renderSearch(w: Partial<World> = world(), look: Look = {}) {
   const memory = memoryApi(w, { pageSize: 2 });
   currentApi = memory.api;
+  // Else the outcome of the search for organisations follows that for people.
+  if (w.organisations === undefined)
+    jest.spyOn(memory.api.organisations, "search").mockReturnValue(new Promise(() => {}));
   await renderScreens(
     memory.api,
     { index: SearchScreen, "organisation-page/[organisation]": () => null },
@@ -131,10 +134,19 @@ describe("organisations", () => {
     expect(await screen.findByRole("link", { name })).toBeOnTheScreen();
     expect(screen.queryByText(/Adagio Two/)).toBeNull();
     expect(within(screen.getByTestId("search-results")).queryByText(/Adagio/)).toBeNull();
+    const heard = screen.getByTestId("announcements");
+    expect(heard).toHaveTextContent(en["organisationSearch.announce"]);
     await fireEvent.press(screen.getByRole("button", { name: en["search.sortHandle"] }));
     await screen.findByTestId("search-results");
     expect(memory.count("GET /organisations/search")).toBe(1);
-    await fireEvent.press(screen.getByRole("link", { name }));
+    const asked = jest.spyOn(memory.api.organisations, "search");
+    memory.queue("searchOrganisations", { ok: false, problem: { kind: "query_too_short" } });
+    await fireEvent.press(searchButton());
+    expect(await screen.findByText(en["search.error.tooShort"])).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+    await fireEvent.press(searchButton());
+    expect(asked.mock.calls[0]?.[2].aborted).toBe(true);
+    await fireEvent.press(await screen.findByRole("link", { name }));
     expect(screen).toHavePathname(`/organisation-page/${E}`);
   });
 });

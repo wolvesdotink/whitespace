@@ -60,7 +60,11 @@ export interface OrganisationsApi extends PagesApi<Role, OrganisationEntry, Orga
    * One page of the public pages whose name matches `query`, the newest
    * verification first. Unsigned: the hub does not learn who searched.
    */
-  search(query: string, cursor: string | null): Promise<Outcome<Page<FoundOrganisation>>>;
+  search(
+    query: string,
+    cursor: string | null,
+    signal: AbortSignal,
+  ): Promise<Outcome<Page<FoundOrganisation>>>;
   /** Sets the name and the description, unless others than `replaced` stand. A public page stays public. */
   setWords(id: string, words: Words, replaced: Words): Promise<Outcome<Organisation>>;
   /** Ends the organisation for everyone. Doing it twice is safe. */
@@ -112,12 +116,15 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
       };
       return { ok: true, value: page };
     },
-    search: async (query, cursor) => {
+    search: async (query, cursor, signal) => {
       const answer = await hub.get("/organisations/search", {
         query: { q: query, ...(cursor !== null && { cursor }) },
+        signal,
       });
       if (!answer.ok) return failed(searchProblemOf(answer.error));
       const { organisations: items, next_cursor } = answer.data;
+      if (!items.every(({ id, name, website }) => isPageId(id) && name && WEBSITE.test(website)))
+        return failed({ kind: "unexpected" });
       return { ok: true, value: { items, nextCursor: next_cursor ?? null } };
     },
     setWords: async (id, words, replaced) =>

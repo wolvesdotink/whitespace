@@ -7,6 +7,7 @@ import { Section } from "../members/Section";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { BylineView } from "../page/Timeline";
 import type { AccountApi } from "../session/controller";
+import { storesFor } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
 import type { FoundOrganisation } from "./api";
 import { organisationPageHref } from "./routes";
@@ -20,16 +21,28 @@ const WORDS: EntriesWords = {
 
 /**
  * The organisations with a public page whose name matches `query`, read when
- * it mounts and dropped when it leaves the screen. Another query takes
+ * it mounts and dropped when it leaves the screen. Another search takes
  * another `key`.
  */
 export function FoundOrganisations({ api, query }: { api: AccountApi; query: string }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
+  const { announcer } = storesFor(api);
+  const [stop] = useState(() => new AbortController());
   const [list] = useState(
-    () => new PagedList<FoundOrganisation>((cursor) => api.organisations.search(query, cursor)),
+    () =>
+      new PagedList<FoundOrganisation>((cursor) =>
+        api.organisations.search(query, cursor, stop.signal),
+      ),
   );
-  useEffect(() => void list.load(), [list]);
+  useEffect(() => {
+    void list.load().then(() => {
+      const { first, items } = list.getSnapshot();
+      if (stop.signal.aborted || first.kind !== "ready") return;
+      announcer.say(items.length === 0 ? WORDS.empty : "organisationSearch.announce");
+    });
+    return () => stop.abort();
+  }, [list, stop, announcer]);
   return (
     <Section title={intl.formatMessage({ id: "organisations.title" })}>
       <Text variant="caption" tone="muted">
@@ -37,7 +50,7 @@ export function FoundOrganisations({ api, query }: { api: AccountApi; query: str
       </Text>
       <PagedEntries list={list} words={WORDS} testID="found-organisations">
         {({ id, name, website }) => (
-          <Panel key={id}>
+          <Panel>
             <BylineView
               byline={{
                 // The space keeps the name apart from the website where both are read as one text.

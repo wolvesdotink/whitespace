@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { useShowMore } from "../page/useShowMore";
+import { refusesText } from "../session/problems";
 import { useSnapshot } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
 import { ProblemNotice } from "./ProblemNotice";
@@ -47,10 +48,12 @@ export function PagedEntries<T extends { readonly id: string }>({
       {first.kind === "error" && (
         <ProblemNotice
           problem={first.problem}
-          action={{
-            label: intl.formatMessage({ id: "common.tryAgain" }),
-            onPress: () => void list.refresh(),
-          }}
+          {...(!refusesText(first.problem) && {
+            action: {
+              label: intl.formatMessage({ id: "common.tryAgain" }),
+              onPress: () => void list.refresh(),
+            },
+          })}
         />
       )}
       {first.kind === "ready" && items.length === 0 && (
