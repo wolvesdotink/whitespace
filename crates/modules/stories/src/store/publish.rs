@@ -204,7 +204,7 @@ async fn lock_signers(
     let hub_keys = hub.certified_hub_keys(&ids);
     let mut keys = Vec::with_capacity(ids.len());
     for id in &ids {
-        let Some(record) = directory.lock_device_key(conn, id).await? else {
+        let Some(record) = directory.lock_publishing_key(conn, id).await? else {
             continue;
         };
         if hub_keys.contains(id) {

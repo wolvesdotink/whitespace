@@ -172,7 +172,7 @@ pub(crate) async fn send(
     };
     let earlier = earlier(&mut tx, &comment_id).await?;
     let signer = signed.signer_key_id();
-    let standing = with.directory.lock_device_key(&mut tx, &signer).await?;
+    let standing = with.directory.lock_publishing_key(&mut tx, &signer).await?;
     let standing = signer_standing(with.hub, &signer, standing);
     let received_at = match &earlier {
         Some(earlier) if earlier.account == *account => earlier.received_at,

@@ -39,8 +39,8 @@ use crate::store::{self, KeyStanding};
 ///   [`KeyDirectory::hub_clock_at_least`] stores a reading no earlier than
 ///   a peeked one.
 ///
-/// It also implements [`ws_core::AccountCount`], and
-/// [`ws_core::AccountStanding`]: its shared lock on an
+/// It also implements [`ws_core::AccountCount`], [`ws_core::AccountSuspension`]
+/// and [`ws_core::AccountStanding`]: its shared lock on an
 /// account row conflicts with the deletion of the account, which locks the
 /// row first.
 ///
@@ -109,6 +109,24 @@ impl KeyDirectory for IdentityDirectory {
         })
     }
 
+    fn lock_publishing_key<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        key_id: &'a KeyId,
+    ) -> LookupFuture<'a, Option<DeviceKeyRecord>> {
+        Box::pin(async move {
+            let standing = self.lock_device_key(&mut *conn, key_id).await?;
+            if let Some(record) = &standing {
+                let now = self.peek_hub_clock(&mut *conn).await?;
+                let until = store::suspended_until(conn, &record.account, now).await;
+                if until.map_err(lookup_error)?.is_some() {
+                    return Err(LookupError::Busy);
+                }
+            }
+            Ok(standing)
+        })
+    }
+
     fn device_keys<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -174,6 +192,25 @@ impl ws_core::AccountStanding for IdentityDirectory {
                 .await
                 .map_err(lookup_error)
         })
+    }
+}
+
+impl ws_core::AccountSuspension for IdentityDirectory {
+    fn suspend<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        case_id: [u8; 16],
+        ends_at: UnixTime,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let suspended = store::suspend(conn, account, case_id, ends_at).await;
+            suspended.map_err(lookup_error)
+        })
+    }
+
+    fn lift<'a>(&'a self, conn: &'a mut PgConnection, case_id: [u8; 16]) -> LookupFuture<'a, ()> {
+        Box::pin(async move { store::lift(conn, case_id).await.map_err(lookup_error) })
     }
 }
 

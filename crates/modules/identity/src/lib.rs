@@ -185,7 +185,7 @@ pub use routes::{
 };
 pub use store::RESERVATION_LIFETIME_SECS;
 pub use text::parse_key_id;
-pub use verifier::IdentityVerifier;
+pub use verifier::{ACCOUNT_SUSPENDED, IdentityVerifier};
 
 /// The identity module.
 pub struct Identity {
@@ -253,6 +253,11 @@ impl Module for Identity {
                 2,
                 "deleted accounts and retired keys",
                 include_str!("../migrations/0002_deletion.sql"),
+            ),
+            Migration::new(
+                3,
+                "suspensions of accounts",
+                include_str!("../migrations/0003_suspensions.sql"),
             ),
         ]
     }

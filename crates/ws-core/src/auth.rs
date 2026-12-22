@@ -68,7 +68,7 @@ use tracing::error;
 use ws_protocol::identity::{CanonicalQuery, SIGNATURE_HEADER};
 use ws_protocol::{AccountId, KeyId};
 
-use crate::{AccountLimit, AppState, Problem, RateLimited};
+use crate::{AccountLimit, AppState, OpenToSuspended, Problem, RateLimited};
 
 /// The authentication scheme named in the `WWW-Authenticate` header of a
 /// 401 response to a request that needed a signature.
@@ -132,6 +132,8 @@ pub struct UnverifiedRequest<'a> {
     pub headers: &'a HeaderMap,
     /// The whole body.
     pub body: &'a [u8],
+    /// Whether the route takes the request from a suspended account too.
+    pub open_to_suspended: bool,
 }
 
 /// A future returned by [`RequestVerifier::verify`].
@@ -143,6 +145,11 @@ pub type VerifyFuture<'a> = Pin<Box<dyn Future<Output = Result<Caller, Problem>>
 /// check of sections 10.6 and 11 of `docs/protocol/identity.md`, including
 /// the atomic replay step, before it returns a [`Caller`]. Once it returns
 /// `Ok`, the request has been accepted and a copy of it never will be.
+///
+/// It also refuses a request of a suspended account that is not
+/// [`open_to_suspended`](UnverifiedRequest::open_to_suspended), once the
+/// signature verified. This is the only place that does, so every route
+/// that takes a [`SignedRequest`] is covered.
 ///
 /// The trait extends [`Any`], so the module that implements it can find
 /// its own verifier in the [`AppState`] by downcasting.
@@ -177,6 +184,7 @@ pub struct SignableRequest {
     /// The account budget of the route's rate limit class, if the server
     /// limits accounts for it.
     account_limit: Option<AccountLimit>,
+    open_to_suspended: bool,
 }
 
 impl SignableRequest {
@@ -204,6 +212,7 @@ impl SignableRequest {
             query: self.query(),
             headers: &self.headers,
             body: &self.body,
+            open_to_suspended: self.open_to_suspended,
         }
     }
 
@@ -269,6 +278,7 @@ impl<S: Send + Sync> FromRequest<S> for SignableRequest {
         let path = signed_path(request.version(), &uri);
         let headers = request.headers().clone();
         let account_limit = request.extensions().get::<AccountLimit>().cloned();
+        let open_to_suspended = request.extensions().get::<OpenToSuspended>().is_some();
         // Reads the whole body under the server's body limit, and answers
         // 413 above it.
         let body = Bytes::from_request(request, state)
@@ -281,6 +291,7 @@ impl<S: Send + Sync> FromRequest<S> for SignableRequest {
             headers,
             body,
             account_limit,
+            open_to_suspended,
         })
     }
 }
