@@ -641,6 +641,22 @@ export const operationTable = {
       }
     }
   },
+  "/payments/support": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/payments/support/{id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/payments/webhook": {
     "post": {
       "signed": false,

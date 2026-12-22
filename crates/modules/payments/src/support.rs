@@ -1,0 +1,382 @@
+//! How a person gives money to another. The hub stores the payment before it
+//! asks the provider for a checkout session, holds no transaction during a
+//! call, and answers the address of one session only. The README says why
+//! nobody pays twice for one payment.
+
+use axum::Json;
+use axum::extract::State;
+use serde::{Deserialize, Serialize};
+use sqlx::types::Json as Jsonb;
+use sqlx::{PgConnection, PgPool};
+use tracing::warn;
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+use ws_core::{
+    AppState, CheckoutId, CheckoutState, CreateCheckout, Currency, LimitClass, Money, PathId,
+    Problem, ProviderError, SignedRequest, Standing, begin_read_as, begin_write_on, limited,
+    no_query, parse_hex, path_id,
+};
+use ws_protocol::AccountId;
+
+use crate::error::{Code, Failure};
+use crate::onboarding::{Refusals, service, standing};
+use crate::store::{self, Recipient, clock, open_payment, seconds};
+use crate::transfers::{DAY, ask};
+use crate::words::{SupportState, Visibility};
+use crate::{PaymentService, log_word};
+
+/// The version of the words a giver states now. The README holds them.
+const WORDS: i32 = 1;
+
+/// The smallest amount in cents: section 12 of `docs/decisions/0006-money.md`.
+const MINIMUM: u32 = 200;
+
+/// How many seconds a checkout session is open: the 30 minutes that are the
+/// provider's shortest, and five for the call and for a clock that is behind.
+const OPEN_FOR: i64 = 35 * 60;
+
+pub(crate) fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::default()
+        .routes(limited(LimitClass::SupportWrite, routes!(give)))
+        .routes(limited(LimitClass::AccountRead, routes!(read_support)))
+}
+
+/// What a person gives to another.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SupportInput {
+    /// An id the client made for this payment, 32 lowercase hex digits. Use a
+    /// random one, and the same one for a repeat.
+    id: String,
+    /// The account of the person who gets the money, 32 lowercase hex digits.
+    recipient: String,
+    /// The amount in euro cents, at least 200.
+    amount: u32,
+    visibility: Visibility,
+    /// The giver is 18 or older. Only `true` is taken.
+    adult: bool,
+    /// The version of the words the giver read for this: 1.
+    words: i32,
+}
+
+#[derive(Serialize, ToSchema)]
+struct SupportCheckout {
+    /// The provider's page on which the giver pays, to open in a browser.
+    url: String,
+    /// Until when they can pay, in Unix seconds.
+    expires_at: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+struct SupportView {
+    /// The amount in euro cents.
+    amount: i64,
+    state: SupportState,
+    /// When the giver asked for it, in Unix seconds.
+    opened_at: i64,
+    /// Until when they can or could pay, in Unix seconds.
+    expires_at: i64,
+    /// When the hub entered the payment, in Unix seconds. `null` until then,
+    /// which can be a short time after the giver paid.
+    paid_at: Option<i64>,
+}
+
+/// Support a person.
+///
+/// Stores the payment and answers the provider's page to pay it on. A repeat
+/// with the same id and content answers the same page, so nobody pays twice.
+#[utoipa::path(
+    post, path = "/support", tag = "payments",
+    request_body = SupportInput,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The page to pay on.", body = SupportCheckout),
+        (status = 409, description = "`words_outdated`: the hub asks for other words. \
+            `payment_id_taken`: the id stands for another payment. `support_closed`: nobody can \
+            pay this payment any more, read its state. `support_limit_reached`: it is more than the caller can \
+            give in a day, with their open pages. `cannot_receive`: this account cannot be \
+            given this now. The hub does not say why.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`amount_too_small`. Nothing was stored.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`payments_off`: the hub has no payment provider. \
+            `provider_unavailable`: it answered no page. Repeat the request with the same id.",
+            body = Problem, content_type = "application/problem+json"),
+        Refusals,
+    ),
+)]
+async fn give(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<SupportCheckout>, Failure> {
+    let refuse = |code, detail| Err(Failure::refuse(code, detail));
+    no_query::<Code>(&signed)?;
+    let service = service(&state)?;
+    let input = serde_json::from_slice::<SupportInput>(signed.body()).ok();
+    let input = input.filter(|input| input.adult).and_then(|input| {
+        let id = Uuid::from_bytes(parse_hex(input.id.as_bytes())?);
+        let recipient = AccountId::from_bytes(parse_hex(input.recipient.as_bytes())?);
+        Some((id, recipient, input))
+    });
+    let Some((id, recipient, input)) = input else {
+        return refuse(Code::Malformed, "The body is no support by an adult.");
+    };
+    if input.words != WORDS {
+        return refuse(Code::WordsOutdated, "Show the current words first.");
+    }
+    if input.amount < MINIMUM {
+        return refuse(Code::AmountTooSmall, "It starts at 2.00 euros.");
+    }
+    let (pool, giver) = (state.pool(), signed.caller().account());
+    let (mut checkout, mut expires_at) =
+        store(&state, service, id, (&giver, &recipient), &input).await?;
+    if checkout.is_none() {
+        let params = CreateCheckout {
+            amount: Money::new(input.amount.into(), Currency::Eur),
+            transfer_group: id.to_string(),
+            expires_at,
+            success_url: service.support_page.clone(),
+            cancel_url: service.support_page.clone(),
+        };
+        let made = ask(service.provider.create_checkout(&params)).await;
+        let made = made.map_err(unavailable)?.id;
+        // Another request may have stored its session first. Then nobody
+        // learns the address of this one, so nobody can pay in it.
+        (checkout, expires_at) = sqlx::query_as(
+            "UPDATE payments.support SET \
+                 expires_at = CASE WHEN checkout_id IS NULL THEN $3 ELSE expires_at END, \
+                 checkout_id = coalesce(checkout_id, $2) \
+             WHERE payment = $1 RETURNING checkout_id, expires_at",
+        )
+        .bind(id)
+        .bind(made.as_str())
+        .bind(expires_at)
+        .fetch_one(pool)
+        .await?;
+    }
+    // Only the provider knows what became of an earlier session.
+    let checkout = CheckoutId::new(checkout.ok_or(Failure::Internal("no session is stored"))?);
+    let read = ask(service.provider.read_checkout(&checkout)).await;
+    match read.map_err(unavailable)?.state {
+        CheckoutState::Open { url } => Ok(Json(SupportCheckout { url, expires_at })),
+        CheckoutState::Unpaid | CheckoutState::Paid { .. } | CheckoutState::Expired => {
+            refuse(Code::SupportClosed, "Nobody can pay it any more.")
+        }
+    }
+}
+
+/// Read a support payment.
+///
+/// Only its giver reads it. Everybody else gets the answer of an unknown id.
+#[utoipa::path(
+    get, path = "/support/{id}", tag = "payments",
+    params(("id" = String, Path, description = "The payment, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The payment.", body = SupportView),
+        (status = 404, description = "`payment_not_found`: the caller gave no such payment.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`payments_off`: the hub has no payment provider.",
+            body = Problem, content_type = "application/problem+json"),
+        Refusals,
+    ),
+)]
+async fn read_support(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Json<SupportView>, Failure> {
+    service(&state)?;
+    no_query::<Code>(&signed)?;
+    let id = path_id(path, "A payment id is 32 lowercase hex digits.")?;
+    let caller = signed.caller().account();
+    let mut tx = begin_read_as::<Code>(state.pool(), standing(&state)?, &caller).await?;
+    let found = list(&mut tx, &caller, None, Some(Uuid::from_bytes(id)), 1).await?;
+    let unknown = Failure::refuse(Code::PaymentNotFound, "The caller gave no such payment.");
+    let found = found.into_iter().find(|found| found.gave).ok_or(unknown)?;
+    Ok(Json(SupportView {
+        amount: found.amount,
+        state: found.state(&mut tx).await?,
+        opened_at: found.opened_at,
+        expires_at: found.expires_at,
+        paid_at: found.paid_at,
+    }))
+}
+
+/// The log does not say for which payment the provider failed.
+fn unavailable(error: ProviderError) -> Failure {
+    let error = log_word(&error);
+    warn!(error, "payments: the provider answered no checkout");
+    Failure::refuse(Code::ProviderUnavailable, "Repeat it with the same id.")
+}
+
+/// Stores the payment, or finds it stored. Answers its session, or `None`
+/// if it has none and the caller may ask for one, and the session's end.
+///
+/// The rows of both accounts are locked, in one order for everybody, so
+/// the sums stand until the commit. Every refusal but the giver's own cap
+/// and id is the same one: it must not tell of a block, of what the
+/// recipient set up, or of what they got today.
+async fn store(
+    state: &AppState,
+    service: &PaymentService,
+    id: Uuid,
+    (giver, recipient): (&AccountId, &AccountId),
+    input: &SupportInput,
+) -> Result<(Option<String>, i64), Failure> {
+    let missing = Failure::Internal("the app has no block check");
+    let blocks = state.block_check().ok_or(missing)?;
+    let refused = || Failure::refuse(Code::CannotReceive, "It cannot be given this now.");
+    let (pool, standing) = (state.pool(), standing(state)?);
+    let now = clock(pool).await?;
+    let (mut tx, other) = begin_write_on::<Code>(pool, standing, giver, recipient).await?;
+    if other != Standing::Active || giver == recipient {
+        return Err(refused());
+    }
+    let rows: Vec<(Vec<u8>, Uuid, bool)> = sqlx::query_as(
+        "INSERT INTO payments.payees AS p (account) \
+         SELECT account FROM unnest($1::bytea[]) AS account ORDER BY account \
+         ON CONFLICT (account) DO UPDATE SET account = EXCLUDED.account \
+         RETURNING account, payee, state = 'enabled'",
+    )
+    .bind([giver, recipient].map(|a| a.as_bytes().to_vec()))
+    .fetch_all(&mut *tx)
+    .await?;
+    let row = |of: &AccountId| rows.iter().find(|(a, ..)| a == &of.as_bytes()[..]);
+    let (Some(&(_, giver_row, _)), Some(&(_, payee, enabled))) = (row(giver), row(recipient))
+    else {
+        return Err(Failure::Internal("an account has no row"));
+    };
+
+    let (to, amount) = (Recipient::Account(*recipient), input.amount.into());
+    let same = open_payment(&mut tx, id, to, Money::new(amount, Currency::Eur), now).await?;
+    // A session keeps its end. Without one, this is a new attempt.
+    let (as_stored, checkout, end): (bool, Option<String>, i64) = sqlx::query_as(
+        "INSERT INTO payments.support AS s (payment, giver, visibility, words, expires_at) \
+         VALUES ($1, $2, $3::jsonb #>> '{}', $4, $5) ON CONFLICT (payment) DO UPDATE SET \
+             expires_at = CASE WHEN s.checkout_id IS NULL \
+                 THEN EXCLUDED.expires_at ELSE s.expires_at END \
+         RETURNING giver = $2 AND visibility = $3::jsonb #>> '{}', checkout_id, expires_at",
+    )
+    .bind(id)
+    .bind(giver_row)
+    .bind(Jsonb(input.visibility))
+    .bind(WORDS)
+    .bind(seconds(now).saturating_add(OPEN_FOR))
+    .fetch_one(&mut *tx)
+    .await?;
+    if !same || !as_stored {
+        let detail = "The id stands for another payment.";
+        return Err(Failure::refuse(Code::PaymentIdTaken, detail));
+    }
+    if checkout.is_some() {
+        return Ok((checkout, end));
+    }
+
+    // What was paid, and what can still be paid: a session until the
+    // provider says that it ended, and a call that may be under way.
+    let (given, received): (bool, bool) = sqlx::query_as(
+        "SELECT coalesce(sum(p.amount) FILTER (WHERE s.giver = $1), 0) <= $3, \
+                coalesce(sum(p.amount) FILTER (WHERE p.payee = $2), 0) <= $4 \
+         FROM payments.support s JOIN payments.payments p ON p.id = s.payment \
+         WHERE (s.giver = $1 OR p.payee = $2) AND s.expires_at > $5 - $6 AND NOT s.ended \
+             AND (s.checkout_id IS NOT NULL OR p.charge_id IS NOT NULL OR s.expires_at > $5)",
+    )
+    .bind(giver_row)
+    .bind(payee)
+    .bind(i64::from(service.giver_cap))
+    .bind(i64::from(service.recipient_cap))
+    .bind(seconds(now))
+    .bind(DAY)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !given {
+        let detail = "The caller reached the limit of a day.";
+        return Err(Failure::refuse(Code::SupportLimitReached, detail));
+    }
+    let blocked = blocks.blocked_between(&mut tx, giver, recipient).await?;
+    if blocked || !enabled || !received {
+        return Err(refused());
+    }
+    tx.commit().await?;
+    Ok((None, end))
+}
+
+/// Stores that a session ended without a payment. The worker has nothing
+/// left to do for it.
+pub(crate) async fn end(pool: &PgPool, checkout: &CheckoutId) -> Result<(), sqlx::Error> {
+    let end = "UPDATE payments.support SET ended = true, next_try = NULL WHERE checkout_id = $1";
+    let end = sqlx::query(end).bind(checkout.as_str());
+    end.execute(pool).await.map(|_| ())
+}
+
+/// One support payment as one of its two sides may know it.
+#[derive(Deserialize)]
+pub(crate) struct Support {
+    pub(crate) id: Uuid,
+    /// Whether the account that asked is the giver, not the recipient.
+    pub(crate) gave: bool,
+    /// The account on the other side in hex, or `None` if it is deleted or
+    /// is a giver who chose to stay unnamed.
+    pub(crate) other: Option<String>,
+    pub(crate) amount: i64,
+    pub(crate) currency: String,
+    pub(crate) visibility: Visibility,
+    pub(crate) words: i32,
+    pub(crate) opened_at: i64,
+    pub(crate) expires_at: i64,
+    pub(crate) paid_at: Option<i64>,
+    charge_id: Option<String>,
+    checkout_id: Option<String>,
+    ended: bool,
+}
+
+impl Support {
+    pub(crate) async fn state(&self, conn: &mut PgConnection) -> Result<SupportState, sqlx::Error> {
+        Ok(if self.charge_id.is_some() {
+            store::book(conn, self.id).await?.supporter_state()
+        } else if self.ended || self.checkout_id.is_none() {
+            SupportState::Ended
+        } else {
+            SupportState::Open
+        })
+    }
+}
+
+/// At most `limit` support payments of `account` with an id after `after`, or
+/// `only` the one with this id, in the order of their ids: those it gave, and
+/// those it got that are paid.
+pub(crate) async fn list(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: Option<Uuid>,
+    only: Option<Uuid>,
+    limit: i64,
+) -> Result<Vec<Support>, sqlx::Error> {
+    let rows: Vec<Jsonb<Support>> = sqlx::query_scalar(
+        "SELECT to_jsonb(s) || to_jsonb(p) || jsonb_build_object( \
+             'gave', s.giver = me.payee, 'paid_at', charge.entered_at, \
+             'other', CASE WHEN s.giver = me.payee THEN encode(r.account, 'hex') \
+                 WHEN s.visibility <> 'unnamed' THEN encode(g.account, 'hex') END) \
+         FROM payments.payees me \
+         JOIN payments.payments p ON p.id IN ( \
+             SELECT payment FROM payments.support WHERE giver = me.payee \
+             UNION ALL SELECT id FROM payments.payments WHERE payee = me.payee) \
+         JOIN payments.support s ON s.payment = p.id \
+         JOIN payments.payees g ON g.payee = s.giver \
+         JOIN payments.payees r ON r.payee = p.payee \
+         LEFT JOIN payments.entries charge ON charge.payment_id = p.id AND charge.kind = 'charge' \
+         WHERE me.account = $1 AND ($2 IS NULL OR p.id > $2) AND ($3 IS NULL OR p.id = $3) \
+             AND (s.giver = me.payee OR charge.id IS NOT NULL) \
+         ORDER BY p.id LIMIT $4",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(after)
+    .bind(only)
+    .bind(limit)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().map(|Jsonb(row)| row).collect())
+}
