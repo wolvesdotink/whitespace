@@ -76,20 +76,26 @@ impl Site {
         assert!(opened.await.unwrap());
         let now = i64::try_from(START).unwrap();
         self.provider.set_time(now);
-        let checkout = CreateCheckout {
-            amount: eur(1000),
-            transfer_group: id.to_string(),
-            expires_at: now + 3600,
-            success_url: String::new(),
-            cancel_url: String::new(),
-        };
-        let checkout = self.provider.create_checkout(&checkout).await.unwrap().id;
+        let checkout = self.checkout(&id.to_string()).await;
         let charge = self.provider.complete_checkout(&checkout).unwrap();
         Paid {
             id,
             checkout,
             charge,
         }
+    }
+
+    /// An open checkout of 10.00 euros.
+    pub async fn checkout(&self, transfer_group: &str) -> CheckoutId {
+        let checkout = CreateCheckout {
+            amount: eur(1000),
+            transfer_group: transfer_group.to_owned(),
+            expires_at: i64::try_from(START).unwrap() + 3600,
+            success_url: String::new(),
+            cancel_url: String::new(),
+        };
+        let checkout = self.provider.create_checkout(&checkout).await;
+        checkout.unwrap().id
     }
 
     pub async fn transfers(&self, payment: Uuid) -> Vec<Transfer> {

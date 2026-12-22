@@ -132,23 +132,6 @@ async fn an_event_the_ledger_does_not_need_is_done(pool: PgPool) {
         DONE,
         "another kind",
     );
-    is(
-        &tell(&site, paid_nothing(&site).await).await,
-        DONE,
-        "unpaid",
-    );
-}
-
-/// The end of a checkout nobody paid.
-async fn paid_nothing(site: &Site) -> WebhookEvent {
-    let checkout = ws_core::CreateCheckout {
-        amount: eur(1000),
-        transfer_group: "nobody".to_owned(),
-        expires_at: i64::try_from(common::START).unwrap() + 3600,
-        success_url: String::new(),
-        cancel_url: String::new(),
-    };
-    let checkout = site.provider.create_checkout(&checkout).await.unwrap();
-    site.provider.expire_checkout(&checkout.id).await.unwrap();
-    WebhookEvent::CheckoutChanged(checkout.id)
+    let unpaid = WebhookEvent::CheckoutChanged(site.checkout("nobody").await);
+    is(&tell(&site, unpaid).await, DONE, "a checkout nobody paid");
 }

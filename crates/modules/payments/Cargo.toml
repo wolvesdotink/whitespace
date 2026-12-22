@@ -13,6 +13,7 @@ axum = { workspace = true, features = ["json"] }
 serde.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "time"] }
 tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true

@@ -75,7 +75,8 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
 ///
 /// It holds no comment reviewer: the worker adds the one its settings name
 /// ([`config::comment_reviewer`]). Without one, the review of comments
-/// does nothing and comments wait.
+/// does nothing and comments wait. It holds no `ws_payments::PaymentService`
+/// either, since no live payment provider exists yet: no transfer is sent.
 pub fn handler_state(pool: PgPool) -> AppState {
     AppState::new(pool)
         .with_account_standing(ws_identity::IdentityDirectory::new())

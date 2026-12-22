@@ -20,7 +20,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use ws_core::{BasisPoints, Charge, Dispute, DisputeStatus, Money, Refund, RefundStatus, Transfer};
+use ws_core::{
+    BasisPoints, Charge, ChargeId, ConnectedAccountId, CreateTransfer, Currency, Dispute,
+    DisputeStatus, Money, Refund, RefundStatus, Transfer,
+};
 
 use crate::store::Seen;
 use crate::words::Account::{
@@ -34,6 +37,15 @@ pub const INTENT_METADATA: &str = "intent";
 /// How many seconds after its charge a payment's first transfer waits: seven
 /// days to stop it on an early fraud (section 8 of the decision).
 const TRANSFER_DELAY: i64 = 7 * 24 * 60 * 60;
+
+/// How many seconds after it stored `sent` the worker calls again under the
+/// same key when it finds no transfer. The provider keeps a key for 24 hours.
+const SAME_KEY: i64 = 30 * 60;
+
+/// How many seconds after it stored `sent` the worker takes a transfer it
+/// does not find for one that was not made: an hour after the last call
+/// under the attempt's key.
+const NOT_MADE: i64 = SAME_KEY + 60 * 60;
 
 /// One entry of the ledger, in the payment's currency.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,14 +92,28 @@ pub(crate) struct Intent {
     id: Uuid,
     amount: i64,
     state: State,
+    /// How often the hub began to call the provider for it.
+    attempt: i32,
+    /// When the current attempt began.
+    sent_at: i64,
     due_at: i64,
     /// The transfer, once its entry is written.
     transfer_id: Option<String>,
+    /// Since when the transfer has to go back.
+    reverse_from: Option<i64>,
+}
+
+/// A call to the provider that sends an intent.
+pub(crate) struct Order {
+    intent: Uuid,
+    attempt: i32,
+    pub(crate) call: CreateTransfer,
 }
 
 /// One payment with everything the hub knows about it.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Book {
+    id: Uuid,
     /// `None` for support to the platform.
     payee: Option<Uuid>,
     amount: i64,
@@ -127,6 +153,77 @@ impl Book {
             self.settle(now);
         }
     }
+
+    // What the worker does. The provider is called between two of these.
+
+    /// Begins an attempt to send a scheduled intent, and answers the call to
+    /// make. `None` means that something else got to the intent first.
+    pub(crate) fn send(&mut self, id: Uuid, to: &ConnectedAccountId, now: i64) -> Option<Order> {
+        let intent = self.intent_in(id, State::Scheduled)?;
+        intent.state = State::Sent;
+        intent.attempt = intent.attempt.saturating_add(1);
+        intent.sent_at = now;
+        self.order(id, to)
+    }
+
+    /// The call that sends an intent, the same for the whole attempt.
+    fn order(&self, id: Uuid, to: &ConnectedAccountId) -> Option<Order> {
+        let intent = self.intents.iter().find(|i| i.id == id)?;
+        let currency = Currency::from_code(&self.currency)?;
+        Some(Order {
+            intent: id,
+            attempt: intent.attempt,
+            call: CreateTransfer {
+                amount: Money::new(intent.amount.unsigned_abs(), currency),
+                destination: to.clone(),
+                source_transaction: ChargeId::new(self.charge_id.clone()?),
+                transfer_group: self.id.to_string(),
+                idempotency_key: format!("transfer-{id}-{}", intent.attempt),
+                metadata: vec![(INTENT_METADATA.to_owned(), id.to_string())],
+            },
+        })
+    }
+
+    /// The provider listed the payment's transfers at `listed`, and none is
+    /// of this `sent` intent. Answers the attempt's call if it is to be made
+    /// again.
+    pub(crate) fn not_listed(
+        &mut self,
+        id: Uuid,
+        to: Option<&ConnectedAccountId>,
+        listed: i64,
+    ) -> Option<Order> {
+        // The payee is to get nothing now, or has it from another transfer.
+        let given_back = self.given_back_by().is_some();
+        let stopped = given_back || self.is_undecided() || self.kept().is_some();
+        let intent = self.intent_in(id, State::Sent)?;
+        let age = listed.saturating_sub(intent.sent_at);
+        if age >= NOT_MADE {
+            intent.state = State::Scheduled;
+            self.settle(listed);
+            return None;
+        }
+        if age >= SAME_KEY || stopped {
+            return None;
+        }
+        self.order(id, to?)
+    }
+
+    /// The provider refused this attempt.
+    pub(crate) fn refused(&mut self, order: &Order, now: i64) {
+        let intent = self.intent_in(order.intent, State::Sent);
+        if let Some(intent) = intent.filter(|i| i.attempt == order.attempt) {
+            intent.state = State::Failed;
+            self.settle(now);
+        }
+    }
+
+    fn intent_in(&mut self, id: Uuid, state: State) -> Option<&mut Intent> {
+        let mut intents = self.intents.iter_mut();
+        intents.find(|i| i.id == id && i.state == state)
+    }
+
+    // What the provider says.
 
     /// Enters a charge once its fee is known. Before that it only notes
     /// which charge pays for the payment.
@@ -351,14 +448,11 @@ impl Book {
         let back = by.is_some();
         self.settle_shares(by.as_deref());
         self.settle_excess();
-        // A lost dispute or a failed refund that did not give the charge
-        // back is for staff to decide, and the money waits until then.
-        let undecided = |stage: &Stage| match stage {
-            Stage::Pending | Stage::Failed | Stage::Inquiry | Stage::Open | Stage::Lost => true,
-            Stage::Taken | Stage::InquiryClosed | Stage::Won => false,
+        let waiting = if self.is_undecided() {
+            State::Held
+        } else {
+            State::Scheduled
         };
-        let held = self.claims.values().any(undecided);
-        let waiting = if held { State::Held } else { State::Scheduled };
         for intent in &mut self.intents {
             intent.state = match intent.state {
                 State::Scheduled | State::Held | State::Failed if back => State::Cancelled,
@@ -369,7 +463,22 @@ impl Book {
         if !back {
             self.pay_the_rest(waiting, now);
         }
+        let due: Vec<String> = self.to_reverse().map(str::to_owned).collect();
+        for intent in &mut self.intents {
+            let asked = intent.transfer_id.as_ref().is_some_and(|t| due.contains(t));
+            intent.reverse_from = asked.then(|| intent.reverse_from.unwrap_or(now));
+        }
         self.look_for_staff(back);
+    }
+
+    /// Whether a refund or a dispute keeps the money waiting. A lost dispute
+    /// or a failed refund that did not give the charge back is for staff to
+    /// decide, and the money waits until then.
+    fn is_undecided(&self) -> bool {
+        self.claims.values().any(|stage| match stage {
+            Stage::Pending | Stage::Failed | Stage::Inquiry | Stage::Open | Stage::Lost => true,
+            Stage::Taken | Stage::InquiryClosed | Stage::Won => false,
+        })
     }
 
     /// The platform takes over the fee and returns the commission when the
@@ -442,8 +551,11 @@ impl Book {
                 id: Uuid::now_v7(),
                 amount: rest,
                 state: waiting,
+                attempt: 0,
+                sent_at: 0,
                 due_at: now.saturating_add(if first { TRANSFER_DELAY } else { 0 }),
                 transfer_id: None,
+                reverse_from: None,
             });
         }
     }
@@ -548,7 +660,7 @@ impl Book {
 
     /// The transfers the payee must not keep and that have not gone back:
     /// each one of a charge given back, and a second one of any other.
-    pub(crate) fn to_reverse(&self) -> impl Iterator<Item = &str> {
+    fn to_reverse(&self) -> impl Iterator<Item = &str> {
         let back = self.given_back_by().is_some();
         let kept = self.kept().filter(|_| !back);
         let due = self.intents.iter().filter(move |i| Some(i.id) != kept);

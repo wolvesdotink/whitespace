@@ -4,8 +4,8 @@
 //! [`open_payment`] stores a payment before the supporter pays, [`apply`]
 //! brings it to what the provider says of one of its objects, and two more
 //! functions enter what moves the platform's balance beside the payments.
-//! `POST /payments/webhook` hears from the provider what changed. See the
-//! README.
+//! `POST /payments/webhook` hears from the provider what changed, and a task
+//! of the worker sends the transfers. See the README.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -31,23 +31,25 @@
 
 mod book;
 mod store;
+mod transfers;
 mod webhook;
 mod words;
 
 use std::sync::Arc;
 
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AppState, CommissionRate, Migration, Module, PaymentProvider, ProviderError};
+use ws_core::{AppState, CommissionRate, Migration, Module, PaymentProvider, ProviderError, Task};
 
 pub use book::INTENT_METADATA;
 pub use store::{
     Error, Outcome, Recipient, Seen, apply, apply_balance_transaction, apply_platform_payout,
-    open_payment,
+    connect_account, needs_staff, open_payment,
 };
+pub use transfers::transfer_step;
 
 /// What a hub needs to take payments. The binary puts it into the
 /// [`AppState`] with [`AppState::with_extension`]. Without one the hub takes
-/// none: the webhook answers `payments_off`.
+/// none: the webhook answers `payments_off` and the worker sends nothing.
 ///
 /// No other module can name this type, so none can reach the provider.
 #[derive(Clone)]
@@ -75,15 +77,19 @@ impl Module for Payments {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "ledger",
-            include_str!("../migrations/0001_ledger.sql"),
-        )]
+        let transfers = include_str!("../migrations/0002_transfers.sql");
+        vec![
+            Migration::new(1, "ledger", include_str!("../migrations/0001_ledger.sql")),
+            Migration::new(2, "transfers", transfers),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
         webhook::router()
+    }
+
+    fn tasks(&self) -> Vec<Task> {
+        vec![transfers::task()]
     }
 }
 
