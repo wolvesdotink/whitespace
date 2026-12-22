@@ -10,7 +10,7 @@ pub use ws_process::config::*;
 
 use ws_core::AppState;
 pub use ws_moderation::ContactRetention;
-use ws_phone_push::ApplePush;
+use ws_phone_push::{ApplePush, GooglePush};
 use ws_reviewer_http::{HttpReviewer, InvalidSetting};
 use ws_web_push::WebPush;
 use zeroize::Zeroizing;
@@ -70,7 +70,7 @@ pub fn contact_retention(vars: &Vars<'_>) -> Result<ContactRetention, ConfigErro
 /// worker sends with them. The API server checks addresses with them, and
 /// refuses a device of a kind without one.
 #[derive(Debug)]
-pub struct PushSenders(Option<WebPush>, Option<ApplePush>);
+pub struct PushSenders(Option<WebPush>, Option<ApplePush>, Option<GooglePush>);
 
 impl PushSenders {
     /// Reads the settings of every sender.
@@ -80,22 +80,32 @@ impl PushSenders {
     /// If a sender has only a part of its settings, or one it cannot use.
     /// No error quotes a value.
     pub fn from_vars(vars: &Vars<'_>) -> Result<Self, ConfigError> {
-        let apple = ApplePush::from_vars(|var| vars.get(var)).map_err(|err| ConfigError {
+        let refused = |err: ws_phone_push::InvalidSetting| ConfigError {
             var: err.var,
             reason: err.reason.to_owned(),
-        })?;
-        Ok(Self(web_push(vars)?, apple))
+        };
+        let apple = ApplePush::from_vars(|var| vars.get(var)).map_err(refused)?;
+        let google = GooglePush::from_vars(|var| vars.get(var)).map_err(refused)?;
+        Ok(Self(web_push(vars)?, apple, google))
     }
 
     /// Adds the senders to `state`, and logs which there are.
     pub fn install(self, mut state: AppState) -> AppState {
-        let (browsers, iphones) = (self.0.is_some(), self.1.is_some());
-        tracing::info!(browsers, iphones, "which devices this hub can wake");
+        let (browsers, iphones, androids) = (self.0.is_some(), self.1.is_some(), self.2.is_some());
+        tracing::info!(
+            browsers,
+            iphones,
+            androids,
+            "which devices this hub can wake"
+        );
         if let Some(web) = self.0 {
             state = state.with_push_provider(web);
         }
         if let Some(apple) = self.1 {
             state = state.with_push_provider(apple);
+        }
+        if let Some(google) = self.2 {
+            state = state.with_push_provider(google);
         }
         state
     }
