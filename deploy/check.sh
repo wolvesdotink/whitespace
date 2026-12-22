@@ -1,7 +1,7 @@
 #!/bin/bash
 # Says what is overdue on this server and posts it to ALERT_URL: a service
-# or a background step that failed, a backup older than a day, a certificate
-# close to its end.
+# or a background step that failed, a volume that fills up, a backup older
+# than a day, a certificate close to its end.
 # Exits with 1 then, so `systemctl --failed` shows it too.
 set -uo pipefail
 # shellcheck source=site.example.env
@@ -15,7 +15,7 @@ before() { [ "${1:-0}" -lt $((now + $2 * 3600)) ]; }
 mapfile -t failed < <(systemctl list-units --failed --plain --no-legend | awk '$1 != "whitespace-check.service" { print $1 }')
 [ ${#failed[@]} -eq 0 ] || late+=("failed: ${failed[*]}")
 # systemd never calls a service failed that it starts again and again.
-for unit in ws@api ws@worker caddy postgresql@19-main nftables whitespace-{files,database}-backup.timer; do
+for unit in ws@api ws@worker caddy postgresql@19-main nftables whitespace-{files-backup,database-backup,cases}.timer; do
   systemctl is-enabled -q "$unit" 2>/dev/null || continue
   since=$(date -d "$(systemctl show -P ActiveEnterTimestamp "$unit")" +%s) restarts=$(systemctl show -P NRestarts "$unit")
   if ! systemctl is-active -q "$unit"; then
@@ -25,6 +25,10 @@ for unit in ws@api ws@worker caddy postgresql@19-main nftables whitespace-{files
   fi
 done
 
+if [ -d /srv/whitespace ]; then
+  full=$(df --output=pcent /srv/whitespace | tr -dc 0-9)
+  [ "$full" -le 80 ] || late+=("the volume is ${full:-an unknown} percent full")
+fi
 if [ -d /etc/whitespace/certificates ]; then
   for role in media directory grant; do
     # Ten days before the end: a third of a certificate's 30.
