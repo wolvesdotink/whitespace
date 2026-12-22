@@ -29,7 +29,7 @@ use crate::store::Seen;
 use crate::words::Account::{
     CommissionEarned, FeesPlatform, Losses, PlatformBank, ProviderBalance, RefundsOwed,
 };
-use crate::words::{Account, Kind, Stage, State};
+use crate::words::{Account, Kind, Stage, State, SupportState};
 
 /// The metadata key under which a transfer carries the id of its intent.
 pub const INTENT_METADATA: &str = "intent";
@@ -124,6 +124,10 @@ pub(crate) struct Book {
     /// The refunds and disputes by their ids, with the furthest stage seen.
     pub(crate) claims: BTreeMap<String, Stage>,
     pub(crate) intents: Vec<Intent>,
+    /// Whether an account of the payment is deleted by now.
+    left: bool,
+    /// Whether the hub refunds the charge, because it landed after that.
+    pub(crate) give_back: bool,
     /// Why a person must look at the payment.
     #[serde(skip)]
     pub(crate) staff: Option<&'static str>,
@@ -233,6 +237,7 @@ impl Book {
             return self.tell("the charge is not of the payment's amount");
         }
         let id = charge.id.as_str();
+        self.give_back |= self.left && self.charge_id.is_none();
         if self.charge_id.get_or_insert_with(|| id.to_owned()) != id {
             return self.tell("the payment has a second charge");
         }
@@ -472,14 +477,16 @@ impl Book {
         self.look_for_staff(back);
     }
 
-    /// Whether a refund or a dispute keeps the money waiting. A lost dispute
-    /// or a failed refund that did not give the charge back is for staff to
-    /// decide, and the money waits until then.
+    /// Whether a refund, also one the hub has yet to ask for, or a dispute
+    /// keeps the money waiting. A lost dispute or a failed refund that did not
+    /// give the charge back is for staff to decide, and the money waits until
+    /// then.
     fn is_undecided(&self) -> bool {
-        self.claims.values().any(|stage| match stage {
+        let undecided = self.claims.values().any(|stage| match stage {
             Stage::Pending | Stage::Failed | Stage::Inquiry | Stage::Open | Stage::Lost => true,
             Stage::Taken | Stage::InquiryClosed | Stage::Won => false,
-        })
+        });
+        undecided || self.give_back
     }
 
     /// The platform takes over the fee and returns the commission when the
@@ -582,6 +589,26 @@ impl Book {
     }
 
     // What the book says.
+
+    /// What a supporter reads about a payment whose charge is entered.
+    pub(crate) fn supporter_state(&self) -> SupportState {
+        let mut stages = self.claims.values();
+        if stages.any(|stage| matches!(stage, Stage::Inquiry | Stage::Open)) {
+            return SupportState::Disputed;
+        }
+        let back = self.entries.iter().fold(0, |back: i64, e| match e.kind {
+            Kind::Refund | Kind::RefundSettled | Kind::Dispute => back.saturating_add(e.amount),
+            Kind::RefundFailed | Kind::DisputeWon => back.saturating_sub(e.amount),
+            _ => back,
+        });
+        if back <= 0 {
+            SupportState::Paid
+        } else if back < self.amount {
+            SupportState::PartlyGivenBack
+        } else {
+            SupportState::GivenBack
+        }
+    }
 
     /// The account in which the payment's money stands.
     fn main(&self) -> Account {
@@ -752,7 +779,7 @@ impl Book {
         *furthest = stage.max(*furthest);
     }
 
-    fn tell(&mut self, why: &'static str) {
+    pub(crate) fn tell(&mut self, why: &'static str) {
         self.staff.get_or_insert(why);
     }
 }
@@ -814,6 +841,8 @@ mod tests {
                 entries: Vec::new(),
                 claims: BTreeMap::new(),
                 intents: vec![intent(State::Confirmed, paid), sent],
+                left: false,
+                give_back: false,
                 staff: None,
             };
             let order = book.not_listed(id, Some(&payee), listed);

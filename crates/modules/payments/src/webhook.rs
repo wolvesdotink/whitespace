@@ -17,7 +17,7 @@ use ws_core::{
 };
 
 use crate::store::{self, Error, Outcome, Seen, apply, apply_platform_payout};
-use crate::{PaymentService, log_word, payees};
+use crate::{PaymentService, log_word, payees, support};
 
 /// The largest event the hub reads. An event names one object and takes a
 /// few kilobytes.
@@ -169,9 +169,8 @@ async fn hear(
             let checkout = provider.read_checkout(id).await?;
             let charge = match checkout.state {
                 CheckoutState::Paid { charge_id } => provider.read_charge(&charge_id).await?,
-                CheckoutState::Open { .. } | CheckoutState::Unpaid | CheckoutState::Expired => {
-                    return Ok(());
-                }
+                CheckoutState::Expired => return Ok(support::end(pool, id).await?),
+                CheckoutState::Open { .. } | CheckoutState::Unpaid => return Ok(()),
             };
             let settled = charge.settled.is_some();
             let seen = Seen::Charge(charge);
