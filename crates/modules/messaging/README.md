@@ -2,7 +2,7 @@
 
 The messaging module: MLS key packages, the commits and messages of each group and the queue of each device, in the Postgres schema `messaging`. It is build steps 3 and 5 of the messaging protocol (section 19 of `docs/protocol/messaging.md`). A device publishes key packages, and another account's device fetches them to start a conversation. It creates a group and changes it by commits. The hub checks each commit, takes one per epoch, and puts it and its welcome into the queues of the devices, which read and acknowledge them. A device sends encrypted messages, which go the same way.
 
-The module uses `ws-mls` to check key packages and to decide what a group takes. It depends on no other module crate and reads no other module's tables. It asks for the standing of an account through `AccountStanding` of ws-core, for a block through `BlockCheck`, and for device keys through `KeyDirectory`.
+The module uses `ws-mls` to check key packages and to decide what a group takes. It depends on no other module crate and reads no other module's tables. It asks for the standing of an account through `AccountStanding` of ws-core, for a block through `BlockCheck`, for device keys through `KeyDirectory`, and for the tag on a message through `MessageTagger`: the franking key stays in the hub binary.
 
 ## Routes
 
@@ -96,7 +96,7 @@ The handlers of a deletion and of a revocation run after it committed. They take
 
 ## What the tables tell
 
-Somebody who reads the database sees which device of which account is in which group, which two accounts share a direct chat, the epoch of a group, and for each queue what waits in it, for which group, how large it is and when the hub received it. A commit names its sender in clear, and the row of a message its account and device. This is what section 3 of the protocol admits. No table says when a device fetched or acknowledged.
+Somebody who reads the database sees which device of which account is in which group, which two accounts share a direct chat, the epoch of a group, and for each queue what waits in it, for which group, how large it is and when the hub received it. A commit names its sender in clear, and the row of a message its account and device. This is what section 3 of the protocol admits. The tag of a message adds nothing for a reader without the franking key: it looks like random bytes, and it is the same for every device that gets the message. No table says when a device fetched or acknowledged.
 
 A welcome holds the tree of its epoch, at most 2 MiB and measured at 1.5 MB for 100 members, which names every account in the group.
 
@@ -139,7 +139,9 @@ The `messaging` section of the account export lists each group that has a device
 - **A commit is checked without a lock and stored only if the group is still at the revision it was checked at.** The loser of two commits did its work for nothing. Rejected: parsing under the lock of the group, which makes each queue the commit touches wait for a check of tens of milliseconds.
 - **The size of a queue stands in its row.** Rejected: counting the entries, up to 10,000 for each of 100 devices with every message.
 - **One account sends 60 messages a minute to one group and 300 to all.** The hub's limiter keeps a second budget, a fifth of the account's, for the group in the path. Rejected: a column with the time of the last message, which would tell a reader of the database when each member last wrote.
-- **The hub keeps who sent a message, and makes no tag for reports yet.** The receiver needs the sender to check the message (section 9.2). The commitment and the epoch are inside the message, so with the sender the row holds all that the tag of step 6 covers, and a message that still waits then can get one. Rejected: a copy of the commitment.
+- **A message gets its tag in the statement that sets its time.** So the tag covers the time the device reads, and a message without a tag is never committed. Rejected: the time read first and the tag stored with the message, which holds the hub clock while the entries are written.
+- **An entry does not repeat the epoch and the commitment the tag covers.** The hub took the message only with the epoch of the group, and both stand in the message in clear. Rejected: a copy beside it, which could differ from what the device decrypts.
+- **A message from before the tags has none, and its entry says so by leaving `tag` out.** No app sent messages then. Rejected: tagging it at the upgrade, code that would run once and for nobody.
 - **What several devices get is stored once, and each queue points to it.** Rejected: a copy for each device, which writes a commit of 1 MiB up to 100 times.
 - **The tree of an epoch is a column of the welcome that leads to it.** So it is there as long as a device can need it, and goes with the last such device. Rejected: a table of trees by group and epoch, with a rule of its own for when a tree goes.
 - **The tree travels in JSON as base64url, as every MLS message here.** At 100 leaves it is about 2 MB instead of 1.5, once for each group a device joins. Rejected: the bare bytes, which need a new kind of answer in the client.
@@ -159,6 +161,6 @@ The `messaging` section of the account export lists each group that has a device
 
 - The limit of 2 fetches per source account per target device per day (section 6.4). It needs a design that works across hub processes and does not record who asks for whom. Until then one account can fetch 50 times at once and then once every 72 seconds, and each fetch takes one regular package of every device of the target. It empties a device with 10 packages in 10 requests and one with 100 in about an hour. Every add after that uses the last-resort package, whose key does not change between uses, until the device publishes again.
 - The setting of who may start a conversation (section 7.2).
-- The tag that makes a message reportable (section 12.2), which comes with step 6 and the franking key. No app sends messages before that. A message that a device fetched without a tag can never be reported, and its app would have to say: "This message was sent before messages could be reported."
+- The report of a message (step 12 of the protocol). The hub can check a tag, and no route asks it to.
 - A way to leave for an account whose only device in the group fell behind: its proposals name an epoch that has passed. It leaves after somebody added it again (section 7.7).
 - The exception to the block check for an account whose last device was removed after its revocation (section 7.7).
