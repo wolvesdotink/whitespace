@@ -2,7 +2,8 @@
 //! clean copy a device uploads, and repackages it for streaming.
 //!
 //! The crate answers either a description of the file or a refusal with a
-//! code. It decodes no frame.
+//! code. It decodes no frame. The client core calls [`clean_copy`]; the
+//! media module runs [`repackage`] in the hub.
 //!
 //! # Four entry points
 //!

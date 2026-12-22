@@ -5,6 +5,9 @@ use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
 
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
 use crate::money::{
     BalanceTransactionId, ChargeId, CheckoutId, ConnectedAccountId, Currency, DisputeId, Money,
     PayoutId, ProviderError, RefundId, TransferId, TransferReversalId, WebhookEventId,
@@ -14,14 +17,17 @@ use crate::money::{
 pub type ProviderFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, ProviderError>> + Send + 'a>>;
 
-/// The status of a connected account at the provider.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// Whether an account at the provider can receive money, or what is missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum AccountStatus {
-    /// Onboarding is not complete.
+    /// The provider waits for details, for which it asks behind a link.
     Pending,
+    /// The provider checks what the owner gave, who can only wait.
+    InReview,
     /// The account can receive transfers and payouts.
     Enabled,
-    /// The provider restricted or disabled the account.
+    /// The provider closed the account, and no link helps.
     Disabled,
 }
 
@@ -30,8 +36,11 @@ pub enum AccountStatus {
 pub struct ConnectedAccount {
     /// The account id.
     pub id: ConnectedAccountId,
-    /// Its status.
+    /// Its status. One the hub does not know counts as `InReview`, so no
+    /// money is promised to it.
     pub status: AccountStatus,
+    /// What the creator passed, if the hub created it.
+    pub reference: Option<String>,
 }
 
 /// Whose balance at the provider a call reads or pays out.
@@ -329,6 +338,8 @@ pub enum WebhookEvent {
     RefundChanged(RefundId),
     /// A dispute or an inquiry was opened, was decided, or moved money.
     DisputeChanged(DisputeId),
+    /// A connected account changed, or left the platform.
+    AccountChanged(ConnectedAccountId),
     /// A payout was paid or failed.
     PayoutChanged {
         /// Whose payout it is, which reading it needs.
@@ -387,10 +398,12 @@ pub struct VerifiedWebhook {
 pub trait PaymentProvider: Any + Send + Sync + 'static {
     /// Creates a connected account for `country` (ISO 3166-1 alpha-2). The
     /// provider pays nothing out of it by itself: the hub starts each payout
-    /// with [`create_payout`](Self::create_payout).
+    /// with [`create_payout`](Self::create_payout). `reference` stays with
+    /// the account, so the hub finds it again when the answer gets lost.
     fn create_connected_account<'a>(
         &'a self,
         country: &'a str,
+        reference: &'a str,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, ConnectedAccountId>;
     /// Reads the connected account.
@@ -398,7 +411,14 @@ pub trait PaymentProvider: Any + Send + Sync + 'static {
         &'a self,
         id: &'a ConnectedAccountId,
     ) -> ProviderFuture<'a, ConnectedAccount>;
-    /// Creates an onboarding link for a connected account.
+    /// Lists the connected accounts created after `created_after`.
+    fn list_connected_accounts<'a>(
+        &'a self,
+        created_after: i64,
+    ) -> ProviderFuture<'a, Vec<ConnectedAccount>>;
+    /// Creates an onboarding link, which works once and for a few minutes.
+    /// It ends at `return_url`, finished or not, or at `refresh_url` once it
+    /// no longer works.
     fn create_account_link<'a>(
         &'a self,
         id: &'a ConnectedAccountId,

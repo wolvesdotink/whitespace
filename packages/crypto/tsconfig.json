@@ -9,5 +9,7 @@
     "lib": ["ES2023", "DOM"],
     "types": []
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts"],
+  // Workers have another global scope: tsconfig.worker.json checks them.
+  "exclude": ["src/**/*.worker.ts"]
 }
