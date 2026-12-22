@@ -1,0 +1,111 @@
+{
+  "description": "Test vectors for the recovery phrase of docs/protocol/identity.md, section 6.1. `readings` spell the phrase of the last entry of `phrases`.",
+  "phrases": [
+    {
+      "name": "BIP-39 vector 1",
+      "seed": "0000000000000000000000000000000000000000000000000000000000000000",
+      "phrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "name": "BIP-39 vector 2",
+      "seed": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f",
+      "phrase": "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title"
+    },
+    {
+      "name": "BIP-39 vector 3",
+      "seed": "8080808080808080808080808080808080808080808080808080808080808080",
+      "phrase": "letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic bless"
+    },
+    {
+      "name": "BIP-39 vector 4",
+      "seed": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "phrase": "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote"
+    },
+    {
+      "name": "BIP-39 vector 5",
+      "seed": "68a79eaca2324873eacc50cb9c6eca8cc68ea5d936f98787c60c7ebc74e6ce7c",
+      "phrase": "hamster diagram private dutch cause delay private meat slide toddler razor book happy fancy gospel tennis maple dilemma loan word shrug inflict delay length"
+    },
+    {
+      "name": "the key root of identity-v1.json",
+      "seed": "4141414141414141414141414141414141414141414141414141414141414141",
+      "phrase": "donor anxiety expect little beef pass agree choice donor anxiety expect little beef pass agree choice donor anxiety expect little beef pass agree cattle"
+    }
+  ],
+  "readings": [
+    {
+      "name": "capitals",
+      "phrase": "DONOR ANXIETY EXPECT LITTLE BEEF PASS AGREE CHOICE DONOR ANXIETY EXPECT LITTLE BEEF PASS AGREE CHOICE DONOR ANXIETY EXPECT LITTLE BEEF PASS AGREE CATTLE"
+    },
+    {
+      "name": "line breaks, tabs and spaces around",
+      "phrase": "  donor\tanxiety\texpect\tlittle\tbeef\tpass\tagree\tchoice\tdonor\tanxiety\texpect\tlittle\r\nbeef  pass  agree  choice  donor  anxiety  expect  little  beef  pass  agree  cattle\n"
+    },
+    {
+      "name": "no-break and ideographic spaces",
+      "phrase": "donor\u00a0anxiety\u00a0expect\u00a0little\u00a0beef\u00a0pass\u00a0agree\u00a0choice\u00a0donor\u00a0anxiety\u00a0expect\u00a0little\u3000beef pass agree choice donor anxiety expect little beef pass agree cattle"
+    }
+  ],
+  "refused": [
+    {
+      "name": "a word that is not in the list",
+      "phrase": "donor anxiety expect little beef pass whitespace choice donor anxiety expect little beef pass agree choice donor anxiety expect little beef pass agree cattle",
+      "fault": "wrong_word",
+      "position": 7
+    },
+    {
+      "name": "two such words: the first counts",
+      "phrase": "donor anxiety qqq little beef pass agree choice donor anxiety expect little beef pass agree choice donor anxiety expect little beef pass agree qqq",
+      "fault": "wrong_word",
+      "position": 3
+    },
+    {
+      "name": "the first four letters of the last word",
+      "phrase": "donor anxiety expect little beef pass agree choice donor anxiety expect little beef pass agree choice donor anxiety expect little beef pass agree catt",
+      "fault": "wrong_word",
+      "position": 24
+    },
+    {
+      "name": "full-width letters",
+      "phrase": "\uff44\uff4f\uff4e\uff4f\uff52 anxiety expect little beef pass agree choice donor anxiety expect little beef pass agree choice donor anxiety expect little beef pass agree cattle",
+      "fault": "wrong_word",
+      "position": 1
+    },
+    {
+      "name": "a wrong word and a word too few",
+      "phrase": "anxiety expect little beef qqq agree choice donor anxiety expect little beef pass agree choice donor anxiety expect little beef pass agree cattle",
+      "fault": "wrong_word",
+      "position": 5
+    },
+    {
+      "name": "nothing",
+      "phrase": " ",
+      "fault": "wrong_count"
+    },
+    {
+      "name": "23 words",
+      "phrase": "donor anxiety expect little beef pass agree choice donor anxiety expect little beef pass agree choice donor anxiety expect little beef pass agree",
+      "fault": "wrong_count"
+    },
+    {
+      "name": "25 words",
+      "phrase": "donor anxiety expect little beef pass agree choice donor anxiety expect little beef pass agree choice donor anxiety expect little beef pass agree cattle abandon",
+      "fault": "wrong_count"
+    },
+    {
+      "name": "a wallet's phrase of 12 words",
+      "phrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+      "fault": "wrong_count"
+    },
+    {
+      "name": "another word of the list",
+      "phrase": "donor anxiety expect little beef pass ahead choice donor anxiety expect little beef pass agree choice donor anxiety expect little beef pass agree cattle",
+      "fault": "wrong_checksum"
+    },
+    {
+      "name": "two words swapped",
+      "phrase": "anxiety donor expect little beef pass agree choice donor anxiety expect little beef pass agree choice donor anxiety expect little beef pass agree cattle",
+      "fault": "wrong_checksum"
+    }
+  ]
+}

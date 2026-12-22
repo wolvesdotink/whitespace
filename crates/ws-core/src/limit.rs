@@ -137,6 +137,8 @@ classes! {
     MediaManifest = "media_manifest",
     /// The platform's public cost numbers.
     CostRead = "cost_read",
+    /// The operator's legal texts.
+    LegalRead = "legal_read",
     /// Sending and deleting comments. Each comment sent costs a review.
     CommentWrite = "comment_write",
     /// A post's author hiding a comment under the post and showing it
@@ -233,6 +235,7 @@ impl LimitClass {
             | LimitClass::PostRead
             | LimitClass::KeyDirectory
             | LimitClass::CostRead
+            | LimitClass::LegalRead
             | LimitClass::Staff
             | LimitClass::ProfileSearch
             | LimitClass::PaymentWebhook => false,

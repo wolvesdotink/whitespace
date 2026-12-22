@@ -803,6 +803,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/legal/{document}/{language}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A legal text of the operator.
+         * @description The legal notice, the privacy statement, the terms, the community
+         *     guidelines or the contact points, in the language asked for, or in the
+         *     other one where the operator publishes only that. The same for every
+         *     caller, without a signature. A hub publishes all five or none.
+         */
+        get: operations["legal_text"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/media/grants": {
         parameters: {
             query?: never;
@@ -1641,12 +1664,18 @@ export interface paths {
          * Register where the hub wakes the caller's device.
          * @description For the device that signed, and no other. It replaces the target the
          *     device had, and takes the address from any other device that had it. It
-         *     ends when the device signs out or is revoked, when the account is
-         *     deleted, and when the push service says that it reaches nobody.
+         *     ends when the device removes it, signs out or is revoked, when the
+         *     account is deleted, and when the push service says that it reaches
+         *     nobody.
          */
         put: operations["register_push"];
         post?: never;
-        delete?: never;
+        /**
+         * Remove the target of the caller's device, so that the hub wakes it no
+         *     more.
+         * @description Answers 204 also when the device has none.
+         */
+        delete: operations["remove_push"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4481,6 +4510,34 @@ export interface components {
              */
             proposals: string[];
         };
+        /** @description A part of a text. All of it is plain text and none of it markup. */
+        LegalBlock: {
+            /** @enum {string} */
+            kind: "heading";
+            text: string;
+        } | {
+            /** @enum {string} */
+            kind: "subheading";
+            text: string;
+        } | {
+            /** @enum {string} */
+            kind: "paragraph";
+            runs: components["schemas"]["LegalRun"][];
+        } | {
+            items: components["schemas"]["LegalRun"][][];
+            /** @enum {string} */
+            kind: "list";
+        };
+        /**
+         * @description A document every operator owes its readers.
+         * @enum {string}
+         */
+        LegalDocument: "legal-notice" | "privacy" | "terms" | "guidelines" | "contact";
+        /**
+         * @description A language the app ships.
+         * @enum {string}
+         */
+        LegalLanguage: "en" | "de";
         /**
          * @description Who answers for an organisation, in its owner's words. The body of
          *     `PUT /organisations/{id}/legal-notice`.
@@ -4498,6 +4555,31 @@ export interface components {
             contact: string;
             /** @description The name of the legal entity: one line, 1 to 300 grapheme clusters. */
             entity: string;
+        };
+        /** @description A stretch of text, which keeps its line breaks. */
+        LegalRun: {
+            /**
+             * @description Where the text links to, an `https://`, `mailto:` or `tel:` address,
+             *     or null for text that is no link.
+             */
+            href?: string | null;
+            text: string;
+        };
+        /** @description One document in one language. */
+        LegalText: {
+            /**
+             * @description The day from which the text applies, `YYYY-MM-DD`, as the operator
+             *     wrote it.
+             * @example 2027-01-01
+             */
+            applies_from: string;
+            /** @description The text, in order. Never empty. */
+            blocks: components["schemas"]["LegalBlock"][];
+            /**
+             * @description The language of this text: the other one than asked for, where the
+             *     operator publishes the document in that one only.
+             */
+            language: components["schemas"]["LegalLanguage"];
         };
         /** @description Whether the caller likes a post. */
         LikeView: {
@@ -4923,16 +5005,6 @@ export interface components {
             endpoint: string;
             /** @enum {string} */
             kind: "web";
-        } | {
-            /** @enum {string} */
-            kind: "apple";
-            /** @description The device token the system gave the app. */
-            token: string;
-        } | {
-            /** @enum {string} */
-            kind: "google";
-            /** @description The registration token the service gave the app. */
-            token: string;
         };
         /**
          * @description The removal a reversal of a reporter's complaint against no action
@@ -5850,7 +5922,7 @@ export interface components {
              *     padding, or null when the hub does not take `web`.
              */
             application_server_key?: string | null;
-            /** @description The kinds of target the hub takes: `web`, `apple` and `google`. */
+            /** @description The kinds of target the hub takes: `web`, or none. */
             kinds: string[];
             /**
              * @description The kind of the target of the device that signed, or null without
@@ -8786,6 +8858,49 @@ export interface operations {
             };
         };
     };
+    legal_text: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Which text. */
+                document: components["schemas"]["LegalDocument"];
+                /** @description The reader's language. */
+                language: components["schemas"]["LegalLanguage"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The text. `Cache-Control: public, max-age=300`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegalText"];
+                };
+            };
+            /** @description `no_legal_texts`: the operator of this hub publishes none. Without a code: there is no such document or language. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `legal_read`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     post_grant: {
         parameters: {
             query?: never;
@@ -11498,7 +11613,7 @@ export interface operations {
                     "application/json": components["schemas"]["PushSettings"];
                 };
             };
-            /** @description The signature header does not parse. */
+            /** @description `malformed`: the request has a query. Or the signature header does not parse. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -11547,7 +11662,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description `malformed`: the body is not a push target. Or the signature header does not parse. */
+            /** @description `malformed`: the body is not a push target, or the request has a query. Or the signature header does not parse. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -11576,6 +11691,51 @@ export interface operations {
             };
             /** @description `push_kind_unavailable`: the hub sends no push of this kind. `push_address_refused`: the address is not one of a push service the hub sends to. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_push: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description This device has no target. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the request has a query. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

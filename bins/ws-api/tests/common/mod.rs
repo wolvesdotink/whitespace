@@ -27,6 +27,12 @@ use utoipa_axum::routes;
 use ws_api::config::Limits;
 use ws_core::{AppState, LimitClass, Module, ModuleRegistry, SignedRequest, limited};
 
+/// The legal texts of the browser suite's hub.
+pub const LEGAL_TEXTS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../apps/mobile/e2e/support/legal-texts"
+);
+
 /// A module that exists only in tests. Its routes exercise the limits and
 /// the module mounting.
 pub struct Probe;
