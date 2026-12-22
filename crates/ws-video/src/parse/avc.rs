@@ -12,6 +12,14 @@ pub(crate) struct Format {
     pub profile: H264Profile,
     pub level: u8,
     pub colour: Option<ColourDesc>,
+    /// Horizontal and vertical spacing of the pixels.
+    pub spacing: Option<[u32; 2]>,
+    /// Profile, constraint flags and level as `avcC` states them.
+    pub stated: [u8; 3],
+    /// How many bytes the length before a unit has, less 1.
+    pub length_size: u8,
+    pub sequence_sets: Vec<Vec<u8>>,
+    pub picture_sets: Vec<Vec<u8>>,
 }
 
 /// Reads the video `stsd`. Players decode by the sequence parameter sets, so
@@ -26,22 +34,17 @@ pub(crate) fn read_stsd(body: &[u8], noted: &mut Noted) -> Result<Format, Refusa
     let size = (c.u16()?.into(), c.u16()?.into());
     c.bytes(50)?; // resolution, frame count, compressor name, depth
     let ([avcc], [colr, pasp]) = walk(c.0, [b"avcC"], [b"colr", b"pasp"], noted)?;
+    let mut format = read_avcc(avcc, size)?;
     if let Some(pasp) = pasp {
         let mut c = Cursor(pasp);
-        c.bytes(8)?; // horizontal and vertical spacing
+        format.spacing = Some([c.u32()?, c.u32()?]);
         c.finish()?;
     }
-    let (profile, level) = read_avcc(avcc, size)?;
-    Ok(Format {
-        width: size.0,
-        height: size.1,
-        profile,
-        level,
-        colour: colr.map(read_colr).transpose()?,
-    })
+    format.colour = colr.map(read_colr).transpose()?;
+    Ok(format)
 }
 
-fn read_avcc(body: &[u8], size: (u32, u32)) -> Result<(H264Profile, u8), Refusal> {
+fn read_avcc(body: &[u8], size: (u32, u32)) -> Result<Format, Refusal> {
     let mut c = Cursor(body);
     if c.u8()? != 1 {
         return Err(Refusal::Malformed("unknown avcC version"));
@@ -54,11 +57,14 @@ fn read_avcc(body: &[u8], size: (u32, u32)) -> Result<(H264Profile, u8), Refusal
         100 => H264Profile::High,
         _ => return Err(Refusal::UnsupportedProfile("not Baseline, Main or High")),
     };
-    c.u8()?; // length of the sample length fields
+    let length_size = c.u8()? & 3;
     let sets = c.u8()? & 0x1F;
+    let (mut sequence_sets, mut picture_sets) = (Vec::new(), Vec::new());
     for _ in 0..sets {
         let len = c.u16()?;
-        let mut nal = Cursor(c.bytes(len.into())?);
+        let set = c.bytes(len.into())?;
+        sequence_sets.push(set.to_vec());
+        let mut nal = Cursor(set);
         if nal.u8()? & 0x9F != 7 {
             return Err(Refusal::Malformed("not a sequence parameter set"));
         }
@@ -74,9 +80,11 @@ fn read_avcc(body: &[u8], size: (u32, u32)) -> Result<(H264Profile, u8), Refusal
     }
     for _ in 0..pictures {
         let len = c.u16()?;
-        if Cursor(c.bytes(len.into())?).u8()? & 0x9F != 8 {
+        let set = c.bytes(len.into())?;
+        if Cursor(set).u8()? & 0x9F != 8 {
             return Err(Refusal::Malformed("not a picture parameter set"));
         }
+        picture_sets.push(set.to_vec());
     }
     // High may repeat the chroma format and the bit depths, and then state
     // that no parameter set extension follows.
@@ -87,7 +95,18 @@ fn read_avcc(body: &[u8], size: (u32, u32)) -> Result<(H264Profile, u8), Refusal
         }
     }
     c.finish()?;
-    Ok((profile, level))
+    Ok(Format {
+        width: size.0,
+        height: size.1,
+        profile,
+        level,
+        colour: None,
+        spacing: None,
+        stated,
+        length_size,
+        sequence_sets,
+        picture_sets,
+    })
 }
 
 /// Reads a sequence parameter set after its first byte, up to the cropping.
@@ -237,7 +256,7 @@ fn read_colr(body: &[u8]) -> Result<ColourDesc, Refusal> {
         primaries: c.u16()?,
         transfer: c.u16()?,
         matrix: c.u16()?,
-        full_range: ranged && c.u8()? & 0x80 != 0,
+        full_range: ranged.then(|| c.u8()).transpose()?.map(|b| b & 0x80 != 0),
     };
     c.finish()?;
     Ok(colour)
