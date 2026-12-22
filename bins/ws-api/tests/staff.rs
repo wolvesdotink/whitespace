@@ -15,6 +15,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::comments::{comment, comment_id, publish, review, send};
 use common::devices::{Device, Setup, hex, now, request};
+use common::staff::{enrolled_owner, staff_call};
 use common::storage::{grant, start_hosted, upload_and_register};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -86,37 +87,6 @@ async fn staff_and_account_signatures_never_pass_for_each_other(pool: PgPool) {
     }
 }
 
-/// A staff request by `key` of the staff member `staff`, signed now.
-async fn staff_call(
-    setup: &Setup,
-    (key, staff): (&SigningKey, &str),
-    method: &str,
-    path: &str,
-    body: Option<Value>,
-) -> (StatusCode, Value) {
-    let body = body.map(|body| body.to_string()).unwrap_or_default();
-    let bytes: Vec<u8> = (0..16)
-        .filter_map(|i| u8::from_str_radix(staff.get(2 * i..2 * i + 2)?, 16).ok())
-        .collect();
-    let account = AccountId::from_bytes(bytes.try_into().unwrap_or_else(|_| panic!("{staff}")));
-    let signature = RequestSignature::sign_in(
-        RequestDomain::Staff,
-        key,
-        account,
-        &setup.audience,
-        &HttpRequest::new(method, path, "", body.as_bytes()),
-        setup.now(),
-        RequestNonce::generate().unwrap_or_else(|err| panic!("{err}")),
-    )
-    .unwrap_or_else(|err| panic!("{err}"))
-    .to_header_value();
-    let reply = setup
-        .send(request(method, path, body, Some(&signature)))
-        .await;
-    let json = serde_json::from_slice(&reply.body).unwrap_or(Value::Null);
-    (reply.status, json)
-}
-
 /// Stores `photo` at the hub's provider for `device`, registers a
 /// manifest of it and publishes a post that shows it. Returns the post id.
 async fn photo_post(setup: &Setup, device: &Device, photo: &[u8]) -> String {
@@ -152,11 +122,7 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
     let (owner, moderator) = (generate(), generate());
     let (setup, _hosted, _dir) = start_hosted(&pool, Some(owner.verifying_key())).await;
     // The start enrolled the key, so applying the setting again finds it.
-    let owner_id =
-        match ws_staff::enrol_first_owner(setup.state.pool(), owner.verifying_key()).await {
-            Ok(FirstOwner::Recorded(staff)) => hex(staff.as_bytes()),
-            other => panic!("{other:?}"),
-        };
+    let owner_id = enrolled_owner(&setup, &owner).await;
     let by_owner = (&owner, owner_id.as_str());
     let enrolment = json!({
         "key": URL_SAFE_NO_PAD.encode(moderator.verifying_key().as_bytes()),
@@ -350,11 +316,7 @@ async fn a_moderator_reads_the_comment_of_a_case_in_each_state_with_the_bytes_th
 ) {
     let owner = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
     let setup = Setup::start_with_owner(pool, owner.verifying_key()).await;
-    let owner_id =
-        match ws_staff::enrol_first_owner(setup.state.pool(), owner.verifying_key()).await {
-            Ok(FirstOwner::Recorded(staff)) => hex(staff.as_bytes()),
-            other => panic!("{other:?}"),
-        };
+    let owner_id = enrolled_owner(&setup, &owner).await;
     let by_owner = (&owner, owner_id.as_str());
     let (author, writer, reporter) = (
         setup.device().await,
@@ -446,11 +408,7 @@ async fn a_moderator_reads_the_comment_of_a_deleted_account_as_gone_before_it_is
 ) {
     let owner = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
     let setup = Setup::start_with_owner(pool.clone(), owner.verifying_key()).await;
-    let owner_id =
-        match ws_staff::enrol_first_owner(setup.state.pool(), owner.verifying_key()).await {
-            Ok(FirstOwner::Recorded(staff)) => hex(staff.as_bytes()),
-            other => panic!("{other:?}"),
-        };
+    let owner_id = enrolled_owner(&setup, &owner).await;
     let by_owner = (&owner, owner_id.as_str());
     let (author, writer) = (setup.device().await, setup.device().await);
     let post = publish(&setup, &author, "A walk by the sea.").await;
@@ -510,11 +468,7 @@ async fn finance_enters_costs_and_the_public_read_shows_them(pool: PgPool) {
     let (owner, finance, moderator, operator, nobody) =
         (generate(), generate(), generate(), generate(), generate());
     let setup = Setup::start_with_owner(pool, owner.verifying_key()).await;
-    let owner_id =
-        match ws_staff::enrol_first_owner(setup.state.pool(), owner.verifying_key()).await {
-            Ok(FirstOwner::Recorded(staff)) => hex(staff.as_bytes()),
-            other => panic!("{other:?}"),
-        };
+    let owner_id = enrolled_owner(&setup, &owner).await;
     let by_owner = (&owner, owner_id.as_str());
     let enrol = |key: &SigningKey, roles: &[&str]| {
         let body = json!({

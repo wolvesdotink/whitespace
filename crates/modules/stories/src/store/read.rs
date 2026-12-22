@@ -10,7 +10,10 @@ use ws_core::{
 };
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
-use super::{account_deleted, ended_by, media_key_of, time_from_db};
+use super::{
+    account_deleted, account_from_db, content_id_from_db, ended_by, key_id_from_db, media_key_of,
+    time_from_db,
+};
 use crate::error::Failure;
 
 /// How many live stories of an account one answer holds at most, newest
@@ -65,10 +68,11 @@ async fn begin_snapshot(pool: &PgPool) -> Result<Transaction<'static, Postgres>,
 /// signer's key id and the manifest id.
 type LiveRow = (Vec<u8>, Vec<u8>, i64, Vec<u8>, Option<Vec<u8>>);
 
-/// The stories of `accounts` that are not deleted and not ended at `now`,
-/// at most `per_account` of each account, newest first: by P, and in one
-/// second by story id, highest first. One read of `stories_by_account`
-/// per account, which stops after `per_account` rows.
+/// The stories of `accounts` that are not deleted, not withheld by a
+/// moderator's removal and not ended at `now`, at most `per_account` of each
+/// account, newest first: by P, and in one second by story id, highest first.
+/// One read of `stories_by_account` per account, which stops after
+/// `per_account` rows.
 async fn unended(
     conn: &mut PgConnection,
     accounts: &[AccountId],
@@ -82,7 +86,8 @@ async fn unended(
          CROSS JOIN LATERAL (
              SELECT story_id, account, published_at, signer_key_id, manifest_id
              FROM stories.stories
-             WHERE account = f.account AND NOT deleted AND published_at > $2
+             WHERE account = f.account AND NOT deleted AND withheld_by IS NULL
+                   AND published_at > $2
              ORDER BY published_at DESC, story_id DESC
              LIMIT $3) AS s
          ORDER BY s.published_at DESC, s.story_id DESC",
@@ -95,19 +100,11 @@ async fn unended(
     rows.into_iter()
         .map(|(story_id, account, published_at, signer, manifest_id)| {
             Ok(Live {
-                story_id: ContentId::from_bytes(&story_id)
-                    .map_err(|_| Failure::Internal("a story id that does not parse"))?,
-                account: <[u8; 16]>::try_from(account.as_slice())
-                    .map(AccountId::from_bytes)
-                    .map_err(|_| Failure::Internal("an account id of the wrong length"))?,
+                story_id: content_id_from_db(&story_id)?,
+                account: account_from_db(&account)?,
                 published_at: time_from_db(published_at)?,
-                signer_key_id: <[u8; 32]>::try_from(signer.as_slice())
-                    .map(KeyId::from_bytes)
-                    .map_err(|_| Failure::Internal("a key id of the wrong length"))?,
-                manifest_id: manifest_id
-                    .map(|b| ContentId::from_bytes(&b))
-                    .transpose()
-                    .map_err(|_| Failure::Internal("a manifest id that does not parse"))?,
+                signer_key_id: key_id_from_db(&signer)?,
+                manifest_id: manifest_id.as_deref().map(content_id_from_db).transpose()?,
                 manifest: None,
             })
         })
@@ -182,9 +179,9 @@ async fn servable(
     Ok(kept.collect())
 }
 
-/// The live stories of `account`, newest first, at most
-/// [`MAX_LIVE_STORIES`]: of the newest stories that are not deleted and
-/// not ended by the hub clock, those [`servable`] keeps. One snapshot.
+/// The live stories of `account`, newest first, at most [`MAX_LIVE_STORIES`]:
+/// of the newest stories that are not deleted, not withheld and not ended by
+/// the hub clock, those [`servable`] keeps. One snapshot.
 pub(crate) async fn live(
     pool: &PgPool,
     directory: &dyn KeyDirectory,

@@ -8,12 +8,16 @@ mod common;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
-use common::devices::{Device, Setup};
+use common::devices::{Device, Setup, manual_registry, now};
 use common::hub::settings_with_grant;
 use common::images::png;
+use common::staff::{enrolled_owner, staff_call};
 use common::storage::{self, TempDir};
 use common::stories::{DAY, follow, id, ids, live, put, signed, verified};
+use serde_json::json;
 use sqlx::PgPool;
+use ws_core::{Dispatcher, DispatcherConfig};
+use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_identity::ManualClock;
 use ws_protocol::post::{AspectRatio, ImageBlock};
 use ws_protocol::story::StoryContent;
@@ -75,8 +79,8 @@ impl Hub {
             storage::upload(&self.setup, &grant, photo).await;
         }
         let expiry = expiry.map(UnixTime::from_secs);
-        let now = self.setup.now();
-        let manifest = storage::register(&self.setup, device, photos, now, expiry).await;
+        let at = self.setup.now();
+        let manifest = storage::register(&self.setup, device, photos, at, expiry).await;
         image_of(manifest, ContentId::of(photos[0]), "A lake at dawn.")
     }
 
@@ -266,4 +270,66 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
         assert_eq!(hub.row_head(&other).await, served[0]);
     }
     assert_eq!(put(setup, &quill, &short).await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_removal_of_an_image_story_can_delist_its_picture(pool: PgPool) {
+    // check-allow(test-clock): staff sign at the real time, and the hub starts
+    // from it.
+    let at = now().as_secs();
+    let hub = Hub::start(pool, at).await;
+    let setup = &hub.setup;
+    let owner = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+    let owner_id = enrolled_owner(setup, &owner).await;
+    let by_owner = (&owner, owner_id.as_str());
+    let (author, reporter) = (setup.device().await, setup.device().await);
+    let photo = png(PORTRAIT, 7);
+    let content = hub.photo_story(&author, &[&photo], Some(at + DAY)).await;
+    let story = signed(&author, at, content);
+    assert_eq!(
+        put(setup, &author, &story).await.status,
+        StatusCode::CREATED
+    );
+    let report = json!({"story_id": id(&story), "category": "spam", "ground": "guideline",
+                        "explanation": "An advert."})
+    .to_string();
+    let reported = setup
+        .send(setup.signed(&reporter, "POST", "/moderation/reports", &report))
+        .await;
+    assert_eq!(reported.status, StatusCode::CREATED, "{:?}", reported.body);
+    let (_, queue) = staff_call(setup, by_owner, "GET", "/moderation/cases", None).await;
+    let case_id = queue["cases"][0]["case_id"].as_str().unwrap_or_default();
+    let path = format!("/moderation/cases/{case_id}");
+    let decision = json!({"outcome": "removed", "ground": "illegal", "delist_media": true,
+                          "law": "Section 130 of the Criminal Code",
+                          "explanation": "The photo calls for violence."});
+    let decide = format!("{path}/decision");
+    let (status, decided) = staff_call(setup, by_owner, "POST", &decide, Some(decision)).await;
+    assert_eq!(status, StatusCode::CREATED, "{decided}");
+
+    let read = format!("{path}/story");
+    let (_, story) = staff_call(setup, by_owner, "GET", &read, None).await;
+    let picture = ContentId::of(&photo).to_text();
+    assert!(story["manifest"].is_string(), "{story}");
+    assert_eq!(story["delisted"], json!([picture]));
+    // The outbox takes the bytes off the provider.
+    let object = format!("/hosted-storage/v1/objects/{picture}");
+    assert_eq!(
+        setup.send(common::get(&object)).await.status,
+        StatusCode::OK
+    );
+    let registry = manual_registry(&hub.clock);
+    Dispatcher::new(
+        ws_app::handler_state(setup.state.pool().clone()),
+        &registry,
+        DispatcherConfig::default(),
+    )
+    .unwrap_or_else(|err| panic!("{err}"))
+    .run_until_idle()
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        setup.send(common::get(&object)).await.status,
+        StatusCode::NOT_FOUND
+    );
 }

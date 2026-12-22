@@ -1,7 +1,9 @@
 //! The handlers of an account deletion and of a moderator's removal that
-//! delists a post's media.
+//! delists the media of a post or a story.
 
-use ws_core::{AccountDeleted, AppState, Delivery, HandlerError, PostRemoved, Subscription};
+use ws_core::{
+    AccountDeleted, AppState, Delivery, HandlerError, PostRemoved, StoryRemoved, Subscription,
+};
 
 use crate::error::Failure;
 use crate::store;
@@ -40,9 +42,10 @@ pub(crate) fn erase_on_deletion() -> Subscription {
 }
 
 /// The handler of `moderation.post_removed`: for a decision with
-/// `delist_media`, [`store::delist_post_media`], which tells the hosted
-/// provider of every listed object it was not told of. A removal without
-/// it changes nothing.
+/// `delist_media`, lists the media of an event of a decision recorded
+/// before decisions listed it, from the manifest the post still names,
+/// which for any other event adds nothing; then [`store::tell_provider`].
+/// A removal without it changes nothing.
 pub(crate) fn delist_on_removal() -> Subscription {
     Subscription::new(
         "delist_removed_media",
@@ -57,7 +60,27 @@ pub(crate) fn delist_on_removal() -> Subscription {
             let users = state
                 .manifest_users()
                 .ok_or("the handler state has no manifest users")?;
-            store::delist_post_media(state.pool(), users, &post)
+            let listed = async {
+                let mut tx = state.pool().begin().await?;
+                store::list_media(&mut tx, users, &post).await?;
+                tx.commit().await?;
+                store::tell_provider(state.pool()).await
+            };
+            listed.await.map_err(handler_error)
+        },
+    )
+}
+
+/// The handler of `moderation.story_removed`: for a decision with
+/// `delist_media`, [`store::tell_provider`].
+pub(crate) fn delist_on_story_removal() -> Subscription {
+    Subscription::new(
+        "delist_removed_story_media",
+        |state: AppState, delivery: Delivery<StoryRemoved>| async move {
+            if !delivery.event.delist_media {
+                return Ok(());
+            }
+            store::tell_provider(state.pool())
                 .await
                 .map_err(handler_error)
         },
