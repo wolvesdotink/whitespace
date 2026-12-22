@@ -24,6 +24,7 @@ import {
   serverLines,
   statusWord,
 } from "../infra/servers";
+import { declared, type OpsVolume, volumeLines, volumeStatusWord } from "../infra/volumes";
 
 const intl = {
   en: createIntl({ locale: "en", timeZone: "UTC", messages: ADMIN_MESSAGES.en }),
@@ -311,6 +312,100 @@ test.each<[string, Record<string, unknown>, string, boolean, string | undefined]
     expect(intl.en.formatMessage({ id: "infra.reboot.end.error" }, { code })).toContain(code);
     expect(intl.de.formatMessage({ id: "infra.reboot.end.error" }, { code })).toContain(code);
   }
+});
+
+// --- Volumes ---
+
+function volume(
+  service: string | null,
+  role: string | null,
+  serverId: number | null = 4711,
+  isProtected = true,
+): OpsVolume {
+  return {
+    id: 200,
+    name: "example-database-data",
+    status: "available",
+    size_gb: 50,
+    location: "fsn1",
+    country: "DE",
+    created: 1793611800,
+    server: serverId,
+    protected: isProtected,
+    service,
+    role,
+  };
+}
+
+const listedServers: readonly OpsServer[] = [server("example", "hub")];
+
+test.each([
+  ["available", "available", "verfügbar"],
+  ["creating", "being created", "wird erstellt"],
+  ["unrecognised", /^the provider names a status/, /^der Anbieter nennt einen Zustand/],
+  ["a status of a newer service", /^the provider names a status/, /^der Anbieter nennt/],
+])("the volume status %s reads %s", (status, en, de) => {
+  const id = volumeStatusWord(status === "a status of a newer service" ? "resizing" : status);
+  expect(intl.en.formatMessage({ id })).toMatch(en);
+  expect(intl.de.formatMessage({ id })).toMatch(de);
+});
+
+test.each([
+  [
+    "attached to a listed server",
+    "example",
+    "database",
+    4711,
+    true,
+    "Attached to server example-hub-1.",
+    true,
+  ],
+  [
+    "attached to a server not in the list",
+    "example",
+    "database",
+    9999,
+    true,
+    "Attached to server id 9999, which is not in the servers list.",
+    true,
+  ],
+  [
+    "not attached to a server",
+    "example",
+    "database",
+    null,
+    true,
+    "Not attached to a server.",
+    true,
+  ],
+  [
+    "not declared (no labels)",
+    null,
+    null,
+    4711,
+    false,
+    "No labels: the declared infrastructure did not make this volume.",
+    false,
+  ],
+  ["protected", "example", "database", 4711, true, "Deletion is protected.", true],
+  ["not protected", "example", "database", 4711, false, "Deletion is not protected.", true],
+])("a volume %s says so", (_, service, role, serverId, isProtected, expected, isDeclared) => {
+  const v = volume(service, role, serverId, isProtected);
+  const lines = volumeLines(intl.en, v, listedServers);
+  expect(lines).toContain(expected);
+  expect(declared(v)).toBe(isDeclared);
+});
+
+test("a volume's entry shows its size, location, creation, protection and labels", () => {
+  const lines = volumeLines(intl.en, volume("example", "database"), listedServers);
+  expect(lines).toEqual([
+    "50 GB",
+    "Location fsn1, country DE",
+    "Created Nov 2, 2026, 9:30 AM",
+    "Deletion is protected.",
+    "For service example, role database",
+    "Attached to server example-hub-1.",
+  ]);
 });
 
 test.each<[string, ApiError, string, number | null, boolean]>([

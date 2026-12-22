@@ -8,8 +8,8 @@
 // case decided, its author's complaint found, read and decided, the staff
 // log read, a reporter's complaint against no action reversed with a
 // removal, a reported comment removed and its writer's complaint
-// reversed, the servers read from the operations service and one rebooted
-// and its end read,
+// reversed, the servers and volumes read from the operations service,
+// one server rebooted and its end read,
 // and a device forgotten again, leaving nothing of the case behind. Every step is walked with the keyboard and
 // checked by axe in light and dark, and at 360 wide.
 
@@ -844,6 +844,14 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     `made-by-hand${made.replace("running", "off")}${placed}${en["infra.unlabelled"]}${en["infra.reboot.undeclared"]}`,
   ]);
   await expect(page.getByRole("heading", { name: "made-by-hand", level: 2 })).toBeVisible();
+  // The volumes list shows the one volume of the stand-in, attached to the declared server by name.
+  const volumes = page.getByTestId("volumes").getByRole("listitem");
+  await expect(volumes).toHaveCount(1);
+  await expect(volumes.first()).toContainText("example-database-data");
+  await expect(volumes.first()).toContainText("50 GB");
+  await expect(volumes.first()).toContainText("Attached to server example-hub-1.");
+  await expect(volumes.first()).toContainText("Deletion is protected.");
+  await expect(volumes.first()).toContainText("For service example, role database");
   const infraStops = await checkStep(page, "infrastructure", shoot);
   expect(infraStops).toContain(`button "${en["infra.read"]}"`);
   expect(infraStops).toContain(`button "${en["infra.reboot"]}: example-hub-1"`);
@@ -876,11 +884,13 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(checkReboot).toBeFocused();
   await expect(servers.first()).toContainText(en["infra.reboot.end.success"]);
   await checkStep(page, "reboot checked", shoot);
-  // The service gets the list, signed, on opening and on "Read again", the
-  // reboot, and the read of the action the reboot answered.
+  // The service gets the servers and volumes lists, signed, on opening and
+  // on "Read again", the reboot, and the read of the action the reboot answered.
   expect(opsSent).toEqual([
     { line: "GET /ops/servers", signed: true },
+    { line: "GET /ops/volumes", signed: true },
     { line: "GET /ops/servers", signed: true },
+    { line: "GET /ops/volumes", signed: true },
     { line: "POST /ops/servers/4711/reboot", signed: true },
     { line: "GET /ops/servers/4711/reboot/13", signed: true },
   ]);
@@ -954,8 +964,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     `GET /directory/accounts/${noAction.author}/root-key`,
     `GET /posts/${noAction.postId}`,
   ]);
-  // Nothing went to the service after the two reads of the list, the reboot and its read.
-  expect(opsSent).toHaveLength(4);
+  // Nothing went to the service after the two reads of each list, the reboot and its read.
+  expect(opsSent).toHaveLength(6);
   expect(violations).toEqual([]);
 });
 
