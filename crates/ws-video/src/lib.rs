@@ -14,16 +14,17 @@
 //! knows. The client core uploads that file and no other.
 //!
 //! [`inspect`] is [`describe`] and then the rules for a file that is stored
-//! and served as it is: it is a clean copy, byte by byte up to its samples,
-//! its durations agree, and it is within the limits. The hub uses it.
+//! and served as it is: it is a clean copy, byte by byte up to its samples
+//! and unit by unit in those of the video, its durations agree, and it is
+//! within the limits. The hub uses it.
 //!
 //! # Bound on bytes read
 //!
 //! The parser reads through [`VideoInput`]: the header of each box of the
 //! file, at most 256 of them, and one `moov` of at most [`MAX_MOOV_BYTES`].
-//! `inspect` reads up to the samples a second time. Only `clean_copy` reads
-//! `mdat`, through a buffer of fixed size. The README says why 4 MiB is
-//! enough.
+//! `inspect` reads up to the samples a second time, and then in the video
+//! samples what lies between the slices. Only `clean_copy` reads all of
+//! `mdat`, through a buffer of fixed size. The README gives the bounds.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -85,7 +86,8 @@ pub const MAX_SHORT_SIDE: u32 = 1080;
 ///
 /// The hub implements this over a stream from storage. The client core
 /// implements it over a file on the device. Tests implement it on a byte
-/// slice.
+/// slice. The bytes must not change while a call of this crate reads them:
+/// `clean_copy` reads the samples twice.
 pub trait VideoInput {
     /// Read exactly `buf.len()` bytes starting at `offset`.
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), std::io::Error>;
@@ -228,6 +230,9 @@ pub struct VideoDesc {
 /// Read the box tree and return a description that includes any box types
 /// outside the allowlist. The client core uses this to understand a phone's
 /// recording before it writes the clean copy.
+///
+/// It reads no samples: which are sync samples is what `stss` says, and the
+/// sizes are those before the filter.
 ///
 /// Returns `Err` for structurally invalid files, missing video tracks, or
 /// codecs the parser cannot read (not H.264, not AAC-LC).

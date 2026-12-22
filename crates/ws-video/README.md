@@ -2,7 +2,7 @@
 
 Reads untrusted MP4 and QuickTime files for the Whitespace hub, and writes the clean copy a device uploads. [Decision record 0004](../../docs/decisions/0004-video-and-audio.md) says why.
 
-The crate answers a description of the file or a refusal with a code. It decodes no frame and nothing calls it yet. It is steps 1 and 2 of the video pipeline: read the box tree and judge the file, and write it anew without what the parser does not know.
+The crate answers a description of the file or a refusal with a code. It decodes no frame and nothing calls it yet. It is steps 1 to 3 of the video pipeline: read the box tree and judge the file, write it anew without what the parser does not know, and filter the units inside the video samples.
 
 ## Three entry points
 
@@ -20,17 +20,33 @@ The file is `ftyp`, `moov`, `mdat`, in this order. Every field is a constant or 
 |---|---|
 | Movie | timescale |
 | Track | timescale, language (three letters, else `und`), rotation, edit list |
-| Samples | bytes, sizes, durations, composition offsets, which are sync samples |
+| Samples | durations, composition offsets, the bytes of the sound, and of the video the units that stay |
 | `avc1` | width, height, the parameter sets, profile, constraint flags, level, the size of the length before a unit, `colr`, `pasp` |
 | `mp4a` | the AudioSpecificConfig, and the rate and channels in it |
 
-What does not follow from these has one value: the brands `isom`, `avc1` and `mp42` with version 0, times of 0, empty names, a `dref` to this file, no bitrate in `esds`, and the standard's value in each reserved or predefined field. The video track is 1 and the audio track 2. `tkhd` states the coded size, stretched by `pasp`, and the matrix moves the turned picture back to the corner.
+The sizes and the sync samples of the video follow from its units. What does not follow from these has one value: the brands `isom`, `avc1` and `mp42` with version 0, times of 0, empty names, a `dref` to this file, no bitrate in `esds`, and the standard's value in each reserved or predefined field. The video track is 1 and the audio track 2. `tkhd` states the coded size, stretched by `pasp`, and the matrix moves the turned picture back to the corner.
 
 **What an edit cuts away.** Each track is cut by its own edit list. The copy ends with the last sample in decoding order that is shown before the end of the edit. It starts with the last sync sample shown at or before the start of the edit; for sound, one frame earlier, which an AAC decoder needs for the first frame heard.
 
 **What remains though nobody sees it.** From that sync sample to the start of the edit, the pictures stay in the file, and so do pictures shown after the end that a picture before the end may need (B-frames follow the picture they refer to). A person who trims a recording uploads these too. `inspect` allows one second of it; a file that needs more is refused. An app that wants none of it encodes the start of a trimmed recording again.
 
-**How `inspect` knows a clean copy.** It plans the copy of the file it reads and compares the file with it, byte by byte up to the first sample. The plan of a copy is that copy, so this holds for every copy, and the chunks and the length of the file are part of it.
+**How `inspect` knows a clean copy.** It plans the copy of the file it reads and compares the file with it, byte by byte up to the first sample. The plan of a copy is that copy, so this holds for every copy, and the chunks and the length of the file are part of it. Then it walks the units of the video samples with the code that filters them, and refuses a file of which that would change a sample.
+
+## Inside the video samples
+
+A sample is a row of units, each after its length in as many bytes as `avcC` states. The units must fill the sample exactly, none may be empty or have the forbidden bit set, and at least one slice must be among them.
+
+| Unit | What happens |
+|---|---|
+| Slice (1, 5) | stays; its body is copied and never held |
+| Access unit delimiter (9) | stays |
+| SEI (6) | keeps the payloads of types 0 (buffering period) and 6 (recovery point); a unit without one goes |
+| Parameter set (7, 8) | stays if it is, byte for byte, one of those in `avcC`; any other is a refusal |
+| Every other type | goes |
+
+An SEI unit loses its emulation prevention bytes before its payloads are read and gets them back when it is written, and a source that has more of them than the standard asks for loses the rest. All else that stays has the bytes of the source.
+
+**Sync samples.** A sample is a sync sample if all its slices are of type 5, whatever `stss` says, and `inspect` refuses an `stss` that says otherwise. x264 through ffmpeg shows why `stss` cannot be believed: it also names pictures of an open group and of an intra refresh, whose slices are of type 1, and a player that starts there shows broken pictures at first. Such a file stays playable, but has fewer places to start from, so it can go over the limit from one sync sample to the next. The walk comes before the cut of the edit list, which starts at a sync sample; so a sample that is cut away can still refuse the file.
 
 ## What it checks
 
@@ -70,6 +86,7 @@ Every leaf holds its fields and no byte more. Inside `moov` a box states its siz
 | Longer and shorter side | 1920 and 1080 pixels |
 | Average bitrate: the whole file over the shorter of the video track's `mdhd` duration and `stts` sum | 25 Mbit/s |
 | Bytes from one sync sample to the next, or to the end | 32 MiB |
+| An SEI unit or a parameter set in a sample | 65,535 bytes |
 
 ## What it accepts
 
@@ -81,8 +98,8 @@ H.264 Baseline, Main or High profile at 8 bits and 4:2:0, progressive only, with
 |---|---|
 | `io_error` | Could not read the input or write the copy |
 | `truncated` | The file ends before the box structure does |
-| `malformed` | A structural fault: bad box size, missing required box, duplicate box, trailing bytes, tables that disagree, a zero duration, bad SPS or ESDS, dimension mismatch; for `clean_copy` also an edit that shows no sample; for `clean_copy` and `inspect` also durations that disagree |
-| `over_limit` | File size, duration, bitrate, sync gap, dimensions or moov size exceeded; for `clean_copy` and `inspect` also a time that 32 bits cannot hold |
+| `malformed` | A structural fault: bad box size, missing required box, duplicate box, trailing bytes, tables that disagree, a zero duration, bad SPS or ESDS, dimension mismatch; for `clean_copy` and `inspect` also a sample whose units or payloads do not fill it, without a slice, or with a parameter set that `avcC` does not hold; for `clean_copy` also an edit that shows no sample; for `clean_copy` and `inspect` also durations that disagree |
+| `over_limit` | File size, duration, bitrate, sync gap, dimensions or moov size exceeded; for `clean_copy` and `inspect` also a time that 32 bits cannot hold and a unit that is too long to be read whole |
 | `fragmented` | `moof` at the top level or `mvex` inside `moov` |
 | `no_video_track` | No track with handler type `vide` |
 | `multiple_video_tracks` | More than one video track (`clean_copy` and `inspect`) |
@@ -98,11 +115,17 @@ H.264 Baseline, Main or High profile at 8 bits and 4:2:0, progressive only, with
 
 ## Input
 
-The parser reads through `VideoInput`, a trait with `read_at` and `len`. Implementations for `[u8]` and `Vec<u8>` are provided. The hub implements it over a stream from storage; the client core over a file on the device.
+The parser reads through `VideoInput`, a trait with `read_at` and `len`. Implementations for `[u8]` and `Vec<u8>` are provided. The hub implements it over a stream from storage; the client core over a file on the device. A stream that only goes forward can serve `inspect` if it keeps the bytes before the samples, which are read twice and are little more than `moov`: the samples are read in rising order, and no byte of them twice.
 
 ## Bounds on bytes read and memory
 
-The parser reads the headers of the file's boxes and, once, `moov` into memory (bounded by `MAX_MOOV_BYTES`, 4 MiB). `inspect` then reads the bytes before the samples a second time, to compare them. Only `clean_copy` reads `mdat`, in pieces of at most 64 KiB. Memory is bounded by the sample tables: a row of 32 bytes a sample, the planned `moov`, and that buffer. The moov of a ten-minute, 60-fps video with one AAC-LC audio track holds sample tables of about 1.5 MiB:
+The parser reads the headers of the file's boxes and, once, `moov` into memory (bounded by `MAX_MOOV_BYTES`, 4 MiB). `inspect` then reads the bytes before the samples a second time, to compare them.
+
+In the video samples `inspect` reads from the header of a unit 512 bytes, or what is left of the sample, and only what of an SEI unit or a parameter set lies beyond. It skips the rest of a slice. That is one read for a sample whose last slice starts within its first 512 bytes, as in a picture of one slice with little before it, and never more than one for each sample and one for each 512 bytes of the file. It reads no sound.
+
+`clean_copy` walks the video samples the same way, keeps only their sizes, and then reads what it copies in pieces of at most 64 KiB. It walks a second time through the samples that change.
+
+Memory is bounded by the sample tables: a row of 40 bytes a sample, the planned `moov`, that buffer, and one unit of at most 65,535 bytes. The moov of a ten-minute, 60-fps video with one AAC-LC audio track holds sample tables of about 1.5 MiB:
 
 - Video (36,000 samples): stts 288 KB + ctts 288 KB + stss 1.2 KB + stsc 432 KB + stsz 144 KB + stco 144 KB = about 1.3 MiB
 - Audio (25,900 frames at 44.1 kHz / 1024): stts ~24 B + stsz 103 KB + stco 103 KB = about 207 KB
@@ -148,7 +171,7 @@ The test fixtures under `tests/fixtures/` are committed. The script `make_fixtur
 
 16. **`clean_copy` runs `inspect` on its plan before it writes.** The device then learns of a refusal before the upload, and no copy leaves it that the hub would refuse. Rejected: leaving the check to the caller, who can forget it.
 
-17. **Pictures shown after the end stay when a later sample is shown before it.** Whether another picture refers to them is in the samples, which are not read here. Rejected: dropping them, which breaks the B-frames before the end.
+17. **Pictures shown after the end stay when a later sample is shown before it.** Whether another picture refers to them is in the bodies of the slices, which are not read. Rejected: dropping them, which breaks the B-frames before the end.
 
 18. **Composition offsets are written without negative numbers, and the edit starts later by as much.** Players read version 0 of `ctts` with and without a sign. Rejected: version 1, which older players do not read.
 
@@ -159,6 +182,14 @@ The test fixtures under `tests/fixtures/` are committed. The script `make_fixtur
 21. **`nclc` stays `nclc`.** It does not say whether the range is full, and players then take that from the parameter set. Rejected: writing `nclx`, which would have to claim a range.
 
 22. **`esds` states no bitrate and no buffer size.** Rejected: copying them, four fields that nothing checks against the samples.
+
+23. **A parameter set in a sample must be one of `avcC`.** Those are checked, so no picture can have another size than the file states, and the set stays where it is, so decoding does not change. Rejected: a check of its own for each set, which would let a picture parameter set that nothing judges into the samples; and dropping the sets, which gives another picture where two of `avcC` share an id.
+
+24. **The walk decides which samples are sync samples.** Rejected: refusing a file whose `stss` disagrees, which refuses recordings that play; and believing `stss`, after which a segment could start with a picture that needs an earlier one.
+
+25. **A sample the walk does not understand is a refusal.** Rejected: dropping the unit in question, which would hide a fault of the parser as a missing piece of the recording.
+
+26. **The samples are walked twice where they change.** Rejected: keeping the pieces found by the first walk, which a file of tiny units makes larger than the file.
 
 ## Rules taken from memory of a standard
 
@@ -171,7 +202,10 @@ These rules come from memory of ISO/IEC 14496-12, 14496-15, 14496-3 and the H.26
 - `avc1` visual sample entry: 78 bytes (8 SampleEntry + 70 VisualSampleEntry) before child boxes; width at byte 24, height at byte 26
 - `avcC`: configurationVersion, profile_idc, constraint flags, level_idc, numSPS, SPS length and data, numPPS, PPS length and data, trailing High profile fields
 - SPS: NAL type 7, profile_idc, constraint flags, level_idc; for High profile, chroma_format_idc, bit_depth, seq_scaling_matrix; then log2_max_frame_num, pic_order_cnt_type, max_num_ref_frames, pic_width_in_mbs_minus1, pic_height_in_map_units_minus1, frame_mbs_only_flag, cropping offsets
-- Emulation prevention bytes: `0x00 0x00 0x03` in NAL unit data replaced by `0x00 0x00`
+- Emulation prevention bytes: `0x00 0x00 0x03` in NAL unit data replaced by `0x00 0x00`; a unit needs one before each byte of at most 3 that follows two zeros
+- Unit types 1, 5, 6, 7, 8 and 9, the forbidden bit, and that all slices of an instantaneous refresh picture are of type 5
+- SEI: payload type and size as runs of `0xFF` and a last byte, payload types 0 and 6, and the byte `0x80` at the end
+- That a sync sample of H.264 in MP4 is an instantaneous refresh picture. Files that ffmpeg writes were looked at: each of these is in `stss`, together with others
 - `mp4a` audio sample entry: 28 bytes fixed data, version field at offset 8; QuickTime version 1 adds 16 bytes, version 2 has 72 bytes
 - ESDS descriptor hierarchy: tags 3, 4, 5, 6; variable-length size encoding; flags byte in ES_Descriptor
 - AudioSpecificConfig: audioObjectType in the top 5 bits, then freq index (4 bits, table of 13 rates), channel config (4 bits), GASpecificConfig (3 bits), optional `0x2B7` SBR extension
@@ -185,9 +219,9 @@ These rules come from memory of ISO/IEC 14496-12, 14496-15, 14496-3 and the H.26
 
 ## Not here yet
 
-- What the samples hold: a parameter set inside `mdat` can differ from the one in `avcC`, and nothing here sees it. The filter of step 3 walks the units and has to refuse it
+- What the units that stay hold: a kept SEI payload, a delimiter and a slice can carry any bytes, and only the type and the length are read
+- Fill and data stream elements inside the AAC frames, where an encoder can write its name
 - The fields that go into the copy without being judged: the content of picture parameter sets, of a sequence parameter set after its cropping, of `pasp`, the timescales, and whether the length before a unit has a size the standard allows
-- The SEI filter (step 3)
 - Repackaging to fragmented MP4 segments (step 7)
 - Audio-only files (step 8)
 - Real phone recordings: the fixtures are synthetic. Short, impersonal clips from current iOS and Android stock cameras must be tested before this is used in production

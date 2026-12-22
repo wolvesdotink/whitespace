@@ -15,8 +15,8 @@ use crate::parse::{Format, Picture, Sample, Track, read_at};
 /// parameter set in 16 bits, so a longer one equals none of its sets.
 const MAX_UNIT_BYTES: u64 = 0xFFFF;
 
-/// The fewest bytes to read at once: enough for the units before the slice of
-/// a phone's picture, so that most samples take one read.
+/// How many bytes to read at least: enough for the few short units that come
+/// before the slice of a picture, so that most samples take one read.
 const WINDOW_BYTES: usize = 512;
 
 const UNITS: Refusal = Refusal::Malformed("the units do not fill their sample");
@@ -25,7 +25,7 @@ const UNITS: Refusal = Refusal::Malformed("the units do not fill their sample");
 pub(crate) enum Kept<'a> {
     /// These bytes of the source.
     Source(Range<u64>),
-    /// Bytes that are not in the source.
+    /// Bytes written anew.
     Written(&'a [u8]),
 }
 
