@@ -5465,13 +5465,13 @@
           "moderation"
         ],
         "summary": "The open cases. Requires `moderate`.",
-        "description": "Cases with a report that says `illegal` come first, because a notice\nof illegal content must be handled in a timely way, then the others;\nwithin each group, oldest first. Pass `cursor` from the last page for\nthe next.",
+        "description": "Cases with a report of child sexual abuse, of violence or a threat, or\nof self-harm come first, because a person's life or safety may depend on\nit. Within these and within the others, those with a report that says\n`illegal` come first, because a notice of illegal content must be handled\nin a timely way, then the rest, oldest first. Pass `next_cursor` as\n`cursor` for the next page, or `after_urgent` for the first page after\nthe urgent cases.",
         "operationId": "list_cases",
         "parameters": [
           {
             "name": "cursor",
             "in": "query",
-            "description": "The `next_cursor` of the page before.",
+            "description": "The `next_cursor` or the `after_urgent` of a page.",
             "required": false,
             "schema": {
               "type": "string"
@@ -5544,7 +5544,7 @@
           "moderation"
         ],
         "summary": "One case with its reports. Requires `moderate`.",
-        "description": "Each report shows its category, ground, explanation and the time the\nhub received it, and for an `illegal` report the name and email address\nthe reporter gave. No report names the reporter's account. The case\nnames the content; the routes below this one read it. Every read writes an entry `case_read` to the staff log.",
+        "description": "Each report shows its category, ground, explanation and the time the\nhub received it, and for an `illegal` report the name and email address\nthe reporter gave. No report names the reporter's account. The case\nnames the content; the routes below this one read it. Every read\nwrites an entry `case_read` to the staff log, and the answer says who\nelse read the case lately.",
         "operationId": "get_case",
         "parameters": [
           {
@@ -15613,15 +15613,24 @@
         "type": "object",
         "description": "A page of the queue.",
         "required": [
-          "cases"
+          "cases",
+          "open_count",
+          "urgent_count"
         ],
         "properties": {
+          "after_urgent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the first page after the urgent cases, or null while\nthere are none. Treat it as opaque."
+          },
           "cases": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CaseSummary"
             },
-            "description": "Open cases, those with an `illegal` report first, then oldest\nfirst. At most 50."
+            "description": "Open cases, those with a report in an urgent category first; within\nthese and within the others, those with an `illegal` report first,\nthen oldest first. At most 50."
           },
           "next_cursor": {
             "type": [
@@ -15629,6 +15638,16 @@
               "null"
             ],
             "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          },
+          "open_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many cases are open, on every page of the queue together."
+          },
+          "urgent_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them have a report in an urgent category."
           }
         }
       },
@@ -15861,12 +15880,20 @@
           "started_by",
           "opened_at",
           "report_count",
+          "categories",
           "illegal"
         ],
         "properties": {
           "case_id": {
             "type": "string",
             "description": "The case id, 32 lowercase hex digits."
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportCategory"
+            },
+            "description": "The categories the reports name, each once, the urgent ones first:\nwhat the reporters chose, not a finding. Empty for an appeal case."
           },
           "content": {
             "$ref": "#/components/schemas/ContentRef",
@@ -15935,6 +15962,17 @@
             "type": "integer",
             "format": "int64",
             "description": "When the case opened, in seconds since the Unix epoch."
+          },
+          "read_by_other": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OtherRead",
+                "description": "The other member of staff who read the case last, if in the last 30\nminutes and, for a closed case, since its decision, otherwise null.\nNothing is locked: both can decide it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reports": {
             "type": "array",
@@ -19224,6 +19262,25 @@
             ],
             "description": "The website, an https origin, or null. Proved only when `verified`.",
             "example": "https://example.org"
+          }
+        }
+      },
+      "OtherRead": {
+        "type": "object",
+        "description": "A read of a case by another member of staff, from the staff log.",
+        "required": [
+          "staff",
+          "read_at"
+        ],
+        "properties": {
+          "read_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When they read the case, in seconds since the Unix epoch."
+          },
+          "staff": {
+            "type": "string",
+            "description": "Their staff id, 32 lowercase hex digits."
           }
         }
       },

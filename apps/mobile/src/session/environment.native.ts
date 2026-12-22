@@ -1,23 +1,35 @@
 // The session environment of the iOS and Android builds: the native client
 // core, and storage sealed under keys of the Keychain or the Android Keystore
-// (modules/vault). Photos, images on screen and saving a file are still
-// missing here: each needs a native picker, decoder or share sheet.
+// (modules/vault), and the phone's own picker, decoder and file dialog.
 
 import { deviceStore, type Vault } from "@whitespace/crypto/device-store";
 import { requireNativeModule } from "expo";
 import { storedDismissed } from "../devices/devices";
 import { storedSeen } from "../notifications/seen";
+import {
+  clearImages,
+  nativeDecoder,
+  nativePhotoEncoder,
+  nativePickPhotos,
+} from "../photos/nativePhotos";
 import { storedPushChoice } from "../push/push";
 import { storedOpened } from "../stories/opened";
+import type { ExportFile } from "./accountExport";
 import { buildHubSettings, readHubConfig } from "./config";
 import type { SessionEnvironment } from "./environment-types";
 import { localStorageProgress } from "./progress";
 import { timedFetch } from "./transport";
 
+type SaveFile = { save(name: string, mediaType: string, bytes: Uint8Array): Promise<boolean> };
+
+const saveFile = ({ name, mediaType, bytes }: ExportFile) =>
+  requireNativeModule<SaveFile>("WhitespaceSaveFile").save(name, mediaType, bytes);
+
 export function defaultEnvironment(): SessionEnvironment {
   const hub = readHubConfig(buildHubSettings());
   if (!hub.ok) return { kind: "unavailable", reason: "no_hub" };
   const { secrets, values } = deviceStore(requireNativeModule<Vault>("WhitespaceVault"));
+  clearImages();
   return {
     kind: "available",
     loadCore: () => import("@whitespace/crypto"),
@@ -29,5 +41,9 @@ export function defaultEnvironment(): SessionEnvironment {
     pushChoice: storedPushChoice(values),
     hub: hub.config,
     fetch: timedFetch(),
+    saveFile,
+    decodeImage: nativeDecoder,
+    pickPhotos: nativePickPhotos,
+    encodePhoto: nativePhotoEncoder,
   };
 }

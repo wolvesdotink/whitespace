@@ -21,6 +21,7 @@ const STATES = {
   on: { says: "push.on", press: { what: "turn_off", label: "push.turnOff" } },
   off: { says: "push.off", press: { what: "turn_on", label: "push.turnOn" } },
   unsupported: { says: "push.unsupported", press: null },
+  home_screen: { says: "push.homeScreen", press: null },
   no_key: { says: "push.noKey", press: null },
   denied: { says: "push.denied", press: null },
   refused: { says: "push.refused", press: { what: "check", label: "common.tryAgain" } },

@@ -45,11 +45,14 @@ export function ExportScreen({ api }: { api: AccountApi }) {
       (outcome) => {
         running.current = null;
         if (controller.signal.aborted) return;
-        if (outcome.ok) {
+        if (outcome.ok && outcome.value === null) {
+          // The person closed the dialog without a place for the file.
+          setState({ kind: "idle" });
+        } else if (outcome.ok && outcome.value !== null) {
           setState({ kind: "saved", summary: outcome.value });
           // The file name holds only ASCII, so it needs no isolation.
           storesFor(api).announcer.say("exportData.announced", { name: outcome.value.name });
-        } else {
+        } else if (!outcome.ok) {
           setState({ kind: "failed", problem: outcome.problem });
         }
       },
