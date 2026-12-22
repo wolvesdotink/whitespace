@@ -1,9 +1,5 @@
-import { useGlobalSearchParams, usePathname, useRouter, useSegments } from "expo-router";
+import { type Href, useGlobalSearchParams, usePathname, useRouter, useSegments } from "expo-router";
 import { createContext, useEffect, useRef } from "react";
-import { TABS } from "./tabs";
-
-/** A page of the root stack, as a guard's `redirectTo` names one. */
-export type WantedPage = { readonly name: string; readonly params: object };
 
 /** The routes a person without an account reads: an account's page, and a post with its comments. */
 const VISITOR_PAGES = ["u", "post-comments"];
@@ -23,44 +19,61 @@ const PASSED_BY = [
 export const PageNeedsAccount = createContext(false);
 
 /**
- * The page a person came for before they had an account, to lead there once
+ * Leads a person to the page they came for before they had an account, once
  * they do: the address the app opened at, or the visitor's page they left
  * for the welcome screen. It is kept in this tab's memory and forgotten
- * once somebody is signed in, so it never outlives a sign-out.
+ * once somebody is signed in, when the session of `account` ends before
+ * that, and when a visitor goes back from their page. Answers whether the
+ * page they came for needs an account.
  */
-export function useWantedPage(status: "loading" | "none" | "other", signedIn: boolean) {
+export function useWantedPage(
+  status: "loading" | "visitor" | "other",
+  account: string | null,
+  signedIn: boolean,
+): boolean {
   const router = useRouter();
   const segments: readonly string[] = useSegments();
   const pathname = usePathname();
   const params = useGlobalSearchParams();
-  const wanted = useRef<WantedPage | null>(null);
-  // A visitor's page stays under the welcome screen until a step of
-  // onboarding closes its guard, so a sign-in in one step finds it there.
+  const wanted = useRef<{ readonly href: Href | null; readonly needsAccount: boolean } | null>(
+    null,
+  );
+  // The page stays in the stack until a guard closes on it, so a start with
+  // an account, and a sign-in in one step, find it there.
   const inStack = useRef(false);
+  const last = useRef(account);
+  if (last.current !== null && last.current !== account) wanted.current = null;
+  last.current = account;
   const [group = ""] = segments;
   const comes =
     status === "loading"
       ? pathname !== "/" && !PASSED_BY.includes(group)
-      : status === "none" && VISITOR_PAGES.includes(group);
+      : status === "visitor" && VISITOR_PAGES.includes(group);
   if (comes) {
-    wanted.current = { name: segments.join("/"), params };
-    inStack.current = status === "none";
-  } else if (status === "other" && !signedIn) inStack.current = false;
-  // After the render that closed the welcome screen's guard and led to the
-  // page. A guard leads to the tabs but not to one of them.
+    // Relative, since the routes' types take no other address that is not in the code.
+    const href = { pathname: `./${segments.join("/")}` as const, params };
+    wanted.current = { href, needsAccount: !VISITOR_PAGES.includes(group) };
+  } else if (status === "loading" && wanted.current !== null) {
+    // Its guard is open to an account alone: a form, or a page such as the
+    // deletion of the account, where no link may land somebody.
+    wanted.current = { href: null, needsAccount: true };
+  }
+  const needsAccount = wanted.current?.needsAccount === true;
+  if (comes) inStack.current = true;
+  else if (!signedIn && (status === "other" || needsAccount)) inStack.current = false;
+  // Leaving for the welcome screen by a link keeps the page to go back to.
+  useEffect(() => {
+    if (status === "visitor" && !comes && inStack.current && !router.canGoBack()) {
+      wanted.current = null;
+    }
+  }, [status, comes, router]);
+  // After the render that led to the home tab: a guard's `redirectTo` would open
+  // the page before it hears that it is in view, and it would not load.
   useEffect(() => {
     if (!signedIn) return;
-    const tab = TABS.find(({ name }) => wanted.current?.name === `(tabs)/${name}`)?.name;
-    if (tab !== undefined && tab !== "index") router.navigate(`/${tab}`);
+    const href = wanted.current?.href;
     wanted.current = null;
+    if (href && !inStack.current) router.navigate(href);
   }, [signedIn, router]);
-  const page = wanted.current;
-  return {
-    /** What the closed guard leads to, or null for what is left in the stack, else the tabs. */
-    onwards:
-      signedIn && !inStack.current && page !== null && !page.name.startsWith("(tabs)")
-        ? page
-        : null,
-    needsAccount: page !== null && !VISITOR_PAGES.some((name) => page.name.startsWith(`${name}/`)),
-  };
+  return needsAccount;
 }

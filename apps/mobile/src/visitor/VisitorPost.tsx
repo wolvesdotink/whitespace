@@ -6,7 +6,7 @@ import { commentList, LABELS, useCommentRows } from "../comments/CommentsScreen"
 import { PostAbove } from "../comments/PostAbove";
 import { BottomBar } from "../components/BottomBar";
 import { listMore, listStatus } from "../page/lists";
-import { Timeline, type TimelineStatus } from "../page/Timeline";
+import { Timeline } from "../page/Timeline";
 import { commentsHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { ReportLink } from "../report/ReportLink";
@@ -24,7 +24,10 @@ export function VisitorPost({ api, post }: { api: VisitorApi; post: string }) {
   const [stop] = useState(() => new AbortController());
   useEffect(() => () => stop.abort(), [stop]);
   const [list] = useState(() =>
-    commentList(api, (cursor) => api.readComments(post, cursor, stop.signal), post),
+    commentList(api, (cursor) => api.readComments(post, cursor, stop.signal), {
+      id: post,
+      signal: stop.signal,
+    }),
   );
   useEffect(() => void list.load(), [list]);
   const snapshot = useSnapshot(list);
@@ -38,18 +41,7 @@ export function VisitorPost({ api, post }: { api: VisitorApi; post: string }) {
     ),
   );
   const { first, meta } = snapshot;
-  const problem = first.kind === "error" ? first.problem.kind : null;
-  // Reading again changes neither answer, so neither offers a retry.
-  const said =
-    problem === "sign_in_required"
-      ? "visitor.signedInOnly"
-      : problem === "post_gone"
-        ? "problem.postGone"
-        : null;
-  const status: TimelineStatus =
-    said === null
-      ? listStatus(snapshot, list, intl, LABELS)
-      : { kind: "error", message: intl.formatMessage({ id: said }) };
+  const gone = first.kind === "error" && first.problem.kind === "post_gone";
   const title = intl.formatMessage({ id: "comments.title" });
   return (
     <View style={{ flex: 1 }} testID="visitor-post">
@@ -58,7 +50,7 @@ export function VisitorPost({ api, post }: { api: VisitorApi; post: string }) {
         header={
           <View style={{ gap: theme.space.lg }}>
             {meta?.above !== undefined && <PostAbove above={meta.above} images={images} />}
-            <VisitorLine {...(problem !== "post_gone" && { page: commentsHref(post) })} />
+            <VisitorLine {...(!gone && { page: commentsHref(post) })} />
             <Text variant="title" role="heading">
               {title}
             </Text>
@@ -71,7 +63,7 @@ export function VisitorPost({ api, post }: { api: VisitorApi; post: string }) {
         readMore={intl.formatMessage({ id: "feed.readMore" })}
         showLess={intl.formatMessage({ id: "feed.showLess" })}
         empty={{ icon: "comments", title: intl.formatMessage({ id: "comments.emptyTitle" }) }}
-        status={status}
+        status={listStatus(snapshot, list, intl, LABELS)}
         more={listMore(snapshot, list, intl, LABELS)}
       />
       <BottomBar>

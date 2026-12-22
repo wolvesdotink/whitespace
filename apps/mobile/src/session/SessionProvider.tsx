@@ -76,13 +76,21 @@ export function useAccountApi(): AccountApi | null {
 }
 
 /**
+ * Whether the app is open for a visitor: this device holds no account. Not
+ * while the welcome screen has the reason to give why one left the device.
+ */
+export function isVisitor(state: SessionState): boolean {
+  return state.status === "none" && state.ended === undefined;
+}
+
+/**
  * What reads a public page: the signed-in account, or a visitor once the
  * app knows that this device holds no account. `null` until then, so a slow
  * start never shows a person the page as if they had none.
  */
 export function useReaderApi(): ReaderApi | null {
   const { state, actions } = useSession();
-  if (state.status === "none") return actions.visitorApi();
+  if (isVisitor(state)) return actions.visitorApi();
   return state.status === "signed_in" ? state.api : null;
 }
 

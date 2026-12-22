@@ -111,7 +111,7 @@ describe("posts of other accounts", () => {
     hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
     const { posts, directory } = signedPage();
     hub.queue("GET /posts/{post_id}", { status: 200, body: { ...posts[0], directory } });
-    expect(await api.readPost(IMAGE_POST_ID)).toEqual({
+    expect(await api.readPost(IMAGE_POST_ID, new AbortController().signal)).toEqual({
       ok: true,
       value: { id: IMAGE_POST_ID, kind: "unverified" },
     });

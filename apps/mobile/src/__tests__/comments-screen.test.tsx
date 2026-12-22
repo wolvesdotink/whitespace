@@ -6,10 +6,11 @@
 // own-comments.test.tsx.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { Stack } from "expo-router";
-import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { router, Stack } from "expo-router";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { AccessibilityInfo, Text } from "react-native";
 import { FeedScreen } from "../feed/FeedScreen";
+import type { ImageRead } from "../images/read";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type { CommentsPage, Outcome } from "../session/controller";
 import {
@@ -27,7 +28,7 @@ import {
   write,
 } from "../testing/comments";
 import { inSentence, LONG_NAME, RTL_NAME } from "../testing/fixtures";
-import { deferred, memoryApi, OWN, refused } from "../testing/memoryApi";
+import { deferred, imagePost, memoryApi, OWN, photo, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -134,10 +135,40 @@ it("stops its read when the person leaves", async () => {
   memory.queue("readComments", deferred<Outcome<CommentsPage>>().promise);
   await renderComments(memory);
   await screen.findByText(en["comments.loading"]);
-  expect(memory.commentSignals.map((signal) => signal.aborted)).toEqual([false]);
+  // The post and its comments.
+  expect(memory.commentSignals.map((signal) => signal.aborted)).toEqual([false, false]);
   await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
   expect(await screen.findByText(HOME)).toBeOnTheScreen();
-  expect(memory.commentSignals.map((signal) => signal.aborted)).toEqual([true]);
+  expect(memory.commentSignals.map((signal) => signal.aborted)).toEqual([true, true]);
+});
+
+it("holds the comment field until the post stands above it, under its own heading", async () => {
+  const memory = memoryApi(world());
+  const page = deferred<Outcome<CommentsPage>>();
+  memory.queue("readComments", page.promise);
+  await renderComments(memory);
+  await screen.findByText(en["comments.loading"]);
+  expect(screen.queryByTestId("comment-writer")).toBeNull();
+  await act(async () => page.resolve(refused({ kind: "unreachable" })));
+  expect(await screen.findByTestId("comment-writer")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+  expect(await screen.findByRole("heading", { name: en["comments.post"] })).toBeOnTheScreen();
+});
+
+it("stops the download of the post's photo while another screen is on top", async () => {
+  const signals: AbortSignal[] = [];
+  const held = (signal: AbortSignal) => {
+    signals.push(signal);
+    return deferred<ImageRead>().promise;
+  };
+  const posts = new Map([[OWN, [imagePost(OWN_POST, OWN, [photo("held")], 1_800_000_100)]]]);
+  await renderComments(
+    memoryApi({ ...world(), posts, images: new Map([["held", held]]) }),
+    OWN_POST,
+  );
+  await waitFor(() => expect(signals).toHaveLength(1));
+  await act(() => router.push(`/hidden-comments/${OWN_POST}`));
+  await waitFor(() => expect(signals[0]?.aborted).toBe(true));
 });
 
 it("shows an own comment once when the list already shows it published", async () => {
