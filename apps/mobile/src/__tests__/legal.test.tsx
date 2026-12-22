@@ -52,9 +52,9 @@ type Answer = { status: number; body: unknown } | "lost";
 
 /** Answers the reads in order, the last one again and again, and records them. */
 function hub(...answers: (Answer | Promise<Answer>)[]) {
-  const reads: string[] = [];
-  globals.fetch = async (input: string) => {
-    reads.push(input);
+  const reads: { url: string; cache: string | null }[] = [];
+  globals.fetch = async (url: string, init: RequestInit) => {
+    reads.push({ url, cache: new Headers(init.headers).get("cache-control") });
     const answer = await (answers.length > 1 ? answers.shift() : answers[0]);
     if (answer === undefined || answer === "lost") throw new TypeError("connection reset");
     const headers = {
@@ -86,7 +86,8 @@ it("draws a text as text, and opens a link to a safe address only on a press", a
   const opened = jest.spyOn(Linking, "openURL").mockResolvedValue();
   await open("/legal-texts/terms");
   expect(await screen.findByRole("heading", { name: "Who may use it" })).toBeOnTheScreen();
-  expect(reads).toEqual(["https://hub.example/legal/terms/en"]);
+  // Past any cache: a person accepts the terms of now.
+  expect(reads).toEqual([{ url: "https://hub.example/legal/terms/en", cache: "no-cache" }]);
   expect(screen.getByRole("heading", { name: en["legal.terms"] })).toBeOnTheScreen();
   expect(screen.getByText("Applies from January 1, 2027.")).toBeOnTheScreen();
   expect(screen.getByText("Be 16 or older")).toBeOnTheScreen();

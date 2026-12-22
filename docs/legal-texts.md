@@ -33,7 +33,7 @@ in it stays, so a postal address keeps its lines.
 - A link goes to an `https://`, `mailto:` or `tel:` address in ASCII, without spaces, backslashes or a user name before the host. A `)` in it is written `%29`.
 - Everything else, HTML included, shows as it is written.
 - The app puts the document's name above the text, so a file needs no heading with it.
-- The hub reads the folder once, at start. A changed text needs a restart. Readers can see the old one for five more minutes, except the terms, which every cache asks the hub for again.
+- The hub reads the folder once, at start. A changed text needs a restart. Readers can see the old one for five more minutes, except the terms, which the app reads past every cache.
 - The hub does not start when a document has no file, when the name of a `.md` file is none of the ten, or when a file has no date, no text or a link to another kind of address. Its message names the file and the reason.
 - When a document exists in one language only, readers of the other get it with a sentence that says so. The welcome screen says the same about the terms.
 - The word `none` in place of the folder is for development and tests: the hub publishes no texts, takes new accounts without an acceptance and records none. It logs one warning at start, and the app says that this server publishes none of the five.
@@ -54,7 +54,7 @@ curl -s "$HUB/legal/terms/de" | sha256sum
 
 **Which text a version stands for** is in the table `identity.terms_texts`: the hub keeps the answer itself, once, when the first person accepts it. The table names no account and keeps its texts for good.
 
-**When the terms change,** the hub takes the new ones from its restart on. Whoever still reads the old ones and presses the button gets no account: the app reads the terms again, says that they changed, and offers the button under the new ones.
+**When the terms change,** the hub takes the new ones from its restart on. Whoever still reads the old ones and presses the button gets no account, now or later from that request: the app reads the terms again, says that they changed, and offers the button under the new ones.
 
 **Nobody is asked twice.** Signing in with the 24 words accepts nothing and asks nothing, and the app has no step that shows new terms to a person who has an account. The record names the terms the account was made under, and no later ones.
 
