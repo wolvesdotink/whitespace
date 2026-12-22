@@ -2,7 +2,7 @@ import type { MessageId } from "@whitespace/i18n";
 import { Icon, List, Panel, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
-import { Platform, type TextInput, View } from "react-native";
+import { Keyboard, Platform, type TextInput, View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
@@ -69,7 +69,10 @@ export function KeepPhrase({
     turned.current = false;
   });
   useEffect(() => {
-    if (wrong !== null) field.current?.focus();
+    if (wrong === null) return;
+    // On a phone the keyboard would hide the sentence under the field.
+    if (Platform.OS === "web") field.current?.focus();
+    else Keyboard.dismiss();
   }, [wrong]);
   const go = (check: boolean) => {
     turned.current = true;

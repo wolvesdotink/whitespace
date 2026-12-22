@@ -16,27 +16,31 @@ export function BottomBar({ children, testID }: { children: ReactNode; testID?: 
     <SurfaceProvider surface="frame">
       <KeyboardAvoidingView
         testID={testID}
-        // iOS lays the keyboard over the screen; Android makes the screen smaller.
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={{
-          backgroundColor: theme.colors.frame,
-          paddingHorizontal: side,
-          paddingTop: theme.space.sm,
-          paddingBottom: insets.bottom + theme.space.lg,
-        }}
+        // Both phones lay the keyboard over the screen.
+        behavior={Platform.OS === "web" ? undefined : "padding"}
+        style={{ backgroundColor: theme.colors.frame }}
       >
+        {/* The view above sets its own padding at the bottom, so the bar's is here. */}
         <View
           style={{
-            width: "100%",
-            maxWidth: theme.layout.maxContentWidth,
-            alignSelf: "center",
-            flexDirection: "row",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: theme.space.sm,
+            paddingHorizontal: side,
+            paddingTop: theme.space.sm,
+            paddingBottom: insets.bottom + theme.space.lg,
           }}
         >
-          {children}
+          <View
+            style={{
+              width: "100%",
+              maxWidth: theme.layout.maxContentWidth,
+              alignSelf: "center",
+              flexDirection: "row",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: theme.space.sm,
+            }}
+          >
+            {children}
+          </View>
         </View>
       </KeyboardAvoidingView>
     </SurfaceProvider>

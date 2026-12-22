@@ -10,7 +10,7 @@ import expo.modules.kotlin.sharedobjects.SharedRef
 
 /** Paints an image over white, for a format without transparency. */
 class WhiteModule : Module() {
-  private class Painted(bitmap: Bitmap, runtime: Runtime) : SharedRef<Bitmap>(bitmap, runtime) {
+  class Painted(bitmap: Bitmap, runtime: Runtime) : SharedRef<Bitmap>(bitmap, runtime) {
     override val nativeRefType = "image"
 
     override fun getAdditionalMemoryPressure() = ref.allocationByteCount
@@ -28,5 +28,8 @@ class WhiteModule : Module() {
       }
       Painted(white, runtime)
     }
+
+    // Declared, so that JavaScript can release one.
+    Class<Painted>("Painted") {}
   }
 }
