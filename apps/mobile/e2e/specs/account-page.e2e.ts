@@ -44,7 +44,7 @@ test("following an account found on the Explore tab brings its posts into the fe
   await shoot(page, "explore with a handle");
   await walkScreen(page, "explore");
   expect(sent, "typing sent a request").toEqual([]);
-  await page.getByRole("button", { name: text("search.go") }).click();
+  await page.getByRole("button", { name: text("search.go"), exact: true }).click();
   await page.getByTestId("search-results").waitFor();
   expect(
     sent.find((r) => r.path.startsWith("/profiles/search")),
@@ -189,7 +189,7 @@ test("a page opened by its address shows the account, an unknown handle says so,
   // Through the Explore tab, a query that is too short says so at the field.
   await openTab(page, "tabs.explore");
   await page.getByTestId("search-field").fill("a");
-  await page.getByRole("button", { name: text("search.go") }).click();
+  await page.getByRole("button", { name: text("search.go"), exact: true }).click();
   await expect(page.getByTestId("search-field")).toHaveAttribute("aria-invalid", "true");
   await shoot(page, "explore with a short query");
   // Enter in the field runs the same check, and searches nothing.

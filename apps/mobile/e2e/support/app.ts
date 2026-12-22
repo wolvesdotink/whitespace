@@ -292,7 +292,7 @@ export async function findByHandle(page: Page, handle: string): Promise<void> {
   const bare = handle.replace(/^@/, "");
   await openTab(page, "tabs.explore");
   await page.getByTestId("search-field").fill(bare);
-  await page.getByRole("button", { name: text("search.go") }).click();
+  await page.getByRole("button", { name: text("search.go"), exact: true }).click();
   await page.getByTestId("search-results").waitFor();
   await page.getByTestId("search-results").getByText(`@${bare}`, { exact: true }).click();
 }
