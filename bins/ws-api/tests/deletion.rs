@@ -878,8 +878,8 @@ async fn the_export_bundles_every_module(pool: PgPool) {
             "notifications",
             "organisations",
             "projects",
-            "payments",
-            "messaging"
+            "messaging",
+            "payments"
         ])
     );
     let end = &lines[lines.len() - 1];
@@ -959,8 +959,8 @@ async fn the_export_bundles_every_module(pool: PgPool) {
             "stories",
             "moderation",
             "notifications",
-            "payments",
             "messaging",
+            "payments",
         ]
         .iter()
         .position(|s| *s == section)
