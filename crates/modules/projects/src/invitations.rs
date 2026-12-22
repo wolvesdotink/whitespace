@@ -18,7 +18,6 @@ use crate::store::{
     ERASE_BATCH, EXPORT_PAGE, ROLE_ADMIN, begin, begin_read, deleted, encode_cursor, id,
     lookup_failure, random_id, refuse_deleted_caller,
 };
-use crate::text::id_from_db;
 
 /// How many open invitations one project may hold at most.
 pub const INVITATION_LIMIT: i64 = 100;
@@ -48,26 +47,26 @@ pub(crate) struct Invitation {
 
 /// The columns of an [`Invitation`], in its order.
 type Row = (
-    Vec<u8>,
-    Vec<u8>,
+    [u8; 16],
+    [u8; 16],
     String,
-    Vec<u8>,
+    [u8; 16],
     i16,
-    Option<Vec<u8>>,
+    Option<[u8; 16]>,
     OffsetDateTime,
 );
 
-fn from_row(row: Row) -> Result<Invitation, Failure> {
-    let (inv_id, project, project_name, account, role, invited_by, created_at) = row;
-    Ok(Invitation {
-        id: id_from_db(&inv_id)?,
-        project: id_from_db(&project)?,
+fn from_row(row: Row) -> Invitation {
+    let (id, project, project_name, account, role, invited_by, created_at) = row;
+    Invitation {
+        id,
+        project,
         project_name,
-        account: id_from_db(&account)?,
+        account,
         role,
-        invited_by: invited_by.as_deref().map(id_from_db).transpose()?,
+        invited_by,
         created_at,
-    })
+    }
 }
 
 /// Sets `invited_by` to `None` where the hub deleted the inviter and the
@@ -91,6 +90,23 @@ async fn hide_deleted_inviters(
             .filter(|by| !gone.contains(&AccountId::from_bytes(*by)));
     }
     Ok(())
+}
+
+/// Whether a block stands between `caller` and the inviter, in either
+/// direction.
+async fn blocked(
+    conn: &mut PgConnection,
+    blocks: &dyn BlockCheck,
+    caller: &AccountId,
+    invited_by: Option<[u8; 16]>,
+) -> Result<bool, Failure> {
+    let Some(by) = invited_by else {
+        return Ok(false);
+    };
+    blocks
+        .blocked_between(conn, caller, &AccountId::from_bytes(by))
+        .await
+        .map_err(lookup_failure)
 }
 
 /// The caller's role in the project, or the 404 that a project which does
@@ -228,7 +244,7 @@ pub(crate) async fn invite(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(row) = open {
-        let mut invitation = from_row(row)?;
+        let mut invitation = from_row(row);
         hide_deleted_inviters(&mut tx, standing, std::slice::from_mut(&mut invitation)).await?;
         return Ok((invitation, false));
     }
@@ -322,7 +338,7 @@ pub(crate) async fn accept(
     .ok_or_else(invitation_not_found)?;
 
     // A second accept, or a withdrawal, waits here for the first to end.
-    let offer: Option<(i16, Option<Vec<u8>>)> = sqlx::query_as(
+    let offer: Option<(i16, Option<[u8; 16]>)> = sqlx::query_as(
         "SELECT role, invited_by FROM projects.invitations
          WHERE id = $1 AND project = $2 AND account = $3
          FOR UPDATE",
@@ -332,48 +348,35 @@ pub(crate) async fn accept(
     .bind(id(caller))
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((role, invited_by)) = offer else {
-        let (role, joined_at) = sqlx::query_as(
-            "SELECT role, joined_at FROM projects.members
-             WHERE project = $1 AND member_kind = 0 AND member = $2",
+    if let Some((role, invited_by)) = offer {
+        if blocked(&mut tx, blocks, caller, invited_by).await? {
+            return Err(invitation_not_found());
+        }
+        sqlx::query("DELETE FROM projects.invitations WHERE id = $1")
+            .bind(&inv_id[..])
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO projects.members (project, member_kind, member, role)
+             VALUES ($1, 0, $2, $3)",
         )
         .bind(&project[..])
         .bind(id(caller))
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(invitation_not_found)?;
-        return Ok(Accepted {
-            project_name,
-            role,
-            joined_at,
-        });
-    };
-
-    if let Some(by) = invited_by.as_deref() {
-        let inviter = AccountId::from_bytes(id_from_db(by)?);
-        if blocks
-            .blocked_between(&mut tx, caller, &inviter)
-            .await
-            .map_err(lookup_failure)?
-        {
-            return Err(invitation_not_found());
-        }
-    }
-
-    sqlx::query("DELETE FROM projects.invitations WHERE id = $1")
-        .bind(&inv_id[..])
+        .bind(role)
         .execute(&mut *tx)
         .await?;
-    let joined_at = sqlx::query_scalar(
-        "INSERT INTO projects.members (project, member_kind, member, role)
-         VALUES ($1, 0, $2, $3)
-         RETURNING joined_at",
+    }
+
+    // The membership this accept made, or an earlier one.
+    let (role, joined_at) = sqlx::query_as(
+        "SELECT role, joined_at FROM projects.members
+         WHERE project = $1 AND member_kind = 0 AND member = $2",
     )
     .bind(&project[..])
     .bind(id(caller))
-    .bind(role)
-    .fetch_one(&mut *tx)
-    .await?;
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(invitation_not_found)?;
     tx.commit().await?;
     Ok(Accepted {
         project_name,
@@ -421,66 +424,79 @@ pub(crate) struct Page<T> {
     pub(crate) next: Option<String>,
 }
 
+/// The first `limit` of `rows`, with a cursor after the last of them when
+/// there are more.
+fn page<T>(
+    mut rows: Vec<T>,
+    limit: usize,
+    prefix: char,
+    position: impl Fn(&T) -> Position,
+) -> Page<T> {
+    let more = rows.len() > limit;
+    rows.truncate(limit);
+    let next = rows.last().filter(|_| more).map(|row| {
+        let (at, key) = position(row);
+        encode_cursor(prefix, at, &key)
+    });
+    Page { items: rows, next }
+}
+
+/// The most rows one batch of [`mine`] reads.
+const MAX_BATCH: i64 = 1024;
+
 /// The caller's own open invitations, newest first.
 ///
 /// Leaves out an invitation when a block stands between the caller and its
-/// inviter. A page can then hold fewer entries than `limit`, or none, and
-/// still have a next one.
+/// inviter, before it chooses the page: the read goes on in batches until
+/// it holds one invitation more than the page, or the rows end. So neither
+/// the length of a page nor its cursor tells that a row was left out.
 pub(crate) async fn mine(
     pool: &PgPool,
     standing: &dyn AccountStanding,
     blocks: &dyn BlockCheck,
     caller: &AccountId,
-    after: Option<Position>,
+    mut after: Option<Position>,
     limit: usize,
 ) -> Result<Page<Invitation>, Failure> {
     let mut tx = begin_read(pool).await?;
     refuse_deleted_caller(&mut tx, standing, caller).await?;
-    // Twice the page, so a few blocked inviters do not make it short.
-    let batch = limit.saturating_add(1).saturating_mul(2);
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT i.id, i.project, p.name, i.account, i.role, i.invited_by, i.created_at
-         FROM projects.invitations i
-         JOIN projects.projects p ON p.id = i.project
-         WHERE i.account = $1
-           AND (i.created_at, i.id) < (coalesce($2, 'infinity'::timestamptz), coalesce($3, ''::bytea))
-         ORDER BY i.created_at DESC, i.id DESC
-         LIMIT $4",
-    )
-    .bind(id(caller))
-    .bind(after.map(|(at, _)| at))
-    .bind(after.map(|(_, key)| key.to_vec()))
-    .bind(i64::try_from(batch).unwrap_or(i64::MAX))
-    .fetch_all(&mut *tx)
-    .await?;
-
-    let mut more = rows.len() >= batch;
-    let mut items = Vec::new();
-    // The last row this page looked at: the next page starts after it.
-    let mut last = None;
-    for row in rows {
-        if items.len() >= limit {
-            more = true;
-            break;
+    let mut batch = one_more(limit);
+    let mut shown = Vec::new();
+    let mut ended = false;
+    while shown.len() <= limit && !ended {
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT i.id, i.project, p.name, i.account, i.role, i.invited_by, i.created_at
+             FROM projects.invitations i
+             JOIN projects.projects p ON p.id = i.project
+             WHERE i.account = $1
+               AND (i.created_at, i.id) < (coalesce($2, 'infinity'), coalesce($3, ''::bytea))
+             ORDER BY i.created_at DESC, i.id DESC
+             LIMIT $4",
+        )
+        .bind(id(caller))
+        .bind(after.map(|(at, _)| at))
+        .bind(after.map(|(_, key)| key))
+        .bind(batch)
+        .fetch_all(&mut *tx)
+        .await?;
+        ended = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
+        for invitation in rows.into_iter().map(from_row) {
+            after = Some((invitation.created_at, invitation.id));
+            if !blocked(&mut tx, blocks, caller, invitation.invited_by).await? {
+                shown.push(invitation);
+            }
         }
-        let invitation = from_row(row)?;
-        last = Some((invitation.created_at, invitation.id));
-        let blocked = match invitation.invited_by {
-            Some(by) => blocks
-                .blocked_between(&mut tx, caller, &AccountId::from_bytes(by))
-                .await
-                .map_err(lookup_failure)?,
-            None => false,
-        };
-        if !blocked {
-            items.push(invitation);
-        }
+        batch = batch.saturating_mul(2).min(MAX_BATCH);
     }
-    hide_deleted_inviters(&mut tx, standing, &mut items).await?;
-    let next = last
-        .filter(|_| more)
-        .map(|(at, key)| encode_cursor(CURSOR_MINE, at, &key));
-    Ok(Page { items, next })
+    hide_deleted_inviters(&mut tx, standing, &mut shown).await?;
+    Ok(page(shown, limit, CURSOR_MINE, |inv| {
+        (inv.created_at, inv.id)
+    }))
+}
+
+/// How many rows to read to know whether a page of `limit` has a next one.
+fn one_more(limit: usize) -> i64 {
+    i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1)
 }
 
 /// The open invitations of a project, newest first, for its owner and its
@@ -503,37 +519,25 @@ pub(crate) async fn of_project(
          FROM projects.invitations i
          JOIN projects.projects p ON p.id = i.project
          WHERE i.project = $1
-           AND (i.created_at, i.id) < (coalesce($2, 'infinity'::timestamptz), coalesce($3, ''::bytea))
+           AND (i.created_at, i.id) < (coalesce($2, 'infinity'), coalesce($3, ''::bytea))
          ORDER BY i.created_at DESC, i.id DESC
          LIMIT $4",
     )
     .bind(&project[..])
     .bind(after.map(|(at, _)| at))
-    .bind(after.map(|(_, key)| key.to_vec()))
-    .bind(i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX))
+    .bind(after.map(|(_, key)| key))
+    .bind(one_more(limit))
     .fetch_all(&mut *tx)
     .await?;
-    let more = rows.len() > limit;
-    let mut items = rows
-        .into_iter()
-        .take(limit)
-        .map(from_row)
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut items: Vec<Invitation> = rows.into_iter().map(from_row).collect();
     hide_deleted_inviters(&mut tx, standing, &mut items).await?;
-    let next = items
-        .last()
-        .filter(|_| more)
-        .map(|inv| encode_cursor(CURSOR_PROJECT, inv.created_at, &inv.id));
-    Ok(Page { items, next })
+    Ok(page(items, limit, CURSOR_PROJECT, |inv| {
+        (inv.created_at, inv.id)
+    }))
 }
 
-/// One member of a project.
-#[derive(Debug, Clone)]
-pub(crate) struct Member {
-    pub(crate) account: [u8; 16],
-    pub(crate) role: i16,
-    pub(crate) joined_at: OffsetDateTime,
-}
+/// One member of a project: the account, the role and when they joined.
+pub(crate) type Member = ([u8; 16], i16, OffsetDateTime);
 
 /// The people who are members of a project, newest first, for every member.
 pub(crate) async fn members(
@@ -547,33 +551,22 @@ pub(crate) async fn members(
     let mut tx = begin_read(pool).await?;
     refuse_deleted_caller(&mut tx, standing, caller).await?;
     require_member(&mut tx, project, caller).await?;
-    let rows: Vec<(Vec<u8>, i16, OffsetDateTime)> = sqlx::query_as(
+    let rows: Vec<Member> = sqlx::query_as(
         "SELECT member, role, joined_at FROM projects.members
          WHERE project = $1 AND member_kind = 0
-           AND (joined_at, member) < (coalesce($2, 'infinity'::timestamptz), coalesce($3, ''::bytea))
+           AND (joined_at, member) < (coalesce($2, 'infinity'), coalesce($3, ''::bytea))
          ORDER BY joined_at DESC, member DESC
          LIMIT $4",
     )
     .bind(&project[..])
     .bind(after.map(|(at, _)| at))
-    .bind(after.map(|(_, key)| key.to_vec()))
-    .bind(i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX))
+    .bind(after.map(|(_, key)| key))
+    .bind(one_more(limit))
     .fetch_all(&mut *tx)
     .await?;
-    let more = rows.len() > limit;
-    let mut items = Vec::new();
-    for (account, role, joined_at) in rows.into_iter().take(limit) {
-        items.push(Member {
-            account: id_from_db(&account)?,
-            role,
-            joined_at,
-        });
-    }
-    let next = items
-        .last()
-        .filter(|_| more)
-        .map(|member| encode_cursor(CURSOR_MEMBER, member.joined_at, &member.account));
-    Ok(Page { items, next })
+    Ok(page(rows, limit, CURSOR_MEMBER, |&(account, _, at)| {
+        (at, account)
+    }))
 }
 
 /// Removes the invitations a deleted account received, and clears
@@ -640,10 +633,7 @@ pub(crate) async fn export_page(
     .bind(EXPORT_PAGE)
     .fetch_all(&mut *conn)
     .await?;
-    let mut invitations = rows
-        .into_iter()
-        .map(from_row)
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut invitations: Vec<Invitation> = rows.into_iter().map(from_row).collect();
     hide_deleted_inviters(conn, standing, &mut invitations).await?;
     Ok(invitations)
 }

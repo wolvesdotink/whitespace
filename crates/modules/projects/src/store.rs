@@ -196,7 +196,7 @@ pub(crate) async fn create(
     {
         tx.rollback().await?;
         return Ok(Created {
-            id: text::id_from_db(&existing_id)?,
+            id: text::project_from_db(&existing_id)?,
             name: existing_name,
             description: existing_description,
             created_at: created_at.unix_timestamp(),
@@ -395,7 +395,7 @@ pub(crate) async fn list(
     let mut memberships = Vec::with_capacity(rows.len().min(limit_usize));
     let mut last_cursor = None;
     for (proj_id_bytes, name, role, joined_at) in rows.into_iter().take(limit_usize) {
-        let proj_id = text::id_from_db(&proj_id_bytes)?;
+        let proj_id = text::project_from_db(&proj_id_bytes)?;
         last_cursor = Some(encode_cursor(CURSOR_PROJECTS, joined_at, &proj_id));
         memberships.push(Membership {
             project_id: proj_id,
@@ -413,10 +413,9 @@ pub(crate) async fn list(
 pub(crate) const ERASE_BATCH: i64 = 100;
 
 /// Removes the memberships of a deleted account. When a project has
-/// no members left, its rows go. A project whose owner goes while other
-/// members remain stays, without an owner. The later step changes the
-/// rule here: promote the longest-serving admin; with no admin, archive
-/// the project.
+/// no members left, its rows go. When the owner goes and others remain,
+/// the longest-serving admin becomes the owner; with no admin the project
+/// stays without an owner.
 ///
 /// Works in batches, in `ORDER BY project` to avoid deadlocks with
 /// another concurrent erasure. Locks project rows `FOR UPDATE` before
@@ -458,17 +457,31 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
 
         for project_id in &projects {
             // Remove this account's membership.
-            sqlx::query(
+            let role: Option<i16> = sqlx::query_scalar(
                 "DELETE FROM projects.members
-                 WHERE project = $1 AND member = $2 AND member_kind = 0",
+                 WHERE project = $1 AND member = $2 AND member_kind = 0
+                 RETURNING role",
             )
             .bind(project_id)
             .bind(me)
-            .execute(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await?;
+            if role == Some(ROLE_OWNER) {
+                sqlx::query(
+                    "UPDATE projects.members SET role = $2
+                     WHERE project = $1 AND member_kind = 0 AND member = (
+                         SELECT member FROM projects.members
+                         WHERE project = $1 AND member_kind = 0 AND role = $3
+                         ORDER BY joined_at, member
+                         LIMIT 1)",
+                )
+                .bind(project_id)
+                .bind(ROLE_OWNER)
+                .bind(ROLE_ADMIN)
+                .execute(&mut *tx)
+                .await?;
+            }
 
-            // The later step changes this branch: check for owners, then
-            // admins, then archive.
             let remaining: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM projects.members
                  WHERE project = $1",
@@ -539,7 +552,7 @@ pub(crate) async fn export_page(
     let mut out = Vec::with_capacity(rows.len());
     for (proj_id, name, role) in rows {
         out.push(ExportRow {
-            project_id: text::id_from_db(&proj_id)?,
+            project_id: text::project_from_db(&proj_id)?,
             name,
             role,
         });

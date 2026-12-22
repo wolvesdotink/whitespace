@@ -35,11 +35,10 @@ pub(crate) fn parse_hex<const N: usize>(text: &[u8]) -> Option<[u8; N]> {
     Some(out)
 }
 
-/// The id of a project, an account or an invitation as stored in a `bytea`
-/// column.
-pub(crate) fn id_from_db(bytes: &[u8]) -> Result<[u8; 16], Failure> {
+/// A project id as stored in a `bytea` column.
+pub(crate) fn project_from_db(bytes: &[u8]) -> Result<[u8; 16], Failure> {
     <[u8; 16]>::try_from(bytes)
-        .map_err(|_| Failure::Internal("an id of the wrong length in the database"))
+        .map_err(|_| Failure::Internal("a project id of the wrong length in the database"))
 }
 
 /// A valid project name: trimmed of spaces, NFC, 1 to 60 grapheme

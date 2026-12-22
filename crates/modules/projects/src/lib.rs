@@ -53,9 +53,9 @@
 //!
 //! When an account is deleted, its memberships and the invitations it
 //! received go. The invitations it sent stay, with no inviter. A
-//! project with no member left goes. A project whose owner goes while
-//! others remain stays without an owner. The later step: promote the
-//! longest-serving admin; with no admin, archive the project.
+//! project with no member left goes. When the owner goes and others
+//! remain, the longest-serving admin becomes the owner; with no admin
+//! the project stays without an owner.
 //!
 //! # Tests
 //!
@@ -100,9 +100,8 @@ pub use error::Code;
 pub use invitations::INVITATION_LIMIT;
 pub use routes::{
     CREATE_BODY_LIMIT, CreateProjectInput, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, NO_STORE,
-    ProjectAcceptView, ProjectEntry, ProjectInvitationEntry, ProjectInvitationPage,
-    ProjectInvitationView, ProjectInviteInput, ProjectMemberEntry, ProjectMemberPage,
-    ProjectOwnInvitationPage, ProjectPage, ProjectViewResponse,
+    ProjectAcceptView, ProjectEntry, ProjectInvitation, ProjectInvitationPage, ProjectInviteInput,
+    ProjectMemberEntry, ProjectMemberPage, ProjectPage, ProjectViewResponse,
 };
 pub use store::OWNER_LIMIT;
 

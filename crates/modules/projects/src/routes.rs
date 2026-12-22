@@ -162,37 +162,15 @@ pub struct ProjectInviteInput {
     pub role: String,
 }
 
-/// One open invitation as the invited person sees it.
+/// One open invitation, as the invited person and the project see it.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ProjectInvitationView {
+pub struct ProjectInvitation {
     /// The invitation, 32 lowercase hex digits.
     pub id: String,
     /// The project, 32 lowercase hex digits.
     pub project: String,
     /// The project's name.
     pub name: String,
-    /// The offered role.
-    pub role: String,
-    /// Who invited, or null when the hub deleted that account.
-    pub invited_by: Option<String>,
-    /// Seconds since the Unix epoch.
-    pub invited_at: i64,
-}
-
-/// One page of the caller's own open invitations.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ProjectOwnInvitationPage {
-    /// The invitations of this page, newest first.
-    pub invitations: Vec<ProjectInvitationView>,
-    /// The cursor of the next page, or null on the last page.
-    pub next_cursor: Option<String>,
-}
-
-/// One open invitation as the owner and the admins see it.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ProjectInvitationEntry {
-    /// The invitation, 32 lowercase hex digits.
-    pub id: String,
     /// The invited account, 32 lowercase hex digits.
     pub account: String,
     /// The offered role.
@@ -203,11 +181,11 @@ pub struct ProjectInvitationEntry {
     pub invited_at: i64,
 }
 
-/// One page of a project's open invitations.
+/// One page of open invitations.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ProjectInvitationPage {
     /// The invitations of this page, newest first.
-    pub invitations: Vec<ProjectInvitationEntry>,
+    pub invitations: Vec<ProjectInvitation>,
     /// The cursor of the next page, or null on the last page.
     pub next_cursor: Option<String>,
 }
@@ -245,11 +223,12 @@ pub struct ProjectMemberPage {
     pub next_cursor: Option<String>,
 }
 
-fn invitation_view(inv: &invitations::Invitation) -> ProjectInvitationView {
-    ProjectInvitationView {
+fn invitation_view(inv: &invitations::Invitation) -> ProjectInvitation {
+    ProjectInvitation {
         id: text::hex(&inv.id),
         project: text::hex(&inv.project),
         name: inv.project_name.clone(),
+        account: text::hex(&inv.account),
         role: store::role_name(inv.role).to_owned(),
         invited_by: inv.invited_by.map(|by| text::hex(&by)),
         invited_at: inv.created_at.unix_timestamp(),
@@ -627,9 +606,9 @@ async fn list_my_projects(
     request_body = ProjectInviteInput,
     security(("whitespace_signature" = [])),
     responses(
-        (status = 201, description = "The person is invited.", body = ProjectInvitationView,
+        (status = 201, description = "The person is invited.", body = ProjectInvitation,
          headers(("Location" = String, description = "The path of the invitation."))),
-        (status = 200, description = "The invitation that is already open.", body = ProjectInvitationView),
+        (status = 200, description = "The invitation that is already open.", body = ProjectInvitation),
         (status = 400, description = "`malformed`: the id or the body does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: the caller is a contributor.", body = Problem, content_type = "application/problem+json"),
@@ -769,8 +748,7 @@ async fn remove_project_invitation(
 /// Your open project invitations.
 ///
 /// Newest first, in pages. Leaves out an invitation when a block stands
-/// between the caller and its inviter, so a page can hold fewer than
-/// `limit` entries, or none, and still have a next one.
+/// between the caller and its inviter.
 #[utoipa::path(
     get,
     path = "/invitations",
@@ -781,7 +759,7 @@ async fn remove_project_invitation(
     ),
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "One page of the caller's open invitations.", body = ProjectOwnInvitationPage),
+        (status = 200, description = "One page of the caller's open invitations.", body = ProjectInvitationPage),
         (status = 400, description = "`invalid_cursor`, `invalid_limit`, or `malformed`: the query has another parameter, or one twice.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
@@ -791,7 +769,7 @@ async fn remove_project_invitation(
 async fn list_my_project_invitations(
     State(state): State<AppState>,
     signed: SignedRequest,
-) -> Result<Json<ProjectOwnInvitationPage>, Failure> {
+) -> Result<Json<ProjectInvitationPage>, Failure> {
     let (after, limit) = page_query(&signed, invitations::CURSOR_MINE)?;
     let page = invitations::mine(
         state.pool(),
@@ -802,7 +780,7 @@ async fn list_my_project_invitations(
         limit,
     )
     .await?;
-    Ok(Json(ProjectOwnInvitationPage {
+    Ok(Json(ProjectInvitationPage {
         invitations: page.items.iter().map(invitation_view).collect(),
         next_cursor: page.next,
     }))
@@ -848,17 +826,7 @@ async fn list_project_invitations(
     )
     .await?;
     Ok(Json(ProjectInvitationPage {
-        invitations: page
-            .items
-            .iter()
-            .map(|inv| ProjectInvitationEntry {
-                id: text::hex(&inv.id),
-                account: text::hex(&inv.account),
-                role: store::role_name(inv.role).to_owned(),
-                invited_by: inv.invited_by.map(|by| text::hex(&by)),
-                invited_at: inv.created_at.unix_timestamp(),
-            })
-            .collect(),
+        invitations: page.items.iter().map(invitation_view).collect(),
         next_cursor: page.next,
     }))
 }
@@ -905,10 +873,10 @@ async fn list_project_members(
         members: page
             .items
             .iter()
-            .map(|member| ProjectMemberEntry {
-                account: text::hex(&member.account),
-                role: store::role_name(member.role).to_owned(),
-                joined_at: member.joined_at.unix_timestamp(),
+            .map(|(account, role, joined_at)| ProjectMemberEntry {
+                account: text::hex(account),
+                role: store::role_name(*role).to_owned(),
+                joined_at: joined_at.unix_timestamp(),
             })
             .collect(),
         next_cursor: page.next,
