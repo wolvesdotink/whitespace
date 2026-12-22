@@ -82,29 +82,41 @@ async fn invite_roles(pool: sqlx::PgPool) {
 }
 
 /// The check order of the invite route (finding 1): the neutral refusal
-/// is reached only after the caller's right to invite is verified.
+/// is reached only after the caller's right to invite is verified. The
+/// target blocks every caller and does not exist as a second target, so
+/// moving the block check before the role check would change the answer.
 #[sqlx::test]
 async fn invite_check_order(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
     let org_id = create_org(&site, 1).await;
     insert_member(&site, &org_id, 2, 2).await; // admin
 
-    // A target that blocks the owner exists but is blocked.
+    let stranger = account(50);
+    TestStanding::add(&site.pool, stranger).await;
+    insert_member(&site, &org_id, 51, 0).await; // member below admin
+
+    // A target that blocks every caller the test uses.
     let blocked = account(90);
     TestStanding::add(&site.pool, blocked).await;
     TestBlockCheck::block(&site.pool, blocked, account(1)).await;
+    TestBlockCheck::block(&site.pool, blocked, account(2)).await;
+    TestBlockCheck::block(&site.pool, blocked, stranger).await;
+    TestBlockCheck::block(&site.pool, blocked, account(51)).await;
 
-    // A stranger asking gets 404, even for a nonexistent target.
-    let stranger = account(50);
-    TestStanding::add(&site.pool, stranger).await;
+    // A stranger asking gets 404 for a target that does not exist.
     let no_one = account(99);
     let reply = site
         .invite(stranger, &org_id, &hex(no_one.as_bytes()), "member")
         .await;
     reply.assert_refused(StatusCode::NOT_FOUND, "not_found");
 
+    // A stranger asking gets 404 for a target that blocks them.
+    let reply = site
+        .invite(stranger, &org_id, &hex(blocked.as_bytes()), "member")
+        .await;
+    reply.assert_refused(StatusCode::NOT_FOUND, "not_found");
+
     // A member (not admin) asking gets 403 (not the neutral refusal).
-    insert_member(&site, &org_id, 51, 0).await;
     let reply = site
         .invite(account(51), &org_id, &hex(blocked.as_bytes()), "owner")
         .await;
@@ -215,15 +227,15 @@ async fn guards_keep_outsiders_out(pool: sqlx::PgPool) {
     let reply = site.accept(other, &org_id, inv_id).await;
     reply.assert_refused(StatusCode::NOT_FOUND, "invitation_not_found");
 
-    // Another account cannot decline (the DELETE tries decline first).
+    // A non-member gets 204 on decline (leaks nothing).
     let reply = site.remove_invitation(other, &org_id, inv_id).await;
-    reply.assert_refused(StatusCode::NOT_FOUND, "not_found");
+    assert_eq!(reply.status, StatusCode::NO_CONTENT);
 
-    // An admin of another org cannot withdraw.
+    // An admin of another org (non-member here) gets 204.
     let org2 = create_org(&site, 10).await;
     insert_member(&site, &org2, 11, 2).await;
     let reply = site.remove_invitation(account(11), &org_id, inv_id).await;
-    reply.assert_refused(StatusCode::NOT_FOUND, "not_found");
+    assert_eq!(reply.status, StatusCode::NO_CONTENT);
 
     // A non-member cannot list members.
     let reply = site.list_members(other, &org_id, "").await;
@@ -572,4 +584,163 @@ async fn the_export_includes_open_invitations(pool: sqlx::PgPool) {
         .collect();
     assert_eq!(invitations.len(), 1);
     assert_eq!(invitations[0]["data"]["role"], "editor");
+}
+
+/// Finding 2: the DELETE route tells nobody whether an invitation or an
+/// organisation exists. Table: caller x (exists, gone, no org).
+#[sqlx::test]
+async fn remove_invitation_leaks_nothing(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let org_id = create_org(&site, 1).await;
+    insert_member(&site, &org_id, 2, 2).await;
+    insert_member(&site, &org_id, 3, 0).await;
+    TestStanding::add(&site.pool, account(10)).await;
+    TestStanding::add(&site.pool, account(50)).await;
+    let org_bytes = common::hex_to_bytes(&org_id);
+    let inv_bytes: [u8; 16] = [0xAA; 16];
+    let inv_id = hex(&inv_bytes);
+    let no = "ffffffffffffffffffffffffffffffff";
+    let cases: &[(u8, &str, &str, u16)] = &[
+        (10, &org_id, &inv_id, 204), (10, &org_id, no, 204), (10, no, no, 204),
+        (2, &org_id, &inv_id, 204), (2, &org_id, no, 204), (2, no, no, 204),
+        (3, &org_id, &inv_id, 403), (3, &org_id, no, 403), (3, no, no, 204),
+        (50, &org_id, &inv_id, 204), (50, &org_id, no, 204), (50, no, no, 204),
+    ];
+    for &(seed, org, inv, code) in cases {
+        if inv == inv_id.as_str() {
+            sqlx::query(
+                "INSERT INTO organisations.invitations (id, organisation, account, role, invited_by) \
+                 VALUES ($1, $2, $3, 0, $4) ON CONFLICT DO NOTHING",
+            )
+            .bind(&inv_bytes[..]).bind(&org_bytes).bind(&account(10).as_bytes()[..])
+            .bind(&account(1).as_bytes()[..]).execute(&site.pool).await.unwrap();
+        }
+        let r = site.remove_invitation(account(seed), org, inv).await;
+        assert_eq!(r.status.as_u16(), code, "seed={seed} org={} inv={}", &org[..8], &inv[..8]);
+    }
+}
+
+/// Finding 3: three rows inside one second and limit=1, as a table over
+/// my_invitations, list_members and list_org_invitations.
+#[sqlx::test]
+async fn pagination_does_not_lose_subsecond_rows(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let org_id = create_org(&site, 1).await;
+    insert_member(&site, &org_id, 2, 2).await;
+    let owner = account(1);
+    let ob = common::hex_to_bytes(&org_id);
+
+    for (i, us) in [(10u8, "000100"), (11, "000200"), (12, "000300")] {
+        TestStanding::add(&site.pool, account(i)).await;
+        let mut id = [0u8; 16]; id[0] = i;
+        sqlx::query(
+            "INSERT INTO organisations.invitations \
+             (id, organisation, account, role, invited_by, created_at) \
+             VALUES ($1,$2,$3,0,$4,$5::timestamptz)",
+        )
+        .bind(&id[..]).bind(&ob).bind(&account(i).as_bytes()[..])
+        .bind(&owner.as_bytes()[..]).bind(format!("2026-06-15 12:00:00.{us}+00"))
+        .execute(&site.pool).await.unwrap();
+    }
+
+    let n = follow_pages(&site, &org_id, owner, "org_inv").await;
+    assert_eq!(n, 3, "list_org_invitations lost rows");
+
+    insert_member(&site, &org_id, 10, 0).await;
+    for (s, us) in [(1u8, "000100"), (2, "000200"), (10, "000300")] {
+        sqlx::query(
+            "UPDATE organisations.members SET joined_at = $3::timestamptz \
+             WHERE organisation = $1 AND account = $2",
+        )
+        .bind(&ob).bind(&account(s).as_bytes()[..])
+        .bind(format!("2026-06-15 12:00:00.{us}+00"))
+        .execute(&site.pool).await.unwrap();
+    }
+    let n = follow_pages(&site, &org_id, owner, "members").await;
+    assert_eq!(n, 3, "list_members lost rows");
+
+    let reader = account(40);
+    TestStanding::add(&site.pool, reader).await;
+    for i in 0u8..3 {
+        let oid = create_org(&site, 60u8.saturating_add(i)).await;
+        let oib = common::hex_to_bytes(&oid);
+        let mut id = [0u8; 16]; id[0] = 60u8.saturating_add(i);
+        sqlx::query(
+            "INSERT INTO organisations.invitations \
+             (id, organisation, account, role, invited_by, created_at) \
+             VALUES ($1,$2,$3,0,$4,$5::timestamptz)",
+        )
+        .bind(&id[..]).bind(&oib).bind(&reader.as_bytes()[..])
+        .bind(&account(60u8.saturating_add(i)).as_bytes()[..])
+        .bind(format!("2026-06-15 13:00:00.000{}00+00", i.saturating_add(1)))
+        .execute(&site.pool).await.unwrap();
+    }
+    let n = follow_pages(&site, "", reader, "my_inv").await;
+    assert_eq!(n, 3, "my_invitations lost rows");
+}
+
+/// Follows cursors with limit=1 and counts items in a list.
+async fn follow_pages(site: &Site, org_id: &str, caller: ws_protocol::AccountId, kind: &str) -> usize {
+    let mut n = 0usize;
+    let mut q = "limit=1".to_owned();
+    loop {
+        let (key, r) = match kind {
+            "org_inv" => ("invitations", site.list_org_invitations(caller, org_id, &q).await),
+            "members" => ("members", site.list_members(caller, org_id, &q).await),
+            _ => ("invitations", site.my_invitations(caller, &q).await),
+        };
+        n = n.saturating_add(r.body[key].as_array().unwrap().len());
+        let c = &r.body["next_cursor"];
+        if c.is_null() { return n; }
+        q = format!("limit=1&cursor={}", c.as_str().unwrap());
+    }
+}
+
+/// Finding 4: the newest four of five invitations from blocked inviters,
+/// limit=1: following the cursors reaches the fifth.
+#[sqlx::test]
+async fn blocked_invitations_do_not_end_the_list_early(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let reader = account(40);
+    TestStanding::add(&site.pool, reader).await;
+    for i in 30u8..35 {
+        TestStanding::add(&site.pool, account(i)).await;
+        let oid = create_org(&site, i).await;
+        let ob = common::hex_to_bytes(&oid);
+        let mut id = [0u8; 16]; id[0] = i;
+        sqlx::query(
+            "INSERT INTO organisations.invitations (id, organisation, account, role, invited_by) \
+             VALUES ($1,$2,$3,0,$4)",
+        )
+        .bind(&id[..]).bind(&ob).bind(&reader.as_bytes()[..])
+        .bind(&account(i).as_bytes()[..]).execute(&site.pool).await.unwrap();
+    }
+    for i in 31u8..35 { TestBlockCheck::block(&site.pool, reader, account(i)).await; }
+    let n = follow_pages(&site, "", reader, "my_inv").await;
+    assert_eq!(n, 1, "the unblocked invitation must be reachable through cursors");
+}
+
+/// Finding 5: delete the inviter without running the outbox; all four
+/// answers (my_invitations, list_org_invitations, invite repeat, export)
+/// return invited_by: null.
+#[sqlx::test]
+async fn a_deleted_inviter_before_erasure_answers_null(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let org_id = create_org(&site, 1).await;
+    insert_member(&site, &org_id, 3, 3).await;
+    let target = account(2);
+    TestStanding::add(&site.pool, target).await;
+    site.invite(account(1), &org_id, &hex(target.as_bytes()), "member")
+        .await.assert_status(StatusCode::CREATED);
+    TestStanding::delete_no_outbox(&site.pool, account(1)).await;
+
+    let list = site.my_invitations(target, "").await;
+    assert!(list.body["invitations"][0]["invited_by"].is_null(), "my_invitations");
+    let org_list = site.list_org_invitations(account(3), &org_id, "").await;
+    assert!(org_list.body["invitations"][0]["invited_by"].is_null(), "list_org_invitations");
+    let repeat = site.invite(account(3), &org_id, &hex(target.as_bytes()), "member").await;
+    assert!(repeat.body["invited_by"].is_null(), "invite repeat");
+    let records = site.export(target).await;
+    let inv: Vec<_> = records.iter().filter(|r| r["kind"] == "invitation").collect();
+    assert!(inv[0]["data"]["invited_by"].is_null(), "export");
 }

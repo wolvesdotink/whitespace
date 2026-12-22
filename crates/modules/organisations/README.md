@@ -15,9 +15,9 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | `GET /organisations` | The organisations the caller is a member of, newest membership first, in pages | 200, 400, 401, 410, 413 |
 | `POST /organisations/{id}/invitations` | An admin or owner invites an account with a role up to their own. A repeat while the invitation is open returns it unchanged | 201 created, 200 already open, 400, 401, 403, 404, 409, 410, 413, 422 |
 | `GET /organisations/{id}/invitations` | The open invitations of the organisation (admin or owner) | 200, 400, 401, 403, 404, 410, 413 |
-| `DELETE /organisations/{id}/invitations/{invitation_id}` | The invited person declines, or an admin or owner withdraws. A repeated removal answers 204 | 204, 400, 401, 403, 404, 410, 413 |
+| `DELETE /organisations/{id}/invitations/{invitation_id}` | The invited person declines, or an admin or owner withdraws. A non-member always gets 204, a member below admin 403 | 204, 400, 401, 403, 410, 413 |
 | `GET /organisations/{id}/members` | The members of the organisation (any member) | 200, 400, 401, 404, 410, 413 |
-| `GET /organisations/invitations` | The caller's own open invitations, in pages. Invitations whose inviter blocks the caller or vice versa are left out | 200, 400, 401, 410, 413 |
+| `GET /organisations/invitations` | The caller's own open invitations, in pages. Invitations whose inviter blocks the caller or vice versa are left out; a page may hold fewer than `limit` entries or none, with a cursor when older rows may exist | 200, 400, 401, 410, 413 |
 | `POST /organisations/{id}/invitations/{invitation_id}/accept` | The caller accepts an invitation and becomes a member. A repeat of an accept that already held answers 200 with the membership | 200, 400, 401, 404, 410, 413 |
 
 Rate limit classes of `ws-api`: `POST /organisations` is `organisation_write` (10 per account per 10 minutes). `POST .../invitations` (invite), `DELETE .../invitations/...` (decline or withdraw), `POST .../accept` are `invitation_write` (60 per account per 10 minutes). All reads are `account_read`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
@@ -58,8 +58,8 @@ Four tables in the `organisations` schema: `organisations` with the id, name, de
 ### Lock order
 
 1. Account standings (shared, through `AccountStanding::lock_standing`).
-2. Organisation rows (`FOR UPDATE` on invite, `FOR SHARE` on accept).
-3. Invitation rows (through the unique constraint or the delete).
+2. Organisation rows: `FOR UPDATE` in invite and erasure, `FOR SHARE` in accept.
+3. Invitation rows: `FOR UPDATE` in accept, through the unique constraint in invite, through delete in decline and withdraw.
 
 The erasure handler takes organisation rows in ascending id order, so two concurrent erasures never deadlock.
 
@@ -88,7 +88,7 @@ The `organisations` section of the account export lists the account's membership
 - **An invitation whose inviter leaves or is deleted stays.** It is the organisation's invitation. The inviter's identity is recorded but their later departure does not revoke it. When the inviter's account is erased, `invited_by` is set to null and the lists and export answer null. Rejected: removing the invitation, which silently undoes an action the organisation wanted.
 - **100 open invitations per organisation.** Enough for a large team and low enough to bound the rows. Rejected: no limit, which lets one admin fill the table.
 - **A member below admin gets 403 on the admin reads.** The module's existing reads already show a member that the organisation exists, so 404 would be a lie they see through. Rejected: 404, which is inconsistent with the 200 on `GET /organisations/{id}`.
-- **Accept checks that the organisation exists and the role is valid, and converges.** It does not recheck the inviter's role: the invitation is the organisation's, not the inviter's, and the inviter's later demotion does not invalidate it. A repeat of an accept that already held answers 200 with the membership: the caller is a member, and the response says so. Rejected: a column on `members` that remembers the invitation, which is a second copy of what the membership already says.
+- **Accept checks that the organisation exists and converges.** It does not recheck the inviter's role: the invitation is the organisation's, not the inviter's, and the inviter's later demotion does not invalidate it. The role column's check constraint ensures only valid roles reach the table. A repeat of an accept that already held answers 200 with the membership: the caller is a member, and the response says so. Rejected: a column on `members` that remembers the invitation, which is a second copy of what the membership already says.
 - **The caller's invitation list leaves out blocked invitations.** An invitation whose inviter blocks the caller or vice versa does not show on the caller's list and cannot be accepted. The row stays in the database and counts against the limit. Rejected: deleting on the block event, which is another coupling, and the organisation would learn of the block from the vanished invitation at once.
 - **The export includes open invitations the account received.** The hub holds them about the account, so the export's rule (what the hub holds about the account) includes them. Rejected: leaving them out, which would miss data the account can see through the API.
 
@@ -100,4 +100,4 @@ The `organisations` section of the account export lists the account's membership
 
 ## Not here yet
 
-Changing roles; removing a member; leaving; a member's title; hiding a membership; editing the name and description; a picture, links, a handle or any public page; verification by website; posts and stories in the organisation's voice and its signing key; attaching posts; following; projects; money; invitations by link or by email; a notification of an invitation; the phone app. An index on `members (organisation, role)` for counting owners by organisation without a scan.
+Changing roles; removing a member; leaving; a member's title; hiding a membership; editing the name and description; a picture, links, a handle or any public page; verification by website; posts and stories in the organisation's voice and its signing key; attaching posts; following; projects; money; invitations by link or by email; a notification of an invitation; the phone app. An index on `members (organisation, role)` for counting owners by organisation without a scan. Deduplicating the four lists' two-branch queries and their cursor tails, and the erasure's two loops for received and sent invitations.

@@ -180,9 +180,11 @@ pub struct InvitationView {
 /// One page of the caller's open invitations.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct InvitationPage {
-    /// The invitations of this page, newest first.
+    /// The invitations of this page, newest first. A page may hold fewer
+    /// than `limit` entries when blocked invitations were left out.
     pub invitations: Vec<InvitationView>,
-    /// The cursor of the next page, or null on the last page.
+    /// The cursor of the next page, or null on the last page. A page
+    /// with a cursor may hold fewer than `limit` entries or none.
     pub next_cursor: Option<String>,
 }
 
@@ -714,8 +716,6 @@ async fn accept_invitation(
             body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found` or `invitation_not_found`.",
-            body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.",
             body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.",
@@ -733,7 +733,7 @@ async fn remove_invitation(
     match store::remove_invitation(state.pool(), standing(&state)?, &caller, &org_id, &inv_id)
         .await?
     {
-        store::Removed::Done | store::Removed::AlreadyGone => Ok(StatusCode::NO_CONTENT),
+        store::Removed::Done => Ok(StatusCode::NO_CONTENT),
         store::Removed::Forbidden => Err(Failure::refuse(
             Code::Forbidden,
             "Only an admin or an owner may withdraw an invitation.",

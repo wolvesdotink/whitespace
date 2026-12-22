@@ -1,4 +1,4 @@
-//! The module's records: organisations and their memberships.
+//! The module's records: organisations, their memberships and invitations.
 //!
 //! Every transaction that writes runs at `READ COMMITTED`, set explicitly
 //! by [`begin`]. Every read runs in a `REPEATABLE READ READ ONLY`
@@ -8,8 +8,10 @@
 //! # Lock order
 //!
 //! 1. Account standings (shared, through `AccountStanding::lock_standing`).
-//! 2. Organisation rows (`FOR UPDATE` on writes, `FOR SHARE` on accept).
-//! 3. Invitation rows (through the unique constraint or `FOR UPDATE`).
+//! 2. Organisation rows: `FOR UPDATE` in invite and erasure, `FOR SHARE`
+//!    in accept.
+//! 3. Invitation rows: `FOR UPDATE` in accept, through the unique
+//!    constraint in invite, through delete in decline and withdraw.
 //!
 //! The erasure handler takes organisation rows in ascending id order, so
 //! two concurrent erasures never deadlock.
@@ -279,16 +281,7 @@ pub(crate) async fn create(
     name: &str,
     description: &str,
 ) -> Result<Created, Failure> {
-    let mut tx = begin(pool).await?;
-
-    let standings = standing
-        .lock_standing(&mut tx, std::slice::from_ref(caller))
-        .await
-        .map_err(lookup_failure)?;
-    if standings.contains(&ws_core::Standing::Deleted) {
-        tx.rollback().await?;
-        return Err(deleted());
-    }
+    let mut tx = begin_and_lock_caller(pool, standing, caller).await?;
 
     let [a, b, c, d, ..] = *caller.as_bytes();
     sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
@@ -534,8 +527,8 @@ pub(crate) async fn invite(
     }
 
     // 3. Lock the organisation FOR UPDATE and check membership and role.
-    let caller_role: Option<i16> = sqlx::query_scalar(
-        "SELECT m.role FROM organisations.members m
+    let caller_row: Option<(i16, String)> = sqlx::query_as(
+        "SELECT m.role, o.name FROM organisations.members m
          JOIN organisations.organisations o ON o.id = m.organisation
          WHERE m.organisation = $1 AND m.account = $2
          FOR UPDATE OF o",
@@ -544,7 +537,7 @@ pub(crate) async fn invite(
     .bind(id(caller))
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(caller_role) = caller_role else {
+    let Some((caller_role, org_name)) = caller_row else {
         tx.rollback().await?;
         return Err(Failure::refuse(
             Code::NotFound,
@@ -603,18 +596,25 @@ pub(crate) async fn invite(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some((inv_id, inv_role, inv_by, inv_at)) = existing {
-        let org_name: String =
-            sqlx::query_scalar("SELECT name FROM organisations.organisations WHERE id = $1")
-                .bind(&org_id[..])
-                .fetch_one(&mut *tx)
-                .await?;
+        // Finding 5: a deleted inviter answers null.
+        let invited_by = match inv_by.as_deref().and_then(|b| text::org_from_db(b).ok()) {
+            Some(by_id) => {
+                let inviter = AccountId::from_bytes(by_id);
+                let gone = standing
+                    .deleted(&mut tx, std::slice::from_ref(&inviter))
+                    .await
+                    .map_err(lookup_failure)?;
+                if gone.is_empty() { Some(by_id) } else { None }
+            }
+            None => None,
+        };
         tx.rollback().await?;
         return Ok(Invited::Existing(InvitationView {
             id: text::org_from_db(&inv_id)?,
             org_id: *org_id,
             org_name,
             role: inv_role,
-            invited_by: inv_by.as_deref().and_then(|b| text::org_from_db(b).ok()),
+            invited_by,
             created_at: inv_at.unix_timestamp(),
         }));
     }
@@ -658,11 +658,6 @@ pub(crate) async fn invite(
 
     // 10. Insert the invitation.
     let inv_id = random_id()?;
-    let org_name: String =
-        sqlx::query_scalar("SELECT name FROM organisations.organisations WHERE id = $1")
-            .bind(&org_id[..])
-            .fetch_one(&mut *tx)
-            .await?;
     let created_at: time::OffsetDateTime = sqlx::query_scalar(
         "INSERT INTO organisations.invitations (id, organisation, account, role, invited_by)
          VALUES ($1, $2, $3, $4, $5)
@@ -751,8 +746,20 @@ pub(crate) async fn my_invitations(
     };
 
     let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
+    let fetch_usize = usize::try_from(fetch).unwrap_or(usize::MAX);
+    let batch_full = rows.len() >= fetch_usize;
     let mut items = Vec::with_capacity(limit_usize);
+    let mut last_seen: Option<(time::OffsetDateTime, [u8; 16])> = None;
+    let mut last_item: Option<(time::OffsetDateTime, [u8; 16])> = None;
+
     for (inv_id_bytes, org_id_bytes, org_name, role, invited_by_bytes, created_at) in rows {
+        let inv_id = text::org_from_db(&inv_id_bytes)?;
+        last_seen = Some((created_at, inv_id));
+
+        if items.len() >= limit_usize {
+            continue;
+        }
+
         if let Some(ref by_bytes) = invited_by_bytes
             && let Ok(inviter_id) = text::org_from_db(by_bytes)
         {
@@ -765,10 +772,7 @@ pub(crate) async fn my_invitations(
                 continue;
             }
         }
-        if items.len() > limit_usize {
-            break;
-        }
-        let inv_id = text::org_from_db(&inv_id_bytes)?;
+        last_item = Some((created_at, inv_id));
         items.push(InvitationView {
             id: inv_id,
             org_id: text::org_from_db(&org_id_bytes)?,
@@ -780,16 +784,33 @@ pub(crate) async fn my_invitations(
             created_at: created_at.unix_timestamp(),
         });
     }
+
+    // Finding 5: a deleted inviter answers null.
+    let inviters: Vec<AccountId> = items
+        .iter()
+        .filter_map(|v| v.invited_by.map(AccountId::from_bytes))
+        .collect();
+    if !inviters.is_empty() {
+        let gone = standing
+            .deleted(&mut tx, &inviters)
+            .await
+            .map_err(lookup_failure)?;
+        if !gone.is_empty() {
+            for item in &mut items {
+                if let Some(by) = item.invited_by
+                    && gone.contains(&AccountId::from_bytes(by))
+                {
+                    item.invited_by = None;
+                }
+            }
+        }
+    }
     tx.commit().await?;
 
-    let more = items.len() > limit_usize;
-    let items: Vec<_> = items.into_iter().take(limit_usize).collect();
-    let next = if more {
-        items.last().map(|v| {
-            let ts = time::OffsetDateTime::from_unix_timestamp(v.created_at)
-                .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
-            encode_cursor(CURSOR_MY_INV, ts, &v.id)
-        })
+    let next = if batch_full {
+        last_seen.map(|(ts, inv_id)| encode_cursor(CURSOR_MY_INV, ts, &inv_id))
+    } else if items.len() >= limit_usize {
+        last_item.map(|(ts, inv_id)| encode_cursor(CURSOR_MY_INV, ts, &inv_id))
     } else {
         None
     };
@@ -834,10 +855,12 @@ pub(crate) async fn accept(
         ));
     };
 
-    // Read the invitation (no separate lock; the org lock prevents closure).
+    // Lock the invitation FOR UPDATE so a concurrent accept or withdraw
+    // blocks until this transaction ends.
     let row: Option<(i16, Option<Vec<u8>>)> = sqlx::query_as(
         "SELECT role, invited_by FROM organisations.invitations
-         WHERE id = $1 AND organisation = $2 AND account = $3",
+         WHERE id = $1 AND organisation = $2 AND account = $3
+         FOR UPDATE",
     )
     .bind(&inv_id[..])
     .bind(&org_id[..])
@@ -864,8 +887,8 @@ pub(crate) async fn accept(
             }
         }
 
-        // Delete the invitation.
-        sqlx::query(
+        // Delete the invitation and require that one row went.
+        let gone = sqlx::query(
             "DELETE FROM organisations.invitations
              WHERE id = $1 AND organisation = $2 AND account = $3",
         )
@@ -874,25 +897,20 @@ pub(crate) async fn accept(
         .bind(id(caller))
         .execute(&mut *tx)
         .await?;
+        if gone.rows_affected() != 1 {
+            tx.rollback().await?;
+            return Err(Failure::Internal("the locked invitation vanished"));
+        }
 
         // Insert the member.
-        sqlx::query(
+        let joined_at: time::OffsetDateTime = sqlx::query_scalar(
             "INSERT INTO organisations.members (organisation, account, role)
-             VALUES ($1, $2, $3)",
+             VALUES ($1, $2, $3)
+             RETURNING joined_at",
         )
         .bind(&org_id[..])
         .bind(id(caller))
         .bind(role)
-        .execute(&mut *tx)
-        .await?;
-
-        // Read the membership to return it.
-        let (member_role, joined_at): (i16, time::OffsetDateTime) = sqlx::query_as(
-            "SELECT role, joined_at FROM organisations.members
-             WHERE organisation = $1 AND account = $2",
-        )
-        .bind(&org_id[..])
-        .bind(id(caller))
         .fetch_one(&mut *tx)
         .await?;
 
@@ -900,7 +918,7 @@ pub(crate) async fn accept(
         return Ok(AcceptResult {
             org_id: *org_id,
             name: org_name,
-            role: member_role,
+            role,
             joined_at: joined_at.unix_timestamp(),
         });
     }
@@ -944,21 +962,18 @@ pub(crate) struct AcceptResult {
 /// What [`remove_invitation`] did.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Removed {
-    /// The invitation was deleted (decline or withdraw).
+    /// The invitation was deleted or was already gone: 204.
     Done,
-    /// The invitation was already gone (convergent response).
-    AlreadyGone,
-    /// The caller is not an admin or owner and the invitation is not
-    /// theirs: 403.
+    /// The caller is a member below admin: 403.
     Forbidden,
 }
 
 /// Removes an invitation: the invited person declines, or an admin or
-/// owner withdraws. Combined into one function because both result in
-/// the invitation being deleted.
+/// owner withdraws.
 ///
-/// Convergent: when the invitation is already gone, returns
-/// [`Removed::AlreadyGone`] so the route answers 204.
+/// A non-member always gets 204, whatever exists, so the route tells
+/// nobody whether an invitation or an organisation exists. A member
+/// below admin always gets 403.
 pub(crate) async fn remove_invitation(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -968,7 +983,7 @@ pub(crate) async fn remove_invitation(
 ) -> Result<Removed, Failure> {
     let mut tx = begin_and_lock_caller(pool, standing, caller).await?;
 
-    // Try decline: the caller is the invited person.
+    // 1. Try decline: the caller is the invited person.
     let declined: i64 = sqlx::query_scalar::<_, i64>(
         "WITH d AS (
              DELETE FROM organisations.invitations
@@ -987,48 +1002,33 @@ pub(crate) async fn remove_invitation(
         return Ok(Removed::Done);
     }
 
-    // The caller is not the invited person, or the invitation is gone.
-    // Check if the invitation still exists.
-    let inv_exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM organisations.invitations
-         WHERE id = $1 AND organisation = $2)",
-    )
-    .bind(&inv_id[..])
-    .bind(&org_id[..])
-    .fetch_one(&mut *tx)
-    .await?;
-
-    if inv_exists {
-        // The invitation exists for another account. The caller might
-        // be an admin or owner who wants to withdraw it.
-        let caller_role = membership_role(&mut tx, org_id, caller).await?;
-        let Some(caller_role) = caller_role else {
-            tx.rollback().await?;
-            return Err(Failure::refuse(
-                Code::NotFound,
-                "No organisation with this id exists, or the caller is not a member.",
-            ));
-        };
-        if caller_role < ROLE_ADMIN {
-            tx.rollback().await?;
-            return Ok(Removed::Forbidden);
+    // 2. The caller's role decides the rest.
+    let role = membership_role(&mut tx, org_id, caller).await?;
+    match role {
+        Some(r) if r >= ROLE_ADMIN => {
+            // Admin or owner: delete if present, 204 either way.
+            sqlx::query(
+                "DELETE FROM organisations.invitations
+                 WHERE id = $1 AND organisation = $2",
+            )
+            .bind(&inv_id[..])
+            .bind(&org_id[..])
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok(Removed::Done)
         }
-
-        sqlx::query(
-            "DELETE FROM organisations.invitations
-             WHERE id = $1 AND organisation = $2",
-        )
-        .bind(&inv_id[..])
-        .bind(&org_id[..])
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        return Ok(Removed::Done);
+        Some(_) => {
+            // Member below admin: 403.
+            tx.rollback().await?;
+            Ok(Removed::Forbidden)
+        }
+        None => {
+            // Not a member: 204, whatever exists.
+            tx.commit().await?;
+            Ok(Removed::Done)
+        }
     }
-
-    // The invitation is gone. Convergent 204.
-    tx.commit().await?;
-    Ok(Removed::AlreadyGone)
 }
 
 /// A member of the organisation.
@@ -1090,8 +1090,10 @@ pub(crate) async fn list_members(
     let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
     let more = rows.len() > limit_usize;
     let mut members = Vec::with_capacity(rows.len().min(limit_usize));
+    let mut last_ts: Option<(time::OffsetDateTime, [u8; 16])> = None;
     for (account_bytes, role, joined_at) in rows.into_iter().take(limit_usize) {
         let account = text::org_from_db(&account_bytes)?;
+        last_ts = Some((joined_at, account));
         members.push(MemberView {
             account,
             role,
@@ -1099,11 +1101,7 @@ pub(crate) async fn list_members(
         });
     }
     let next = if more {
-        members.last().map(|m| {
-            let ts = time::OffsetDateTime::from_unix_timestamp(m.joined_at)
-                .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
-            encode_cursor(CURSOR_MEMBER, ts, &m.account)
-        })
+        last_ts.map(|(ts, acct)| encode_cursor(CURSOR_MEMBER, ts, &acct))
     } else {
         None
     };
@@ -1169,15 +1167,16 @@ pub(crate) async fn list_org_invitations(
         .fetch_all(&mut *tx)
         .await?
     };
-    tx.commit().await?;
 
     let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
     let more = rows.len() > limit_usize;
     let mut items = Vec::with_capacity(rows.len().min(limit_usize));
+    let mut last_ts: Option<(time::OffsetDateTime, [u8; 16])> = None;
     for (inv_id_bytes, acct_bytes, role, invited_by_bytes, created_at) in
         rows.into_iter().take(limit_usize)
     {
         let inv_id = text::org_from_db(&inv_id_bytes)?;
+        last_ts = Some((created_at, inv_id));
         items.push(OrgInvitationView {
             id: inv_id,
             account: text::org_from_db(&acct_bytes)?,
@@ -1188,12 +1187,31 @@ pub(crate) async fn list_org_invitations(
             created_at: created_at.unix_timestamp(),
         });
     }
+
+    // Finding 5: a deleted inviter answers null.
+    let inviters: Vec<AccountId> = items
+        .iter()
+        .filter_map(|v| v.invited_by.map(AccountId::from_bytes))
+        .collect();
+    if !inviters.is_empty() {
+        let gone = standing
+            .deleted(&mut tx, &inviters)
+            .await
+            .map_err(lookup_failure)?;
+        if !gone.is_empty() {
+            for item in &mut items {
+                if let Some(by) = item.invited_by
+                    && gone.contains(&AccountId::from_bytes(by))
+                {
+                    item.invited_by = None;
+                }
+            }
+        }
+    }
+    tx.commit().await?;
+
     let next = if more {
-        items.last().map(|v| {
-            let ts = time::OffsetDateTime::from_unix_timestamp(v.created_at)
-                .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
-            encode_cursor(CURSOR_ORG_INV, ts, &v.id)
-        })
+        last_ts.map(|(ts, inv_id)| encode_cursor(CURSOR_ORG_INV, ts, &inv_id))
     } else {
         None
     };
@@ -1413,6 +1431,7 @@ pub(crate) struct ExportRow {
 /// One page of the account's open invitations for the export.
 pub(crate) async fn export_invitations_page(
     conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
     account: &AccountId,
     after_inv: Option<[u8; 16]>,
 ) -> Result<Vec<InvitationExportRow>, Failure> {
@@ -1449,6 +1468,26 @@ pub(crate) async fn export_invitations_page(
                 .and_then(|b| text::org_from_db(b).ok()),
             created_at: created_at.unix_timestamp(),
         });
+    }
+    // Finding 5: a deleted inviter answers null.
+    let inviters: Vec<AccountId> = out
+        .iter()
+        .filter_map(|r| r.invited_by.map(AccountId::from_bytes))
+        .collect();
+    if !inviters.is_empty() {
+        let gone = standing
+            .deleted(&mut *conn, &inviters)
+            .await
+            .map_err(lookup_failure)?;
+        if !gone.is_empty() {
+            for row in &mut out {
+                if let Some(by) = row.invited_by
+                    && gone.contains(&AccountId::from_bytes(by))
+                {
+                    row.invited_by = None;
+                }
+            }
+        }
     }
     Ok(out)
 }

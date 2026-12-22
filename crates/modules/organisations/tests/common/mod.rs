@@ -164,6 +164,15 @@ impl TestStanding {
             .unwrap_or_else(|err| panic!("{err}"));
         tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
     }
+
+    /// Marks an account as deleted without running the erasure outbox.
+    pub async fn delete_no_outbox(pool: &PgPool, account: AccountId) {
+        let id = &account.as_bytes()[..];
+        sqlx::query("DELETE FROM test_identity.accounts WHERE account = $1")
+            .bind(id).execute(pool).await.unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query("INSERT INTO test_identity.deleted (account) VALUES ($1) ON CONFLICT DO NOTHING")
+            .bind(id).execute(pool).await.unwrap_or_else(|err| panic!("{err}"));
+    }
 }
 
 impl ws_core::AccountStanding for TestStanding {

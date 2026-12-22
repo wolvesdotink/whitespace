@@ -1,5 +1,6 @@
-//! The organisations section of the account export and the handler of an
-//! account deletion.
+//! The organisations section of the account export (memberships and open
+//! invitations) and the handler of an account deletion (memberships,
+//! received invitations, and the inviter on sent invitations).
 
 use serde_json::json;
 use sqlx::PgConnection;
@@ -21,12 +22,12 @@ fn export_error(failure: Failure) -> ExportError {
     }
 }
 
-/// Writes the account's memberships: the organisation's id, name and the
-/// role.
+/// Writes the account's memberships and open invitations.
 pub(crate) struct OrganisationsExport;
 
 async fn write(
     conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
     account: &AccountId,
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
@@ -57,7 +58,7 @@ async fn write(
     // Open invitations the account received.
     let mut after_inv: Option<[u8; 16]> = None;
     loop {
-        let rows = store::export_invitations_page(conn, account, after_inv)
+        let rows = store::export_invitations_page(conn, standing, account, after_inv)
             .await
             .map_err(export_error)?;
         if rows.is_empty() {
@@ -92,11 +93,11 @@ impl AccountExport for OrganisationsExport {
     fn export<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        _standing: &'a dyn AccountStanding,
+        standing: &'a dyn AccountStanding,
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a> {
-        Box::pin(write(conn, account, sink))
+        Box::pin(write(conn, standing, account, sink))
     }
 }
 
