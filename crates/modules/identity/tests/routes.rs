@@ -1455,7 +1455,7 @@ async fn a_root_key_change_ends_the_old_root_key_and_the_devices_it_does_not_kee
 
 #[sqlx::test(migrations = false)]
 async fn a_root_key_change_refuses_what_section_9_6_refuses(pool: PgPool) {
-    let hub = Hub::start(pool).await;
+    let hub = Hub::start(pool.clone()).await;
     let mut account = hub.create_account().await;
     let other = hub.create_account().await;
     let [new, revoked, stranger] = [(); 3].map(|()| device_key());
@@ -1479,23 +1479,29 @@ async fn a_root_key_change_refuses_what_section_9_6_refuses(pool: PgPool) {
         reply.assert_refused(status, code);
     }
     // The change before, the devices that go on and those that end.
-    let cases: [(_, _, Option<&[u8]>, &[&_], &[&_]); 5] = [
+    let cases: [(_, _, Option<&[u8]>, &[&_], &[&_]); 4] = [
         ("broken_chain", CONFLICT, Some(&[1]), &[device], &[]),
         ("wrong_signer", FORBIDDEN, None, &[&new], &[device]),
         ("wrong_account", FORBIDDEN, None, &[device], &[&stranger]),
         ("revoked", CONFLICT, None, &[device, &revoked], &[]),
-        ("device_too_new", FORBIDDEN, None, &[&new], &[]),
     ];
     for (code, status, previous, kept, ended) in cases {
-        let signer = if code == "device_too_new" {
-            &new
-        } else {
-            device
-        };
         let envelope = change(previous, kept, ended);
-        let reply = hub.change_root_key(&account, &envelope, signer).await;
+        let reply = hub.change_root_key(&account, &envelope, device).await;
         reply.assert_refused(status, code);
     }
+    // A new device, refused also while another transaction holds the account.
+    let mut held = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("SELECT 1 FROM identity.accounts FOR UPDATE")
+        .execute(&mut *held)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let envelope = change(None, &[&new], &[]);
+    let refused = hub.change_root_key(&account, &envelope, &new);
+    let refused = tokio::time::timeout(WAIT_LIMIT, refused).await;
+    let refused = refused.unwrap_or_else(|_| panic!("the change waits for the account"));
+    refused.assert_refused(FORBIDDEN, "device_too_new");
+    drop(held);
     let path = format!("/identity/accounts/{}/root-key-changes", account.hex());
     let body = json!({"change": b64(&good)});
     hub.send(hub.signed_post(&path, &body, &other.device, other.id))

@@ -1193,11 +1193,12 @@ async fn replace_root_key(
     {
         Some(at) => (at, false),
         None => {
+            let signer = signed.caller().key_id();
+            store::refuse_new_signer(state.pool(), &signer, &shared.env).await?;
             let audience = IdentityVerifier::of(state)?.audience();
             let change = SignedRootKeyChange::from_bytes(&bytes)
                 .and_then(|c| c.verify(&root_key, &account, &audience, shared.env.now()))
                 .map_err(|err| Failure::protocol(err, Place::Content, "root key change"))?;
-            let signer = signed.caller().key_id();
             store::record_root_key_change(state.pool(), &account, &change, &signer, &shared.env)
                 .await?
         }

@@ -188,6 +188,28 @@ async fn a_change_sees_what_committed_before_its_step(pool: PgPool) {
     }
 }
 
+/// The system clock is ahead when the hub verifies a change, and back when it
+/// records it. No verifier would accept the change with that time.
+#[sqlx::test(migrations = false)]
+async fn a_change_dated_past_the_recording_clock_is_refused(pool: PgPool) {
+    let (hub, gates) = gated_hub(pool).await;
+    let account = hub.create_account().await;
+    hub.clock.set(T0 + 301);
+    let envelope = hub.root_key_change(&account, &root_key(), None, &[&account.device], &[]);
+    hub.clock.set(T0);
+    let accepted = gates.arm(Point::RequestAccepted);
+    let change = spawn_change(&hub, &account, &envelope);
+    accepted.reached().await;
+    hub.clock.set(T0 + 301);
+    let verified = gates.arm(Point::ChangeVerified);
+    accepted.release();
+    verified.reached().await;
+    hub.clock.set(T0);
+    verified.release();
+    let reply = joined(change).await;
+    reply.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "not_yet_valid");
+}
+
 /// Another module dates something by the hub clock while it holds a key, also
 /// one that was revoked before. C is not before that.
 #[sqlx::test(migrations = false)]

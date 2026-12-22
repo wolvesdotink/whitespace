@@ -1220,6 +1220,41 @@ pub(crate) async fn recorded_change<'e>(
     at.map(from_db).transpose()
 }
 
+fn too_new_to_change() -> Failure {
+    Failure::refuse(
+        Code::DeviceTooNew,
+        Place::Content,
+        "The device key that signed the request is new. A new device cannot replace the root key.",
+    )
+}
+
+/// Refuses with `device_too_new` a root key change that the new device key
+/// `signer` asks for, without a lock: whoever holds the recovery phrase can
+/// send many, and [`record_root_key_change`] locks every key of the account
+/// before it checks the same.
+pub(crate) async fn refuse_new_signer(
+    pool: &PgPool,
+    signer: &KeyId,
+    env: &Env,
+) -> Result<(), Failure> {
+    let mut conn = pool.acquire().await?;
+    let clock = peek_hub_clock(&mut conn, env).await?;
+    let row: Option<(i64, bool)> = sqlx::query_as(
+        "SELECT d.recorded_at, d.key_id = a.creation_key_id
+         FROM identity.device_keys d JOIN identity.accounts a ON a.account = d.account
+         WHERE d.key_id = $1",
+    )
+    .bind(&signer.as_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
+    match row {
+        Some((at, created)) if new_until(from_db(at)?, created, clock).is_some() => {
+            Err(too_new_to_change())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Records `change`, which arrived in a request signed by the device key
 /// `signer` of `account` (section 9.6). Returns C and whether this call
 /// recorded the change: a copy of it may have come first.
@@ -1412,11 +1447,7 @@ async fn check_change(
         );
     }
     if new_until(recorded_at, signer == creation_key, clock).is_some() {
-        return refuse(
-            Code::DeviceTooNew,
-            "The device key that signed the request is new. A new device cannot replace the \
-             root key.",
-        );
+        return Ok(Err(too_new_to_change()));
     }
     let mut devices = fields.devices.iter();
     if !devices.all(|(key, _)| keys.contains_key(key)) {
@@ -1432,6 +1463,9 @@ async fn check_change(
             Code::Revoked,
             "The change keeps a device key that was revoked. A revoked key never acts again.",
         );
+    }
+    if let Err(refusal) = check_dated(fields.signed_at, clock, "root key change") {
+        return Ok(Err(refusal));
     }
     let latest = fields
         .signed_at
