@@ -15,6 +15,7 @@
 //! - Content hashing with BLAKE3: [`ContentHash`], [`ContentHasher`].
 //! - Key derivation from secret material with BLAKE3's key derivation
 //!   mode: [`derive_key`].
+//! - Commitments and MACs with BLAKE3's keyed mode: [`keyed_hash`].
 //!
 //! It does not offer password hashing, a combined KEM-and-AEAD box, HPKE
 //! or MLS. Those arrive with their first user.
@@ -147,6 +148,7 @@ mod error;
 mod hash;
 mod kdf;
 mod kem;
+mod mac;
 mod rng;
 mod sign;
 
@@ -156,11 +158,12 @@ mod acvp_tests;
 pub use aead::{NONCE_LEN, SEAL_OVERHEAD, SYMMETRIC_KEY_LEN, SymmetricKey, TAG_LEN};
 pub use error::Error;
 pub use hash::{CONTENT_HASH_LEN, ContentHash, ContentHasher};
-pub use kdf::derive_key;
+pub use kdf::{derive_key, keyed_hash};
 pub use kem::{
     DecapsulationKey, EncapsulationKey, KEM_SEED_LEN, KemAlgorithm, KemCiphertext,
     SHARED_SECRET_LEN, SharedSecret,
 };
+pub use mac::keyed_hash_matches;
 pub use rng::random_bytes;
 pub use sign::{
     MAX_CONTEXT_LEN, SIGNING_SEED_LEN, Signature, SignatureAlgorithm, SigningContext, SigningKey,
