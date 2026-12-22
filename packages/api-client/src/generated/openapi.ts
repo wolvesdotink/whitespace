@@ -8162,7 +8162,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `epoch_conflict`: the hub knows the group id. */
+            /** @description `epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0. */
             409: {
                 headers: {
                     [name: string]: unknown;
