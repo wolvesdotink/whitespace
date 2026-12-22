@@ -242,8 +242,8 @@ fn only_the_modules_that_sign_records_ask_for_the_signer() {
     assert_eq!(found, RECORD_SIGNERS);
 }
 
-/// The storage node depends on no module crate: it only serves the storage
-/// binding.
+/// The storage node reaches no module crate, directly or through another
+/// crate of the workspace: it only serves the storage binding.
 #[test]
 fn the_storage_node_depends_on_no_module_crate() {
     let metadata = metadata(&workspace_manifest());
@@ -254,35 +254,37 @@ fn the_storage_node_depends_on_no_module_crate() {
     let packages = metadata["packages"]
         .as_array()
         .unwrap_or_else(|| panic!("no packages"));
-    let modules: Vec<&str> = packages
+    let package = |name: &str| packages.iter().find(|p| p["name"] == name);
+    let mut reached = vec!["ws-node".to_owned()];
+    let mut next = 0;
+    while let Some(name) = reached.get(next).cloned() {
+        next += 1;
+        let from = package(&name).unwrap_or_else(|| panic!("{name} not found"));
+        for dep in from["dependencies"].as_array().into_iter().flatten() {
+            // A crate from outside the workspace cannot depend on one in it.
+            if let Some(to) = dep["name"].as_str()
+                && package(to).is_some()
+                && !reached.iter().any(|seen| seen == to)
+            {
+                reached.push(to.to_owned());
+            }
+        }
+    }
+    let violations: Vec<&String> = reached
         .iter()
-        .filter(|p| {
-            p["manifest_path"]
-                .as_str()
+        .filter(|name| {
+            package(name)
+                .and_then(|p| p["manifest_path"].as_str())
                 .is_some_and(|path| Path::new(path).starts_with(&modules_dir))
-        })
-        .filter_map(|p| p["name"].as_str())
-        .collect();
-    let node = packages
-        .iter()
-        .find(|p| p["name"] == "ws-node")
-        .unwrap_or_else(|| panic!("ws-node not found"));
-    let violations: Vec<String> = node["dependencies"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|dep| {
-            let to = dep["name"].as_str()?;
-            modules
-                .contains(&to)
-                .then(|| format!("ws-node depends on {to}"))
         })
         .collect();
     assert!(
         violations.is_empty(),
-        "the storage node must not depend on any module crate:\n{}",
-        violations.join("\n")
+        "the storage node must reach no module crate, but reaches {violations:?} through \
+         {reached:?}"
     );
+    // The walk is only worth something while it leaves the node.
+    assert!(reached.iter().any(|name| name == "ws-storage-http"));
 }
 
 /// A staff caller is what the installed verifier answered, and the staff

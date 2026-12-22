@@ -444,6 +444,6 @@ fn the_readme_lists_every_setting_the_node_reads() {
         );
         checked += 1;
     }
-    // Every optional setting has a default in the table.
-    assert!(checked > 0, "no defaults checked");
+    // Every optional setting has a default in the table, in backticks.
+    assert_eq!(checked, 8, "a default in the README lost its backticks");
 }

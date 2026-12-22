@@ -24,7 +24,8 @@ bins/         Rust binaries
   ws-ops      Holds the provider's API token, lists the servers and volumes for operators and reboots a server: see bins/ws-ops/README.md
 crates/       Rust library crates
   ws-core     Module trait, migrations and event outbox
-  ws-app      Module list and process setup shared by the binaries
+  ws-app      Module list; passes on the process setup of ws-process under its old names
+  ws-process  Process setup the binaries share: settings, logging, the database pool, shutdown signals
   ws-ffi      Client core behind one interface for bindings: account keys, signed requests, posts, post verification
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      Spike: MLS with the pure post-quantum suite through OpenMLS

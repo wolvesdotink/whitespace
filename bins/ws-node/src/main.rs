@@ -102,7 +102,9 @@ fn adopt_storage() -> ExitCode {
         let pool = ws_process::connect(&config.common, "ws-node-adopt")
             .await
             .map_err(ws_node::NodeError::Database)?;
-        ws_node::adopt(&config, pool).await
+        let adopted = ws_node::adopt(&config, pool.clone()).await;
+        pool.close().await;
+        adopted
     });
     match adopted {
         Ok(()) => {
