@@ -127,11 +127,13 @@ ws-messaging = { path = "crates/modules/messaging" }
 ws-payments = { path = "crates/modules/payments" }
 ws-organisations = { path = "crates/modules/organisations" }
 ws-projects = { path = "crates/modules/projects" }
+ws-phone-push = { path = "crates/ws-phone-push" }
 ws-process = { path = "crates/ws-process" }
 ws-protocol = { path = "crates/ws-protocol" }
 ws-reviewer-http = { path = "crates/ws-reviewer-http" }
 ws-storage = { path = "crates/ws-storage" }
 ws-storage-http = { path = "crates/ws-storage-http" }
+ws-web-push = { path = "crates/ws-web-push" }
 zeroize = "1.9.2"
 
 # Optimise dependencies in dev and test builds; our own crates stay

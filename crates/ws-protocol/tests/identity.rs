@@ -10,12 +10,13 @@ use ws_protocol::{
     SignedGrant, SignedLease, SignedManifest, StructureType, UnixTime,
     identity::{
         AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
-        HttpRequest, MlsKeyCertificate, REQUEST_CONTEXT, RequestNonce, RequestSignature,
+        DeviceState, HttpRequest, MlsKeyCertificate, REQUEST_CONTEXT, ROOT_KEY_ACCEPTANCE_CONTEXT,
+        RequestNonce, RequestSignature, RootKeyChange, RootKeyChangeFields,
         SIGNATURE_BLOCK_HEADER_LEN, STAFF_REQUEST_CONTEXT, SignOut, SignedAccountDeletion,
-        SignedDeviceCertificate, SignedDeviceRevocation, SignedMlsKeyCertificate, SignedSignOut,
-        VerifiedRequest, canonical_request,
+        SignedDeviceCertificate, SignedDeviceRevocation, SignedMlsKeyCertificate,
+        SignedRootKeyChange, SignedSignOut, VerifiedRequest, canonical_request,
     },
-    limits::{MAX_EXTENSION_LEN, MAX_SIGNATURE_HEADER_LEN},
+    limits::{MAX_EXTENSION_LEN, MAX_ROOT_KEY_CHANGE_DEVICES, MAX_SIGNATURE_HEADER_LEN},
     post::KeyStatus,
 };
 
@@ -56,7 +57,7 @@ fn verify_sign_out(bytes: &[u8]) -> Result<ws_protocol::identity::VerifiedSignOu
 }
 
 /// The structures signed in envelopes, with the key that signs each.
-const ENVELOPE_TYPES: [(StructureType, &str); 10] = [
+const ENVELOPE_TYPES: [(StructureType, &str); 11] = [
     (StructureType::MediaManifest, "device"),
     (StructureType::UploadGrant, "device"),
     (StructureType::Derivation, "device"),
@@ -65,6 +66,7 @@ const ENVELOPE_TYPES: [(StructureType, &str); 10] = [
     (StructureType::DeviceCertificate, "root"),
     (StructureType::DeviceRevocation, "root"),
     (StructureType::SignOut, "device"),
+    (StructureType::RootKeyChange, "root"),
     (StructureType::AccountDeletion, "root"),
     (StructureType::MlsKeyCertificate, "device"),
 ];
@@ -91,13 +93,23 @@ fn payload(structure: StructureType) -> Vec<u8> {
         StructureType::AccountDeletion => AccountDeletion::new(account(), hub_audience(), now())
             .to_payload_bytes()
             .unwrap(),
+        StructureType::RootKeyChange => {
+            let devices = vec![(KeyId::from_bytes([1; 32]), DeviceState::GoesOn)];
+            sign_change(devices, "root", "other-root")
+        }
+        .unwrap()
+        .verify(root().verifying_key(), &account(), &hub_audience(), now())
+        .unwrap()
+        .contents()
+        .to_payload_bytes()
+        .unwrap(),
         StructureType::MlsKeyCertificate => {
             MlsKeyCertificate::new(account(), mls_key().verifying_key(), now())
                 .unwrap()
                 .to_payload_bytes()
                 .unwrap()
         }
-        _ => unreachable!("ten structure types"),
+        _ => unreachable!("eleven structure types"),
     }
 }
 
@@ -140,10 +152,13 @@ fn verify_as(structure: StructureType, bytes: &[u8], key: &VerifyingKey) -> Resu
         StructureType::AccountDeletion => SignedAccountDeletion::from_bytes(bytes)?
             .verify(key, &account(), &hub_audience(), now())
             .map(|_| ()),
+        StructureType::RootKeyChange => SignedRootKeyChange::from_bytes(bytes)?
+            .verify(key, &account(), &hub_audience(), now())
+            .map(|_| ()),
         StructureType::MlsKeyCertificate => SignedMlsKeyCertificate::from_bytes(bytes)?
             .verify(key, &account(), KeyStatus::Active, now())
             .map(|_| ()),
-        _ => unreachable!("ten structure types"),
+        _ => unreachable!("eleven structure types"),
     }
 }
 
@@ -202,6 +217,12 @@ fn identity_type_codes_contexts_and_parameter_sets() {
             "whitespace/identity/v1/sign-out",
         ),
         (
+            StructureType::RootKeyChange,
+            20,
+            MlDsa87,
+            "whitespace/identity/v1/root-key-change",
+        ),
+        (
             StructureType::AccountDeletion,
             21,
             MlDsa87,
@@ -225,10 +246,11 @@ fn identity_type_codes_contexts_and_parameter_sets() {
     );
     let mut contexts: Vec<&[u8]> = table.iter().map(|t| t.3.as_bytes()).collect();
     contexts.push(REQUEST_CONTEXT.as_bytes());
+    contexts.push(ROOT_KEY_ACCEPTANCE_CONTEXT.as_bytes());
     contexts.push(STAFF_REQUEST_CONTEXT.as_bytes());
     contexts.sort_unstable();
     contexts.dedup();
-    assert_eq!(contexts.len(), 12);
+    assert_eq!(contexts.len(), 14);
 }
 
 #[test]
@@ -238,7 +260,7 @@ fn each_envelope_signature_fails_under_every_other_context() {
         let contexts = ENVELOPE_TYPES
             .iter()
             .map(|(s, _)| s.context())
-            .chain([REQUEST_CONTEXT]);
+            .chain([REQUEST_CONTEXT, ROOT_KEY_ACCEPTANCE_CONTEXT]);
         for context in contexts {
             let mut spec = EnvelopeSpec::new(structure, payload(structure), &key);
             spec.context = context;
@@ -687,6 +709,69 @@ fn sign_out_rules() {
         verify_sign_out(&envelope(long)).map(|_| ()),
         Err(Error::Malformed)
     );
+}
+
+// Root key change. The vectors hold the refusals of a verifier.
+
+fn sign_change(
+    devices: Vec<(KeyId, DeviceState)>,
+    old: &str,
+    new: &str,
+) -> Result<SignedRootKeyChange, Error> {
+    let fields = RootKeyChangeFields {
+        account: account(),
+        audience: hub_audience(),
+        previous_change: None,
+        signed_at: now(),
+        devices,
+        extensions: Vec::new(),
+    };
+    RootKeyChange::sign(fields, &identity_key(old), &identity_key(new))
+}
+
+#[test]
+fn a_root_key_change_is_signed_only_if_a_verifier_accepts_it() {
+    let device = |i: u16, state| {
+        let mut id = [0; 32];
+        id[..2].copy_from_slice(&i.to_be_bytes());
+        (KeyId::from_bytes(id), state)
+    };
+    let descending = |count| {
+        (0..count)
+            .rev()
+            .map(|i| device(i, DeviceState::GoesOn))
+            .collect()
+    };
+    let signed = sign_change(descending(1024), "root", "other-root").unwrap();
+    let verified = signed
+        .verify(root().verifying_key(), &account(), &hub_audience(), now())
+        .unwrap();
+    assert_eq!(
+        verified.contents().fields().devices.len(),
+        MAX_ROOT_KEY_CHANGE_DEVICES
+    );
+
+    let (goes_on, ended) = (
+        device(1, DeviceState::GoesOn),
+        device(1, DeviceState::Ended),
+    );
+    for (devices, old, new, error) in [
+        (descending(1025), "root", "other-root", Error::OverLimit),
+        (vec![], "root", "other-root", Error::Malformed),
+        (vec![ended], "root", "other-root", Error::Malformed),
+        (vec![goes_on, ended], "root", "other-root", Error::Malformed),
+        (vec![goes_on], "root", "root", Error::Malformed),
+        (vec![goes_on], "device", "root", Error::UnsupportedAlgorithm),
+        (vec![goes_on], "root", "device", Error::UnsupportedAlgorithm),
+    ] {
+        assert_eq!(sign_change(devices, old, new), Err(error));
+    }
+
+    // It would read back as the first change of the account.
+    let mut fields = verified.contents().fields().clone();
+    fields.previous_change = Some(ContentHash::from_bytes(&[0; 32]).unwrap());
+    let signed = RootKeyChange::sign(fields, &identity_key("root"), &identity_key("other-root"));
+    assert_eq!(signed, Err(Error::Malformed));
 }
 
 // Account deletion.

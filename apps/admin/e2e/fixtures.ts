@@ -48,7 +48,8 @@ export interface Admin {
    * A new account publishes a post of `text` and `pictures`, and another
    * reports it with the ground illegal, through the hub's routes. Answers
    * the case it opened, and how its author and its reporter complain once
-   * it is decided, which answers the complaint's id.
+   * it is decided, which answers the complaint's id. `again` does the same
+   * for another post of the same author.
    */
   report(
     text: string,
@@ -60,6 +61,7 @@ export interface Admin {
     readonly postId: string;
     complain(explanation: string): Promise<string>;
     reporterComplains(explanation: string): Promise<string>;
+    again(text: string): ReturnType<Admin["report"]>;
   }>;
   /**
    * A new account publishes a post of `text`, a second one writes a comment
@@ -261,9 +263,15 @@ export const test = base.extend<object, { admin: Admin }>({
             if (!lodged.ok) throw new Error(lodged.error.message);
             return lodged.data.complaint_id;
           };
-          const report: Admin["report"] = async (text, notice, pictures = []) => {
+          const report = async (
+            text: string,
+            notice: Notice,
+            pictures: readonly Picture[] = [],
+            known?: Awaited<ReturnType<typeof imageAuthor>>,
+          ): ReturnType<Admin["report"]> => {
             const handle = `author${randomBytes(4).toString("hex")}`;
-            const author = await imageAuthor(crypto, hub, { handle, name: "Case author" });
+            const author =
+              known ?? (await imageAuthor(crypto, hub, { handle, name: "Case author" }));
             const published = await author.publish(text, pictures);
             if (published.kind !== "published") throw new Error(`publish: ${published.kind}`);
             // A moderator sees the post also when only signed-in people may.
@@ -292,6 +300,7 @@ export const test = base.extend<object, { admin: Admin }>({
               complain: (explanation) => lodge(author.client, { case_id: caseId }, explanation),
               reporterComplains: (explanation) =>
                 lodge(reporter.client, { report_id: reportId }, explanation),
+              again: (next) => report(next, notice, [], author),
             };
           };
           const reportComment: Admin["reportComment"] = async (text, words) => {

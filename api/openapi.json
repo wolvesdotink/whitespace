@@ -5754,7 +5754,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided before this case opened; the case stays open.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6304,6 +6304,172 @@
         "x-whitespace-limit-class": "staff"
       }
     },
+    "/moderation/open-reports": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Report a post, a comment, a story or a profile without an account.",
+        "description": "Takes what `POST /moderation/reports` takes, by the same rules, with a\n`request_id` the client chose, and not signed. The answer carries a code,\nthe only way to read what became of the report: the hub stores its digest,\nsends no email and cannot give the code again. The same `request_id` again\nanswers the first report with the same code and changes nothing.",
+        "operationId": "post_open_report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The hub took a report with this `request_id` before: that report, unchanged, with its code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReceived"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The hub took the report now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReceived"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: as for `POST /moderation/reports`, or `request_id` is missing or does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`, `comment_not_found`, `story_not_found` or `profile_not_found`, as for `POST /moderation/reports`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any valid report.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_report`, as for `POST /moderation/reports`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `open_report`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "open_report"
+      }
+    },
+    "/moderation/open-reports/state": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Read what became of a report without an account.",
+        "description": "The one report the code stands for, as `GET /moderation/reports` gives an\naccount its own, with `complaint` `by_contact` once decided. A `POST`, so\nthat the code stands in no address.",
+        "operationId": "read_open_report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The report, alone in the list of its kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnReportList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body is not JSON of this shape, or the code does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`report_not_found`: no report has this code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any with a code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "post_read"
+      }
+    },
     "/moderation/reports": {
       "get": {
         "tags": [
@@ -6624,6 +6790,192 @@
           }
         ],
         "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/notifications/push": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Whether the hub wakes the caller's device.",
+        "description": "Says which kinds of push target the hub takes, the key a browser needs\nto subscribe, and whether the device that signed has a target. A target\nends when its push service says so, so an app asks when it opens.",
+        "operationId": "read_push",
+        "responses": {
+          "200": {
+            "description": "What the hub takes and what this device has.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "put": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Register where the hub wakes the caller's device.",
+        "description": "For the device that signed, and no other. It replaces the target the\ndevice had, and takes the address from any other device that had it. It\nends when the device removes it, signs out or is revoked, when the\naccount is deleted, and when the push service says that it reaches\nnobody.",
+        "operationId": "register_push",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPushTarget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The hub wakes this device there."
+          },
+          "400": {
+            "description": "`malformed`: the body is not a push target, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`revoked`: the device was signed out meanwhile.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`push_kind_unavailable`: the hub sends no push of this kind. `push_address_refused`: the address is not one of a push service the hub sends to.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "push_target"
+      },
+      "delete": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Remove the target of the caller's device, so that the hub wakes it no\nmore.",
+        "description": "Answers 204 also when the device has none.",
+        "operationId": "remove_push",
+        "responses": {
+          "204": {
+            "description": "This device has no target."
+          },
+          "400": {
+            "description": "`malformed`: the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "push_target"
       }
     },
     "/organisations": {
@@ -15595,6 +15947,21 @@
           },
           {
             "type": "object",
+            "description": "The reader reported without an account and complains to the\noperator's contact point, naming the report's id: no route takes a\ncomplaint with a code.",
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "by_contact"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "The platform does not take a complaint about this decision: an\nappeal's decision, which the appeal itself was the complaint\nagainst the reviewer's verdict.",
             "required": [
               "state"
@@ -18018,6 +18385,51 @@
         },
         "additionalProperties": false
       },
+      "NewPushTarget": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A browser.",
+            "required": [
+              "endpoint",
+              "kind"
+            ],
+            "properties": {
+              "endpoint": {
+                "type": "string",
+                "description": "The `endpoint` of the browser's push subscription, made with the\n`application_server_key` of this hub."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "web"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The app on an iPhone.",
+            "required": [
+              "token",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "apple"
+                ]
+              },
+              "token": {
+                "type": "string",
+                "description": "The device token that Apple gave the app, its bytes in lowercase\nhex."
+              }
+            }
+          }
+        ],
+        "description": "Where the push service of the caller's device reaches it. `kind` names\nthe service."
+      },
       "NewRemoval": {
         "type": "object",
         "description": "The removal a reversal of a reporter's complaint against no action\nmakes: what a decision of a case gives for `removed`.",
@@ -18127,6 +18539,13 @@
               "null"
             ],
             "description": "The post id, 66 lowercase hex digits, as the posts routes name a\npost: the post reported, or the post the reported comment stands\nunder."
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a report without an account only, and then required: 32 bytes the\nclient draws from a cryptographically secure random source for this\nreport, 64 lowercase hex digits. The code follows from it, so the\nclient keeps it secret, sends it again with a repeat after a lost\nanswer, and never uses it for another report."
           },
           "story_id": {
             "type": [
@@ -19631,6 +20050,36 @@
           }
         }
       },
+      "PushSettings": {
+        "type": "object",
+        "description": "What the hub can wake, and whether it wakes the caller's device.",
+        "required": [
+          "kinds"
+        ],
+        "properties": {
+          "application_server_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key a browser needs for its subscription, in base64url without\npadding, or null when the hub does not take `web`."
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The kinds of target the hub takes, `web` and `apple`, or none."
+          },
+          "registered": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The kind of the target of the device that signed, or null without\none."
+          }
+        }
+      },
       "QueueEntry": {
         "type": "object",
         "description": "One entry of the calling device's queue.",
@@ -19926,6 +20375,20 @@
           "other"
         ]
       },
+      "ReportCode": {
+        "type": "object",
+        "description": "The code of a report without an account.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The code, 32 lowercase hex digits, as the confirmation gave it."
+          }
+        },
+        "additionalProperties": false
+      },
       "ReportReceived": {
         "type": "object",
         "description": "The reporter's confirmation: the report's id and when the hub received\nit.",
@@ -19934,6 +20397,13 @@
           "received_at"
         ],
         "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only for a report without an account: the code that reads what became\nof it, 32 lowercase hex digits. The hub stores its digest alone and\ncannot give it again."
+          },
           "received_at": {
             "type": "integer",
             "format": "int64",
@@ -19953,7 +20423,8 @@
           "received_at",
           "category",
           "ground",
-          "explanation"
+          "explanation",
+          "without_account"
         ],
         "properties": {
           "category": {
@@ -19987,6 +20458,10 @@
           "report_id": {
             "type": "string",
             "description": "The report id, 32 lowercase hex digits."
+          },
+          "without_account": {
+            "type": "boolean",
+            "description": "Whether the reporter sent it without an account."
           }
         }
       },

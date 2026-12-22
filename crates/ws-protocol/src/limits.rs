@@ -85,6 +85,23 @@ pub const MAX_LEASE_DELIVERY_SECS: u64 = 3600;
 /// limit. Section 10.4 of `docs/protocol/storage.md` uses it.
 pub const UPLOAD_HOLD_SECS: u64 = 6 * 3600;
 
+/// Most device keys listed in one root key change. Section 9.6 of
+/// `docs/protocol/identity.md`.
+pub const MAX_ROOT_KEY_CHANGE_DEVICES: usize = 1024;
+
+/// Most root key changes of one account. Not a parser limit: the hub checks
+/// it before it records a change, and a verifier when it reads the changes.
+pub const MAX_ROOT_KEY_CHANGES: usize = 32;
+
+/// How long after its signed at the hub records a root key change, in
+/// seconds, before the clock skew: 24 hours. Not a parser limit.
+pub const MAX_ROOT_KEY_CHANGE_AGE_SECS: u64 = 86_400;
+
+/// How long a device key is new after the hub recorded its certificate, in
+/// seconds: 14 days. Not a parser limit. Section 9.7 of
+/// `docs/protocol/identity.md` says what a new device cannot do.
+pub const NEW_DEVICE_SECS: u64 = 14 * 86_400;
+
 /// Longest value of the request signature header, in characters.
 pub const MAX_SIGNATURE_HEADER_LEN: usize = 8192;
 

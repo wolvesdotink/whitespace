@@ -674,6 +674,7 @@ export const moderationProblemCodes = [
   "no_prior_warning",
   "story_not_found",
   "profile_not_found",
+  "report_not_found",
 ] as const;
 
 /**
@@ -686,7 +687,13 @@ export type ModerationProblemCode = (typeof moderationProblemCodes)[number];
  * Every `code` the hub's notifications module sends, in the order of
  * `crates/modules/notifications/src/error.rs`, checked against it by a test.
  */
-export const notificationProblemCodes = ["malformed", "invalid_cursor"] as const;
+export const notificationProblemCodes = [
+  "malformed",
+  "invalid_cursor",
+  "push_kind_unavailable",
+  "push_address_refused",
+  "revoked",
+] as const;
 
 /** A `code` of the notifications module, for `/notifications/...`. */
 export type NotificationProblemCode = (typeof notificationProblemCodes)[number];

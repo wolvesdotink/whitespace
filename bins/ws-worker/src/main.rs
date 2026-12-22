@@ -3,10 +3,10 @@
 //! comments, until SIGTERM or Ctrl-C.
 //!
 //! It reads the shared settings from `ws_app::config::CommonConfig` and
-//! the comment reviewer's from `ws_app::config::comment_reviewer`, and
-//! nothing else. At startup it migrates the database, like the API server
-//! (see the `ws_app` docs for why both do), then runs the ws-core
-//! dispatcher.
+//! the comment reviewer's and the push senders' from
+//! `ws_app::config::comment_reviewer` and `PushSenders`, and nothing else. At
+//! startup it migrates the database, like the API server (see the `ws_app`
+//! docs for why both do), then runs the ws-core dispatcher.
 //!
 //! A shutdown signal during startup stops the startup work at once, even
 //! while migrating waits for another process's migration lock. The worker
@@ -41,7 +41,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use tracing::{error, info, warn};
-use ws_app::config::{CommonConfig, Vars};
+use ws_app::config::{CommonConfig, PushSenders, Vars};
 use ws_core::{Dispatcher, DispatcherConfig, Task, TaskExit};
 use ws_reviewer_http::HttpReviewer;
 
@@ -61,9 +61,10 @@ fn main() -> ExitCode {
     }
     let vars = Vars::from_process();
     let read = CommonConfig::from_vars(&vars).and_then(|config| {
-        ws_app::config::comment_reviewer(&vars).map(|reviewer| (config, reviewer))
+        let reviewer = ws_app::config::comment_reviewer(&vars)?;
+        Ok((config, reviewer, PushSenders::from_vars(&vars)?))
     });
-    let (config, reviewer) = match read {
+    let (config, reviewer, push) = match read {
         Ok(read) => read,
         Err(err) => {
             eprintln!("ws-worker: invalid configuration: {err}");
@@ -81,7 +82,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run(config, reviewer)) {
+    match runtime.block_on(run(config, reviewer, push)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "ws-worker failed");
@@ -93,6 +94,7 @@ fn main() -> ExitCode {
 async fn run(
     config: CommonConfig,
     reviewer: Option<HttpReviewer>,
+    push: PushSenders,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let shutdown = ws_app::listen_for_shutdown()?;
     let registry = ws_app::registry()?;
@@ -124,6 +126,7 @@ async fn run(
         if let Some(reviewer) = reviewer {
             state = state.with_comment_reviewer(reviewer);
         }
+        state = push.install(state);
         let dispatcher = Dispatcher::new(state.clone(), &registry, dispatcher_config)?;
         // `stop` ends the dispatcher and the tasks: on the signal, or when
         // a task fails.
