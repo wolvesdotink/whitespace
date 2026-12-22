@@ -407,7 +407,7 @@ async fn lock_case(
 /// `cannot_publish` when the comment, its post or an account is gone, or
 /// comments are closed for the post.
 async fn publish_appealed(
-    conn: &mut PgConnection,
+    conn: &mut Transaction<'static, Postgres>,
     with: &Restrictions<'_>,
     writer: Option<AccountId>,
     post_id: &ContentId,

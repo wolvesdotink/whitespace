@@ -24,6 +24,7 @@
 
 use serde::{Deserialize, Serialize};
 use ws_core::Event;
+pub use ws_core::Followed;
 use ws_protocol::AccountId;
 
 use crate::text::parse_account;
@@ -33,23 +34,6 @@ fn parsed(accounts: [&String; 2]) -> Vec<AccountId> {
         .into_iter()
         .filter_map(|account| parse_account(account))
         .collect()
-}
-
-/// `social.followed`: `follower` began to follow `followee`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Followed {
-    /// The account that follows now.
-    pub follower: String,
-    /// The account it follows.
-    pub followee: String,
-}
-
-impl Event for Followed {
-    const TOPIC: &'static str = "social.followed";
-
-    fn accounts(&self) -> Vec<AccountId> {
-        parsed([&self.follower, &self.followee])
-    }
 }
 
 /// `social.unfollowed`: `follower` stopped following `followee`.

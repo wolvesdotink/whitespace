@@ -203,6 +203,15 @@ pub trait FollowGraph: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         account: &'a AccountId,
     ) -> LookupFuture<'a, Vec<AccountId>>;
+
+    /// The accounts of `others` that follow `account`, in no particular
+    /// order, also one the hub deleted and the social module still erases.
+    fn followers_among<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        others: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>>;
 }
 
 /// How many accounts the hub holds, for the platform's public numbers.
@@ -711,6 +720,16 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
         comment_id: &'a ContentId,
     ) -> LookupFuture<'a, Option<CommentOf>>;
 
+    /// Who wrote the published comments under each post of `post_ids`,
+    /// apart from `author`: the writers of the newest 50 of each. So a post
+    /// that is left out has no published comment of another account.
+    fn recent_writers<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        author: &'a AccountId,
+        post_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<CommentOf>>;
+
     /// `comment_id` as the hub holds it now, for a moderator who reads the
     /// case that names it: published, hidden, withheld, held or sent back,
     /// from one read, so a change of state at the same moment never makes
@@ -789,10 +808,11 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
     /// belongs to another post.
     ///
     /// Locks the switch shared, the comment's row, the post's position row
-    /// and the hub clock row, in this order, as a pass does.
+    /// and the hub clock row, in this order, as a pass does. It takes the
+    /// transaction, since a publication publishes an event.
     fn publish_on_appeal<'a>(
         &'a self,
-        conn: &'a mut PgConnection,
+        tx: &'a mut Transaction<'static, Postgres>,
         comment_id: &'a ContentId,
         post_id: &'a ContentId,
         directory: &'a dyn KeyDirectory,
