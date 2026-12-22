@@ -1077,8 +1077,7 @@ pub(crate) async fn page(
     {
         return Ok(None);
     }
-    let closed = matches!(listed, Listed::Published)
-        && is_closed(&mut tx, post_id).await?;
+    let closed = matches!(listed, Listed::Published) && is_closed(&mut tx, post_id).await?;
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut above = text::u64_to_db(after)?;
     let mut batch = i64::from(limit).saturating_add(1);
@@ -1455,13 +1454,15 @@ pub(crate) async fn may_publish(
 // Closing comments.
 
 /// Whether comments are closed for `post_id`, from one read with no lock.
-pub(crate) async fn is_closed(conn: &mut PgConnection, post_id: &ContentId) -> Result<bool, Failure> {
-    let found: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM comments.closed_posts WHERE post_id = $1)",
-    )
-    .bind(&post_id.to_bytes()[..])
-    .fetch_one(&mut *conn)
-    .await?;
+pub(crate) async fn is_closed(
+    conn: &mut PgConnection,
+    post_id: &ContentId,
+) -> Result<bool, Failure> {
+    let found: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM comments.closed_posts WHERE post_id = $1)")
+            .bind(&post_id.to_bytes()[..])
+            .fetch_one(&mut *conn)
+            .await?;
     Ok(found)
 }
 
