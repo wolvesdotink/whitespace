@@ -391,6 +391,7 @@ pub fn state(
         .with_published_posts(ws_posts::PostsRecords)
         .with_published_comments(ws_comments::CommentRecords)
         .with_media_delisting(Delister(ws_posts::PostsManifests))
+        .with_derivation_signer(media_key.clone())
         .with_record_signer(media_key)
 }
 

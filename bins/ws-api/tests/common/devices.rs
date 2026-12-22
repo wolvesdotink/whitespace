@@ -308,6 +308,7 @@ impl Setup {
             .with_published_posts(ws_posts::PostsRecords)
             .with_published_comments(ws_comments::CommentRecords)
             .with_media_delisting(ws_media::Delister(ws_posts::PostsManifests))
+            .with_derivation_signer(media_key.clone())
             .with_record_signer(media_key.clone());
         // These tests move the hub clock and repeat requests of one account,
         // such as exports, more often than the rate limits allow.

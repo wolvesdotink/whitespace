@@ -13,7 +13,7 @@ use crate::dispatch::Subscription;
 use crate::export::{AccountExport, ExportHeaderSigner};
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
-use crate::record_signer::HubRecordSigner;
+use crate::record_signer::{DerivationSigner, HubRecordSigner};
 use crate::records::{
     AccountStanding, BlockCheck, FollowGraph, HubDirectory, KeyDirectory, KeyRecords,
     ManifestRecords, ManifestUsers, MediaDelisting, PublishedComments, PublishedPosts,
@@ -47,6 +47,7 @@ pub struct AppState {
     account_exports: Arc<[Arc<dyn AccountExport>]>,
     export_signer: Option<Arc<dyn ExportHeaderSigner>>,
     record_signer: Option<Arc<dyn HubRecordSigner>>,
+    derivation_signer: Option<Arc<dyn DerivationSigner>>,
     manifest_records: Option<Arc<dyn ManifestRecords>>,
     manifest_users: Option<Arc<dyn ManifestUsers>>,
     published_posts: Option<Arc<dyn PublishedPosts>>,
@@ -74,6 +75,7 @@ impl AppState {
             account_exports: Arc::new([]),
             export_signer: None,
             record_signer: None,
+            derivation_signer: None,
             manifest_records: None,
             manifest_users: None,
             published_posts: None,
@@ -151,6 +153,13 @@ impl AppState {
     /// hub media key. Without one, a route that would sign answers 500.
     pub fn with_record_signer(mut self, signer: impl HubRecordSigner) -> Self {
         self.record_signer = Some(Arc::new(signer));
+        self
+    }
+
+    /// Sets the signer of derivation records, which holds the hub media
+    /// key. Without one, the media module attaches no derivation.
+    pub fn with_derivation_signer(mut self, signer: impl DerivationSigner) -> Self {
+        self.derivation_signer = Some(Arc::new(signer));
         self
     }
 
@@ -262,6 +271,11 @@ impl AppState {
     /// The signer of publication and comment records, if one is set.
     pub fn record_signer(&self) -> Option<&dyn HubRecordSigner> {
         self.record_signer.as_deref()
+    }
+
+    /// The signer of derivation records, if one is set.
+    pub fn derivation_signer(&self) -> Option<&dyn DerivationSigner> {
+        self.derivation_signer.as_deref()
     }
 
     /// The records of media manifests, if they are set.
