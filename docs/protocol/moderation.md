@@ -86,15 +86,18 @@ The answer, 201 for a new report and 200 when the hub took a report with this `r
 
 ## 2. The queue
 
-`GET /moderation/cases`, with the optional query `cursor`, the `next_cursor` of the page before. Open cases, 50 a page, those with an `illegal` report first, then oldest first:
+`GET /moderation/cases`, with the optional query `cursor`, the `next_cursor` of the page before or the `after_urgent` of any page. Open cases, 50 a page: first the urgent ones, those with a report in the category `child_sexual_abuse`, `violence_or_threat` or `self_harm`; within these and within the others, those with an `illegal` report first, then oldest first:
 
 ```json
 {"cases": [{"case_id": "9a3e...0c",
             "content": {"kind": "post", "author": "5f0c...21", "post_id": "01a4...9e"},
             "started_by": "report",
-            "opened_at": 1767225600, "report_count": 2, "illegal": true}],
- "next_cursor": null}
+            "opened_at": 1767225600, "report_count": 2,
+            "categories": ["violence_or_threat", "hate"], "illegal": true}],
+ "open_count": 1, "urgent_count": 1, "after_urgent": "0100...ff", "next_cursor": null}
 ```
+
+`categories` names each category of the case's reports once, the urgent ones first; it is empty for an appeal. A client says that they are what reporters chose, not a finding. `open_count` and `urgent_count` count the whole queue, not the page. `after_urgent` is the cursor of the first page after the urgent cases, null while there are none.
 
 A case of a comment names the comment's writer as `author`, the post it stands under as `post_id`, and the comment as `comment_id`, which a case of a post does not have: `{"kind": "comment", "author": "6a1d...0f", "post_id": "01a4...9e", "comment_id": "01d6...0c"}`. The case does not copy the comment; staff read it at `GET /moderation/cases/{case_id}/comment` (section 3.1), and a post at `GET /moderation/cases/{case_id}/post` (section 3.4). A case of a story and one of a profile name theirs as sections 3.2 and 3.3 show.
 
@@ -114,8 +117,11 @@ A case of a comment names the comment's writer as `author`, the post it stands u
               "ground": "illegal", "explanation": "Calls for violence against a group.",
               "contact": {"name": "A. Reporter", "email": "reporter@example.org"},
               "without_account": false}],
- "decision": null, "complaints": []}
+ "decision": null, "complaints": [],
+ "read_by_other": {"staff": "77b0...4d", "read_at": 1767225900}}
 ```
+
+`read_by_other` names the other member of staff who read the case or its content last and when, if in the last 30 minutes and, for a closed case, since its decision; otherwise null. A member revoked since is left out. It locks nothing.
 
 `state` is `open` or `closed`. A closed case holds its `decision`, as section 4 answers it; an open one null. `complaints` lists the complaints against the decision (section 8), in the order received, each as `{"complaint_id": "c41e...07", "party": "author", "received_at": 1767312000, "explanation": "...", "decision": null}`: `party` is `author` or `reporter`, `explanation` the complainant's plain text, which a client shows as text, and `decision` null while the complaint is open, then its decision as section 8.4 answers it, whose `removal_case_id` names the case of a removal the reversal made. The queue (section 2) does not list a closed case, also with a complaint: a moderator finds an open complaint in the list of section 8.3.
 

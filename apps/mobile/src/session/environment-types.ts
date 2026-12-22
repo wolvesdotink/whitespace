@@ -8,9 +8,11 @@ import type { SecretStore } from "@whitespace/crypto";
 import type { ImageDecoder } from "../images/read";
 import type { DeviceSeen } from "../notifications/seen";
 import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
+import type { PushPlatform } from "../push/push";
 import type { DeviceOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import type { HubConfig } from "./config";
+import type { DeviceValue } from "./deviceValue";
 import type { Ended, ProgressStore } from "./progress";
 
 /** The functions of `@whitespace/crypto` the session layer calls. */
@@ -106,6 +108,12 @@ export type SessionEnvironment =
       readonly opened: DeviceOpened;
       /** The highest notification id the signed-in account was shown on this device. */
       readonly seen: DeviceSeen;
+      /** The device keys whose sign-in the person dismissed on this device. */
+      readonly dismissed: DeviceValue<readonly string[]>;
+      /** What the person chose about pushes on this device (`push/push.ts`). */
+      readonly pushChoice: DeviceValue<string>;
+      /** How this device takes a push. Without it, as on the phones for now, it takes none. */
+      readonly push?: PushPlatform;
       readonly hub: HubConfig;
       /** The transport for every hub request, with a timeout. */
       readonly fetch: FetchFunction;
@@ -126,25 +134,26 @@ export type SessionEnvironment =
       readonly reload?: () => void;
       /**
        * Hands a file to the person to keep, such as the account export.
-       * The web build downloads it from memory. It must not keep a copy
-       * where the app or the site could read it later, and it resolves once
-       * it holds what it needs of `file.bytes`, which the caller then wipes.
-       * Where it is missing, as in the native builds for now, the export
-       * sends nothing and ends on the `unexpected` problem.
+       * The web build downloads it from memory; the phones show the system's
+       * file dialog and resolve `false` if the person closes it without a
+       * place. It must not keep a copy where the app or the site could read
+       * it later, and it resolves once it holds what it needs of
+       * `file.bytes`, which the caller then wipes. Where it is missing, the
+       * export sends nothing and ends on the `unexpected` problem.
        */
-      readonly saveFile?: (file: ExportFile) => Promise<void>;
+      readonly saveFile?: (file: ExportFile) => Promise<unknown>;
       /**
        * Decodes verified image bytes for the screen. The web build's makes
-       * an object address of a Blob; without one, as in the native builds
-       * for now, a post's images say that this build cannot show them.
+       * an object address of a Blob; without one, a
+       * post's images say that this build cannot show them.
        */
       readonly decodeImage?: ImageDecoder;
       /**
        * Lets the person pick photos for a post, or with `multiple` false one
        * for a story, and resolves the files in the order chosen, or none.
-       * The web build's is the browser's file input. Without it and `encodePhoto`, as in the native builds for
-       * now, the composer offers no photos. A native one should use the
-       * system's photo picker, which needs no permission to the library.
+       * The web build's is the browser's file input, the phones' the system's
+       * photo picker, which needs no permission to the library. Without it
+       * and `encodePhoto` the composer offers no photos.
        */
       readonly pickPhotos?: (multiple?: boolean) => Promise<readonly PickedPhoto[]>;
       /**

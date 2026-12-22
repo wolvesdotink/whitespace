@@ -155,6 +155,8 @@ async fn a_moderator_decides_a_complaint_once_and_a_reversal_serves_the_post_aga
     site.decide(&reversed_case, "staff moderate", &delisting())
         .await;
     let upheld_case = site.first_case().await;
+    let path = format!("/moderation/cases/{upheld_case}");
+    site.staff_get(&path, "staff moderate").await;
     site.decide(&upheld_case, "staff moderate", &removal())
         .await;
     let by_case = |case_id: &str| json!({"case_id": case_id, "explanation": "I disagree."});
@@ -172,6 +174,15 @@ async fn a_moderator_decides_a_complaint_once_and_a_reversal_serves_the_post_aga
     // Staff with `moderate` list the open complaints, oldest first,
     // without their text or the complainant's account.
     let listed = open_complaints(&site).await;
+    // A read before the decision does not count as work on the complaint.
+    for (signature, told) in [
+        ("staff second", Value::Null),
+        ("staff moderate", json!(hex(&SECOND))),
+        ("staff second", json!(hex(&MODERATOR))),
+    ] {
+        let (_, case) = site.staff_get(&path, signature).await;
+        assert_eq!(case["read_by_other"]["staff"], told, "{signature}");
+    }
     let summary = |answer: &Value, case_id: &str, post_id: ContentId, party: &str| {
         json!({"complaint_id": answer["complaint_id"], "case_id": case_id, "party": party,
                "content": {"kind": "post", "author": hex(author.as_bytes()),

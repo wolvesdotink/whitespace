@@ -723,8 +723,8 @@ export function messageOf(problem: Problem): {
     case "not_replaceable":
       return { id: "comments.error.notReplaceable" };
     case "costs_unreadable":
-      // A browser tab gets the newest version by a reload; an installed app
-      // only by an update.
+      // The web app gets the newest version when it loads again; a native
+      // app only by an update.
       return { id: Platform.OS === "web" ? "costs.unreadableWeb" : "costs.unreadableApp" };
     case "query_too_short":
       return { id: "search.error.tooShort" };

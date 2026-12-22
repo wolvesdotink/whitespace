@@ -539,6 +539,26 @@ describe("photos", () => {
     expect(ended.kit.revoked).toEqual(["memory-copy:1", "memory-copy:2"]);
   });
 
+  it("lets go of each picked file once no copy can be made from it any more", async () => {
+    const { draft } = setup({ photos: true });
+    const gone: string[] = [];
+    const held = (name: string, shade: number) => {
+      const file = picked(name, shade, 64, 64);
+      return { ...file, blob: Object.assign(file.blob, { release: () => gone.push(name) }) };
+    };
+    const files = Array.from({ length: MAX_PHOTOS }, (_, i) => held(`${i}`, i + 2));
+    await draft.addPhotos([held("first", 1), held("again", 1), ...files]);
+    // Past the limit, then the same photo twice.
+    expect(gone).toEqual([`${MAX_PHOTOS - 2}`, `${MAX_PHOTOS - 1}`, "again"]);
+    draft.removePhoto("photo-1");
+    expect(gone.slice(3)).toEqual(["first"]);
+    await draft.publish(null);
+    expect(gone).toHaveLength(MAX_PHOTOS + 2);
+    draft.end();
+    await draft.addPhotos([held("after the end", 1)]);
+    expect(gone.at(-1)).toBe("after the end");
+  });
+
   it("frees a copy that arrives after its photo left the draft", async () => {
     let finish: (prep: PhotoPrep) => void = () => {};
     const released: string[] = [];
