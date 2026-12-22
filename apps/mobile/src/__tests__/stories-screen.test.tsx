@@ -6,9 +6,11 @@ import { MESSAGES } from "@whitespace/i18n";
 import { palettes } from "@whitespace/ui";
 import { Stack } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
+import type { ComponentType } from "react";
 import { AccessibilityInfo, AppState, Text } from "react-native";
 import type { PostImage } from "../images/read";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
+import { ReportScreen } from "../report/ReportScreen";
 import type { AccountStories, Outcome, Story } from "../session/controller";
 import { IMAGE_STORY_MS, readingTimeMs } from "../stories/advance";
 import { StoriesScreen } from "../stories/StoriesScreen";
@@ -56,13 +58,18 @@ function world(stories: Story[] = [FIRST, SECOND]) {
 type Memory = ReturnType<typeof memoryApi>;
 
 /** Opens the viewer by its address; closing it then goes to the home screen. */
-async function renderStories(memory: Memory, account = B) {
+async function renderStories(
+  memory: Memory,
+  account = B,
+  more: Record<string, ComponentType> = {},
+) {
   await renderScreens(
     memory.api,
     {
       _layout: () => <Stack screenOptions={{ headerShown: false }} />,
       index: () => <Text>home screen</Text>,
       "account-stories/[account]": () => <StoriesScreen api={memory.api} account={account} />,
+      ...more,
     },
     `/account-stories/${account}`,
   );
@@ -235,6 +242,51 @@ it("starts paused with reduced motion, moves on when the story on screen stops b
   }
 });
 
+it("reports the story on screen when asked, and stands still under the form", async () => {
+  jest.useFakeTimers({ doNotFake: ["Date"] });
+  try {
+    const last = story("s3", "Boats are out.", 60);
+    const memory = memoryApi(world([FIRST, SECOND, last]));
+    await renderStories(memory, B, {
+      "report/story/[story]": () => (
+        <ReportScreen api={memory.api} subject={{ kind: "story", story: SECOND.id }} />
+      ),
+    });
+    const button = (name: string) => screen.getByRole("button", { name });
+    const report = `Report the story by ${inSentence("Aurelia")}`;
+    const wait = () =>
+      act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+    const isOpened = () => memory.api.openedStorage().read().has(last.id);
+    await fireEvent.press(await screen.findByRole("button", { name: report }));
+    await wait();
+    expect(screen.getByText(textOf(FIRST))).toBeOnTheScreen();
+    // The question is about one story: going on closes it.
+    await fireEvent.press(button(en["stories.next"]));
+    expect(screen.queryByTestId("confirm")).toBeNull();
+    await fireEvent.press(button(report));
+    // "Play" beside the question does not run the viewer under the form.
+    await fireEvent.press(button(en["stories.play"]));
+    await fireEvent.press(button(en["report.open"]));
+    expect(screen).toHavePathname(`/report/story/${SECOND.id}`);
+    await wait();
+    // The story ends under the form: nothing says so, and the next one does
+    // not count as opened, until the person is back.
+    memory.world.time = SECOND.expiresAt - 300;
+    await wait();
+    expect(screen).toHavePathname(`/report/story/${SECOND.id}`);
+    expect(screen.getByTestId("announcements")).not.toHaveTextContent(en["stories.endedNext"]);
+    expect(isOpened()).toBe(false);
+    await fireEvent.press(button(en["common.cancel"]));
+    expect(await screen.findByText(textOf(last))).toBeOnTheScreen();
+    expect(screen.getByTestId("announcements")).toHaveTextContent(en["stories.endedNext"]);
+    expect(isOpened()).toBe(true);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it.each([
   ["loading", deferred<Outcome<AccountStories>>().promise, null, en["stories.loading"]],
   [
@@ -292,6 +344,7 @@ it("deletes the own story on screen after the question, keeps it when that fails
   await renderStories(memory, OWN);
   await fireEvent.press(await screen.findByRole("button", { name: en["stories.delete"] }));
   expect(screen.getByTestId("confirm-question")).toHaveTextContent(en["stories.deleteConfirm"]);
+  expect(screen.queryByRole("button", { name: /^Report/ })).toBeNull();
   await fireEvent.press(
     within(screen.getByTestId("confirm")).getByRole("button", { name: en["stories.delete"] }),
   );

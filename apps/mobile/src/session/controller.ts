@@ -118,16 +118,16 @@ export type PostsPage = {
 export type Statement = components["schemas"]["Statement"];
 
 /**
- * A report of a post, or with `comment_id` of a comment under it, as
- * `POST /moderation/reports` takes it (moderation protocol section 1). The
- * app reports no stories, so a report names a post.
+ * A report of a post, with `comment_id` of a comment under it, or with
+ * `story_id` alone of a story, as `POST /moderation/reports` takes it
+ * (moderation protocol section 1).
  */
-export type NewReport = components["schemas"]["NewReport"] & { readonly post_id: string };
+export type NewReport = components["schemas"]["NewReport"];
 
 /**
  * The hub's confirmation of a report: its id and when the hub received it.
- * `repeat` when the account reported the post in its open case before, and
- * the confirmation is that first report's.
+ * `repeat` when the account reported the content in its open case before,
+ * and the confirmation is that first report's.
  */
 export type ReportReceipt = components["schemas"]["ReportReceived"] & { readonly repeat: boolean };
 
@@ -1850,8 +1850,14 @@ export class SessionController {
           : { ok: false, problem: { kind: "server" } };
       },
       reportPost: async (report) => {
-        if (!isPostId(report.post_id)) return { ok: false, problem: { kind: "post_gone" } };
-        // A comment id has the form of a post id (moderation protocol section 1).
+        // Comment and story ids have the form of a post id (moderation protocol section 1).
+        const story = report.story_id ?? null;
+        if (story !== null && !isPostId(story)) {
+          return { ok: false, problem: { kind: "story_gone" } };
+        }
+        if (story === null && !isPostId(report.post_id ?? "")) {
+          return { ok: false, problem: { kind: "post_gone" } };
+        }
         const comment = report.comment_id ?? null;
         if (comment !== null && !isPostId(comment)) {
           return { ok: false, problem: { kind: "comment_gone" } };

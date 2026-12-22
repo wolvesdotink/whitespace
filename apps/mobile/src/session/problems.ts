@@ -125,6 +125,12 @@ export type Problem =
    */
   | { readonly kind: "comment_gone" }
   /**
+   * The hub takes no report of the story a report named (404
+   * `story_not_found`): it ended, or it was deleted or removed, and the
+   * answer does not say which.
+   */
+  | { readonly kind: "story_gone" }
+  /**
    * The comment can no longer be appealed (404 `comment_not_found`): it
    * was published, deleted or replaced. A repeat of an open or rejected
    * appeal answers 200 on the hub; only a published comment answers 404.
@@ -371,6 +377,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "report" && error.status === 404 && code === "comment_not_found") {
         return { kind: "comment_gone" };
       }
+      if (context === "report" && error.status === 404 && code === "story_not_found") {
+        return { kind: "story_gone" };
+      }
       const field = data.pointer === null ? undefined : FIELDS[data.pointer];
       if (field !== undefined && isFieldCode(code)) {
         const retryAt = retryAtOf(data.headers.get("Retry-After"));
@@ -478,6 +487,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.postGone" };
     case "comment_gone":
       return { id: "report.commentGone" };
+    case "story_gone":
+      return { id: "report.storyGone" };
     case "appeal_gone":
       return { id: "comments.appealGone" };
     case "export_busy":

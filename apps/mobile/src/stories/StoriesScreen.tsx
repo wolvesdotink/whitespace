@@ -6,6 +6,7 @@ import {
   useAccessibilitySetting,
   useTheme,
 } from "@whitespace/ui";
+import { useIsFocused, useRouter } from "expo-router";
 import { type ComponentRef, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { Platform, type Pressable, View } from "react-native";
@@ -14,7 +15,9 @@ import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
+import { NAMED_LABELS } from "../i18n/namedLabels";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
+import { reportStoryHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { type AccountApi, isAccountId, type Story } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -55,12 +58,18 @@ const web = Platform.OS === "web";
  * after a question. The next story shows then, or the one before it, or
  * the sentence for no story; focus goes to the heading and the
  * announcements say that the story is deleted.
+ *
+ * On another account's stories, "Report" asks about the one on screen and
+ * then opens the form over the viewer. While a screen covers it, the viewer
+ * stands still: no story moves on, none counts as opened, and what ended
+ * meanwhile is said when the person is back.
  */
 export function StoriesScreen({ api, account }: { api: AccountApi; account: string }) {
   const intl = useIntl();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const leave = useLeave();
+  const focused = useIsFocused();
   const { announcer, opened, images } = storesFor(api);
   const [read, setRead] = useState<Read>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -114,20 +123,20 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   // A story counts as opened once it is on screen: after the render that
   // drew it was committed. Only this device keeps that.
   useEffect(() => {
-    if (shownId !== undefined) opened.open(shownId);
-  }, [shownId, opened]);
+    if (focused && shownId !== undefined) opened.open(shownId);
+  }, [focused, shownId, opened]);
   useEffect(() => {
-    if (shownId === undefined || shownId === chosen) return;
+    if (!focused || shownId === undefined || shownId === chosen) return;
     setChosen(shownId);
     if (chosen !== null) announcer.say("stories.endedNext");
-  }, [shownId, chosen, announcer]);
+  }, [focused, shownId, chosen, announcer]);
   // The buttons left with the last story; its sentence and Close stay,
   // and the sentence is said.
   useEffect(() => {
-    if (endedFor === null) return;
+    if (!focused || endedFor === null) return;
     refocus(close.current);
     announcer.say("stories.ended", { name: isolate(endedFor) });
-  }, [endedFor, announcer]);
+  }, [focused, endedFor, announcer]);
 
   const go = (step: 1 | -1, button = false) => {
     const target = shown[index + step];
@@ -160,7 +169,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
           ms: story.content.kind === "text" ? readingTimeMs(story.content.text) : IMAGE_STORY_MS,
           ready,
         };
-  useAdvance(advanceStory, paused, () => go(1));
+  useAdvance(advanceStory, paused || !focused, () => go(1));
 
   const deleteStory = async (id: string) => {
     const answer = await api.deleteStory(id);
@@ -266,6 +275,9 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
             onDelete={() => deleteStory(story.id)}
           />
         )}
+        {account !== api.account && read.kind === "ready" && story !== undefined && (
+          <ReportStory id={story.id} author={read.name} onAsk={() => setPlaying(false)} />
+        )}
       </View>
       <BottomBar testID="stories-actions">
         <IconButton
@@ -360,6 +372,44 @@ function DeleteStory({
       <PillButton
         ref={trigger}
         label={intl.formatMessage({ id: "stories.delete" })}
+        onPress={() => {
+          onAsk();
+          ask();
+        }}
+      />
+    </View>
+  );
+}
+
+/**
+ * "Report" for the story on screen. It asks before it opens the form: the
+ * viewer can move on just before the press, so the person sees, paused,
+ * which story they report. A question about a story that left the screen
+ * closes.
+ */
+function ReportStory({ id, author, onAsk }: { id: string; author: string; onAsk: () => void }) {
+  const intl = useIntl();
+  const router = useRouter();
+  const { confirming, ask, cancel, trigger } = useConfirmation(id);
+  const label = intl.formatMessage({ id: NAMED_LABELS.reportStory.label });
+  return confirming ? (
+    <Confirm
+      question={intl.formatMessage({ id: "report.storyConfirm" })}
+      confirmLabel={label}
+      cancelLabel={intl.formatMessage({ id: "common.cancel" })}
+      onConfirm={() => {
+        // Closed first, so a second press opens no second form.
+        cancel();
+        router.push(reportStoryHref(id));
+      }}
+      onCancel={cancel}
+    />
+  ) : (
+    <View style={{ flexDirection: "row" }}>
+      <PillButton
+        ref={trigger}
+        label={label}
+        name={intl.formatMessage({ id: NAMED_LABELS.reportStory.name }, { name: isolate(author) })}
         onPress={() => {
           onAsk();
           ask();

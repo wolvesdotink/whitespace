@@ -30,9 +30,9 @@ type Landing = "start" | "send" | "result" | ReportField;
 const GROUNDS: readonly Ground[] = ["illegal", "guideline"];
 
 /**
- * The form that reports `subject`, a post or a comment, a page of its own.
- * Both ask the same and send one body, which names a comment beside its
- * post; only the sentences that name what is reported differ. Opening it sends
+ * The form that reports `subject`, a post, a comment or a story, a page of
+ * its own. All ask the same and send one body; only the sentences that name
+ * what is reported differ. Opening it sends
  * nothing; "Send report" sends one signed request. What the person enters
  * lives here, in memory, until the page closes or the hub took the report;
  * nothing of it is stored, put in the address or announced.
