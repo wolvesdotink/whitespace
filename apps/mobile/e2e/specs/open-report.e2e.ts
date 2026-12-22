@@ -1,6 +1,5 @@
-// A person without an account reports a post by its address: the page says
-// when an address names nothing here, the code comes with the hub's answer,
-// and the code reads the state of the report.
+// A person without an account reports a post by its address: an address of
+// elsewhere is refused, and the code of the hub's answer reads the state.
 
 import { expect, test } from "../fixtures";
 import { expectWelcome, newProfile, openApp, secondAccount, writePost } from "../support/app";
