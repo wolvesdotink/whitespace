@@ -107,11 +107,27 @@ impl Worker {
 
     /// Waits for the first log line with this message and returns it.
     fn wait_for_log(&self, message: &str) -> serde_json::Value {
+        self.wait_for(message, |_| true)
+    }
+
+    /// Waits for the first log line with this message about a task of
+    /// `module`; the tasks of the modules start in any order.
+    fn wait_for_task_log(&self, message: &str, module: &str) -> serde_json::Value {
+        self.wait_for(message, |fields| fields["module"] == module)
+    }
+
+    fn wait_for(
+        &self,
+        message: &str,
+        wanted: impl Fn(&serde_json::Value) -> bool,
+    ) -> serde_json::Value {
         let deadline = Instant::now() + WAIT_LIMIT;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match self.logs.recv_timeout(left) {
-                Ok(line) if line["fields"]["message"] == message => return line,
+                Ok(line) if line["fields"]["message"] == message && wanted(&line["fields"]) => {
+                    return line;
+                }
                 Ok(_) => {}
                 Err(err) => panic!("no {message:?} log line: {err}"),
             }
@@ -174,12 +190,10 @@ async fn runs_until_sigterm_then_exits_cleanly(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn runs_the_module_tasks(pool: PgPool) {
     let mut worker = Worker::start(&database_url(&pool));
-    let started = worker.wait_for_log("starting a module task");
-    assert_eq!(started["fields"]["module"], "comments");
+    let started = worker.wait_for_task_log("starting a module task", "comments");
     assert_eq!(started["fields"]["task"], "review");
     worker.wait_for_log("comments: no reviewer is configured, so comments wait for one");
-    let idle = worker.wait_for_log("a module task has nothing to run");
-    assert_eq!(idle["fields"]["module"], "comments");
+    let idle = worker.wait_for_task_log("a module task has nothing to run", "comments");
     assert_eq!(idle["fields"]["task"], "review");
     let status = worker
         .child
