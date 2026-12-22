@@ -7,7 +7,7 @@ The phone shows the notification itself while the app is closed, with the texts 
 ## The builds
 
 - **iPhone.** The entitlement `aps-environment` is `development` in the Debug configuration and `production` in Release (`ios/WhitespacePush.podspec`). A hub serves one of the two (`WS_APPLE_PUSH_ENVIRONMENT`).
-- **Android.** `WS_FIREBASE_CONFIG` in the environment of the Gradle build holds the Firebase project's `google-services.json` in base64. Without it the app builds, runs, and says on the account screen that this version cannot be notified. A file for another package name fails the build. Of Firebase the app has `firebase-messaging` and what that needs, no analytics and no crash reports, and Firebase does not start before the person turned notifications on. While they are on, it notes on which days the app was opened, up to 30, and sends that to Google when it registers.
+- **Android.** `WS_FIREBASE_CONFIG` in the environment of the Gradle build holds the Firebase project's `google-services.json` in base64. Without it the app builds, runs, and says on the account screen that this version cannot be notified. A file for another package name fails the build. Of Firebase the app has `firebase-messaging` and what that needs, no analytics and no crash reports, and Firebase does not start before the person turned notifications on, also not on a new phone that took over the old one's data: the app is in no backup, and the note that it registered stays out of a transfer. While they are on, it notes on which days the app was opened, up to 30, and sends that to Google when it registers.
 
 ## What the owner sets up, once
 

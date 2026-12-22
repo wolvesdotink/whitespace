@@ -15,7 +15,7 @@ Steps 1 to 4 give the values that a build needs.
 7. In [App Store Connect](https://appstoreconnect.apple.com/apps), make the app with the bundle id `ink.wolves.whitespace`. Upload the `.ipa` with Apple's app Transporter. It appears under TestFlight.
 8. In the [Play Console](https://play.google.com/console), make the app and accept Play App Signing. Upload the `.aab` under "Internal testing".
 9. Copy Google's fingerprint from the Play Console, "App signing", and serve the two files of "Links that open the app". Do this before testers install: a phone reads the files at the installation.
-10. Enter the answers below, the texts and the screenshots.
+10. Enter the answers below, the texts and the screenshots. At Google, fill in the declaration on child safety too, see "Child safety".
 11. Try on a real phone what no simulator shows: a push after a second sign-in, and a link in a message.
 
 ## The settings of a release
@@ -26,9 +26,9 @@ The script names each one that is missing and stops. The file holds `NAME=value`
 |---|---|---|
 | `WS_HUB_URL` | both | The hub's address, `https://` and the host |
 | `WS_HUB_ROOT_KEY` | both | The full path of the hub's `root.public`, the public key |
-| `WS_WEB_APP_URL` | both | The web app's address. Its links open the app |
+| `WS_WEB_APP_URL` | both | The web app's address, `https://` and the host, without a port. Its links open the app |
 | `WS_APP_VERSION` | both | What people see, such as `1.0.0` |
-| `WS_APP_BUILD` | both | A whole number, higher with each upload |
+| `WS_APP_BUILD` | both | A whole number, higher with each upload, at most 2100000000 |
 | `WS_FIREBASE_CONFIG` | Android | What `base64 -w0 google-services.json` prints, on macOS `base64 -i google-services.json` |
 | `WS_ANDROID_KEYSTORE`, `WS_ANDROID_KEYSTORE_PASSWORD`, `WS_ANDROID_KEY_ALIAS` | Android | The full path of the upload key's file, its password, and `upload` |
 | `ANDROID_HOME`, `ANDROID_NDK_HOME` | Android | The Android SDK and the NDK that `.github/workflows/android.yml` names |
@@ -39,7 +39,9 @@ An app belongs to the hub it was built for. `release.sh ios-unsigned` needs only
 
 ## Links that open the app
 
-`https://<web app>/u/…` and `https://<web app>/post-comments/…` open the app where it is installed. These are the pages people send each other: a person, and a post with its comments.
+`https://<web app>/u/…` and `https://<web app>/post-comments/…` open the app where it is installed. These are the pages people send each other: a person's page, and the comments on a post. The second does not show the post itself yet.
+
+The phone compares only the start of an address. The app then looks at all of it (`src/app/+native-intent.tsx`) and opens nothing but these two pages of its own web app; with any other address it opens the feed. A release has no address scheme of its own, which any other app could use.
 
 Everything else stays in the browser:
 
@@ -69,7 +71,7 @@ Caddy has not run this block yet: `deploy/prove` should, when it goes into the `
 
 ## Privacy answers
 
-Collected means that it reaches the hub and stays there. Everything is linked to the account, serves "App functionality" alone, and tracks nobody: the app has no advertising, analytics or crash reports.
+Collected means for Apple that it reaches the hub and stays there longer than the request needs. Google counts all that leaves the phone. Everything is linked to the account, serves "App functionality" alone, and tracks nobody: the app has no advertising, analytics or crash reports.
 
 | What the app sends | Apple | Google |
 |---|---|---|
@@ -82,9 +84,10 @@ Collected means that it reaches the hub and stays there. Everything is linked to
 | Photos of posts and stories | User content: photos or videos | Photos and videos: photos |
 | Posts, comments, stories, bio, reports, projects | User content: other user content | App activity: other user-generated content |
 | Follows, blocks, likes | Contacts (Apple counts a social graph here); usage data: product interaction | App activity: app interactions |
+| The words of a search. The hub answers and keeps none of them | Not collected: Apple leaves out what serves only the request | App activity: in-app search history, marked "processed ephemerally" |
 | Bytes stored and served per day | Usage data: other usage data | App activity: other actions |
 
-- **Not collected:** location (the app removes it from photos), the phone's address book, health, payments in this version, browsing, search terms (the hub answers a search and logs no words of it), diagnostics.
+- **Not collected:** location (the app removes it from photos), the phone's address book, health, payments in this version, browsing, diagnostics.
 - **Google, encrypted in transit:** yes. **Deletion can be asked for:** yes, in the app and on the web.
 - **Google, shared with others:** no, for the operator's own servers and for the companies that work on its behalf. **Owner:** confirm it for the real setup: a photo can come from a storage node that another person runs, which then sees the reader's network address, and the comment review has to run on the operator's servers.
 - **Network addresses:** the hub counts requests per address in memory and does not store it. **Owner:** what the hosting company logs.
@@ -97,7 +100,42 @@ Collected means that it reaches the hub and stays there. Everything is linked to
 - **Age check:** none; the person confirms the age by creating the account.
 - **Violence, sexual content, drugs, strong language:** the app itself shows none. **Owner:** what the community guidelines allow people to post decides these answers.
 - **What the stores ask of an app with user content** is there: terms before the account, a report on posts, comments, stories and profiles, blocking, a review of each comment before others see it, and contact points.
-- **What the reviewers may miss:** nobody reviews posts and stories before they show, and Apple's rule 1.2 asks for a way to filter objectionable material. **Owner:** say in the notes how fast a report is looked at.
+- **What the reviewers may miss:** nobody reviews posts and stories before they show. Apple's rule 1.2 asks for a way to filter objectionable material, and both stores for a report of content and of users, for blocking, and for moderation that goes on. **Owner:** say in the notes how fast a report is looked at.
+
+## Child safety
+
+Google asks every app of the category Social for a [declaration on child safety](https://support.google.com/googleplay/android-developer/answer/14747720), whatever the age of its users:
+
+- **Published standards** against the sexual abuse and exploitation of children, on a page that anyone can open and that names the app as the store does. The address: `https://<web app>/legal-texts/guidelines`, with the section below.
+- **A way to give feedback in the app:** the report.
+- **A person to contact.** **Owner:** a name and an address that somebody reads. Google writes there.
+- **The statement that the app follows the law** and acts on such material. **Owner:** who reports it to the police, and how fast. The hub reports nothing to anybody by itself.
+
+For `guidelines.en.md`:
+
+```text
+## Child safety
+
+Sexual abuse and exploitation of children have no place on Whitespace: no such pictures, texts or drawings, no sexual remarks about children, and no contact with them for that purpose.
+
+- Report it with "Report" at a post, a comment, a story or a profile, in the category "Child sexual abuse". We ask for no name and no email address for it.
+- Without an account you can report a post, a comment or a profile on the page "Report content without an account".
+- A person looks at each report. What breaks this rule is taken down, and its author can be suspended.
+- Our contact for child safety: [name and email address]
+```
+
+For `guidelines.de.md`:
+
+```text
+## Schutz von Kindern
+
+Sexueller Missbrauch und sexuelle Ausbeutung von Kindern haben auf Whitespace keinen Platz: keine solchen Bilder, Texte oder Zeichnungen, keine sexuellen Bemerkungen über Kinder und kein Kontakt zu ihnen mit dieser Absicht.
+
+- Melde es mit „Melden“ an einem Beitrag, einem Kommentar, einer Story oder einem Profil, in der Kategorie „Sexueller Missbrauch von Kindern“. Dafür fragen wir weder nach deinem Namen noch nach deiner E-Mail-Adresse.
+- Ohne Konto kannst du einen Beitrag, einen Kommentar oder ein Profil auf der Seite „Inhalte ohne Konto melden“ melden.
+- Ein Mensch sieht sich jede Meldung an. Was gegen diese Regel verstößt, wird entfernt, und wer es veröffentlicht hat, kann gesperrt werden.
+- Unser Kontakt für den Schutz von Kindern: [Name und E-Mail-Adresse]
+```
 
 ## Permission texts
 
@@ -108,6 +146,10 @@ Collected means that it reaches the hub and stays there. Everything is linked to
 | Camera. The same | Whitespace takes no pictures. You pick photos you already have. | Whitespace macht keine Bilder. Du wählst Fotos aus, die du schon hast. |
 
 Microphone, contacts, location and tracking: never asked, and no text. The texts are in the message catalogues (`permission.photos`, `permission.camera`). The Android app asks for notifications alone.
+
+## Apple's reasons for system calls
+
+Apple asks each program in the app why it calls certain functions of the system, in a file `PrivacyInfo.xcprivacy`, and can refuse an upload without it (ITMS-91053). The packages and the app bring theirs. The client core reads the size of its own files, reason C617.1; `scripts/build-native.sh` writes the file into its library.
 
 ## Encryption
 
@@ -125,23 +167,51 @@ App Store Connect asks at each build. The app uses encryption beyond the phone's
 | Account deletion | `https://<web app>/legal-texts/contact`, with the section below. `/delete-account` alone sends a visitor who is not signed in to the welcome screen, and Google wants the steps on the page |
 | Marketing | None needed |
 
-A section for the operator's contact page, for `contact.en.md`:
+Google wants the page to name the app, to give the steps, and to say what is deleted, what stays and for how long. A section for `contact.en.md`, true to [Data export and account deletion](data-export-and-deletion.md):
 
 ```text
-## Delete your account
+## Delete your Whitespace account
 
-In the app or in the web app: open your profile, then "Your account", then "Delete your account". You need your handle and, if this device no longer holds them, your 24 words. The deletion takes effect at once and cannot be undone. The page says what goes and what stays. If you cannot sign in any more, write to us at the address above.
+- Open your profile in the app or here in the web app, then "Your account", then "Delete your account".
+- Type your handle to confirm. If this device no longer holds your 24 words, the app asks for them.
+- Press "Delete my account for good". It takes effect at once and cannot be undone.
+
+If you cannot sign in any more, write to us at the address above.
+
+Deleted: your profile, your posts, comments and stories with their photos, what others commented on your posts, your likes, follows and blocks, your places in organisations and projects, your notifications, your usage per day and the keys of your devices. The photos go from our storage usually within an hour.
+
+What stays:
+
+- The id of your account with the time of the deletion, and the ids of your devices' keys, without your account: for good.
+- Your handle, linked to no account: 30 days. After that somebody else can take it.
+- Reports, complaints and decisions, without your account, but with what was written in them, and with the name and email address of a report of illegal content: [how long]
+- Backups from before the deletion: [how long]
 ```
 
 and for `contact.de.md`:
 
 ```text
-## Konto löschen
+## Dein Whitespace-Konto löschen
 
-In der App oder in der Web-App: Öffne dein Profil, dann „Dein Konto“, dann „Dein Konto löschen“. Du brauchst deinen Handle und, wenn dieses Gerät sie nicht mehr hat, deine 24 Wörter. Die Löschung wirkt sofort und lässt sich nicht rückgängig machen. Die Seite sagt, was gelöscht wird und was bleibt. Wenn du dich nicht mehr anmelden kannst, schreib uns an die Adresse oben.
+- Öffne in der App oder hier in der Web-App dein Profil, dann „Dein Konto“, dann „Dein Konto löschen“.
+- Gib zum Bestätigen deinen Handle ein. Hat dieses Gerät deine 24 Wörter nicht mehr, fragt die App danach.
+- Drücke „Mein Konto endgültig löschen“. Das wirkt sofort und lässt sich nicht rückgängig machen.
+
+Wenn du dich nicht mehr anmelden kannst, schreib uns an die Adresse oben.
+
+Gelöscht werden: dein Profil, deine Beiträge, Kommentare und Storys mit ihren Fotos, was andere unter deinen Beiträgen kommentiert haben, deine Likes, wem du folgst, wer dir folgt und wen du blockiert hast, deine Plätze in Organisationen und Projekten, deine Benachrichtigungen, deine Nutzung pro Tag und die Schlüssel deiner Geräte. Die Fotos verschwinden meist innerhalb einer Stunde aus unserem Speicher.
+
+Was bleibt:
+
+- Die Kennung deines Kontos mit dem Zeitpunkt der Löschung und, ohne dein Konto, die Kennungen der Schlüssel deiner Geräte: für immer.
+- Dein Handle, mit keinem Konto verbunden: 30 Tage. Danach kann ihn jemand anderes nehmen.
+- Meldungen, Beschwerden und Entscheidungen, ohne dein Konto, aber mit dem, was darin geschrieben steht, und mit Name und E-Mail-Adresse einer Meldung rechtswidriger Inhalte: [wie lange]
+- Sicherungen von vor der Löschung: [wie lange]
 ```
 
-Somebody who lost the 24 words cannot sign the deletion. The operator then acts for them, with a command on the hub. **Owner:** how the operator makes sure that the person asking is the one the account belongs to.
+**Owner:** the two times in brackets. The hub sets no limit for either today. Where payments are on, their records stay too, and the page has to say so.
+
+Somebody who lost the 24 words cannot sign the deletion. The operator then acts for them, with `ws-api --export-account` and `ws-api --delete-account`; `docs/deploy.md` describes both under "When somebody who cannot sign in asks". **Owner:** how the operator makes sure that the person asking is the one the account belongs to.
 
 ## The reviewers' account
 
@@ -159,7 +229,7 @@ The app sells nothing and shows no advertising. Its source code is public under 
 
 ## Screenshots
 
-- **iPhone:** 6.9 inch, 1320 by 2868 pixels, three to ten for each language. **iPad:** 13 inch, 2064 by 2752, since the app runs on it. **Owner:** offering the first version for the iPhone alone saves these (`supportsTablet` in `app.json`).
+- **iPhone:** 6.9 inch, 1320 by 2868 pixels, one to ten for each language. **iPad:** 13 inch, 2064 by 2752, since the app runs on it. **Owner:** offering the first version for the iPhone alone saves these (`supportsTablet` in `app.json`).
 - **Android:** two to eight of a phone, at least 1080 pixels wide; an icon of 512 by 512; a picture of 1024 by 500 for the top of the page.
 - **Screens:** the feed, a post with several photos, an account's page, the comments, the cost page. Use pictures and people that agreed to it, no real accounts.
 
@@ -170,7 +240,7 @@ The app sells nothing and shows no advertising. Its source code is public under 
 | Name, 30 | Whitespace | Whitespace |
 | Subtitle, 30; Google's short description, 80 | Photos and text, without ads | Fotos und Texte ohne Werbung |
 | Keywords, 100, Apple alone | photos,posts,stories,community,creators,no ads,open source,chronological | fotos,beiträge,stories,community,kreative,werbefrei,open source,chronologisch |
-| Category | Social networking | Soziale Netze |
+| Category at Apple; at Google | Social Networking; Social | Soziale Netze; Soziale Netzwerke |
 
 English description:
 
@@ -208,7 +278,7 @@ Du musst mindestens 16 Jahre alt sein. Der Quellcode ist öffentlich.
 
 ## Before the first public version
 
-- The report of a profile from an account's page, and the operator's command for people who lost their 24 words, have to be in it: the texts above speak of both.
+- The report of a profile from an account's page, and the operator's two commands for people who lost their 24 words, have to be in it: the texts above speak of both.
 - **Owner:** code of other contributors may go to the App Store only with their agreement ([plan](PLAN.md), licence). Its text is not written yet.
 - **Owner:** the operator's five legal texts have to be on the hub, or the links above lead to a page that says there are none.
 - **Owner:** whether the operator is a trader under the EU's Digital Services Act. Both stores ask.
