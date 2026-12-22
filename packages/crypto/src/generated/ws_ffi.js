@@ -491,13 +491,16 @@ export class PostDraft {
         wasm.postdraft_addText(this.__wbg_ptr, ptr0, len0);
     }
     /**
-     * An empty draft with the language `language`.
-     * @param {string | null} [language]
+     * An empty draft with the language `language`, and the
+     * paid-partnership label if `paid_partnership`.
+     * @param {string | null | undefined} language
+     * @param {boolean} paid_partnership
      */
-    constructor(language) {
+    constructor(language, paid_partnership) {
+        const val2 = +paid_partnership;
         var ptr0 = isLikeNone(language) ? 0 : passStringToWasm0(language, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         var len0 = WASM_VECTOR_LEN;
-        const ret = wasm.postdraft_new(ptr0, len0);
+        const ret = wasm.postdraft_new(ptr0, len0, val2);
         this.__wbg_ptr = ret;
         PostDraftFinalization.register(this, this.__wbg_ptr, this);
         return this;

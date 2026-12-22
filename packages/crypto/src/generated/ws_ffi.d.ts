@@ -185,9 +185,10 @@ export class PostDraft {
      */
     addText(text: string): void;
     /**
-     * An empty draft with the language `language`.
+     * An empty draft with the language `language`, and the
+     * paid-partnership label if `paid_partnership`.
      */
-    constructor(language?: string | null);
+    constructor(language: string | null | undefined, paid_partnership: boolean);
 }
 
 /**
@@ -847,7 +848,7 @@ export interface InitOutput {
     readonly postblock_typeCode: (a: number) => number;
     readonly postdraft_addImage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number];
     readonly postdraft_addText: (a: number, b: number, c: number) => void;
-    readonly postdraft_new: (a: number, b: number) => number;
+    readonly postdraft_new: (a: number, b: number, c: number) => number;
     readonly rootkey_certifyDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly rootkey_deleteAccount: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly rootkey_exportForDeviceStorage: (a: number) => any;
