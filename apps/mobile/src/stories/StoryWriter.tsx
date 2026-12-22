@@ -45,7 +45,7 @@ export function StoryWriter({
   const router = useRouter();
   const leave = useLeave();
   const locales = useLocales();
-  const { storyDraft } = storesFor(api);
+  const { storyDraft, images } = storesFor(api);
   const draft = useSnapshot(storyDraft);
   // A story the hub takes after the person left opens nothing.
   const shown = useRef(true);
@@ -185,7 +185,8 @@ export function StoryWriter({
       </Panel>
       <View style={{ height: PREVIEW_HEIGHT }}>
         <StoryFrame
-          text={constructText(text)}
+          store={images}
+          content={{ kind: "text", text: constructText(text) }}
           caption={intl.formatMessage({ id: "storyWriter.previewCaption" })}
           label={intl.formatMessage({ id: "storyWriter.preview" })}
           testID="story-preview"
