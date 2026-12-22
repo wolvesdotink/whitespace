@@ -4,7 +4,7 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{Reply, Site, TestStanding, account, hex, id};
+use common::{Site, TestStanding, account, hex};
 use sqlx::PgPool;
 
 /// A creation key: 32 hex digits.
@@ -35,7 +35,9 @@ async fn a_repeat_with_the_same_key_returns_the_existing_organisation(pool: PgPo
     first.assert_status(StatusCode::CREATED);
     let first_id = first.body["id"].as_str().unwrap().to_owned();
 
-    let second = site.create(alice, "Other name", "Other desc", &key(1)).await;
+    let second = site
+        .create(alice, "Other name", "Other desc", &key(1))
+        .await;
     second.assert_status(StatusCode::OK);
     assert_eq!(second.body["id"], first_id);
     assert_eq!(second.body["name"], "Acme");

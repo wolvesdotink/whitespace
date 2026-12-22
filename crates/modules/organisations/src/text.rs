@@ -95,13 +95,7 @@ fn is_bad_whitespace(ch: char, allow_lf: bool) -> bool {
 fn is_blank(ch: char) -> bool {
     matches!(
         ch,
-        '\u{00AD}'
-            | '\u{115F}'
-            | '\u{1160}'
-            | '\u{3164}'
-            | '\u{FFA0}'
-            | '\u{2800}'
-            | '\u{1D159}'
+        '\u{00AD}' | '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}' | '\u{2800}' | '\u{1D159}'
     )
 }
 

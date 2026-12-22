@@ -44,7 +44,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(LimitClass::ProfileWrite, routes!(create)))
         .routes(limited(LimitClass::AccountRead, routes!(get_one)))
-        .routes(limited(LimitClass::AccountRead, routes!(list_mine)))
+        .routes(limited(LimitClass::AccountRead, routes!(list_my_organisations)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
         .layer(Extension(Shared))
@@ -270,19 +270,16 @@ fn no_query(signed: &SignedRequest) -> Result<(), Failure> {
         ),
     ),
 )]
-async fn create(
-    State(state): State<AppState>,
-    signed: SignedRequest,
-) -> Result<Response, Failure> {
+async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<Response, Failure> {
     no_query(&signed)?;
-    let input: CreateInput = serde_json::from_slice(signed.body())
-        .map_err(|_| malformed("The body is not a valid JSON object with name, description and creation_key."))?;
+    let input: CreateInput = serde_json::from_slice(signed.body()).map_err(|_| {
+        malformed("The body is not a valid JSON object with name, description and creation_key.")
+    })?;
     let name = text::ValidName::parse(&input.name)?;
     let description = text::ValidDescription::parse(&input.description)?;
-    let client_key =
-        text::parse_hex::<16>(input.creation_key.as_bytes()).ok_or_else(|| {
-            malformed("creation_key is 32 lowercase hex digits the client drew at random.")
-        })?;
+    let client_key = text::parse_hex::<16>(input.creation_key.as_bytes()).ok_or_else(|| {
+        malformed("creation_key is 32 lowercase hex digits the client drew at random.")
+    })?;
     let caller = signed.caller().account();
 
     // The creation key is the caller's account concatenated with the
@@ -446,7 +443,7 @@ async fn get_one(
         ),
     ),
 )]
-async fn list_mine(
+async fn list_my_organisations(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Json<OrganisationPage>, Failure> {

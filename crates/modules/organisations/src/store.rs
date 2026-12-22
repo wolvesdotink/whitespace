@@ -384,12 +384,10 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
                 } else {
                     // No owner, no admin: close the organisation.
                     // CASCADE on members FK removes the memberships.
-                    sqlx::query(
-                        "DELETE FROM organisations.organisations WHERE id = $1",
-                    )
-                    .bind(org_id)
-                    .execute(&mut *tx)
-                    .await?;
+                    sqlx::query("DELETE FROM organisations.organisations WHERE id = $1")
+                        .bind(org_id)
+                        .execute(&mut *tx)
+                        .await?;
                 }
             }
         }

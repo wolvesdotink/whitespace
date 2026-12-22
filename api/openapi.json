@@ -4101,6 +4101,290 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/organisations": {
+      "get": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Your organisations.",
+        "description": "The organisations the caller is a member of, newest membership first,\nin pages.",
+        "operationId": "list_my_organisations",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A position, as the `next_cursor` of the page before gives it. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many entries a page holds at most: 1 to 100, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the caller's organisations, newest membership first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganisationPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`: the cursor is malformed. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "post": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Create an organisation.",
+        "description": "The caller creates an organisation with a name and a description, and\nbecomes its owner. A retry with the same `creation_key` returns the\nexisting organisation. An account owns at most 10 organisations.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The creation key was used before. The existing organisation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganisationView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The organisation was created. The caller is its owner.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The path of this organisation."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganisationView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body does not parse, or the creation key is not 32 lowercase hex digits. `name_too_short`, `name_too_long`, `name_bad_characters`: the name is invalid. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the description is invalid.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`organisation_limit_reached`: the caller already owns 10 organisations.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "profile_write"
+      }
+    },
+    "/organisations/{id}": {
+      "get": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Read one organisation.",
+        "description": "Returns the organisation if the caller is a member. For anyone else,\nand for an id that does not exist, the same 404 with the same body\nand headers, so the route tells nobody whether an organisation\nexists.",
+        "operationId": "get_one",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The organisation, as the caller's membership sees it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganisationView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the id is not 32 lowercase hex digits, or the request has a query or a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: the organisation does not exist, or the caller is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/posts/by-account/{account}": {
       "get": {
         "tags": [
@@ -8341,6 +8625,28 @@
           }
         }
       },
+      "CreateInput": {
+        "type": "object",
+        "description": "The body of `POST /organisations`.",
+        "required": [
+          "name",
+          "creation_key"
+        ],
+        "properties": {
+          "creation_key": {
+            "type": "string",
+            "description": "32 lowercase hex digits the client drew at random. A retry with\nthe same key returns the existing organisation."
+          },
+          "description": {
+            "type": "string",
+            "description": "The description: 0 to 300 grapheme clusters, at most 5 line\nbreaks, same character rules as a bio."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name: 1 to 60 grapheme clusters, at least one letter, number\nor emoji, same character rules as a display name."
+          }
+        }
+      },
       "DecisionView": {
         "type": "object",
         "description": "A decision as the hub holds it: what the moderator gave, and what the\nhub adds.",
@@ -9707,6 +10013,93 @@
           "unconfirmed": {
             "type": "boolean",
             "description": "When the latest acknowledgement reports the object present, the hub\nuses the greatest acknowledged retention deadline recorded for the\nmanifest. The object is `unconfirmed` and has no location once the\nhub clock reaches that deadline."
+          }
+        }
+      },
+      "OrganisationEntry": {
+        "type": "object",
+        "description": "One organisation in a list.",
+        "required": [
+          "id",
+          "name",
+          "role"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The id, 32 lowercase hex digits.",
+            "example": "8f14e45fceea167a5a36dedd4bea2543"
+          },
+          "name": {
+            "type": "string",
+            "description": "The name."
+          },
+          "role": {
+            "type": "string",
+            "description": "The caller's role."
+          }
+        }
+      },
+      "OrganisationPage": {
+        "type": "object",
+        "description": "One page of the caller's organisations.",
+        "required": [
+          "organisations"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page."
+          },
+          "organisations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrganisationEntry"
+            },
+            "description": "The organisations of this page, newest membership first."
+          }
+        }
+      },
+      "OrganisationView": {
+        "type": "object",
+        "description": "One organisation as a member sees it.",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "created_at",
+          "verified",
+          "role"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds since the Unix epoch."
+          },
+          "description": {
+            "type": "string",
+            "description": "The description."
+          },
+          "id": {
+            "type": "string",
+            "description": "The id, 32 lowercase hex digits.",
+            "example": "8f14e45fceea167a5a36dedd4bea2543"
+          },
+          "name": {
+            "type": "string",
+            "description": "The name."
+          },
+          "role": {
+            "type": "string",
+            "description": "The caller's role: `owner`, `admin`, `editor` or `member`."
+          },
+          "verified": {
+            "type": "boolean",
+            "description": "Whether the organisation is verified. Always false today."
           }
         }
       },

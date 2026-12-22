@@ -414,12 +414,10 @@ impl Site {
 
     /// The number of memberships of `account`.
     pub async fn membership_count(&self, account: AccountId) -> i64 {
-        sqlx::query_scalar(
-            "SELECT count(*) FROM organisations.members WHERE account = $1",
-        )
-        .bind(&account.as_bytes()[..])
-        .fetch_one(&self.pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"))
+        sqlx::query_scalar("SELECT count(*) FROM organisations.members WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .fetch_one(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
     }
 }

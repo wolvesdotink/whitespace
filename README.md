@@ -603,6 +603,18 @@ The notifications module in `crates/modules/notifications` keeps, for each accou
 
 A notification holds no content of its own, only what it points to. The hub keeps the newest 500 of an account, keeps no record of what a person has read, and sends nothing to a device. `crates/modules/notifications/README.md` lists each decision and why.
 
+## Organisations
+
+The organisations module in `crates/modules/organisations` keeps organisations and their members, in the Postgres schema `organisations`. An organisation is any company, studio, label, association or other group. Its page is private until it is verified; before that only its members see it.
+
+| Route | Signed | Does |
+|---|---|---|
+| `POST /organisations` | yes | The caller creates an organisation with a name and description, and becomes its owner. A retry with the same creation key returns the existing one |
+| `GET /organisations/{id}` | yes | One organisation the caller is a member of |
+| `GET /organisations` | yes | The organisations the caller is a member of, newest membership first, in pages |
+
+A member sees the organisations it belongs to. For anyone else, and for an id that does not exist, the same 404, so the route tells nobody whether an organisation exists. No count of members anywhere. An account owns at most 10 organisations. Roles are stored as integers so later roles need no migration; only `owner` is written today. When an account is deleted, its memberships go; if the last owner leaves and no admin exists, the organisation closes. `crates/modules/organisations/README.md` lists each decision and why.
+
 ## Key directory
 
 The directory module in `crates/modules/directory` serves the signed answers of [the key directory protocol](docs/protocol/directory.md), in the Postgres schema `directory`. None needs a signature, and every answer is signed, by the offline hub root key or by the hub directory key, so no answer depends on TLS. The same directory key, with its certificates, signs the headers of account exports, under the same configuration fence, and a deletion removes the answers the directory stored about the account.
