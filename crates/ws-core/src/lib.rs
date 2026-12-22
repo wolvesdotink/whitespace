@@ -48,7 +48,7 @@
 //! - [`CommissionRate`]: the current commission rate in basis points.
 //!   [`FixedRate`]: holds it at a fixed value for the first quarters.
 //! - [`PaymentCosts`]: what the costs module reads from the payments
-//!   module. [`NoPayments`]: the stand-in for a hub without one.
+//!   module. A hub without one has no implementation.
 //! - [`Task`]: a loop a module runs in the worker beside the dispatcher.
 //! - [`UsageRecorded`]: how a source of cost, such as the hub's storage
 //!   provider, reports usage to the costs module without depending on it.
@@ -192,7 +192,7 @@ pub use usage::{
     format_day, parse_amount, parse_day,
 };
 
-pub use commission::{CommissionRate, FixedRate, MonthlyCosts, NoPayments, PaymentCosts};
+pub use commission::{CalendarMonth, CommissionRate, FixedRate, MonthlyCosts, PaymentCosts};
 pub use money::{
     BalanceTransactionId, BasisPoints, ChargeId, CheckoutId, ConnectedAccountId, Currency,
     DisputeId, Money, PayoutId, ProviderError, RefundId, TransferId, TransferReversalId,
