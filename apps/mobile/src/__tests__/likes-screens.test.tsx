@@ -574,14 +574,17 @@ describe("the author's list of who liked", () => {
     await renderLikers(memory);
     await fireEvent.press(await screen.findByText(RTL_NAME));
     await screen.findByTestId("account-timeline");
-    memory.world.likes = new Map([[O1, [B]]]);
+    const again = deferred<Awaited<ReturnType<typeof memory.api.readLikers>>>();
+    memory.queue("readLikers", again.promise);
     await act(async () => {
       await storesFor(memory.api).blockStore.change(C, true);
     });
     await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
-    expect(await screen.findByText("1 person likes this post.")).toBeOnTheScreen();
+    expect(await screen.findByText(LONG_NAME)).toBeOnTheScreen();
     expect(screen.queryByText(RTL_NAME)).toBeNull();
-    expect(memory.count(`GET /social/post-likes/${O1}/likers`)).toBe(2);
+    // More accounts than this page holds, so the line says what the hub counts.
+    again.resolve({ ok: true, value: { total: 7, accounts: [B], nextCursor: "n" } });
+    expect(await screen.findByText("7 people like this post.")).toBeOnTheScreen();
   });
 
   it("leaves out an account deleted since its like, and once all arrived counts no more than the rows", async () => {

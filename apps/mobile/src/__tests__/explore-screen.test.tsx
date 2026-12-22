@@ -62,12 +62,17 @@ describe("explore sample", () => {
   });
 
   it("leaves out blocked accounts, past a page of only them, and one blocked while it shows", async () => {
-    const memory = await renderExplore({ ...world(), blocked: [C] }, 1);
+    const D = "d".repeat(32);
+    const posts = new Map(world().posts).set(D, [
+      textPost(`01${"d".repeat(64)}`, D, "Post by Dee", 1_700_000_000),
+    ]);
+    const memory = await renderExplore({ ...world(), posts, blocked: [C] }, 1);
     expect(await screen.findByText("Post by Ada")).toBeOnTheScreen();
     expect(screen.queryByText("Post by Bob")).toBeNull();
     await act(async () => {
       await storesFor(memory.api).blockStore.change(B, true);
     });
+    expect(await screen.findByText("Post by Dee")).toBeOnTheScreen();
     expect(screen.queryByText("Post by Ada")).toBeNull();
   });
 
