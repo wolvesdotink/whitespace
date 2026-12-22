@@ -1,5 +1,5 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Notice, Panel, PillButton, Text, excerptOf, useTheme } from "@whitespace/ui";
+import { excerptOf, Notice, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -35,9 +35,7 @@ const REASONS: Record<NonNullable<OwnComment["reason"]>, MessageId> = {
 
 /** The start of a comment's text, for a screen reader name. */
 function commentLabel(text: string): string {
-  const flat = text.replace(/\s+/g, " ");
-  const label = excerptOf(flat, 40);
-  return label === "" ? "" : label;
+  return excerptOf(text.replace(/\s+/g, " "), 40);
 }
 
 /**
