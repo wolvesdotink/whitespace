@@ -86,10 +86,11 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use error::Code;
 pub use routes::{
-    CREATE_BODY_LIMIT, CreateInput, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, NO_STORE,
-    OrganisationEntry, OrganisationPage, OrganisationView,
+    AcceptView, CREATE_BODY_LIMIT, CreateInput, DEFAULT_PAGE_LIMIT, InvitationPage,
+    InvitationView, InviteInput, MAX_PAGE_LIMIT, MemberEntry, MemberPage, NO_STORE,
+    OrgInvitationEntry, OrgInvitationPage, OrganisationEntry, OrganisationPage, OrganisationView,
 };
-pub use store::OWNER_LIMIT;
+pub use store::{INVITATION_LIMIT, OWNER_LIMIT};
 
 /// The organisations module.
 #[derive(Default)]
@@ -118,6 +119,11 @@ impl Module for Organisations {
                 2,
                 "review fixes: creation keys table, cursor index",
                 include_str!("../migrations/0002_review_fixes.sql"),
+            ),
+            Migration::new(
+                3,
+                "invitations",
+                include_str!("../migrations/0003_invitations.sql"),
             ),
         ]
     }

@@ -36,11 +36,28 @@ pub enum Code {
     NotFound,
     /// `account_deleted`: the hub deleted this account.
     AccountDeleted,
+    /// `forbidden`: the caller's role does not allow this action.
+    Forbidden,
+    /// `cannot_invite_account`: the account cannot be invited, for a
+    /// reason the answer does not distinguish.
+    CannotInviteAccount,
+    /// `already_a_member`: the account is already a member of the
+    /// organisation.
+    AlreadyAMember,
+    /// `invitation_limit_reached`: the organisation has 100 open
+    /// invitations.
+    InvitationLimitReached,
+    /// `invitation_not_found`: no open invitation with this id for the
+    /// caller.
+    InvitationNotFound,
+    /// `invalid_role`: the role in the body is not one the caller may
+    /// give.
+    InvalidRole,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 18] = [
         Self::Malformed,
         Self::InvalidCursor,
         Self::InvalidLimit,
@@ -53,6 +70,12 @@ impl Code {
         Self::OrganisationLimitReached,
         Self::NotFound,
         Self::AccountDeleted,
+        Self::Forbidden,
+        Self::CannotInviteAccount,
+        Self::AlreadyAMember,
+        Self::InvitationLimitReached,
+        Self::InvitationNotFound,
+        Self::InvalidRole,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -70,6 +93,12 @@ impl Code {
             Self::OrganisationLimitReached => "organisation_limit_reached",
             Self::NotFound => "not_found",
             Self::AccountDeleted => "account_deleted",
+            Self::Forbidden => "forbidden",
+            Self::CannotInviteAccount => "cannot_invite_account",
+            Self::AlreadyAMember => "already_a_member",
+            Self::InvitationLimitReached => "invitation_limit_reached",
+            Self::InvitationNotFound => "invitation_not_found",
+            Self::InvalidRole => "invalid_role",
         }
     }
 
@@ -85,9 +114,14 @@ impl Code {
             | Self::DescriptionTooLong
             | Self::DescriptionBadCharacters
             | Self::TooManyLineBreaks => StatusCode::BAD_REQUEST,
-            Self::OrganisationLimitReached => StatusCode::CONFLICT,
-            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::OrganisationLimitReached | Self::InvitationLimitReached => StatusCode::CONFLICT,
+            Self::NotFound | Self::InvitationNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
+            Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::CannotInviteAccount | Self::InvalidRole => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
+            Self::AlreadyAMember => StatusCode::CONFLICT,
         }
     }
 }
