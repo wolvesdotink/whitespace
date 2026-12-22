@@ -787,4 +787,6 @@ it("clears replacing state on comments_closed", async () => {
   await fireEvent.press(screen.getByRole("button", { name: en["comments.send"] }));
   expect(await screen.findByTestId("closed-notice")).toBeOnTheScreen();
   expect(screen.queryByTestId("replacing-mark")).toBeNull();
+  // Ending the replacement must not take the unsent words with it.
+  expect(screen.getByTestId("unsent-text")).toBeOnTheScreen();
 });
