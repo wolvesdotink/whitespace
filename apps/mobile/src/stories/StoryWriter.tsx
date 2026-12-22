@@ -97,6 +97,8 @@ export function StoryWriter({
   const sending = status.kind === "sending";
   const making = draft.kind === "text" && draft.pick === "making";
   const room = draft.kind === "text" ? roomOf(draft.text) : altRoomOf(draft.altText);
+  // A description may stay empty; a text story may not.
+  const fits = room.kind !== "over" && (draft.kind === "photo" || room.kind !== "empty");
   const kept = holdsSigned(draft);
   const kit = api.photos;
 
@@ -131,6 +133,8 @@ export function StoryWriter({
       : room.kind === "left"
         ? intl.formatMessage({ id: "compose.left" }, { left: room.left })
         : undefined;
+  const missing = draft.kind === "photo" && room.kind === "empty" ? "compose.altMissing" : null;
+  const under = making ? "compose.photo.making" : missing;
   const position = intl.formatMessage({ id: "compose.photo.position" }, { place: 1, photos: 1 });
   const photo = draft.kind === "photo" ? draft.photo : null;
   const preview = useMemo(() => (photo === null ? null : previewOf(photo)), [photo]);
@@ -168,9 +172,7 @@ export function StoryWriter({
           ) : (
             expiry
           )}
-          {status.kind === "waiting" && (
-            <WaitingStatus reason={status.reason} dueAt={status.dueAt} />
-          )}
+          {status.kind === "waiting" && <WaitingStatus {...status} />}
           {otherProblem !== null && <ProblemNotice problem={otherProblem} testID="story-problem" />}
           {draft.unanswered && (
             <Notice
@@ -193,12 +195,7 @@ export function StoryWriter({
                       ? "common.tryAgain"
                       : "storyWriter.publish",
               })}
-              disabled={
-                sending ||
-                making ||
-                (!kept &&
-                  (room.kind === "over" || (draft.kind === "text" && room.kind === "empty")))
-              }
+              disabled={sending || making || (!kept && !fits)}
               onPress={() => void publish()}
             />
           </View>
@@ -248,11 +245,9 @@ export function StoryWriter({
                 onPress={() => (photo === null ? void pick() : storyDraft.removePhoto())}
               />
             </View>
-            {(making || (draft.kind === "photo" && draft.altText.trim() === "")) && (
+            {under !== null && (
               <Text variant="caption" tone="muted">
-                {making
-                  ? intl.formatMessage({ id: "compose.photo.making" })
-                  : intl.formatMessage({ id: "compose.altMissing" }, { photos: 1 })}
+                {intl.formatMessage({ id: under }, { photos: 1 })}
               </Text>
             )}
             {draft.kind === "text" && draft.pick !== null && draft.pick !== "making" && (

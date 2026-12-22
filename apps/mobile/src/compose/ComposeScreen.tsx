@@ -483,9 +483,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
             : intl.formatMessage({ id: "compose.progress.publishing" })}
         </Text>
       )}
-      {publishing.kind === "waiting" && (
-        <WaitingStatus reason={publishing.reason} dueAt={publishing.dueAt} />
-      )}
+      {publishing.kind === "waiting" && <WaitingStatus {...publishing} />}
       {held !== null && <Notice text={intl.formatMessage({ id: held })} />}
       {screenProblem !== null && <ProblemNotice problem={screenProblem} />}
       {editable && blocked !== null && (

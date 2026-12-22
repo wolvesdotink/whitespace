@@ -497,7 +497,7 @@ export function messageOf(problem: Problem): {
     case "story_over":
       return { id: "storyWriter.error.over" };
     case "story_photo":
-      return { id: STORY_PHOTO_MESSAGES[problem.fault] };
+      return { id: `storyWriter.photo.${problem.fault}` };
     case "complaint_text":
       return { id: "complaint.error.text" };
     case "decision_gone":
@@ -528,14 +528,6 @@ export function messageOf(problem: Problem): {
       return fieldMessage(problem.field, problem.code, problem.retryAt);
   }
 }
-
-const STORY_PHOTO_MESSAGES: Readonly<Record<PhotoFault | "no_room", MessageId>> = {
-  metadata: "storyWriter.photo.metadata",
-  unreadable: "storyWriter.photo.unreadable",
-  too_large: "storyWriter.photo.tooLarge",
-  shape: "storyWriter.photo.shape",
-  no_room: "storyWriter.photo.noRoom",
-};
 
 const REPORT_FIELD_MESSAGES: Readonly<Record<ReportField, MessageId>> = {
   explanation: "report.error.explanation",

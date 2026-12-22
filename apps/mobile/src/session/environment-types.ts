@@ -139,8 +139,8 @@ export type SessionEnvironment =
       readonly decodeImage?: ImageDecoder;
       /**
        * Lets the person pick photos for a post, or with `multiple` false one
-       * for a story, and resolves the files in the order chosen, or none. The web build's is the browser's file
-       * input. Without it and `encodePhoto`, as in the native builds for
+       * for a story, and resolves the files in the order chosen, or none.
+       * The web build's is the browser's file input. Without it and `encodePhoto`, as in the native builds for
        * now, the composer offers no photos. A native one should use the
        * system's photo picker, which needs no permission to the library.
        */

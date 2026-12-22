@@ -2196,9 +2196,8 @@ export class SessionController {
             signal,
           });
           if (result.kind !== "refused") return result;
-          const { refusal, resumable: next } = result;
-          const problem = problemOfImageStory(refusal.code, next.story !== null);
-          return { kind: "refused", problem, resumable: next };
+          const held = result.resumable.story !== null;
+          return { ...result, problem: problemOfImageStory(result.refusal.code, held) };
         } catch {
           return { kind: "refused", problem: { kind: "unexpected" }, resumable };
         }
