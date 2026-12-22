@@ -5,6 +5,7 @@ import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
+import { ProblemNotice } from "../components/ProblemNotice";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { listMore, listStatus } from "../page/lists";
@@ -15,6 +16,7 @@ import { useLeave } from "../people/useLeave";
 import { PostMenu } from "../profile/PostMenu";
 import { ReportLink } from "../report/ReportLink";
 import type { AccountApi, CommentsPage, Outcome, PostComment } from "../session/controller";
+import type { Problem } from "../session/problems";
 import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
 import { CommentAction } from "./CommentAction";
@@ -45,16 +47,20 @@ export const LABELS = {
 /**
  * A post's comments in pages, as `read` answers them, each with its
  * writer's line. A post the hub does not serve is the problem `post_gone`.
+ * `onClosed` receives the `closed` flag of each page, so the first page
+ * tells the screen whether comments are off.
  */
 export function commentList(
   api: AccountApi,
   read: (cursor: string | null) => Promise<Outcome<CommentsPage | null>>,
+  onClosed?: (closed: boolean) => void,
 ) {
   return new PagedList<Entry>(async (cursor) => {
     const answer = await read(cursor);
     if (!answer.ok) return answer;
     if (answer.value === null) return { ok: false, problem: { kind: "post_gone" } };
-    const { comments, failed, nextCursor } = answer.value;
+    const { comments, failed, nextCursor, closed } = answer.value;
+    onClosed?.(closed === true);
     const bylines = await bylinesOf(
       api,
       comments.map((comment) => comment.writer),
@@ -187,8 +193,13 @@ export function CommentsScreen({
   useEffect(() => () => stop.abort(), [stop]);
   const own = useOwnComments(api, post, stop.signal);
   const start = useRef<FocusTarget>(null);
+  const [closed, setClosed] = useState(false);
   const [list] = useState(() =>
-    commentList(api, (cursor) => api.readComments(post, cursor, stop.signal)),
+    commentList(
+      api,
+      (cursor) => api.readComments(post, cursor, stop.signal),
+      (value) => setClosed(value),
+    ),
   );
   const snapshot = useSnapshot(list);
   useFocusEffect(
@@ -208,6 +219,13 @@ export function CommentsScreen({
     () => void own.reload(),
   );
 
+  // A send that meets `comments_closed` re-reads the list so the screen
+  // takes the closed form, and the text stays so the person can copy it.
+  const sendProblem = mode.sending.kind === "open" ? mode.sending.problem : null;
+  useEffect(() => {
+    if (sendProblem?.kind === "comments_closed") void list.refresh();
+  }, [sendProblem, list]);
+
   const { remove } = own;
   const deleteComment = useCallback(
     async (id: string) => {
@@ -224,6 +242,25 @@ export function CommentsScreen({
     [api, remove, list, announcer, mode],
   );
   const authored = author === api.account;
+
+  // The toggle: the author turns comments off or on.
+  const [toggling, setToggling] = useState(false);
+  const [toggleProblem, setToggleProblem] = useState<Problem | null>(null);
+  const toggleRef = useRef<FocusTarget>(null);
+  const toggleClosed = useCallback(async () => {
+    setToggling(true);
+    setToggleProblem(null);
+    const next = !closed;
+    const answer = await api.setCommentsClosed(post, next);
+    setToggling(false);
+    if (!answer.ok) {
+      setToggleProblem(answer.problem);
+      return;
+    }
+    setClosed(next);
+    announcer.say(next ? "comments.turnedOff" : "comments.turnedOn");
+  }, [api, post, closed, announcer]);
+
   const hideComment = useCallback(
     async (id: string) => {
       const answer = await api.setCommentHidden(id, true);
@@ -293,20 +330,47 @@ export function CommentsScreen({
               {title}
             </Text>
             {authored && !gone && (
-              <View style={{ flexDirection: "row" }}>
+              <View
+                style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}
+                testID="author-controls"
+              >
                 <PillButton
                   testID="hidden-comments-link"
                   label={intl.formatMessage({ id: "comments.hiddenTitle" })}
                   {...linkTo(hiddenCommentsHref(post))}
                 />
+                <PillButton
+                  ref={toggleRef}
+                  testID="toggle-closed"
+                  label={intl.formatMessage({
+                    id: closed ? "comments.turnOn" : "comments.turnOff",
+                  })}
+                  disabled={toggling}
+                  onPress={() => void toggleClosed()}
+                  aria-pressed={closed}
+                />
               </View>
             )}
-            {!gone && <CommentWriter mode={mode} />}
+            {toggleProblem !== null && (
+              <ProblemNotice
+                testID="toggle-problem"
+                problem={toggleProblem}
+                action={{
+                  label: intl.formatMessage({ id: "common.tryAgain" }),
+                  onPress: () => void toggleClosed(),
+                }}
+              />
+            )}
+            {closed && (
+              <Notice testID="closed-notice" text={intl.formatMessage({ id: "comments.closed" })} />
+            )}
+            {!gone && !closed && <CommentWriter mode={mode} />}
             <OwnComments
               state={ownShown}
               retry={() => void own.reload()}
               onDelete={deleteComment}
               mode={mode}
+              closed={closed}
             />
           </View>
         }

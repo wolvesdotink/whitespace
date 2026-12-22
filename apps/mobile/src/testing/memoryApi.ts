@@ -137,6 +137,8 @@ export type World = {
    * post id. A comment sent here waits; a test moves it on.
    */
   ownComments: Map<string, OwnComment[]>;
+  /** The post ids whose author turned comments off. */
+  closedPosts: Set<string>;
   /** Each account's live stories that verify, oldest first, by account. */
   stories: Map<string, Story[]>;
   /** The time `storyTime` answers, in seconds; the test moves it. */
@@ -242,6 +244,7 @@ export function memoryApi(
     comments: world.comments ?? new Map(),
     hiddenComments: world.hiddenComments ?? new Set(),
     ownComments: world.ownComments ?? new Map(),
+    closedPosts: world.closedPosts ?? new Set(),
     stories: world.stories ?? new Map(),
     time: world.time ?? 1_800_000_000,
     statements: world.statements ?? [],
@@ -607,7 +610,16 @@ export function memoryApi(
         (comment) => !state.hiddenComments.has(comment.id),
       );
       const { items, nextCursor } = page(shown, cursor);
-      return { ok: true, value: { comments: items, failed: false, nextCursor } };
+      const isClosed = state.closedPosts.has(postId);
+      return {
+        ok: true,
+        value: {
+          comments: items,
+          failed: false,
+          nextCursor,
+          ...(isClosed && { closed: true }),
+        },
+      };
     },
     readHiddenComments: async (postId, cursor) => {
       requests.push(`GET /comments/by-post/${postId}/hidden`);
@@ -626,6 +638,17 @@ export function memoryApi(
       if (answer !== undefined) return answer;
       if (hidden) state.hiddenComments.add(commentId);
       else state.hiddenComments.delete(commentId);
+      return { ok: true, value: "done" };
+    },
+    setCommentsClosed: async (postId, closed) => {
+      requests.push(
+        `${closed ? "PUT" : "DELETE"} /comments/by-post/${postId}/closed`,
+      );
+      const answer = queued<"done" | "gone">("setCommentsClosed");
+      if (answer !== undefined) return answer;
+      if (authorOfPost(postId) !== OWN) return { ok: true, value: "gone" };
+      if (closed) state.closedPosts.add(postId);
+      else state.closedPosts.delete(postId);
       return { ok: true, value: "done" };
     },
     signComment: (postId, text) => {
@@ -653,6 +676,7 @@ export function memoryApi(
       const answer = await queued<"waiting">("sendComment");
       if (answer?.ok === false) return answer;
       if (authorOfPost(postId) === undefined) return refused({ kind: "post_gone" });
+      if (state.closedPosts.has(postId)) return refused({ kind: "comments_closed" });
       // As the hub: a comment it already holds is answered before replaces.
       const own = state.ownComments.get(postId) ?? [];
       if (own.some((comment) => comment.id === id)) {
