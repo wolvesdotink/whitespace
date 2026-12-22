@@ -62,6 +62,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Limited};
+use hyper::body::Body as _;
 use hyper::header::{self, HeaderValue};
 use hyper::{Method, Request};
 use hyper_util::rt::TokioIo;
@@ -1005,9 +1006,16 @@ where
 
     let content_type = response.headers().get(header::CONTENT_TYPE).cloned();
 
-    let body_stream = response.into_body();
-    let mut limited = Limited::new(body_stream, max_body);
-    let mut collected = Vec::new();
+    // The declared length refuses a body over the cap before it is read,
+    // and sizes the buffer once, so that a large body is not copied while
+    // the buffer grows. Without one the least length is 0.
+    let body = response.into_body();
+    let declared = usize::try_from(body.size_hint().lower()).unwrap_or(usize::MAX);
+    if declared > max_body {
+        return Err(FetchError::TooLarge);
+    }
+    let mut collected = Vec::with_capacity(declared);
+    let mut limited = Limited::new(body, max_body);
 
     loop {
         let remaining = total_deadline.saturating_duration_since(Instant::now());
@@ -1416,11 +1424,10 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_body_over_the_cap_is_refused() {
+    async fn a_declared_length_over_the_cap_is_refused_before_the_body() {
         let (client, server) = tokio::io::duplex(1 << 16);
-        let body = "x".repeat(100);
-        let response = format!("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{body}");
-        tokio::spawn(serve(server, response.into_bytes()));
+        let response = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n".to_vec();
+        tokio::spawn(serve(server, response));
         let deadline = Instant::now() + Duration::from_secs(60);
         let result = send_over(client, get_args("/v1/objects/abc", 50, deadline)).await;
         assert_eq!(result.unwrap_err(), FetchError::TooLarge);
