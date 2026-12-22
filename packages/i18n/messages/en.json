@@ -859,6 +859,7 @@
   "report.over": "{over, plural, one {# character too many} other {# characters too many}}. Make the reasons shorter.",
   "report.goodFaith": "I believe this report is accurate and complete, and I make it in good faith.",
   "report.identityWhy": "Only Whitespace's moderators see your name and email address. The person who wrote what you report does not see them. The EU's Digital Services Act asks for them in a report of illegal content.",
+  "report.identityHowLong": "Whitespace deletes both at the earliest 184 days after its last decision about your report, and only once no complaint made in Whitespace against that decision is open. The privacy statement says when exactly. The report itself stays, without your name and email address.",
   "report.name": "Your name",
   "report.nameHint": "On one line, up to 200 characters.",
   "report.email": "Your email address",

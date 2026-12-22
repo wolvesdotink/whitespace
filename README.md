@@ -312,6 +312,8 @@ Both processes read their settings from environment variables:
 | `WS_REVIEWER_URL` | unset: comments wait | ws-worker | Base URL of the comment reviewer's model server, such as `http://127.0.0.1:8000`, without `/v1`. The worker asks it at `/v1/chat/completions`, the chat completions API that vLLM, llama.cpp's server and Ollama serve (see `crates/ws-reviewer-http`). Plain `http` only. The worker sends the comment text and the token unencrypted: keep the model server on the same host or a private network, or end TLS in a proxy on the worker's host. Without it, the worker hands no reviewer in and comments wait |
 | `WS_REVIEWER_MODEL` | required with `WS_REVIEWER_URL` | ws-worker | The model's name, as the server knows it |
 | `WS_REVIEWER_TOKEN` | unset | ws-worker | Optional bearer token the model server asks for. Never shown in messages or logs |
+| `WS_REVIEWER_CONCURRENCY` | `10` | ws-worker | How many reviews one worker asks the model server for at once, 1 to 10. A server without a GPU should start at 1: a review that takes longer than 30 seconds, waiting for its turn included, has failed |
+| `WS_REPORTER_CONTACT_DAYS` | `184` | ws-worker | How many days the name and email address in a report of illegal content stay after the last decision about it, 184 to 3650. They stay longer while a complaint is open. State the number in the privacy statement (see [What the operator must write](docs/legal-texts.md)) |
 
 ### Changing the franking key
 
