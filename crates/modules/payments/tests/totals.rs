@@ -104,19 +104,11 @@ async fn what_goes_back_counts_when_it_goes_back(pool: PgPool) {
     let dispute = dispute.unwrap();
     let read = || async { site.provider.read_dispute(&dispute).await.unwrap() };
     see(&site, 0, Seen::Dispute(read().await), FEBRUARY).await;
-    assert_eq!(
-        totals(&site, 1, 2).await.earned,
-        earned(11_000, 1100),
-        "open"
-    );
+    assert_eq!(totals(&site, 1, 2).await.earned, earned(11_000, 1100),);
     let ended = site.provider.end_dispute(&dispute, DisputeStatus::Lost);
     ended.unwrap();
     see(&site, 0, Seen::Dispute(read().await), FEBRUARY).await;
-    assert_eq!(
-        totals(&site, 1, 2).await.earned,
-        earned(10_000, 1000),
-        "lost"
-    );
+    assert_eq!(totals(&site, 1, 2).await.earned, earned(10_000, 1000),);
     assert_eq!(totals(&site, 1, 1).await, january, "January stays");
     let alone = totals(&site, 2, 2).await;
     assert_eq!(
@@ -131,10 +123,6 @@ async fn what_goes_back_counts_when_it_goes_back(pool: PgPool) {
         .end_dispute(&dispute, DisputeStatus::Won)
         .unwrap();
     see(&site, 0, Seen::Dispute(read().await), MARCH).await;
-    assert_eq!(
-        totals(&site, 1, 3).await.earned,
-        earned(11_000, 1100),
-        "won"
-    );
+    assert_eq!(totals(&site, 1, 3).await.earned, earned(11_000, 1100),);
     assert_eq!(totals(&site, 1, 2).await.earned, earned(10_000, 1000));
 }

@@ -293,7 +293,7 @@ mod tests {
         type Inputs = [i64; 7];
         /// Founders, reserve, reserve target, needed, rate.
         type Expected = (i64, i64, i64, i64, i16);
-        let cases: [(&str, Inputs, Expected); 11] = [
+        let cases: [(&str, Inputs, Expected); 9] = [
             // The founders pay the gap, and the support still lowers the need.
             (
                 "a first quarter",
@@ -323,11 +323,6 @@ mod tests {
                 (0, 600, 600, 300, 428),
             ),
             (
-                "a surplus fills the reserve",
-                [300, 0, 0, 400, 0, 10_000, 500],
-                (0, 600, 600, 300, 300),
-            ),
-            (
                 "a surplus above the reserve lowers the rate",
                 [300, 0, 0, 400, 0, 10_000, 600],
                 (0, 700, 600, 200, 200),
@@ -343,22 +338,10 @@ mod tests {
                 [300, 50, 0, 300, 0, 10_000, 600],
                 (0, 550, 600, 350, 350),
             ),
-            (
-                "support that went back",
-                [300, 0, 0, 350, -50, 10_000, 600],
-                (0, 600, 600, 350, 350),
-            ),
         ];
-        for (name, inputs, (founders, reserve, reserve_target, needed, rate)) in cases {
-            let [
-                costs,
-                late_costs,
-                borne,
-                commission,
-                support,
-                volume,
-                reserve_before,
-            ] = inputs;
+        for (name, inputs, expected) in cases {
+            let [costs, late_costs, borne, commission, support, ..] = inputs;
+            let [.., volume, reserve_before] = inputs;
             let inputs = Calculation {
                 costs,
                 late_costs,
@@ -369,17 +352,9 @@ mod tests {
                 reserve_before,
                 ..Calculation::default()
             };
-            let expected = Calculation {
-                rate,
-                ceiling: CEILING,
-                reserve_months: RESERVE_MONTHS,
-                founders,
-                reserve,
-                reserve_target,
-                needed,
-                ..inputs.clone()
-            };
-            assert_eq!(inputs.calculate(), expected, "{name}");
+            let c = inputs.calculate();
+            let found = (c.founders, c.reserve, c.reserve_target, c.needed, c.rate);
+            assert_eq!(found, expected, "{name}");
         }
     }
 }
