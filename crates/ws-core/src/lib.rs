@@ -191,7 +191,7 @@ pub use records::{
     DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment, HubDirectory, ImageHints,
     KeyDirectory, KeyRecords, LookupError, LookupFuture, ManifestReceipt, ManifestRecords,
     ManifestUsers, MediaDelisting, ObjectHints, PublishedComments, PublishedPosts, RecordedDevice,
-    RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
+    RecordedRevocation, RecordedRootKey, SignedAnswers, Standing, without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};

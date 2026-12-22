@@ -6,8 +6,8 @@ use serde_json::json;
 use sqlx::PgConnection;
 use time::Date;
 use ws_core::{
-    AccountDeleted, AccountExport, AccountStanding, AppState, Delivery, ExportError, ExportFuture,
-    ExportSink, HandlerError, Subscription, UsageRecorded,
+    AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, ExportError,
+    ExportFuture, ExportSink, HandlerError, Subscription, UsageRecorded,
 };
 use ws_protocol::AccountId;
 
@@ -119,6 +119,7 @@ impl AccountExport for CostsExport {
         &'a self,
         conn: &'a mut PgConnection,
         _standing: &'a dyn AccountStanding,
+        _blocks: Option<&'a dyn BlockCheck>,
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a> {

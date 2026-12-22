@@ -48,7 +48,7 @@ use tokio::sync::mpsc;
 use ws_protocol::AccountId;
 use ws_protocol::identity::{ExportHeader, SignedExportHeader};
 
-use crate::records::AccountStanding;
+use crate::records::{AccountStanding, BlockCheck};
 
 /// The future [`AccountExport::export`] returns.
 pub type ExportFuture<'a> = Pin<Box<dyn Future<Output = Result<(), ExportError>> + Send + 'a>>;
@@ -102,10 +102,15 @@ pub trait AccountExport: Send + Sync + 'static {
     /// data, such as whom the account follows. Where it is, leave out the
     /// other accounts that `standing` reports deleted: their data goes
     /// with them, also before the module's deletion handler has run.
+    ///
+    /// The export tells the account no more than the module's routes do:
+    /// what a route leaves out because of a block, the section leaves out
+    /// through `blocks`, which is `None` where the app has no block check.
     fn export<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         standing: &'a dyn AccountStanding,
+        blocks: Option<&'a dyn BlockCheck>,
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a>;
@@ -299,7 +304,8 @@ pub struct BundleHeader {
 /// incomplete.
 ///
 /// Each section gets `standing`, to leave out other accounts that were
-/// deleted, see [`AccountExport::export`].
+/// deleted, and `blocks`, to leave out what a block hides from the account,
+/// see [`AccountExport::export`].
 ///
 /// Run it inside one read-only transaction at `REPEATABLE READ`, so every
 /// section reads the same snapshot.
@@ -310,6 +316,7 @@ pub struct BundleHeader {
 pub async fn write_bundle(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
+    blocks: Option<&dyn BlockCheck>,
     exports: &[Arc<dyn AccountExport>],
     account: &AccountId,
     header: &BundleHeader,
@@ -328,7 +335,9 @@ pub async fn write_bundle(
     .await?;
     for export in exports {
         sink.section = export.section();
-        export.export(&mut *conn, standing, account, sink).await?;
+        export
+            .export(&mut *conn, standing, blocks, account, sink)
+            .await?;
     }
     let records = sink.records;
     sink.line(&json!({ "type": "end", "records": records }))

@@ -8,9 +8,9 @@ use serde_json::Value;
 use sqlx::PgConnection;
 use tracing::warn;
 use ws_core::{
-    AccountDeleted, AccountExport, AccountStanding, AppState, CommentRemoved, ComplaintDecided,
-    Delivery, Event, ExportError, ExportFuture, ExportSink, HandlerError, PostRemoved,
-    ReportDecided, Subscription,
+    AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, CommentRemoved,
+    ComplaintDecided, Delivery, Event, ExportError, ExportFuture, ExportSink, HandlerError,
+    PostRemoved, ReportDecided, Subscription,
 };
 use ws_protocol::AccountId;
 
@@ -175,6 +175,7 @@ impl AccountExport for NotificationsExport {
         &'a self,
         conn: &'a mut PgConnection,
         _standing: &'a dyn AccountStanding,
+        _blocks: Option<&'a dyn BlockCheck>,
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a> {
