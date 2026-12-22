@@ -1,6 +1,7 @@
 //! Complaints against decisions, and their decisions.
 
-use sqlx::PgPool;
+use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Row};
 use ws_core::{
     AccountStanding, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource,
 };
@@ -26,36 +27,23 @@ pub(crate) struct ComplaintDecided {
     pub(crate) removal_case: Option<[u8; 16]>,
 }
 
-/// The columns of a complaint's decision: outcome, reasons, staff, same
-/// moderator and time, all null while it is open, and the case whose
-/// decision names the complaint.
-type ComplaintDecidedRow = (
-    Option<String>,
-    Option<String>,
-    Option<Vec<u8>>,
-    Option<bool>,
-    Option<i64>,
-    Option<Vec<u8>>,
-);
-
-pub(super) fn complaint_decided(
-    (outcome, reasons, staff, same_moderator, decided_at, removal): ComplaintDecidedRow,
-) -> Result<Option<ComplaintDecided>, Failure> {
+/// The decision of a complaint, `None` while it is open, from a row of
+/// `moderation.complaints` with the case it removed the content on as
+/// `removal_case`.
+pub(super) fn complaint_decided(row: &PgRow) -> Result<Option<ComplaintDecided>, Failure> {
     let inconsistent = || Failure::Internal("a stored complaint decision is inconsistent");
-    match (outcome, reasons, staff, same_moderator, decided_at) {
-        (None, None, None, None, None) => Ok(None),
-        (Some(outcome), Some(reasons), Some(staff), Some(same_moderator), Some(decided_at)) => {
-            Ok(Some(ComplaintDecided {
-                outcome: ComplaintOutcome::parse(&outcome).ok_or_else(inconsistent)?,
-                reasons,
-                staff: StaffId::from_bytes(id16(staff)?),
-                same_moderator,
-                decided_at,
-                removal_case: removal.map(id16).transpose()?,
-            }))
-        }
-        _ => Err(inconsistent()),
-    }
+    let Some(outcome) = row.try_get::<Option<&str>, _>("outcome")? else {
+        return Ok(None);
+    };
+    let removal: Option<Vec<u8>> = row.try_get("removal_case")?;
+    Ok(Some(ComplaintDecided {
+        outcome: ComplaintOutcome::parse(outcome).ok_or_else(inconsistent)?,
+        reasons: row.try_get("reasons")?,
+        staff: StaffId::from_bytes(id16(row.try_get("staff")?)?),
+        same_moderator: row.try_get("same_moderator")?,
+        decided_at: row.try_get("decided_at")?,
+        removal_case: removal.map(id16).transpose()?,
+    }))
 }
 
 /// A complaint the hub holds: its id and when the hub received it.
@@ -252,20 +240,9 @@ async fn decide_complaint_once(
     // Case id, party, the case's content, the moderator and outcome of its
     // decision, and whether the complaint is decided, which never changes
     // back.
-    type Row = (
-        Vec<u8>,
-        String,
-        String,
-        Vec<u8>,
-        Vec<u8>,
-        Option<Vec<u8>>,
-        Vec<u8>,
-        String,
-        bool,
-    );
-    let row: Option<Row> = sqlx::query_as(
+    let row = sqlx::query(
         "SELECT k.case_id, k.party, c.kind, c.author, c.content_id, c.post_id, d.staff, d.outcome,
-                k.state = 'decided'
+                k.state = 'decided' AS decided
          FROM moderation.complaints k JOIN moderation.decisions d USING (case_id)
               JOIN moderation.cases c USING (case_id)
          WHERE k.complaint_id = $1",
@@ -273,19 +250,19 @@ async fn decide_complaint_once(
     .bind(&complaint_id[..])
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((case_id, party, kind, author, content_id, post_id, first_staff, contested, decided)) =
-        row
-    else {
+    let Some(row) = row else {
         return Err(Failure::refuse(
             Code::ComplaintNotFound,
             "No complaint has this id.",
         ));
     };
-    let case_id = id16(case_id)?;
-    let content = content(&kind, author, &content_id, post_id)?;
-    let party = Party::parse(&party).ok_or(Failure::Internal("a stored party is unknown"))?;
-    let contested =
-        Outcome::parse(&contested).ok_or(Failure::Internal("a stored outcome is unknown"))?;
+    let case_id = id16(row.try_get("case_id")?)?;
+    let content = content(&row)?;
+    let party = Party::parse(row.try_get("party")?)
+        .ok_or(Failure::Internal("a stored party is unknown"))?;
+    let contested = Outcome::parse(row.try_get("outcome")?)
+        .ok_or(Failure::Internal("a stored outcome is unknown"))?;
+    let decided: bool = row.try_get("decided")?;
     // The post id or the comment's row before the case and complaint rows,
     // as a decision of a case takes it before the case row. A decision that does not commit
     // lifts and withholds nothing. A decided complaint goes straight to the
@@ -343,28 +320,17 @@ async fn decide_complaint_once(
             ));
         }
     };
-    /// The complainant and the decision columns of a locked complaint.
-    type Locked = (
-        Option<Vec<u8>>,
-        Option<String>,
-        Option<String>,
-        Option<Vec<u8>>,
-        Option<bool>,
-        Option<i64>,
-        Option<Vec<u8>>,
-    );
-    let (complainant, c_outcome, c_reasons, c_staff, c_same_mod, c_at, c_removal): Locked =
-        sqlx::query_as(
-            "SELECT k.complainant, k.outcome, k.reasons, k.staff, k.same_moderator, k.decided_at, r.case_id
-             FROM moderation.complaints k
-                  LEFT JOIN moderation.cases r ON r.complaint_id = k.complaint_id
-             WHERE k.complaint_id = $1 FOR UPDATE OF k",
-        )
-        .bind(&complaint_id[..])
-        .fetch_one(&mut *tx)
-        .await?;
-    let earlier: ComplaintDecidedRow = (c_outcome, c_reasons, c_staff, c_same_mod, c_at, c_removal);
-    if let Some(earlier) = complaint_decided(earlier)? {
+    let locked = sqlx::query(
+        "SELECT k.complainant, k.outcome, k.reasons, k.staff, k.same_moderator, k.decided_at,
+                r.case_id AS removal_case
+         FROM moderation.complaints k
+              LEFT JOIN moderation.cases r ON r.complaint_id = k.complaint_id
+         WHERE k.complaint_id = $1 FOR UPDATE OF k",
+    )
+    .bind(&complaint_id[..])
+    .fetch_one(&mut *tx)
+    .await?;
+    if let Some(earlier) = complaint_decided(&locked)? {
         let same_removal = match (earlier.removal_case, &ruling.removal) {
             (Some(case), Some(removal)) => decision_of(&mut tx, case)
                 .await?
@@ -384,7 +350,7 @@ async fn decide_complaint_once(
             "A moderator decided this complaint before.",
         ));
     }
-    let same_moderator = first_staff == caller.staff().as_bytes();
+    let same_moderator = row.try_get::<&[u8], _>("staff")? == caller.staff().as_bytes();
     let decided_at: i64 = sqlx::query_scalar(
         "UPDATE moderation.complaints
          SET state = 'decided', outcome = $2, reasons = $3, staff = $4, same_moderator = $5,
@@ -399,7 +365,7 @@ async fn decide_complaint_once(
     .bind(same_moderator)
     .fetch_one(&mut *tx)
     .await?;
-    if let Some(complainant) = &complainant {
+    if let Some(complainant) = locked.try_get::<Option<&[u8]>, _>("complainant")? {
         let event = ws_core::ComplaintDecided {
             complaint_id: hex(&complaint_id),
             complainant: hex(complainant),

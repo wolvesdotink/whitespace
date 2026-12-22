@@ -3,7 +3,7 @@
 use sqlx::{PgConnection, PgPool};
 use ws_protocol::AccountId;
 
-use super::cases::ReportRow;
+use super::cases::{CaseReport, case_report};
 use super::{Content, content};
 use crate::error::Failure;
 
@@ -16,22 +16,8 @@ pub(crate) async fn export_page(
     conn: &mut PgConnection,
     account: &AccountId,
     after: &[u8],
-) -> Result<Vec<(ReportRow, Content)>, Failure> {
-    // The columns of a report, then what the case names.
-    type ExportRow = (
-        Vec<u8>,
-        i64,
-        String,
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-        String,
-        Vec<u8>,
-        Vec<u8>,
-        Option<Vec<u8>>,
-    );
-    let rows: Vec<ExportRow> = sqlx::query_as(
+) -> Result<Vec<(CaseReport, Content)>, Failure> {
+    let rows = sqlx::query(
         "SELECT r.report_id, r.received_at, r.category, r.ground, r.explanation, r.name,
                     r.email, c.kind, c.author, c.content_id, c.post_id
              FROM moderation.reports r JOIN moderation.cases c USING (case_id)
@@ -43,25 +29,8 @@ pub(crate) async fn export_page(
     .bind(BATCH)
     .fetch_all(&mut *conn)
     .await?;
-    rows.into_iter()
-        .map(
-            |(
-                id,
-                at,
-                category,
-                ground,
-                explanation,
-                name,
-                email,
-                kind,
-                author,
-                content_id,
-                post_id,
-            )| {
-                let named = content(&kind, author, &content_id, post_id)?;
-                Ok(((id, at, category, ground, explanation, name, email), named))
-            },
-        )
+    rows.iter()
+        .map(|row| Ok((case_report(row)?, content(row)?)))
         .collect()
 }
 

@@ -1,6 +1,7 @@
 //! What staff read: the queue, a case, and the comment a case names.
 
-use sqlx::{PgConnection, PgPool};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, PgPool, Row};
 use ws_core::{
     AccountStanding, CommentStanding, HeldComment, PublishedComments, StaffAction, StaffCaller,
     StaffLog, StaffLogEntry, StaffResource,
@@ -9,7 +10,7 @@ use ws_protocol::AccountId;
 
 use super::complaints::{ComplaintDecided, complaint_decided};
 use super::decisions::{Decided, decision_of};
-use super::{Content, PAGE, begin, content, id16};
+use super::{Content, PAGE, begin, content, id16, started_by};
 use crate::error::{Code, Failure};
 use crate::{CaseState, Category, Ground, Party, StartedBy};
 
@@ -30,27 +31,13 @@ pub(crate) struct Queued {
 /// by the second.
 pub(crate) type Position = (bool, i64);
 
-/// The columns of a queued case.
-type QueuedRow = (
-    Vec<u8>,
-    String,
-    Vec<u8>,
-    Vec<u8>,
-    Option<Vec<u8>>,
-    String,
-    i64,
-    i64,
-    bool,
-    i64,
-);
-
 /// Up to [`PAGE`] open cases after `after`, in the queue's order.
 pub(crate) async fn queue(pool: &PgPool, after: Option<Position>) -> Result<Vec<Queued>, Failure> {
     // Each half walks the open cases in the order of `seq` and stops at a
     // full page, so no page sorts the whole queue. An appeal's case has no
     // reports and stands in the second half.
     let (illegal, seq) = after.unwrap_or((true, 0));
-    let rows: Vec<QueuedRow> = sqlx::query_as(
+    let rows = sqlx::query(
         "WITH page AS (
              (SELECT c.*, true AS illegal FROM moderation.cases c
               WHERE c.state = 'open' AND $1 AND c.seq > $2
@@ -64,7 +51,7 @@ pub(crate) async fn queue(pool: &PgPool, after: Option<Position>) -> Result<Vec<
                                 WHERE r.case_id = c.case_id AND r.ground = 'illegal')
               ORDER BY c.seq LIMIT $3))
          SELECT case_id, kind, author, content_id, post_id, started_by, opened_at,
-                (SELECT count(*) FROM moderation.reports r WHERE r.case_id = page.case_id),
+                (SELECT count(*) FROM moderation.reports r WHERE r.case_id = page.case_id) AS reports,
                 illegal, seq
          FROM page ORDER BY NOT illegal, seq LIMIT $3",
     )
@@ -73,32 +60,18 @@ pub(crate) async fn queue(pool: &PgPool, after: Option<Position>) -> Result<Vec<
     .bind(PAGE)
     .fetch_all(pool)
     .await?;
-    rows.into_iter()
-        .map(
-            |(
-                case_id,
-                kind,
-                author,
-                content_id,
-                post_id,
-                started_by,
-                opened_at,
-                reports,
-                illegal,
-                seq,
-            )| {
-                Ok(Queued {
-                    case_id: id16(case_id)?,
-                    content: content(&kind, author, &content_id, post_id)?,
-                    started_by: StartedBy::parse(&started_by)
-                        .ok_or(Failure::Internal("a stored started_by is unknown"))?,
-                    opened_at,
-                    reports,
-                    illegal,
-                    seq,
-                })
-            },
-        )
+    rows.iter()
+        .map(|row| {
+            Ok(Queued {
+                case_id: id16(row.try_get("case_id")?)?,
+                content: content(row)?,
+                started_by: started_by(row)?,
+                opened_at: row.try_get("opened_at")?,
+                reports: row.try_get("reports")?,
+                illegal: row.try_get("illegal")?,
+                seq: row.try_get("seq")?,
+            })
+        })
         .collect()
 }
 
@@ -138,29 +111,18 @@ pub(crate) struct CaseReport {
     pub(crate) contact: Option<(String, String)>,
 }
 
-/// The columns of a report: id, time, category, ground, explanation, name
-/// and email address.
-pub(crate) type ReportRow = (
-    Vec<u8>,
-    i64,
-    String,
-    String,
-    String,
-    Option<String>,
-    Option<String>,
-);
-
-pub(crate) fn case_report(
-    (report_id, received_at, category, ground, explanation, name, email): ReportRow,
-) -> Result<CaseReport, Failure> {
+/// The report a row of `moderation.reports` holds.
+pub(super) fn case_report(row: &PgRow) -> Result<CaseReport, Failure> {
+    let name: Option<String> = row.try_get("name")?;
     Ok(CaseReport {
-        report_id: id16(report_id)?,
-        received_at,
-        category: Category::parse(&category)
+        report_id: id16(row.try_get("report_id")?)?,
+        received_at: row.try_get("received_at")?,
+        category: Category::parse(row.try_get("category")?)
             .ok_or(Failure::Internal("a stored category is unknown"))?,
-        ground: Ground::parse(&ground).ok_or(Failure::Internal("a stored ground is unknown"))?,
-        explanation,
-        contact: name.zip(email),
+        ground: Ground::parse(row.try_get("ground")?)
+            .ok_or(Failure::Internal("a stored ground is unknown"))?,
+        explanation: row.try_get("explanation")?,
+        contact: name.zip(row.try_get("email")?),
     })
 }
 
@@ -174,26 +136,17 @@ pub(crate) async fn read_case(
     case_id: [u8; 16],
 ) -> Result<Option<Case>, Failure> {
     let mut tx = begin(pool).await?;
-    type CaseRow = (
-        String,
-        Vec<u8>,
-        Vec<u8>,
-        Option<Vec<u8>>,
-        String,
-        String,
-        i64,
-    );
-    let row: Option<CaseRow> = sqlx::query_as(
+    let row = sqlx::query(
         "SELECT kind, author, content_id, post_id, started_by, state, opened_at
          FROM moderation.cases WHERE case_id = $1",
     )
     .bind(&case_id[..])
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((kind, author, content_id, post_id, started_by, state, opened_at)) = row else {
+    let Some(row) = row else {
         return Ok(None);
     };
-    let reports: Vec<ReportRow> = sqlx::query_as(
+    let reports = sqlx::query(
         "SELECT report_id, received_at, category, ground, explanation, name, email
          FROM moderation.reports WHERE case_id = $1 ORDER BY seq",
     )
@@ -202,15 +155,12 @@ pub(crate) async fn read_case(
     .await?;
     let case = Case {
         case_id,
-        content: content(&kind, author, &content_id, post_id)?,
-        started_by: StartedBy::parse(&started_by)
-            .ok_or(Failure::Internal("a stored started_by is unknown"))?,
-        state: CaseState::parse(&state).ok_or(Failure::Internal("a stored state is unknown"))?,
-        opened_at,
-        reports: reports
-            .into_iter()
-            .map(case_report)
-            .collect::<Result<_, _>>()?,
+        content: content(&row)?,
+        started_by: started_by(&row)?,
+        state: CaseState::parse(row.try_get("state")?)
+            .ok_or(Failure::Internal("a stored state is unknown"))?,
+        opened_at: row.try_get("opened_at")?,
+        reports: reports.iter().map(case_report).collect::<Result<_, _>>()?,
         decision: decision_of(&mut tx, case_id).await?,
         complaints: complaints_of(&mut tx, case_id).await?,
     };
@@ -239,22 +189,20 @@ pub(crate) async fn read_case_comment(
     case_id: [u8; 16],
 ) -> Result<(AccountId, Option<HeldComment>), Failure> {
     let mut tx = begin(pool).await?;
-    type CaseRow2 = (String, Vec<u8>, Vec<u8>, Option<Vec<u8>>, String);
-    let row: Option<CaseRow2> = sqlx::query_as(
+    let row = sqlx::query(
         "SELECT kind, author, content_id, post_id, started_by
          FROM moderation.cases WHERE case_id = $1",
     )
     .bind(&case_id[..])
     .fetch_optional(&mut *tx)
     .await?;
-    let (kind, author, content_id, post_id, started_by) =
-        row.ok_or(Failure::refuse(Code::CaseNotFound, "No case has this id."))?;
-    let named = content(&kind, author, &content_id, post_id)?;
+    let row = row.ok_or(Failure::refuse(Code::CaseNotFound, "No case has this id."))?;
+    let named = content(&row)?;
     let comment_id = named.comment_id.ok_or(Failure::refuse(
         Code::CommentNotFound,
         "The case names a post, not a comment.",
     ))?;
-    let of_appeal = started_by == StartedBy::Appeal.as_str();
+    let of_appeal = started_by(&row)? == StartedBy::Appeal;
     let writer_deleted = !standing.deleted(&mut tx, &[named.author]).await?.is_empty();
     let held = match writer_deleted {
         true => None,
@@ -283,21 +231,10 @@ async fn complaints_of(
     conn: &mut PgConnection,
     case_id: [u8; 16],
 ) -> Result<Vec<CaseComplaint>, Failure> {
-    type Row = (
-        Vec<u8>,
-        String,
-        i64,
-        String,
-        Option<String>,
-        Option<String>,
-        Option<Vec<u8>>,
-        Option<bool>,
-        Option<i64>,
-        Option<Vec<u8>>,
-    );
-    let rows: Vec<Row> = sqlx::query_as(
+    let rows = sqlx::query(
         "SELECT k.complaint_id, k.party, k.received_at, k.explanation, k.outcome, k.reasons,
-                k.staff, k.same_moderator, k.decided_at, r.case_id
+                k.staff, k.same_moderator, k.decided_at,
+                r.case_id AS removal_case
          FROM moderation.complaints k
               LEFT JOIN moderation.cases r ON r.complaint_id = k.complaint_id
          WHERE k.case_id = $1 ORDER BY k.seq",
@@ -305,15 +242,15 @@ async fn complaints_of(
     .bind(&case_id[..])
     .fetch_all(conn)
     .await?;
-    rows.into_iter()
-        .map(|(id, party, received_at, explanation, o, r, s, m, d, c)| {
+    rows.iter()
+        .map(|row| {
             Ok(CaseComplaint {
-                complaint_id: id16(id)?,
-                party: Party::parse(&party)
+                complaint_id: id16(row.try_get("complaint_id")?)?,
+                party: Party::parse(row.try_get("party")?)
                     .ok_or(Failure::Internal("a stored party is unknown"))?,
-                received_at,
-                explanation,
-                decided: complaint_decided((o, r, s, m, d, c))?,
+                received_at: row.try_get("received_at")?,
+                explanation: row.try_get("explanation")?,
+                decided: complaint_decided(row)?,
             })
         })
         .collect()

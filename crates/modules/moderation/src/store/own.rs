@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 
-use sqlx::PgPool;
+use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Row};
 use ws_protocol::AccountId;
 
 use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
@@ -40,31 +41,11 @@ pub(crate) async fn statements(
     author: &AccountId,
     after: Option<TimePosition>,
 ) -> Result<Vec<Statement>, Failure> {
-    // Kind, content id, post id and case id, then the columns of a
-    // decision but `withheld`, which the query asks to be true.
-    type StatementRow = (
-        String,
-        Vec<u8>,
-        Option<Vec<u8>>,
-        Vec<u8>,
-        String,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        String,
-        String,
-        bool,
-        String,
-        Option<i64>,
-        Vec<u8>,
-        i64,
-        bool,
-    );
     let (decided_at, case_id) = after.unzip();
-    let rows: Vec<StatementRow> = sqlx::query_as(
-        "SELECT c.kind, c.content_id, c.post_id, d.case_id, d.outcome, d.ground, d.law, d.rule,
-                d.explanation, d.started_by, d.automated, d.reach, d.ends_at, d.staff,
-                d.decided_at, d.delist_media
+    let rows = sqlx::query(
+        "SELECT c.kind, c.author, c.content_id, c.post_id, d.case_id, d.outcome, d.ground,
+                d.law, d.rule, d.explanation, d.started_by, d.automated, d.reach, d.ends_at,
+                d.staff, d.decided_at, d.delist_media, d.withheld
          FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
          WHERE c.author = $1 AND (d.withheld OR c.started_by = 'appeal')
            AND ($2::bigint IS NULL OR (d.decided_at, d.case_id) < ($2, $3))
@@ -77,60 +58,34 @@ pub(crate) async fn statements(
     .bind(PAGE)
     .fetch_all(pool)
     .await?;
-    let case_ids: Vec<Vec<u8>> = rows.iter().map(|row| row.3.clone()).collect();
+    let case_ids = case_ids(&rows)?;
     let reversed = reversals(pool, &case_ids).await?;
-    let lodged = lodged(pool, Party::Author, author, case_ids).await?;
-    rows.into_iter()
-        .map(
-            |(
-                kind,
-                content_id,
-                post_id,
-                case_id,
-                outcome,
-                ground,
-                law,
-                rule,
-                explanation,
-                started_by,
-                automated,
-                reach,
-                ends_at,
-                staff,
-                decided_at,
-                delist_media,
-            )| {
-                let is_appeal = started_by == StartedBy::Appeal.as_str();
-                let complaint = if is_appeal {
-                    Complaint::NotAvailable
-                } else {
-                    complaint(lodged.get(&case_id).cloned())
-                };
-                let reversed_at = reversed.get(&case_id).copied();
-                Ok(Statement {
-                    reversed_at,
-                    case_id: id16(case_id)?,
-                    content: content(&kind, author.as_bytes().to_vec(), &content_id, post_id)?,
-                    complaint,
-                    decided: decided((
-                        outcome,
-                        ground,
-                        law,
-                        rule,
-                        explanation,
-                        started_by,
-                        automated,
-                        reach,
-                        ends_at,
-                        staff,
-                        decided_at,
-                        delist_media,
-                        true,
-                    ))?,
-                })
-            },
-        )
+    let lodged = lodged(pool, Party::Author, author, &case_ids).await?;
+    rows.iter()
+        .zip(&case_ids)
+        .map(|(row, case_id)| {
+            let decided = decided(row)?;
+            let complaint = match decided.started_by {
+                StartedBy::Appeal => Complaint::NotAvailable,
+                StartedBy::Report => complaint(lodged.get(case_id).cloned()),
+            };
+            Ok(Statement {
+                case_id: id16(case_id.clone())?,
+                content: content(row)?,
+                decided,
+                complaint,
+                reversed_at: reversed.get(case_id).copied(),
+            })
+        })
         .collect()
+}
+
+/// The column `case_id` of each of `rows`.
+fn case_ids(rows: &[PgRow]) -> Result<Vec<Vec<u8>>, Failure> {
+    Ok(rows
+        .iter()
+        .map(|row| row.try_get("case_id"))
+        .collect::<Result<_, _>>()?)
 }
 
 /// What a reporter learns of their report's case: its decision, without
@@ -201,23 +156,8 @@ pub(crate) async fn own_reports(
     reporter: &AccountId,
     after: Option<TimePosition>,
 ) -> Result<Vec<OwnReport>, Failure> {
-    // Report id, time received, case id, what the case names, then
-    // outcome, ground, automated and time of the decision, if any.
-    type OwnRow = (
-        Vec<u8>,
-        i64,
-        Vec<u8>,
-        String,
-        Vec<u8>,
-        Vec<u8>,
-        Option<Vec<u8>>,
-        Option<String>,
-        Option<String>,
-        Option<bool>,
-        Option<i64>,
-    );
     let (received_at, report_id) = after.unzip();
-    let rows: Vec<OwnRow> = sqlx::query_as(
+    let rows = sqlx::query(
         "SELECT r.report_id, r.received_at, r.case_id,
                 c.kind, c.author, c.content_id, c.post_id,
                 d.outcome, d.ground, d.automated, d.decided_at
@@ -234,45 +174,30 @@ pub(crate) async fn own_reports(
     .bind(PAGE)
     .fetch_all(pool)
     .await?;
-    let case_ids: Vec<Vec<u8>> = rows.iter().map(|row| row.2.clone()).collect();
+    let case_ids = case_ids(&rows)?;
     let reversed = reversals(pool, &case_ids).await?;
     let replaced = replacements(pool, &case_ids).await?;
-    let lodged = lodged(pool, Party::Reporter, reporter, case_ids).await?;
-    let inconsistent = || Failure::Internal("a stored decision is inconsistent");
-    rows.into_iter()
-        .map(
-            |(
-                id,
-                at,
-                case_id,
-                kind,
-                author,
-                content_id,
-                post_id,
-                outcome,
-                ground,
-                automated,
-                decided_at,
-            )| {
-                let decision = match (outcome, automated, decided_at) {
-                    (None, None, None) if ground.is_none() => None,
-                    (Some(outcome), Some(automated), Some(at)) => Some(OwnDecision {
-                        verdict: Verdict::parse(&outcome, ground)?,
-                        automated,
-                        decided_at: at,
-                        complaint: complaint(lodged.get(&case_id).cloned()),
-                        reversed_at: reversed.get(&case_id).copied(),
-                        replaced_by: replaced.get(&case_id).copied(),
-                    }),
-                    _ => return Err(inconsistent()),
-                };
-                Ok(OwnReport {
-                    received: received((id, at))?,
-                    content: content(&kind, author, &content_id, post_id)?,
-                    decision,
-                })
-            },
-        )
+    let lodged = lodged(pool, Party::Reporter, reporter, &case_ids).await?;
+    rows.iter()
+        .zip(&case_ids)
+        .map(|(row, case_id)| {
+            let decision = match row.try_get::<Option<&str>, _>("outcome")? {
+                None => None,
+                Some(outcome) => Some(OwnDecision {
+                    verdict: Verdict::parse(outcome, row.try_get("ground")?)?,
+                    automated: row.try_get("automated")?,
+                    decided_at: row.try_get("decided_at")?,
+                    complaint: complaint(lodged.get(case_id).cloned()),
+                    reversed_at: reversed.get(case_id).copied(),
+                    replaced_by: replaced.get(case_id).copied(),
+                }),
+            };
+            Ok(OwnReport {
+                received: received((row.try_get("report_id")?, row.try_get("received_at")?))?,
+                content: content(row)?,
+                decision,
+            })
+        })
         .collect()
 }
 
@@ -336,20 +261,11 @@ async fn lodged(
     pool: &PgPool,
     party: Party,
     complainant: &AccountId,
-    case_ids: Vec<Vec<u8>>,
+    case_ids: &[Vec<u8>],
 ) -> Result<HashMap<Vec<u8>, (Lodged, Option<ComplaintDecided>)>, Failure> {
-    type Row = (
-        Vec<u8>,
-        Vec<u8>,
-        i64,
-        Option<String>,
-        Option<String>,
-        Option<Vec<u8>>,
-        Option<bool>,
-        Option<i64>,
-    );
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT case_id, complaint_id, received_at, outcome, reasons, staff, same_moderator, decided_at
+    let rows = sqlx::query(
+        "SELECT case_id, complaint_id, received_at, outcome, reasons, staff, same_moderator,
+                decided_at, NULL::bytea AS removal_case
          FROM moderation.complaints
          WHERE party = $1 AND complainant = $2 AND case_id = ANY($3)",
     )
@@ -358,13 +274,13 @@ async fn lodged(
     .bind(case_ids)
     .fetch_all(pool)
     .await?;
-    rows.into_iter()
-        .map(|(case_id, id, received_at, o, r, s, m, d)| {
+    rows.iter()
+        .map(|row| {
             let lodged = Lodged {
-                complaint_id: id16(id)?,
-                received_at,
+                complaint_id: id16(row.try_get("complaint_id")?)?,
+                received_at: row.try_get("received_at")?,
             };
-            Ok((case_id, (lodged, complaint_decided((o, r, s, m, d, None))?)))
+            Ok((row.try_get("case_id")?, (lodged, complaint_decided(row)?)))
         })
         .collect()
 }

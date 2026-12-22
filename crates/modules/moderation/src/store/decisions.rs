@@ -1,6 +1,7 @@
 //! Decisions of cases.
 
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
     AccountStanding, CommentRemoved, MediaDelisting, PostRemoved, PublishedComments,
     PublishedPosts, ReportDecided, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
@@ -8,7 +9,7 @@ use ws_core::{
 };
 use ws_protocol::ContentId;
 
-use super::{Content, Written, begin, content, id16};
+use super::{Content, Written, begin, content, id16, started_by};
 use crate::error::{Code, Failure};
 use crate::{CaseState, Category, Ground, Outcome, Reach, StartedBy, hex};
 
@@ -96,29 +97,12 @@ pub(crate) struct Decided {
     pub(crate) decided_at: i64,
 }
 
-/// The columns of a decision.
-type DecisionRow = (
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    String,
-    String,
-    bool,
-    String,
-    Option<i64>,
-    Vec<u8>,
-    i64,
-    bool,
-    bool,
-);
-
 /// The decision of `case_id`, if a moderator decided it.
 pub(super) async fn decision_of(
     conn: &mut PgConnection,
     case_id: [u8; 16],
 ) -> Result<Option<Decided>, Failure> {
-    let row: Option<DecisionRow> = sqlx::query_as(
+    let row = sqlx::query(
         "SELECT outcome, ground, law, rule, explanation, started_by, automated, reach, ends_at,
                 staff, decided_at, delist_media, withheld
          FROM moderation.decisions WHERE case_id = $1",
@@ -126,35 +110,23 @@ pub(super) async fn decision_of(
     .bind(&case_id[..])
     .fetch_optional(&mut *conn)
     .await?;
-    row.map(decided).transpose()
+    row.as_ref().map(decided).transpose()
 }
 
-/// The decision a row of [`DecisionRow`] holds.
-pub(super) fn decided(
-    (
-        outcome,
-        ground,
-        law,
-        rule,
-        explanation,
-        started_by,
-        automated,
-        reach,
-        ends_at,
-        staff,
-        decided_at,
-        delist_media,
-        withheld,
-    ): DecisionRow,
-) -> Result<Decided, Failure> {
+/// The decision a row of `moderation.decisions` holds.
+pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
     let inconsistent = || Failure::Internal("a stored decision is inconsistent");
-    let ground = ground
-        .map(|g| Ground::parse(&g).ok_or_else(inconsistent))
+    let ground = row
+        .try_get::<Option<&str>, _>("ground")?
+        .map(|ground| Ground::parse(ground).ok_or_else(inconsistent))
         .transpose()?;
-    let rule = rule
-        .map(|r| Category::parse(&r).ok_or_else(inconsistent))
+    let rule = row
+        .try_get::<Option<&str>, _>("rule")?
+        .map(|rule| Category::parse(rule).ok_or_else(inconsistent))
         .transpose()?;
-    let ruling = match (Outcome::parse(&outcome), ground, law, rule) {
+    let law: Option<String> = row.try_get("law")?;
+    let delist_media = row.try_get("delist_media")?;
+    let ruling = match (Outcome::parse(row.try_get("outcome")?), ground, law, rule) {
         (Some(Outcome::NoAction), None, None, None) => Ruling::NoAction,
         (Some(Outcome::Removed), Some(Ground::Illegal), Some(law), None) => {
             Ruling::Removed(Basis::Illegal { law, delist_media })
@@ -170,15 +142,15 @@ pub(super) fn decided(
     Ok(Decided {
         decision: Decision {
             ruling,
-            explanation,
+            explanation: row.try_get("explanation")?,
         },
-        withheld,
-        started_by: StartedBy::parse(&started_by).ok_or_else(inconsistent)?,
-        automated,
-        reach: Reach::parse(&reach).ok_or_else(inconsistent)?,
-        ends_at,
-        staff: StaffId::from_bytes(id16(staff)?),
-        decided_at,
+        withheld: row.try_get("withheld")?,
+        started_by: started_by(row)?,
+        automated: row.try_get("automated")?,
+        reach: Reach::parse(row.try_get("reach")?).ok_or_else(inconsistent)?,
+        ends_at: row.try_get("ends_at")?,
+        staff: StaffId::from_bytes(id16(row.try_get("staff")?)?),
+        decided_at: row.try_get("decided_at")?,
     })
 }
 
@@ -216,20 +188,18 @@ pub(crate) async fn decide(
 ) -> Result<Written<Decided>, Failure> {
     let mut tx = begin(pool).await?;
     // What a case names never changes, so it is read before the locks.
-    type CaseNameRow = (String, Vec<u8>, Vec<u8>, Option<Vec<u8>>, String);
-    let row: Option<CaseNameRow> = sqlx::query_as(
+    let row = sqlx::query(
         "SELECT kind, author, content_id, post_id, started_by
          FROM moderation.cases WHERE case_id = $1",
     )
     .bind(&case_id[..])
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((kind, author, content_id, post_id, started_by)) = row else {
+    let Some(row) = row else {
         return Err(Failure::refuse(Code::CaseNotFound, "No case has this id."));
     };
-    let content = content(&kind, author, &content_id, post_id)?;
-    let started_by =
-        StartedBy::parse(&started_by).ok_or(Failure::Internal("a stored started_by is unknown"))?;
+    let content = content(&row)?;
+    let started_by = started_by(&row)?;
     refuse_outcome_family(started_by, &decision.ruling)?;
     refuse_delisting(&content, decision, "/delist_media")?;
     // An appeal's case row comes first, so a repeat or a closed case answers

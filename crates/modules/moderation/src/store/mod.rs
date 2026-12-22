@@ -47,16 +47,17 @@ mod own;
 mod reports;
 mod reversal;
 
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{AccountStanding, Standing};
 use ws_protocol::{AccountId, ContentId};
 
-use crate::ContentKind;
 use crate::error::{Code, Failure};
+use crate::{ContentKind, StartedBy};
 
 pub(crate) use accounts::{BATCH, export_complaints, export_page, unlink};
 pub(crate) use appeals::appeal;
-pub(crate) use cases::{Position, case_report, queue, read_case, read_case_comment};
+pub(crate) use cases::{Position, queue, read_case, read_case_comment};
 pub(crate) use complaints::{
     ComplaintDecided, ComplaintRuling, Contested, complain, decide_complaint, open_complaints,
 };
@@ -161,25 +162,28 @@ impl Content {
 /// Cases a page of the queue holds.
 pub(crate) const PAGE: i64 = 50;
 
-/// What a case names, from its columns `kind`, `author`, `content_id` and
-/// `post_id`.
-fn content(
-    kind: &str,
-    author: Vec<u8>,
-    content_id: &[u8],
-    post_id: Option<Vec<u8>>,
-) -> Result<Content, Failure> {
+/// What a case names, from the columns `kind`, `author`, `content_id` and
+/// `post_id` of a row.
+fn content(row: &PgRow) -> Result<Content, Failure> {
     let id = |bytes: &[u8]| {
         ContentId::from_bytes(bytes).map_err(|_| Failure::Internal("a stored id does not parse"))
     };
-    let (post_id, comment_id) = match (ContentKind::parse(kind), post_id) {
-        (Some(ContentKind::Post), None) => (id(content_id)?, None),
-        (Some(ContentKind::Comment), Some(post_id)) => (id(&post_id)?, Some(id(content_id)?)),
+    let named = id(row.try_get("content_id")?)?;
+    let post_id: Option<&[u8]> = row.try_get("post_id")?;
+    let (post_id, comment_id) = match (ContentKind::parse(row.try_get("kind")?), post_id) {
+        (Some(ContentKind::Post), None) => (named, None),
+        (Some(ContentKind::Comment), Some(post_id)) => (id(post_id)?, Some(named)),
         _ => return Err(Failure::Internal("a stored case names its content wrongly")),
     };
     Ok(Content {
-        author: AccountId::from_bytes(id16(author)?),
+        author: AccountId::from_bytes(id16(row.try_get("author")?)?),
         post_id,
         comment_id,
     })
+}
+
+/// What started a case, from the column `started_by` of a row.
+fn started_by(row: &PgRow) -> Result<StartedBy, Failure> {
+    StartedBy::parse(row.try_get("started_by")?)
+        .ok_or(Failure::Internal("a stored started_by is unknown"))
 }

@@ -37,11 +37,10 @@ async fn write(
         let page = store::export_page(conn, account, &after)
             .await
             .map_err(export_error)?;
-        for (row, content) in &page {
-            let report = store::case_report(row.clone()).map_err(export_error)?;
-            let (name, email) = report.contact.unzip();
+        for (report, content) in &page {
+            let (name, email) = report.contact.clone().unzip();
             let mut data = json!({
-                "report_id": crate::hex(&row.0),
+                "report_id": crate::hex(&report.report_id),
                 "received_at": report.received_at,
                 "post_id": content.post_id.to_text(),
                 "category": report.category,
@@ -57,8 +56,8 @@ async fn write(
             sink.record("report", &data).await?;
         }
         match page.last() {
-            Some((row, _)) if i64::try_from(page.len()) == Ok(store::BATCH) => {
-                after.clone_from(&row.0);
+            Some((report, _)) if i64::try_from(page.len()) == Ok(store::BATCH) => {
+                after = report.report_id.to_vec();
             }
             _ => break,
         }
