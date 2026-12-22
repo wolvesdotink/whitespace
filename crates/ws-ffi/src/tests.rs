@@ -615,6 +615,14 @@ fn text_vectors_decide_what_a_post_may_say() {
 }
 
 #[test]
+fn sha256_text_matches_the_example_of_fips_180() {
+    assert_eq!(
+        crate::sha256_text(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+}
+
+#[test]
 fn content_ids_match_the_storage_vectors() {
     let v = json(STORAGE);
     let mut checked = 0;

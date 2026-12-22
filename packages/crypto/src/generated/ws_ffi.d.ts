@@ -813,6 +813,11 @@ export function mediaTypeMime(code: number): string | undefined;
  */
 export function postIdText(envelope: Uint8Array | number[]): string;
 
+/**
+ * The SHA-256 of `data`, 64 lowercase hex digits.
+ */
+export function sha256Text(data: Uint8Array | number[]): string;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
@@ -909,6 +914,7 @@ export interface InitOutput {
     readonly session_signRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
     readonly session_signStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly session_signStoryManifest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number, number];
+    readonly sha256Text: (a: number, b: number) => [number, number];
     readonly signedcomment_body: (a: number) => [number, number];
     readonly signedcomment_commentId: (a: number) => [number, number];
     readonly signedcomment_commentIdText: (a: number) => [number, number];

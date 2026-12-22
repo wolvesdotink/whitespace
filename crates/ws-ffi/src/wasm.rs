@@ -124,6 +124,12 @@ pub fn content_id_text(data: &[u8]) -> String {
     crate::content_id_text(data)
 }
 
+/// The SHA-256 of `data`, 64 lowercase hex digits.
+#[wasm_bindgen(js_name = sha256Text)]
+pub fn sha256_text(data: &[u8]) -> String {
+    crate::sha256_text(data)
+}
+
 /// The post id of a post envelope, 66 lowercase hex digits.
 #[wasm_bindgen(js_name = postIdText)]
 pub fn post_id_text(envelope: &[u8]) -> JsResult<String> {

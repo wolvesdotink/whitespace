@@ -386,6 +386,7 @@ export const nativeModule: Module = {
   PostDraft,
   contentId: native.contentId,
   contentIdText: native.contentIdText,
+  sha256Text: native.sha256Text,
   postIdText: (envelope) => run(() => native.postIdText(envelope)),
   hubAudience: (hub) => run(() => native.hubAudience(hub)),
   mediaTypeCode: native.mediaTypeCode,
