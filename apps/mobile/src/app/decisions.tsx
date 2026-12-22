@@ -5,5 +5,5 @@ import { StatementsScreen } from "../statements/StatementsScreen";
 export default function DecisionsScreen() {
   const api = useAccountApi();
   if (api === null) return null;
-  return <StatementsScreen api={api} />;
+  return <StatementsScreen key={api.account} api={api} />;
 }

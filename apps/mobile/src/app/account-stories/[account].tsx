@@ -15,5 +15,5 @@ export default function StoriesRoute() {
   const leave = useLeave();
   if (api === null) return <AccountNeeded icon="user" leave={leave} />;
   const account = Array.isArray(params.account) ? (params.account[0] ?? "") : params.account;
-  return <StoriesScreen key={account} api={api} account={account} />;
+  return <StoriesScreen key={`${api.account}/${account}`} api={api} account={account} />;
 }
