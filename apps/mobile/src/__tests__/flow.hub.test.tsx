@@ -275,6 +275,13 @@ it("publishes the same signed post once, however often it is sent, and never aft
   const posts = await state.api.readPosts(null);
   expect(posts.ok && posts.value.posts.map((post) => post.id)).toEqual([first.postId]);
 
+  // The explore sample against the real hub: the hub draws the sample once
+  // per period (1 hour), so a just-published post is not in the sample
+  // yet. The test asserts the empty state, which proves the route answers.
+  const explore = await state.api.readExplore(null);
+  expect(explore.ok).toBe(true);
+  if (explore.ok) expect(explore.value.posts).toEqual([]);
+
   expect(await state.api.deletePost(first.postId)).toEqual({ ok: true, value: null });
   expect(await run()).toMatchObject({ kind: "refused", refusal: { code: "post_deleted" } });
   controller.dispose();

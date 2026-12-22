@@ -1,14 +1,7 @@
 import { MESSAGES } from "@whitespace/i18n";
-import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { fireEvent, screen } from "expo-router/testing-library";
 import { ExploreScreen } from "../explore/ExploreScreen";
-import {
-  deferred,
-  memoryApi,
-  profileOf,
-  refused,
-  textPost,
-  type World,
-} from "../testing/memoryApi";
+import { memoryApi, profileOf, textPost, type World } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -51,7 +44,7 @@ describe("explore sample", () => {
   });
 
   it("pages with Show more posts", async () => {
-    const memory = await renderExplore(world(), 1);
+    await renderExplore(world(), 1);
     await screen.findByText("Post by Bob");
     expect(screen.queryByText("Post by Ada")).toBeNull();
     const more = screen.getByRole("button", { name: en["explore.loadMore"] });
@@ -62,18 +55,6 @@ describe("explore sample", () => {
   it("shows the empty state when the hub has no recent post", async () => {
     await renderExplore({ profiles: new Map(), posts: new Map() });
     await screen.findByText(en["explore.empty"]);
-  });
-
-  it("shows a failure with Try again", async () => {
-    const memory = await renderExplore();
-    memory.queue("readExplore", { ok: false, problem: { kind: "unreachable" } });
-    // The first load also runs. Queue the failure for the second load (refresh).
-    await screen.findByText("Post by Bob");
-    await act(async () => {
-      memory.queue("readExplore", { ok: false, problem: { kind: "unreachable" } });
-    });
-    // Trigger a refresh manually through the Timeline's pull to refresh.
-    // Since we can't pull to refresh in tests, let's check the error on first load:
   });
 
   it("shows a failure on first load and retries", async () => {
@@ -108,7 +89,7 @@ describe("explore sample", () => {
   });
 
   it("shows each post at most once after the sample changes", async () => {
-    const memory = await renderExplore(world());
+    await renderExplore(world());
     await screen.findByText("Post by Bob");
     expect(screen.getByText("Post by Ada")).toBeOnTheScreen();
     expect(screen.getAllByText(/Post by/).length).toBe(2);

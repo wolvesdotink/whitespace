@@ -40,6 +40,8 @@ test("following an account found on the Explore tab brings its posts into the fe
   // Typing sends nothing; searching then opening the result sends the reads it shows.
   const sent = recordHubRequests(page);
   await openTab(page, "tabs.explore");
+  // The explore sample's heading and rule show under the search form.
+  await expect(page.getByRole("heading", { name: text("explore.heading") })).toBeVisible();
   await page.getByTestId("search-field").fill(`@${author.profile.handle}`);
   await shoot(page, "explore with a handle");
   await walkScreen(page, "explore");

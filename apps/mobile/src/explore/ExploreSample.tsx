@@ -1,7 +1,8 @@
-import type { LinkTarget } from "@whitespace/ui";
+import { IconButton, type LinkTarget, Text, useTheme } from "@whitespace/ui";
 import { useIsFocused } from "expo-router";
 import { useEffect, useMemo, useRef } from "react";
 import { type IntlShape, useIntl } from "react-intl";
+import { View } from "react-native";
 import { CommentsLink } from "../comments/CommentsLink";
 import { type FocusTarget, focus } from "../components/focus";
 import { isolate } from "../i18n/isolate";
@@ -89,12 +90,31 @@ export function ExploreSample({ api, header }: { api: AccountApi; header: React.
     [snapshot.items, intl, linkTo, likes, api],
   );
 
+  const theme = useTheme();
+  const sampleHeader = (
+    <View style={{ gap: theme.space.md }}>
+      {header}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text variant="title" role="heading">
+            {intl.formatMessage({ id: "explore.heading" })}
+          </Text>
+        </View>
+        <IconButton
+          icon="refresh"
+          label={intl.formatMessage({ id: "explore.refresh" })}
+          onPress={() => void list.refresh()}
+        />
+      </View>
+    </View>
+  );
+
   return (
     <Timeline
       testID="explore-sample"
       images={{ store: images, active: focused }}
       startRef={start}
-      header={header}
+      header={sampleHeader}
       items={items}
       rule={intl.formatMessage({ id: "explore.rule" })}
       label={intl.formatMessage({ id: "explore.label" })}
