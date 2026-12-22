@@ -10,7 +10,7 @@ import { act, type ReactNode } from "react";
 import { IntlProvider } from "react-intl";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { SearchPeople } from "../people/SearchPeople";
-import { memoryApi, profileOf } from "../testing/memoryApi";
+import { deferred, memoryApi, profileOf } from "../testing/memoryApi";
 import { PHONE } from "../testing/screens";
 
 // The package has no @types/react-dom, so this names the two calls it uses.
@@ -106,4 +106,62 @@ it("moves focus to the first new row after Show more, and to the last row when a
   await press(en["search.showMore"]);
   expect(rows()).toHaveLength(3);
   expect(focused()).toEqual([rows()[2]]);
+});
+
+it("keeps focus on the Search button while the search runs", async () => {
+  const memory = memoryApi(
+    {
+      profiles: new Map([
+        ["b".repeat(32), profileOf("b".repeat(32), "ada.example", "Ada Example")],
+      ]),
+    },
+    { pageSize: 2 },
+  );
+  const slow = deferred<{
+    ok: true;
+    value: { profiles: Array<ReturnType<typeof profileOf>>; nextCursor: null };
+  }>();
+  memory.queue("searchProfiles", slow.promise);
+  process.env.EXPO_ROUTER_IMPORT_MODE = "sync";
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const routes = {
+    index: () => (
+      <SafeAreaProvider initialMetrics={PHONE}>
+        <IntlProvider locale="en" messages={en}>
+          <ThemeProvider>
+            <SearchPeople api={memory.api} />
+          </ThemeProvider>
+        </IntlProvider>
+      </SafeAreaProvider>
+    ),
+  };
+  await act(async () => root?.render(<ExpoRoot context={getMockContext(routes)} location="/" />));
+  const field = document.querySelector<HTMLInputElement>("input");
+  if (field === null) throw new Error("no field");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "ada");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  // Press the Search button via keyboard focus + click.
+  await press(en["search.go"]);
+  // While the search runs, focus stays on the Search button.
+  const searchButton = [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+    (element) => element.textContent === en["search.go"],
+  );
+  expect(document.activeElement).toBe(searchButton);
+  // Resolve the search.
+  await act(async () =>
+    slow.resolve({
+      ok: true,
+      value: {
+        profiles: [profileOf("b".repeat(32), "ada.example", "Ada Example")],
+        nextCursor: null,
+      },
+    }),
+  );
+  for (let settle = 0; settle < 10; settle += 1) await act(async () => {});
+  // After results arrive, focus is still on the Search button.
+  expect(document.activeElement).toBe(searchButton);
 });

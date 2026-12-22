@@ -1,18 +1,15 @@
 import { Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
-import { useEffect, useRef, useState } from "react";
+import { type ReactElement, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
-import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useLinkTo } from "../navigation/useLinkTo";
-import { useTabBarScroll } from "../navigation/useTabBarScroll";
-import { useTabBarSpace } from "../navigation/useTabBarSpace";
 import { BylineView } from "../page/Timeline";
-import { bylineOf } from "../people/PeopleList";
 import type { AccountApi, PublicProfile } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
+import { bylineOf } from "./PeopleList";
 import { pageHref } from "./routes";
 
 type Sort = "newest" | "handle";
@@ -43,13 +40,23 @@ type ListState =
  * Searches for people by name or handle. The search runs when the person
  * presses Enter or the button, never per keystroke. The request is
  * unsigned: the hub does not learn who searched.
+ *
+ * When embedded in the Explore tab, `onActive` tells the parent whether
+ * search results are showing, and `idle` renders under the form when the
+ * search is at rest.
  */
-export function SearchPeople({ api }: { api: AccountApi }) {
+export function SearchPeople({
+  api,
+  onActive,
+  idle,
+}: {
+  api: AccountApi;
+  onActive?: (active: boolean) => void;
+  idle?: ReactElement;
+}) {
   const intl = useIntl();
   const theme = useTheme();
   const linkTo = useLinkTo();
-  const tabBar = useTabBarSpace();
-  const scroll = useTabBarScroll();
   const { announcer } = storesFor(api);
 
   const [value, setValue] = useState("");
@@ -60,6 +67,15 @@ export function SearchPeople({ api }: { api: AccountApi }) {
   const focusRef = useRef<FocusTarget>(null);
   const abortRef = useRef<AbortController | null>(null);
   const genRef = useRef(0);
+
+  const active = list.kind !== "idle";
+  const activeRef = useRef(active);
+  useLayoutEffect(() => {
+    if (activeRef.current !== active) {
+      activeRef.current = active;
+      onActive?.(active);
+    }
+  }, [active, onActive]);
 
   // "Show more" left the screen while its page was read, so focus fell to
   // the page's start: it goes to the row the page names. Focus that the
@@ -206,7 +222,7 @@ export function SearchPeople({ api }: { api: AccountApi }) {
   const hasResults = profiles.length > 0;
 
   return (
-    <ActionScreen testID="search-people" endSpace={tabBar} scroll={scroll}>
+    <View style={{ gap: theme.space.lg }}>
       <Panel gap="lg">
         <Text variant="title" role="heading">
           {intl.formatMessage({ id: "search.title" })}
@@ -330,6 +346,8 @@ export function SearchPeople({ api }: { api: AccountApi }) {
             ))}
         </View>
       )}
-    </ActionScreen>
+
+      {!active && idle}
+    </View>
   );
 }

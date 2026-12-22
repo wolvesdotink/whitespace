@@ -77,7 +77,7 @@ describe("explore sample", () => {
     await fireEvent.changeText(screen.getByLabelText(en["search.label"]), "ada");
     await fireEvent.press(screen.getByRole("button", { name: en["search.go"] }));
     await screen.findByTestId("search-results");
-    expect(screen.queryByTestId("explore-sample")).toBeNull();
+    expect(screen.queryByText("Post by Bob")).toBeNull();
   });
 
   it("sends GET /posts/explore when the tab is shown and the request is unsigned", async () => {
@@ -93,5 +93,20 @@ describe("explore sample", () => {
     await screen.findByText("Post by Bob");
     expect(screen.getByText("Post by Ada")).toBeOnTheScreen();
     expect(screen.getAllByText(/Post by/).length).toBe(2);
+  });
+
+  it("keeps the search form mounted when a search starts", async () => {
+    await renderExplore();
+    await screen.findByText("Post by Bob");
+    const field = screen.getByLabelText(en["search.label"]);
+    const button = screen.getByRole("button", { name: en["search.go"] });
+    expect(field).toBeOnTheScreen();
+    expect(button).toBeOnTheScreen();
+    await fireEvent.changeText(field, "ada");
+    await fireEvent.press(button);
+    await screen.findByTestId("search-results");
+    // The same form elements are still there (not remounted).
+    expect(screen.getByLabelText(en["search.label"])).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: en["search.go"] })).toBeOnTheScreen();
   });
 });

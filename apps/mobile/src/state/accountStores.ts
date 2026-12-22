@@ -176,6 +176,26 @@ export function authorOf(post: Post): string | null {
 /** How many profile lookups run at once for one page. */
 const LOOKUPS_AT_ONCE = 4;
 
+/** Maps posts to feed entries with their authors' profiles looked up. */
+export async function withPostBylines(
+  api: AccountApi,
+  posts: readonly Post[],
+  known: Map<string, Byline> = new Map(),
+): Promise<FeedEntry[]> {
+  const missing = posts
+    .map(authorOf)
+    .filter((author): author is string => author !== null && !known.has(author));
+  for (const [author, byline] of await bylinesOf(api, missing)) known.set(author, byline);
+  return posts.map((post): FeedEntry => {
+    const author = authorOf(post);
+    return {
+      id: post.id,
+      post,
+      byline: author === null ? { kind: "unknown" } : (known.get(author) ?? { kind: "unknown" }),
+    };
+  });
+}
+
 /**
  * One page of the feed, with the profile of each author. An author the
  * list already shows keeps the profile it has; the others are read once
@@ -189,26 +209,13 @@ async function readFeedPage(
   const answer = await api.readFeed(cursor);
   if (!answer.ok) return answer;
   const known = new Map<string, Byline>();
-  // A first page replaces the list, so it reads every author again: a
-  // name or handle may have changed since.
   if (cursor !== null) {
     for (const entry of feed.getSnapshot().items) {
       const author = authorOf(entry.post);
       if (author !== null && entry.byline.kind !== "unknown") known.set(author, entry.byline);
     }
   }
-  const missing = answer.value.posts
-    .map(authorOf)
-    .filter((author): author is string => author !== null && !known.has(author));
-  for (const [author, byline] of await bylinesOf(api, missing)) known.set(author, byline);
-  const items = answer.value.posts.map((post): FeedEntry => {
-    const author = authorOf(post);
-    return {
-      id: post.id,
-      post,
-      byline: author === null ? { kind: "unknown" } : (known.get(author) ?? { kind: "unknown" }),
-    };
-  });
+  const items = await withPostBylines(api, answer.value.posts, known);
   return { ok: true, value: { items, nextCursor: answer.value.nextCursor } };
 }
 
