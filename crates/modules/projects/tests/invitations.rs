@@ -367,7 +367,7 @@ async fn pages_hold_every_row_once(pool: PgPool) {
 /// the reader's list and cannot be accepted. Neither the length of a page
 /// nor its cursor tells of it. The project still sees it.
 #[sqlx::test]
-async fn a_page_of_invitations_does_not_tell_of_a_block(pool: PgPool) {
+async fn a_page_of_project_invitations_does_not_tell_of_a_block(pool: PgPool) {
     let site = Site::start(pool).await;
     let reader = site.person(40).await;
     let mut paths = Vec::new();
