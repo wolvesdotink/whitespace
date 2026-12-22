@@ -275,6 +275,16 @@ it("publishes the same signed post once, however often it is sent, and never aft
   const posts = await state.api.readPosts(null);
   expect(posts.ok && posts.value.posts.map((post) => post.id)).toEqual([first.postId]);
 
+  // The explore route answers unsigned. The hub draws the sample from
+  // [window_start, period_start) (store.rs, draw_explore), so the
+  // post published seconds ago cannot appear: this hub has no earlier period.
+  const explore = await state.api.readExplore(null);
+  expect(explore.ok).toBe(true);
+  if (explore.ok) {
+    expect(explore.value.posts).toEqual([]);
+    expect(explore.value.nextCursor).toBeNull();
+  }
+
   expect(await state.api.deletePost(first.postId)).toEqual({ ok: true, value: null });
   expect(await run()).toMatchObject({ kind: "refused", refusal: { code: "post_deleted" } });
   controller.dispose();

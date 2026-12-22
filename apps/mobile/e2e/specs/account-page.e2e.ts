@@ -37,12 +37,20 @@ test("following an account found on the Explore tab brings its posts into the fe
   await openFeed(page);
   await expect(page.getByRole("button", { name: text("feed.emptyAction") })).toBeVisible();
 
+  await openTab(page, "tabs.explore");
+  await expect(
+    page.getByRole("heading", { name: text("explore.heading"), exact: true }),
+  ).toBeVisible();
+  // The sample is empty, or holds posts of an earlier hour when this run crosses
+  // the hour: either shows that the first read of the sample has answered.
+  await expect(
+    page.getByText(text("explore.empty")).or(page.getByRole("article")).first(),
+  ).toBeVisible();
+  await walkScreen(page, "explore");
   // Typing sends nothing; searching then opening the result sends the reads it shows.
   const sent = recordHubRequests(page);
-  await openTab(page, "tabs.explore");
   await page.getByTestId("search-field").fill(`@${author.profile.handle}`);
   await shoot(page, "explore with a handle");
-  await walkScreen(page, "explore");
   expect(sent, "typing sent a request").toEqual([]);
   await page.getByRole("button", { name: text("search.go"), exact: true }).click();
   await page.getByTestId("search-results").waitFor();

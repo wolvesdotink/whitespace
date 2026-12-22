@@ -28,6 +28,11 @@ type PillButtonCommon = {
    * colour.
    */
   disabled?: boolean;
+  /**
+   * The `nativeID` of the text that says more about the button, read after
+   * its name on the web. Native platforms ignore it.
+   */
+  describedBy?: string;
   testID?: string;
   /** The pressable view, for a screen that moves focus back to the button. */
   ref?: Ref<ComponentRef<typeof Pressable>>;
@@ -64,6 +69,7 @@ export function PillButton(props: PillButtonProps) {
     onPress,
     variant = "outline",
     disabled = false,
+    describedBy,
     testID,
     ref,
   } = props;
@@ -91,6 +97,8 @@ export function PillButton(props: PillButtonProps) {
       aria-label={name}
       {...toggleState}
       {...(expanded !== undefined && { "aria-expanded": expanded })}
+      {...(describedBy !== undefined &&
+        Platform.OS === "web" && { "aria-describedby": describedBy })}
       aria-disabled={disabled}
       disabled={disabled}
       style={({ pressed }) => ({

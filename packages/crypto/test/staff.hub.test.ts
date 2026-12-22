@@ -248,6 +248,7 @@ test("a moderator reads the comment a case names, verified as the case's writer'
     ok: true,
     state: "published",
     comment: null,
+    reason: null,
   });
   const log = await owners.log();
   expect(log.ok && log.data.entries[0]).toMatchObject({ action: "case_read", resource: caseId });
@@ -257,5 +258,107 @@ test("a moderator reads the comment a case names, verified as the case's writer'
     ok: true,
     state: "gone",
     comment: null,
+    reason: null,
   });
+});
+
+test("the writer appeals a rephrase comment, a moderator reads the reason and upholds the appeal, and the comment is published", async () => {
+  const ownerKey = crypto.generateStaffKey();
+  const hub = await startHub({
+    env: { WS_STAFF_FIRST_OWNER_KEY: ownerKey.verifyingKeyText, WS_TEST_HUB_REVIEWER: "rephrase" },
+  });
+  const owner = hub.firstOwner;
+  if (owner === null) throw new Error("the hub enrolled no first owner");
+  const owners = new StaffClient({
+    baseUrl: hub.url,
+    signer: ownerKey.staffSigner({ hubRootKey: hub.rootKey, staffId: owner }),
+    allowCleartextSigning: true,
+  });
+  const account = async () => {
+    const made = await createAccount(crypto, {
+      baseUrl: hub.url,
+      hubRootKey: hub.rootKey,
+      store: new MemorySecretStore(),
+      allowCleartextSigning: true,
+    });
+    if (!made.ok) throw new Error(`${made.step}: ${made.error.message}`);
+    return made;
+  };
+  const author = await account();
+  const post = author.session.signPost(
+    { blocks: [{ kind: "text", text: "A post with a reply." }], language: "en" },
+    { createdAt: systemClock() },
+  );
+  const published = await author.client.put("/posts/{post_id}", {
+    path: { post_id: post.postIdText },
+    body: post.body,
+  });
+  if (!published.ok) throw new Error(published.error.message);
+  const writer = await account();
+  const comment = writer.session.signComment(fromHex(post.postIdText), "A fair reply.", {
+    language: "en",
+    createdAt: systemClock(),
+  });
+  if (!(await sendComment({ client: writer.client, comment })).ok) throw new Error("not sent");
+  // The rephrase reviewer sends the comment back; wait for it.
+  let tries = 0;
+  let caseId = "";
+  while (caseId === "") {
+    const appeal = await writer.client.post("/moderation/appeals", {
+      body: { comment_id: comment.commentIdText },
+    });
+    if (appeal.ok) {
+      caseId = appeal.data.case_id;
+    } else if (++tries > 100) {
+      throw new Error("the comment was not sent back by the reviewer");
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+
+  // The moderator reads the case's comment: verified, with the rephrase reason.
+  const viewer = crypto.createViewerState(hub.rootKey);
+  const directory = createApiClient({ baseUrl: hub.url });
+  const read = await owners.caseComment({
+    caseId,
+    postId: post.postIdText,
+    commentId: comment.commentIdText,
+    writer: writer.session.accountText,
+    viewer,
+    directory,
+  });
+  expect(read.ok).toBe(true);
+  if (!read.ok) return;
+  expect(read.state).toBe("rephrase");
+  expect(read.comment).not.toBeNull();
+  expect(read.comment?.comment.text).toBe("A fair reply.");
+  expect(read.comment?.publishedAt).toBe(0);
+  expect(read.reason).toEqual(expect.any(String));
+
+  // The moderator upholds the appeal: the comment is published.
+  const decided = await owners.decide(caseId, {
+    outcome: "appeal_upheld",
+    explanation: "The comment is fair.",
+  });
+  if (!decided.ok) throw new Error(decided.error.message);
+  expect(decided.data).toMatchObject({ outcome: "appeal_upheld", staff: owner });
+  const closed = await owners.readCase(caseId);
+  if (!closed.ok) throw new Error(closed.error.message);
+  expect(closed.data).toMatchObject({ state: "closed" });
+
+  // The comment is now published: the staff read says so, with its publication time.
+  const afterRead = await owners.caseComment({
+    caseId,
+    postId: post.postIdText,
+    commentId: comment.commentIdText,
+    writer: writer.session.accountText,
+    viewer,
+    directory,
+  });
+  expect(afterRead.ok).toBe(true);
+  if (!afterRead.ok) return;
+  expect(afterRead.state).toBe("published");
+  expect(afterRead.comment?.comment.text).toBe("A fair reply.");
+  expect(afterRead.comment?.publishedAt).toBeGreaterThan(0);
+  viewer.dispose();
 });
