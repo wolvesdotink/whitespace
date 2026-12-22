@@ -47,7 +47,7 @@ Run `pnpm format` to fix formatting in JSON and JavaScript files, and `cargo fmt
 
 User-facing text goes through the translation layer, in English and German, with no exceptions. The README explains how to add a string. A test fails when a component contains text written straight into it.
 
-After a change to what the apps contain, `node scripts/notices.mjs` writes the licence notices they show again. It needs `cargo fetch --locked` once. CI fails when they are out of date, or when a package that ships has no licence text; `WITHOUT_TEXT` in the script lists the packages for which the standard text of their licence stands in.
+After a change to what the apps contain, `node scripts/notices.mjs` writes the licence notices they show again. It needs `cargo fetch --locked` and `rustup target add wasm32-unknown-unknown` once. CI fails when they are out of date, or when a package that ships has no licence text; `WITHOUT_TEXT` in the script lists the packages for which the standard text of their licence stands in.
 
 Add Expo packages with `npx expo install` in `apps/mobile`, so their versions match the Expo SDK. Do not add analytics, tracking or crash reporting SDKs.
 

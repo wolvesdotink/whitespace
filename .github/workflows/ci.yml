@@ -479,6 +479,7 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml and fetch the crates
         run: |
           rustup toolchain install
+          rustup target add wasm32-unknown-unknown
           cargo fetch --locked
       - name: Export the apps and check the licence notices of what ships
         run: node scripts/notices.mjs --check
