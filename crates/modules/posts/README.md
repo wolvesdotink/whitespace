@@ -333,7 +333,7 @@ The tests here use stand-ins for the verifier, the key directory, the follow gra
 - Editorial collections in explore.
 - An account's choice to stay out of explore: needs an owner decision on how to present the opt-out.
 - Stories in explore.
-- The phone app's explore screen.
+- The phone app's explore screen shows the sample, verified on the device, with paging, the rule sentence and pull to refresh.
 - Search of posts.
 - Video posts. The hub scans no video yet, so the media module refuses manifests with video.
 - Previews (section 10.4). `derive` encodes one and the media module drops it: serving it needs storage for derived objects and a route. A viewer draws the blurhash until the original arrives.
