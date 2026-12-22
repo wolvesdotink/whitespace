@@ -4,7 +4,7 @@ The typed client the app uses to talk to the hub. Its types come from the OpenAP
 
 The client uses only web platform APIs (`fetch`, `URL`, `TextEncoder`, `Headers`), so it runs in React Native, in a browser and in Node 24. It has no runtime dependencies.
 
-The package is TypeScript source with no build step. Its imports name the `.ts` file, and `tsconfig.json` sets `erasableSyntaxOnly`, so Node 24 or newer runs it as it is by stripping the types, and Metro, Jest and `tsc` resolve the same imports. A test imports the package entry in a plain Node process. It logs nothing, stores nothing and sends nothing but the requests it is asked for. Between calls it holds only its configuration.
+The package is TypeScript source with no build step. Its imports name the `.ts` file, and `tsconfig.json` sets `erasableSyntaxOnly`, so Node 24 or newer runs it as it is by stripping the types, and Metro, Jest and `tsc` resolve the same imports. A test imports the package entry in a plain Node process. It logs nothing, stores nothing and sends nothing but the requests it is asked for. Between calls it holds only its configuration and, in `ReadingPasses`, the current reading pass.
 
 ## Use it
 
@@ -28,7 +28,7 @@ if (result.ok) {
 
 There is one method per HTTP method: `get`, `put`, `post`, `delete` and `patch`. Each takes a path as the spec writes it, with its `{parameters}`, and an options object with `path`, `query`, `body` and `signal` as the operation needs them. TypeScript refuses a path, a parameter or a body the spec does not have.
 
-A call never throws and never retries. It returns `{ ok: true, status, data, headers }` for a success the spec lists, or `{ ok: false, error }`. The client does not check `data` against the schema: it trusts the hub to send what the spec says. The account export (`POST /identity/accounts/{account}/export`) is the one operation that answers something else: a sealed export, described in [section 10.9 of the identity protocol](../../docs/protocol/identity.md).
+A call never throws, and retries nothing but a read whose reading pass the hub refused (see "Reading passes"). It returns `{ ok: true, status, data, headers }` for a success the spec lists, or `{ ok: false, error }`. The client does not check `data` against the schema: it trusts the hub to send what the spec says. The account export (`POST /identity/accounts/{account}/export`) is the one operation that answers something else: a sealed export, described in [section 10.9 of the identity protocol](../../docs/protocol/identity.md).
 
 ### The sealed export
 
@@ -70,7 +70,7 @@ What the client promises the signer:
 
 - It serialises the body once. The signer gets a copy of exactly the bytes that are sent.
 - The path and the raw query are in the wire-safe form described below, they are what the URL parser made of the request target, and the request is sent with exactly that URL.
-- It calls the signer once per call, right before sending, and calls `fetch` once. The client itself never retries: a retry needs a new signature with a new nonce and is the caller's decision. A transport can still resend the request inside that one `fetch` call, see "Transports that resend a request".
+- It calls the signer once per call, right before sending, and calls `fetch` once. The client itself never retries a signed request: a retry needs a new signature with a new nonce and is the caller's decision. A transport can still resend the request inside that one `fetch` call, see "Transports that resend a request".
 - For each call, the client reads the options, fills the path, builds the query and serialises the body before checking whether the operation requires a signer and whether one is configured. A failure there, such as `invalid_body`, comes first, whatever the base URL and with or without a signer. After request preparation succeeds, a signed operation without a signer fails with `kind: "signature"` and `reason: "missing_signer"`, and nothing is sent. An unsigned operation never calls the signer and never sends the header.
 - By default, a signed operation needs an `https:` base URL. The protocol requires a request target in origin form (identity protocol section 10.3). A forward proxy that tunnels TLS to the hub cannot read the signature or rewrite the request target, while a TLS-terminating intermediary trusted by the transport can do both. Over cleartext HTTP a transport that uses a forward proxy sends the target in absolute form, with the signature, to the proxy. After request preparation succeeds, a signed operation without a signer fails with `kind: "signature"` and `reason: "missing_signer"` for either URL scheme. With a signer configured, an `http:` base URL gives `kind: "signature"` and `reason: "cleartext_refused"` before the signer is called, unless `allowCleartextSigning` is `true`. `allowCleartextSigning` is for development against a hub that no proxy stands in front of, such as one on the same machine. Unsigned operations work over `http:` either way.
 - A signed request asks `fetch` not to follow redirects, with `redirect: "manual"`. `fetch` keeps custom headers when it follows a redirect, also to another origin, so the signature could reach a server it was not meant for. This only works with a transport that honours `redirect: "manual"`: see the platform notes.
@@ -79,6 +79,20 @@ What the client promises the signer:
 - The check has limits in both directions.
   - It misses a followed redirect in two cases. A transport that reports neither `redirected` nor the final URL looks like one that followed nothing. A redirect that led back to the URL requested and ended there in a 3xx looks like an unfollowed one, because the URL is the same and the flag does not count for a 3xx from that URL.
   - It reports `followed: true` although nothing was followed in two cases. A transport that reports no final URL and sets the flag for an unfollowed 3xx cannot be told from one that followed, and the client assumes the worse. A transport that rewrites the URL itself and reports the rewritten one looks as if it followed a redirect. The client sends only wire-safe URLs, which Node's `URL`, Expo's `URL` and OkHttp's encode sets leave as they are (see the wire-safe form below), so this second case should not happen with the transports checked here.
+
+## Reading passes
+
+Some unsigned reads also return what accounts show [only to people who are signed in](../../crates/modules/identity/README.md#who-may-read-what-an-account-publishes), if the request carries a `Whitespace-Reading-Pass` header. The generator reads which ones from the spec. Give the client a `ReadingPasses` with the signed request that fetches a pass:
+
+```ts
+const hub: ApiClient = createApiClient({
+  baseUrl,
+  signer,
+  readingPasses: new ReadingPasses(() => hub.get("/identity/reading-pass")),
+});
+```
+
+It fetches a pass with the first read that takes one and the next one before that ends, once for all reads that run at the same time. When the hub refuses a pass, the client fetches another and sends the read once more. When none can be fetched, reads go without for 30 seconds before the next try. A request with a pass follows no redirect, as a signed one does not.
 
 ## The wire-safe form
 
@@ -137,7 +151,7 @@ This writes `src/generated/openapi.ts` with `openapi-typescript` and `src/genera
 
 `createOpsClient(config)` is the same client over the operations service's routes (`bins/ws-ops`), typed by `ops.ts`, so the admin app's types follow that document as the hub's follow `api/openapi.json`. `opsProblemCodes` lists the service's own codes, held to `bins/ws-ops/src/problems.rs` by the test of the code lists. Rejected: one client over both documents, which would let a hub request name a route of the service and the other way round; a hand-written type of the answer, which no test would hold to the document.
 
-The generator stops with an error on anything in the spec that the client does not handle yet, such as a header parameter, a request body that is not JSON, a security scheme other than `whitespace_signature`, or a response key other than an exact 2xx, 4xx or 5xx status or the ranges `4XX` and `5XX`. A success range such as `2XX`, a `default` response and 1xx or 3xx statuses are refused, because the client and its result types know only the exact success statuses the spec lists. Teach `scripts/operations.ts` and `src/client.ts` about it first. `test/operations.test.ts` has a small spec for each refusal.
+The generator stops with an error on anything in the spec that the client does not handle yet, such as a header parameter, a request body that is not JSON, a security scheme other than `whitespace_signature` and an optional `whitespace_reading_pass`, or a response key other than an exact 2xx, 4xx or 5xx status or the ranges `4XX` and `5XX`. A success range such as `2XX`, a `default` response and 1xx or 3xx statuses are refused, because the client and its result types know only the exact success statuses the spec lists. Teach `scripts/operations.ts` and `src/client.ts` about it first. `test/operations.test.ts` has a small spec for each refusal.
 
 Biome ignores the generated files: they match the `**/generated` pattern in `biome.json`.
 

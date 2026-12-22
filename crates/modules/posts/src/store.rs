@@ -285,7 +285,7 @@
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, Caller, DeviceKeyRecord, FollowGraph, HubDirectory, ImageHints, KeyDirectory,
-    ManifestReceipt, ManifestRecords, SignedParts, Standing, publish as publish_event,
+    ManifestReceipt, ManifestRecords, Reader, SignedParts, Standing, publish as publish_event,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
@@ -1198,13 +1198,15 @@ fn served(rows: Vec<Row>, media: &MediaData) -> Result<Served, Failure> {
 /// the hub may not serve it: never published, deleted, withheld for a
 /// moderation decision, signed by a key revoked at or before its receipt
 /// time, or of an account the hub deleted, in the read's snapshot, before
-/// the erasure removed the row. The five are not told apart.
+/// the erasure removed the row. The five are not told apart. Fails with
+/// `sign_in_required` for a post its account keeps from `reader`.
 pub(crate) async fn read(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
     standing: &dyn AccountStanding,
+    reader: &Reader,
     post_id: &ContentId,
 ) -> Result<Option<Served>, Failure> {
     let mut tx = begin_read(pool).await?;
@@ -1215,7 +1217,7 @@ pub(crate) async fn read(
     .bind(&post_id.to_bytes()[..])
     .fetch_optional(&mut *tx)
     .await?;
-    serve_one(tx, directory, hub, records, standing, found).await
+    serve_one(tx, directory, hub, records, standing, reader, found).await
 }
 
 /// The post `post_id` of `author` that a moderation decision withheld,
@@ -1250,7 +1252,8 @@ pub(crate) async fn read_withheld(
         .bind(&post_id.to_bytes()[..])
         .fetch_optional(&mut *tx)
         .await?;
-    let served = serve_one(tx, directory, hub, records, standing, found).await?;
+    let own = Reader::signed_in();
+    let served = serve_one(tx, directory, hub, records, standing, &own, found).await?;
     Ok(served.map(|served| (served, case)))
 }
 
@@ -1262,6 +1265,7 @@ async fn serve_one(
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
     standing: &dyn AccountStanding,
+    reader: &Reader,
     found: Option<DbRow>,
 ) -> Result<Option<Served>, Failure> {
     let Some(found) = found else {
@@ -1274,7 +1278,11 @@ async fn serve_one(
     if !deleted.is_empty() {
         return Ok(None);
     }
+    let account = found.account;
     let rows = servable(&mut tx, directory, hub, records, vec![found]).await?;
+    if !rows.is_empty() && !reader.may_read(&mut tx, &account).await? {
+        return Err(Failure::SignInRequired);
+    }
     let media = media_data(&mut tx, records, &rows).await?;
     tx.commit().await?;
     if rows.is_empty() {
@@ -1422,7 +1430,9 @@ async fn page(
 
 /// One page of the posts of `account`, newest first, below the sequence
 /// number `before`. Empty, as for an account without posts, when the hub
-/// deleted the account, in the page's snapshot.
+/// deleted the account, in the page's snapshot. Fails with
+/// `sign_in_required` for an account that keeps its posts from `reader`,
+/// whether it has any or not.
 #[expect(
     clippy::too_many_arguments,
     reason = "one per collaborator: pool, records, page"
@@ -1433,6 +1443,7 @@ pub(crate) async fn account_page(
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
     standing: &dyn AccountStanding,
+    reader: &Reader,
     account: &AccountId,
     before: Option<u64>,
     limit: u32,
@@ -1448,6 +1459,9 @@ pub(crate) async fn account_page(
             following: None,
             following_post: None,
         });
+    }
+    if !reader.may_read(&mut tx, account).await? {
+        return Err(Failure::SignInRequired);
     }
     let page = page(
         &mut tx,

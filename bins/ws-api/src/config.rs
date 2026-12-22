@@ -22,7 +22,8 @@
 //! | `WS_API_RATE_LIMIT_MAX_KEYS` | 100000 | Most keys each rate limit table tracks, 1000 to 10000000. See [`RateLimits::max_keys`] |
 //! | `WS_API_RATE_LIMIT_<CLASS>` | per class | The budgets of one rate limit class, such as `client=6000/60,account=10/600`, or `off`. See [`RateLimits`] |
 //! | `WS_STAFF_FIRST_OWNER_KEY` | unset | The staff key of the first owner. See [`Config::first_owner`] |
-//! | `WS_WEB_PUSH_KEY`, `WS_WEB_PUSH_CONTACT` | unset: no web push | The key and the contact the push services of browsers know the hub by. See [`Config::web_push`] |
+//! | `WS_WEB_PUSH_KEY`, `WS_WEB_PUSH_CONTACT` | unset: no web push | The key and the contact the push services of browsers know the hub by. See [`Config::push`] |
+//! | `WS_APPLE_PUSH_KEY`, `WS_APPLE_PUSH_KEY_ID`, `WS_APPLE_PUSH_TEAM_ID`, `WS_APPLE_PUSH_TOPIC`, `WS_APPLE_PUSH_ENVIRONMENT` | unset: no push to iPhones | The key Apple gives the operator, and what it is for. See [`Config::push`] |
 
 //!
 //! Hosted storage, see [`HostedConfig`]. With none of the twelve settings
@@ -54,14 +55,13 @@ use std::time::Duration;
 
 use crate::legal::LegalTexts;
 use crate::{FrankingKeys, HubMediaKey};
-use ws_app::config::{CommonConfig, ConfigError, Vars};
+use ws_app::config::{CommonConfig, ConfigError, PushSenders, Vars};
 use ws_core::LimitClass;
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, SymmetricKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
 use ws_media::GrantKey;
 use ws_protocol::identity::Audience;
 use ws_protocol::{KeyId, ProviderId, UnixTime, check_base_url};
-use ws_web_push::WebPush;
 use zeroize::Zeroizing;
 
 /// Limits applied to every request.
@@ -310,6 +310,7 @@ pub fn class_var(class: LimitClass) -> &'static str {
         LimitClass::CommentHide => "WS_API_RATE_LIMIT_COMMENT_HIDE",
         LimitClass::Staff => "WS_API_RATE_LIMIT_STAFF",
         LimitClass::Report => "WS_API_RATE_LIMIT_REPORT",
+        LimitClass::OpenReport => "WS_API_RATE_LIMIT_OPEN_REPORT",
         LimitClass::ProfileSearch => "WS_API_RATE_LIMIT_PROFILE_SEARCH",
         LimitClass::OrganisationWrite => "WS_API_RATE_LIMIT_ORGANISATION_WRITE",
         LimitClass::WebsiteCheck => "WS_API_RATE_LIMIT_WEBSITE_CHECK",
@@ -360,6 +361,7 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
         LimitClass::CommentHide => (SIGNED, Some(Quota::of(120, 600))),
         LimitClass::Staff => (Some(Quota::of(600, 60)), None),
         LimitClass::Report => (SIGNED, Some(Quota::of(10, 3600))),
+        LimitClass::OpenReport => (Some(Quota::of(10, 3600)), None),
         LimitClass::ProfileSearch => (Some(Quota::of(600, 60)), None),
         LimitClass::OrganisationWrite => (SIGNED, Some(Quota::of(10, 600))),
         LimitClass::WebsiteCheck => (SIGNED, Some(Quota::of(10, 600))),
@@ -525,10 +527,9 @@ pub struct Config {
     /// [`ws_staff::parse_staff_key`] reads it. The hub enrols it at start
     /// while it has no staff member, see [`ws_staff::enrol_first_owner`].
     pub first_owner: Option<VerifyingKey>,
-    /// `WS_WEB_PUSH_KEY` and `WS_WEB_PUSH_CONTACT`: the sender of web
-    /// pushes, which here checks endpoints and names its public key, or
-    /// `None` when no browser may register.
-    pub web_push: Option<WebPush>,
+    /// The `WS_WEB_PUSH` and `WS_APPLE_PUSH` settings: the senders of
+    /// pushes, which here only check where a device registers.
+    pub push: PushSenders,
 }
 
 /// The path the hub serves its hosted provider under. The base URL must
@@ -670,7 +671,7 @@ impl Config {
                 Self::DEFAULT_SHUTDOWN_TIMEOUT,
             )?,
             first_owner: first_owner(vars)?,
-            web_push: ws_app::config::web_push(vars)?,
+            push: PushSenders::from_vars(vars)?,
         })
     }
 }
@@ -2337,9 +2338,9 @@ mod tests {
             );
             checked += 1;
         }
-        // Every variable whose README default is a value: 9 shared and
+        // Every variable whose README default is a value: 10 shared and
         // server settings and 7 of hosted storage.
-        assert_eq!(checked, 16);
+        assert_eq!(checked, 17);
     }
 
     #[test]
