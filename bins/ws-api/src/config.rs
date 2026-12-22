@@ -9,6 +9,8 @@
 //! | `WS_HUB_MEDIA_KEY_SEED` | required | The secret seed of the hub media key, 64 lowercase hex digits. See [`Config::media_key`] |
 //! | `WS_HUB_DIRECTORY_KEY_SEED` | required | The secret seed of the hub directory key, 64 lowercase hex digits. See [`Config::directory_key`] |
 //! | `WS_HUB_GRANT_KEY_SEED` | unset; required with hosted storage | The secret seed of the hub grant key, 64 lowercase hex digits. See [`Config::grant_key`] |
+//! | `WS_HUB_FRANKING_KEY` | required | The secret key that tags encrypted messages, 64 lowercase hex digits. See [`Config::franking_keys`] |
+//! | `WS_HUB_RETIRED_FRANKING_KEYS` | unset | The franking keys before it, separated by commas. Secret. See [`Config::franking_keys`] |
 //! | `WS_DIRECTORY_PROVIDERS_FILE` | unset: no provider | The storage providers the directory answers for. See [`Config::providers`] |
 //! | `WS_API_AUDIENCE` | the key id of the hub root key | If set, it must equal the key id of the hub root key, 64 lowercase hex digits |
 //! | `WS_API_ADDR` | `127.0.0.1:8080` | Socket address to listen on |
@@ -48,10 +50,10 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::HubMediaKey;
+use crate::{FrankingKeys, HubMediaKey};
 use ws_app::config::{CommonConfig, ConfigError, Vars};
 use ws_core::LimitClass;
-use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, VerifyingKey};
+use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, SymmetricKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
 use ws_media::GrantKey;
 use ws_protocol::identity::Audience;
@@ -479,6 +481,13 @@ pub struct Config {
     /// certificate lets it sign, as for the other working keys. Hosted
     /// storage signs with the same key, see [`HostedConfig::grant_key`].
     pub grant_key: Option<VerifyingKey>,
+    /// `WS_HUB_FRANKING_KEY` and `WS_HUB_RETIRED_FRANKING_KEYS`: the 32-byte
+    /// key that tags encrypted messages (section 12.2 of
+    /// `docs/protocol/messaging.md`), and the keys before it, whose tags the
+    /// hub still accepts. Each is 64 lowercase hex digits. The first is
+    /// required: a message taken without a tag can never be reported.
+    /// Whoever knows one can make a tag for any sender. `Debug` shows none.
+    pub franking_keys: FrankingKeys,
     /// `WS_DIRECTORY_PROVIDERS_FILE`: the storage providers the directory
     /// answers for, from a JSON file, see [`ws_directory::parse_providers`].
     /// Unset: the directory answers for no provider.
@@ -612,6 +621,7 @@ impl Config {
             audience,
             certificates,
             directory_key: directory_key(vars, &root_key)?,
+            franking_keys: franking_keys(vars, &root_key)?,
             hosted: hosted(vars, grant_key.as_ref(), &media_key)?,
             media_key,
             grant_key: grant_key.map(|key| key.verifying_key().clone()),
@@ -1118,6 +1128,24 @@ fn media_key(vars: &Vars<'_>, root_key: &VerifyingKey) -> Result<HubMediaKey, Co
     Ok(HubMediaKey::from_seed(&seed))
 }
 
+const FRANKING_KEY: &str = "WS_HUB_FRANKING_KEY";
+const RETIRED_FRANKING_KEYS: &str = "WS_HUB_RETIRED_FRANKING_KEYS";
+
+/// Reads the franking keys as the seeds are read. No error shows a value.
+fn franking_keys(vars: &Vars<'_>, root_key: &VerifyingKey) -> Result<FrankingKeys, ConfigError> {
+    let key = |var, value| {
+        working_seed(var, value, root_key).map(|key| SymmetricKey::from_random_bytes(&key))
+    };
+    let current = key(FRANKING_KEY, required_secret(vars, FRANKING_KEY)?)?;
+    let retired = secret(vars, RETIRED_FRANKING_KEYS);
+    let retired = retired.iter().flat_map(|list| list.split(','));
+    let retired = retired.map(|value| key(RETIRED_FRANKING_KEYS, Zeroizing::new(value.to_owned())));
+    Ok(FrankingKeys::new(
+        current,
+        retired.collect::<Result<_, _>>()?,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -1133,6 +1161,7 @@ mod tests {
     /// Made-up seeds for these tests only.
     const SEED: &str = "5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed";
     const DIRECTORY_SEED: &str = "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1";
+    const FRANKING: &str = "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4";
     const GRANT_SEED: &str = "6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a";
 
     fn root() -> SigningKey {
@@ -1175,8 +1204,9 @@ mod tests {
         }
     }
 
-    /// Parses `pairs` plus the root key, the certificates and the seeds of
-    /// the media and directory keys, unless `pairs` sets them.
+    /// Parses `pairs` plus the root key, the certificates, the seeds of the
+    /// media and directory keys and the franking key, unless `pairs` sets
+    /// them.
     fn parse(pairs: &[(&str, &str)]) -> Result<Config, ConfigError> {
         let files = Files::new();
         let root = files.path("root.public");
@@ -1186,6 +1216,7 @@ mod tests {
             (CERTIFICATES, certificates.as_str()),
             (MEDIA_KEY_SEED, SEED),
             (DIRECTORY_KEY_SEED, DIRECTORY_SEED),
+            (FRANKING_KEY, FRANKING),
         ]);
         map.extend(pairs.iter().copied());
         Config::from_vars(&Vars::new(|name| map.get(name).map(|v| (*v).to_owned())))
@@ -1357,7 +1388,13 @@ mod tests {
         // ML-DSA-65 seed it gives a key id unlike every other key's, so only
         // the derived root key shows the reuse.
         let root_seed = "01".repeat(32);
-        for var in [MEDIA_KEY_SEED, DIRECTORY_KEY_SEED, GRANT_KEY_SEED] {
+        for var in [
+            MEDIA_KEY_SEED,
+            DIRECTORY_KEY_SEED,
+            GRANT_KEY_SEED,
+            FRANKING_KEY,
+            RETIRED_FRANKING_KEYS,
+        ] {
             let err = parse(&[("DATABASE_URL", URL), (var, root_seed.as_str())])
                 .err()
                 .map(|err| err.to_string())
@@ -1435,6 +1472,53 @@ mod tests {
         let debug = format!("{config:?}");
         assert!(!debug.contains(SEED), "{debug}");
         assert!(!debug.contains("5eed5eed"), "{debug}");
+    }
+
+    #[test]
+    fn a_tag_stays_checkable_while_its_franking_key_is_listed() {
+        use ws_core::MessageTagger;
+
+        let read = |current: &str, retired: &str| {
+            let keys = [(FRANKING_KEY, current), (RETIRED_FRANKING_KEYS, retired)];
+            parse(&[("DATABASE_URL", URL), keys[0], keys[1]])
+                .map(|config| config.franking_keys)
+                .map_err(|err| err.to_string())
+        };
+        let hub = |current: &str, retired: &str| {
+            read(current, retired).unwrap_or_else(|err| panic!("{err}"))
+        };
+        let (second, third) = ("e5".repeat(32), "c7".repeat(32));
+        let (first_hub, rotated) = (
+            hub(FRANKING, ""),
+            hub(&third, &format!("{second},{FRANKING}")),
+        );
+        let fields = ws_protocol::TaggedFields {
+            sender: ws_protocol::AccountId::from_bytes([1; 16]),
+            sender_device: KeyId::from_bytes([2; 32]),
+            group_id: [3; 32],
+            epoch: 4,
+            received_at: UnixTime::from_secs(5),
+        };
+        let opening_key = SymmetricKey::from_random_bytes(&[6; 32]);
+        let commitment = ws_crypto::keyed_hash(&opening_key, b"a threat");
+        let proven = |tagged_by: &FrankingKeys, checked_by: &FrankingKeys| {
+            let tag = tagged_by.tag(&fields, &commitment);
+            checked_by.check(&fields, &tag, b"a threat", &opening_key)
+        };
+        assert!(proven(&first_hub, &first_hub));
+        assert!(proven(&first_hub, &rotated));
+        assert!(!proven(&first_hub, &hub(&third, &second)));
+        assert!(proven(&rotated, &hub(&third, "")));
+
+        let shown = format!("{rotated:?}");
+        for key in [FRANKING, &second, &third] {
+            assert!(!shown.contains(&key[..8]), "{shown}");
+        }
+        let unset = format!("{FRANKING_KEY}: is not set. Set it to {SEED_HINT}");
+        assert_eq!(read("", "").err(), Some(unset));
+        let spaced = read(FRANKING, &format!("{second}, {third}")).err();
+        let refused = format!("{RETIRED_FRANKING_KEYS}: is not 64 lowercase hex digits");
+        assert_eq!(spaced, Some(refused));
     }
 
     #[test]
@@ -2146,6 +2230,7 @@ mod tests {
             (CERTIFICATES, certificates.as_str()),
             (MEDIA_KEY_SEED, SEED),
             (DIRECTORY_KEY_SEED, DIRECTORY_SEED),
+            (FRANKING_KEY, FRANKING),
         ]);
         map.extend(pairs.iter().copied());
         let asked = std::cell::RefCell::new(std::collections::BTreeSet::new());

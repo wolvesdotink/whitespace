@@ -22,6 +22,7 @@ A module that needs another module's records takes a trait from this crate, impl
 | `HubDirectory` | The directory module |
 | `CommentReviewer` | The reviewer binary or service |
 | `HubRecordSigner`, `DerivationSigner` | The hub binary (holds the media key) |
+| `MessageTagger` | The hub binary (holds the franking keys) |
 | `PaymentProvider` | No provider yet: only the test double |
 | `CommissionRate` | `FixedRate`, until the costs module computes the rate |
 | `PaymentCosts` | The payments module, once it exists |

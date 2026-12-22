@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::hub::{DIRECTORY_SEED, MEDIA_SEED, TempDir, certificate, root, seed_hex};
+use common::hub::{DIRECTORY_SEED, FRANKING_KEY, MEDIA_SEED, TempDir, certificate, root, seed_hex};
 use sqlx::PgPool;
 use ws_protocol::directory::{HubKeyRole, HubKeyState};
 
@@ -108,6 +108,7 @@ impl KeyFiles {
             )
             .env("WS_HUB_MEDIA_KEY_SEED", seed_hex(&MEDIA_SEED))
             .env("WS_HUB_DIRECTORY_KEY_SEED", seed_hex(&DIRECTORY_SEED))
+            .env("WS_HUB_FRANKING_KEY", seed_hex(&FRANKING_KEY))
             .env_remove("WS_API_AUDIENCE")
             .env_remove("WS_HUB_GRANT_KEY_SEED")
             .env_remove("WS_DIRECTORY_PROVIDERS_FILE");

@@ -135,6 +135,7 @@
 
 pub mod config;
 pub mod cors;
+mod franking_keys;
 mod health;
 pub mod hosted;
 mod media_key;
@@ -152,6 +153,7 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::response::IntoResponse;
 use axum::routing::get;
+pub use franking_keys::FrankingKeys;
 pub use media_key::HubMediaKey;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
@@ -360,13 +362,15 @@ pub fn openapi_json(
 /// graph, the sections of the account export of the modules in
 /// `registry`, the directory module's signing directory and its directory
 /// key as the signer of export headers, the media module's manifest
-/// records, and the hub media key that signs publication records. Add the
+/// records, the hub media key that signs publication records, and the
+/// franking keys that tag encrypted messages. Add the
 /// [`HostedMedia`] of hosted storage with [`with_hosted_media`].
 pub fn state(
     registry: &ModuleRegistry,
     pool: PgPool,
     audience: Audience,
     media_key: HubMediaKey,
+    franking_keys: FrankingKeys,
     directory: SignedDirectory,
 ) -> AppState {
     // The directory key that the directory checked at start signs export
@@ -402,6 +406,7 @@ pub fn state(
         )))
         .with_derivation_signer(media_key.clone())
         .with_record_signer(media_key)
+        .with_message_tagger(franking_keys)
 }
 
 /// The hub's keys as the settings give them, before they are checked.
@@ -1001,6 +1006,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         pool.clone(),
         config.audience,
         media_key,
+        config.franking_keys,
         directory,
     );
     if let Some(hosted) = &hosted {

@@ -29,6 +29,8 @@
 //!   posts and comments modules get their records signed with the hub
 //!   media key, which only the binary holds, and [`DerivationSigner`]:
 //!   how the media module gets its derivation records signed.
+//!   [`MessageTagger`]: how the messaging module gets the hub's tag on a
+//!   message.
 //! - [`erase_account`] and [`AccountDeleted`]: account deletion through
 //!   the outbox. Every module removes its data about a deleted account in
 //!   a handler. [`DeviceRevoked`] tells the messaging module that a device
@@ -139,6 +141,7 @@ mod export;
 mod failure;
 mod hex;
 mod limit;
+mod message_tagger;
 mod migrate;
 mod moderation;
 mod module;
@@ -182,6 +185,7 @@ pub use limit::{
     AccountLimit, LIMIT_CLASS_EXTENSION, LimitClass, RATE_LIMITED, RateLimited, UnknownLimitClass,
     classify, limited, operation_class, operations,
 };
+pub use message_tagger::MessageTagger;
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use moderation::{
     CommentRemoved, ComplaintDecided, PostRemoved, ProfileRemoved, ReportDecided, StoryRemoved,
