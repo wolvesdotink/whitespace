@@ -8,9 +8,9 @@
 //! through events, and through interfaces in ws-core such as
 //! `SignedRequest`.
 //!
-//! It also holds the owner's rule on the hub media key: only the modules
-//! that sign a kind of record name the accessor of `AppState` that leads to
-//! its signer, see [`SIGNERS`].
+//! It also holds the owner's rule on the hub media key and the franking key:
+//! only the modules that sign a kind of record or tag messages name the
+//! accessor of `AppState` that leads there, see [`SIGNERS`].
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -83,11 +83,13 @@ fn check(metadata: &Value) -> (Vec<String>, Vec<String>) {
     (modules, violations)
 }
 
-/// The accessors of `AppState` that lead to a signer with the hub media key,
-/// each with the modules allowed to name it: those that sign its records.
-const SIGNERS: [(&str, &[&str]); 2] = [
+/// The accessors of `AppState` that lead to a signer with the hub media key
+/// or to the tagger with the franking key, each with the modules allowed to
+/// name it: those that sign its records or tag its messages.
+const SIGNERS: [(&str, &[&str]); 3] = [
     ("record_signer", &["ws-comments", "ws-posts", "ws-stories"]),
     ("derivation_signer", &["ws-media"]),
+    ("message_tagger", &["ws-messaging"]),
 ];
 
 /// The Rust files under `dir`, recursively.
@@ -237,7 +239,7 @@ fn only_the_modules_that_sign_records_ask_for_the_signer() {
         assert_eq!(
             signers(&metadata, accessor),
             allowed,
-            "only these modules may name {accessor}, which signs with the hub media key"
+            "only these modules may name {accessor}, which leads to a key of the hub"
         );
     }
 }

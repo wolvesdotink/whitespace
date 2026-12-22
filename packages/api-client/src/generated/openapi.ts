@@ -5596,6 +5596,13 @@ export interface components {
              */
             received_at: number;
             sender?: components["schemas"]["MessageSender"] | null;
+            /**
+             * @description The hub's tag, 64 hex digits, for a `message` only. It covers
+             *     `sender`, `group_id` and `received_at` as they stand here, and the
+             *     epoch and the commitment in `data` (messaging section 12.2). The
+             *     device keeps all of them to be able to report the message.
+             */
+            tag?: string | null;
         };
         /** @description The response of `GET /messaging/queue`. */
         QueuePage: {

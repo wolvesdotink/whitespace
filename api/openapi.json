@@ -18219,6 +18219,13 @@
                 "type": "null"
               }
             ]
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The hub's tag, 64 hex digits, for a `message` only. It covers\n`sender`, `group_id` and `received_at` as they stand here, and the\nepoch and the commitment in `data` (messaging section 12.2). The\ndevice keeps all of them to be able to report the message."
           }
         }
       },

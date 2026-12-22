@@ -1,6 +1,6 @@
 # Whitespace messaging protocol, version 1
 
-Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, verifies credentials, and keeps a device's MLS state sealed at rest. `crates/modules/messaging` stores key packages on the hub, with publishing, fetching, deletion, the last-resort package and the seven checks of section 6.1. `ws_mls::HubGroup` decides what the hub accepts for a group, and the module takes new groups, commits and application messages, puts them into the queue of each device and serves the tree for a welcome. It makes no tag for reports yet (section 12.2). `ws_mls::Messenger` runs a device's conversations of two accounts, as long as their devices stay the same (section 19, step 6).
+Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, verifies credentials, and keeps a device's MLS state sealed at rest. `crates/modules/messaging` stores key packages on the hub, with publishing, fetching, deletion, the last-resort package and the seven checks of section 6.1. `ws_mls::HubGroup` decides what the hub accepts for a group, and the module takes new groups, commits and application messages, puts them into the queue of each device and serves the tree for a welcome. It tags each application message for a later report (section 12.2). `ws_mls::Messenger` runs a device's conversations of two accounts, as long as their devices stay the same (section 19, step 6).
 
 This document defines how devices exchange end-to-end encrypted messages through the hub: the MLS groups that carry conversations, the keys and credentials that bind MLS to the identity protocol, the delivery of ciphertext, the plaintext format inside application messages, encrypted attachments, backups and reporting abuse. It is written so that anyone can build a client or a hub from this text alone, under any licence, without our code.
 
@@ -401,7 +401,7 @@ Decision: the hub is the arbiter of commit ordering. Rejected alternative: a con
 
 ### 8.3 Message delivery
 
-The hub keeps one queue per device. It puts a copy of each accepted application message, commit, leave proposal, welcome and notice into the queue of each recipient device, the sender's other devices included, in the order in which it accepted them, and numbers the entries of each queue. Beside a commit or an application message it delivers when it received it, and beside an application message the account and the device key id that sent it.
+The hub keeps one queue per device. It puts a copy of each accepted application message, commit, leave proposal, welcome and notice into the queue of each recipient device, the sender's other devices included, in the order in which it accepted them, and numbers the entries of each queue. Beside a commit or an application message it delivers when it received it, and beside an application message the account and the device key id that sent it and its tag (section 12.2).
 
 A device fetches its queue with a signed request and acknowledges entries by number: the number of an entry stands for it and every one before it. It MUST store the new MLS state and the decrypted message in one durable step before it acknowledges: the message key is gone after use, so a copy delivered again cannot be decrypted. It drops an entry whose number it already processed. It also drops, and acknowledges, an application message that it cannot decrypt or that fails section 9.2: the hub cannot check what is inside, and one broken message must not stop the queue. The hub deletes acknowledged entries. It logs no time of a fetch or an acknowledgement.
 
@@ -649,13 +649,25 @@ Decision: this version uses a commitment-based franking scheme, following the co
 
 **Receiver verification.** Steps 1 to 3 of section 9.2. Step 1 catches a person who signs under one leaf and submits under another device: the message would show as from the first while the tag covers the second. Step 3 makes a sender that commits to random bytes unreadable: every receiver refuses the message.
 
-**The hub's tag.** When the hub receives an application message, it checks that `authenticated_data` is exactly 32 bytes (the commitment). It then computes a tag. The hub holds a franking key: a 32-byte random key used only for franking. When it changes the key, it keeps the old one for as long as it accepts reports of messages from its time, and the check of section 12.4 tries each. The tag is:
+**The hub's tag.** When the hub receives an application message, it checks that `authenticated_data` is exactly 32 bytes (the commitment). It then computes a tag. The hub holds a franking key: a 32-byte random key used only for franking. The tag is:
 
 ```
 tag = BLAKE3_keyed(franking_key, sender_account || sender_device_key_id || group_id || epoch || received_at || commitment)
 ```
 
-where `sender_account` is the 16-byte account id, `sender_device_key_id` is the 32-byte key id, `group_id` is the 32-byte group id, `epoch` is the 8-byte big-endian epoch number, `received_at` is the 8-byte big-endian time (seconds since the Unix epoch) when the hub received the message, and `commitment` is the 32 bytes from `authenticated_data`. The hub keeps sender account, sender device key id, received at and tag beside the ciphertext in each queue, delivers them with it, and keeps nothing of them after.
+where `sender_account` is the 16-byte account id, `sender_device_key_id` is the 32-byte key id, `group_id` is the 32-byte group id, `epoch` is the 8-byte big-endian epoch number, `received_at` is the 8-byte big-endian time when the hub took the message, in whole seconds since the Unix epoch by the hub clock (identity section 11), and `commitment` is the 32 bytes from `authenticated_data`. The hub reads the clock once, as the last step before the message is in the queues, and the time in the queue entry is that same number, not a finer one.
+
+The hub keeps sender account, sender device key id, received at and tag beside the ciphertext in each queue, delivers them with it, and keeps nothing of them after. The queue entry names the group too. The epoch and the commitment are not repeated in it: they stand unencrypted in the `PrivateMessage`, and the hub has checked the epoch there against the group. Every device that gets the message gets the same tag. Commits, proposals, welcomes and notices have none.
+
+A device that wants to be able to report the message keeps the tag, the opening key and every tagged field with it, unchanged. A message without a tag cannot be reported.
+
+**The franking key.** Only the hub's server process holds it. When the hub changes the key, it keeps the old ones, as many as there are, for as long as it accepts reports of messages from their time, and the check of section 12.4 tries each. A key that leaked is accepted no longer.
+
+Decision: a hub without a franking key does not start. Rejected alternative: it takes messages without a tag, and nobody can ever report one of them.
+
+Decision: a tag does not say which key made it. Rejected alternative: a key id beside each tag, which every device would have to store and which saves the hub two hashes per old key.
+
+Decision: no time limits an old key. Rejected alternative: a key accepts only times before its change. It does not stop a thief, who can date a tag back.
 
 **What a hostile sender can do.** Nothing it sends is shown and cannot be reported: a message with a wrong commitment is never shown.
 
@@ -687,7 +699,7 @@ The reporter chooses which messages to include.
 The hub, which holds the franking key, checks each reported message before a moderator sees it:
 
 1. It recomputes the commitment from the opening key and the plaintext in the report: `BLAKE3_keyed(opening_key, plaintext)`. The report carries no commitment of its own.
-2. It recomputes the tag from the franking key, the tagged fields and that commitment. If it does not match the tag in the report, the hub refuses the report: the plaintext is not the one the sender committed to, or a tagged field was changed.
+2. It recomputes the tag from the franking key, the tagged fields and that commitment. It compares in constant time, and does so with every franking key it accepts. If none gives the tag in the report, the hub refuses the report: the plaintext is not the one the sender committed to, a tagged field was changed, or the key of that time is gone.
 
 If it matches, the plaintext is what the account and device in the tag sent to the group at that time.
 
@@ -779,7 +791,7 @@ The plaintext format has its own version byte (section 9.1). The suite is fixed 
 
 ## 16. Test vectors to produce
 
-`messaging-v1.json` holds the test vectors for the MLS key certificate (item 1 below), for the plaintext of a text message and of an unknown type (item 2) and for the commitment (item 4). The rest do not exist yet: the other message types and the hub's tag among them. The following vectors are needed before version 1 is frozen:
+`messaging-v1.json` holds the test vectors for the MLS key certificate (item 1 below), for the plaintext of a text message and of an unknown type (item 2), and for the commitment and the hub's tag with the check of a report (item 4). The rest do not exist yet, the other message types among them. The following vectors are needed before version 1 is frozen:
 
 1. MLS key certificate: signing, parsing and verification, with the same structure as the identity vectors. Good and bad cases: wrong algorithm, wrong account, revoked device key, certificate whose issued at lies in the future (`not_yet_valid`).
 2. Plaintext format: encoding and decoding of each message type, including unknown types and extensions. A message with body length that lets the receiver skip the body and find the extensions.
@@ -853,14 +865,14 @@ Each step is small enough for one change and states what it needs from the ones 
 5. **Delivery, commit ordering and the hub-served tree.** Needs: step 3. In two halves:
 
    1. **The group as the hub sees it.** Done. `ws_mls::HubGroup` holds the public state of one group and makes the checks of sections 7.8, 8.6 and 8.7 that need no database, on epoch 0, a commit with its welcome, a leave and an application message. It gives the ratchet tree with its hash, the devices of the group, and what a commit adds and removes. It is one value to store for each group. Not done: the hub does not look again at leaves that are already in the tree.
-   2. **The routes and the queues.** Done: per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, blocks and direct chats on an Add, what a revocation and a deletion do to groups and queues (section 5.5), the tree for a welcome, leaving, application messages, the bound of a queue, and the rate limits of section 13.1, of which those for commits and for the queue count by account alone. Not built: the hub's tag (section 12.2), see step 6.
+   2. **The routes and the queues.** Done: per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, blocks and direct chats on an Add, what a revocation and a deletion do to groups and queues (section 5.5), the tree for a welcome, leaving, application messages, the bound of a queue, and the rate limits of section 13.1, of which those for commits and for the queue count by account alone. The hub's tag (section 12.2) is part of step 6.
 
 6. **A conversation of two.** Needs: steps 4 and 5. In two halves:
 
    1. **While the devices stay the same.** Done, without bindings and without a screen. `ws_mls::Messenger` makes a device's identity and key packages, creates a conversation with the devices of one other account and of the own one, joins from a welcome with its tree, and sends and reads text messages. It checks each leaf against the directory's answers, the tree against the welcome, the guard of section 5.4, that the group holds two accounts, and each message by section 9.2. What an operation changes comes out as one write, and the bytes to send only after it. `ws_protocol::message` holds the plaintext and the commitment (sections 9.1 to 9.3 and 12.2); it reads a story reply, an attachment and a deletion as a type it does not know.
    2. **When the devices change.** Not built. A commit after the first one, a leave (section 7.8), and the notice of a revoked device or a deleted account (section 5.5) stop the conversation on the device: it neither sends nor reads there, and the app is told. Missing are the marked leaf of section 5.3, the commit that removes one, and the leave. A joiner refuses a tree with a leaf it would have to mark. Step 7 needs this half.
 
-   The hub's tag (section 12.2) is not built either. A message that a device fetched without a tag can never be reported, so the tag has to exist before people send messages. It takes the franking key in the hub, a tag beside each application message in the queues, and a device that keeps the tag, the opening key and the tagged fields with each message.
+   The hub's tag (section 12.2) is built in the hub: it tags every application message it takes and hands the tag out with the queue entry, the franking key and those before it are settings of `ws-api`, and `FrankingKeys::check` there makes the check of section 12.4, which no route calls yet. Not built: a device that keeps the tag, the opening key and the tagged fields with each message.
 
 7. **The app's messaging core.** The conversation list, the message composer, the message view, sending and receiving text messages in the app through `ws-ffi`. Needs: step 6.
 
@@ -872,7 +884,7 @@ Each step is small enough for one change and states what it needs from the ones 
 
 11. **Backups.** The backup format, encryption with the recovery phrase, restore flow. Needs: step 7 and the recovery phrase (identity protocol, open question 3).
 
-12. **Reports.** The reporting flow, franking verification, the moderation endpoint for messages. Needs: step 6 and the moderation protocol's change (section 18, item 3).
+12. **Reports.** The reporting flow, the moderation endpoint for messages, and the call of the check that step 6 built. Needs: step 6 and the moderation protocol's change (section 18, item 3).
 
 13. **Multi-device join.** A new device joining all conversations of its account. Needs: step 8.
 

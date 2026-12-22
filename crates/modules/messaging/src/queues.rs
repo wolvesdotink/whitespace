@@ -7,7 +7,7 @@
 
 use sqlx::PgConnection;
 use ws_core::{AppState, Caller, KeyDirectory};
-use ws_protocol::{AccountId, KeyId};
+use ws_protocol::{AccountId, KeyId, UnixTime};
 
 use crate::error::Failure;
 use crate::groups::columns;
@@ -179,18 +179,26 @@ pub async fn put(
     .await
 }
 
-/// Sets the time of the messages in `ids`, and drops those that no queue
-/// took. It reads the hub clock, so it is the last step of a transaction.
+/// Makes the hub's tag on an application message received at a time.
+pub type Tag<'a> = &'a (dyn Fn(UnixTime) -> [u8; 32] + Sync);
+
+/// Sets the time of the messages in `ids`, and the `tag` of an application
+/// message, and drops those that no queue took. It reads the hub clock, so it
+/// is the last step of a transaction. The time the tag covers is the one the
+/// row gets.
 pub async fn stamp(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
     ids: &[i64],
+    tag: Option<Tag<'_>>,
 ) -> Result<(), Failure> {
     drop_unread(conn, ids).await?;
     let now = directory.hub_clock(conn).await?;
-    sqlx::query("UPDATE messaging.messages SET received_at = $2 WHERE id = ANY($1)")
+    let received_at = i64::try_from(now.as_secs());
+    sqlx::query("UPDATE messaging.messages SET received_at = $2, tag = $3 WHERE id = ANY($1)")
         .bind(ids)
-        .bind(i64::try_from(now.as_secs()).unwrap_or(i64::MAX))
+        .bind(received_at.map_err(|_| Failure::Internal("the hub clock is past every time"))?)
+        .bind(tag.map(|tag| tag(now).to_vec()))
         .execute(conn)
         .await?;
     Ok(())
@@ -262,6 +270,7 @@ type Row = (
     i64,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
+    Option<Vec<u8>>,
 );
 
 /// An entry of a queue as the device reads it.
@@ -273,6 +282,8 @@ pub struct Entry {
     pub received_at: i64,
     /// The account and the device key id that sent a message.
     pub sender: Option<(Vec<u8>, Vec<u8>)>,
+    /// The hub's tag on a message.
+    pub tag: Option<Vec<u8>>,
 }
 
 /// The oldest entries of the queue of `device`, and the groups in which it
@@ -284,9 +295,9 @@ pub async fn read(
 ) -> Result<(Vec<Entry>, Vec<Vec<u8>>), Failure> {
     let (mut tx, _) = store::begin(state, &[account]).await?;
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT number, kind, group_id, data, received_at, sender_account, sender_device FROM (
+        "SELECT number, kind, group_id, data, received_at, sender_account, sender_device, tag FROM (
              SELECT e.number, m.kind, m.group_id, m.data, m.received_at,
-                 m.sender_account, m.sender_device,
+                 m.sender_account, m.sender_device, m.tag,
                  sum(octet_length(m.data)) OVER (ORDER BY e.number) - octet_length(m.data) AS before
              FROM messaging.entries e JOIN messaging.messages m ON m.id = e.message_id
              WHERE e.device_key_id = $1 ORDER BY e.number LIMIT $2
@@ -305,7 +316,7 @@ pub async fn read(
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-    let entry = |(number, kind, group_id, data, received_at, account, device): Row| {
+    let entry = |(number, kind, group_id, data, received_at, account, device, tag): Row| {
         let kind = EntryKind::ALL.into_iter().find(|k| k.as_str() == kind);
         Ok(Entry {
             number,
@@ -314,6 +325,7 @@ pub async fn read(
             data,
             received_at,
             sender: account.zip(device),
+            tag,
         })
     };
     let entries = rows
