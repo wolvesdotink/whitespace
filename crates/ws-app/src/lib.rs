@@ -91,3 +91,16 @@ pub fn handler_state(pool: PgPool) -> AppState {
         .with_manifest_users(ws_posts::PostsManifests)
         .with_story_cases(ws_moderation::Cases)
 }
+
+#[cfg(test)]
+mod tests {
+    use sqlx::PgPool;
+    use sqlx::postgres::PgConnectOptions;
+
+    /// Without it, comments fails each `social.blocked` and its review.
+    #[tokio::test]
+    async fn the_handlers_can_ask_about_blocks() {
+        let pool = PgPool::connect_lazy_with(PgConnectOptions::new());
+        assert!(super::handler_state(pool).block_check().is_some());
+    }
+}
