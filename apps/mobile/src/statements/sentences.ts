@@ -247,13 +247,13 @@ export function statementText(statement: Statement): StatementText {
       decision.push({ id: "statements.removedNothing", values: { date } });
     }
     known.push(reach === "platform");
-    if (reach === "platform") {
+    if (reach === "platform" && removedSome) {
       decision.push({
         id: reversedAt === null ? "statements.reachPlatform" : "statements.reachPlatformWas",
       });
     }
     const ends = statement.ends_at ?? null;
-    if (reversedAt === null) {
+    if (reversedAt === null && removedSome) {
       decision.push(
         ends === null
           ? { id: content === "story" ? "statements.storyEnd" : "statements.noEnd" }

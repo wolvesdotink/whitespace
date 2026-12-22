@@ -39,6 +39,7 @@ import {
   type Field,
   type Format,
   type NewDecision,
+  offeredFields,
   offersDelisting,
   outcomeHintOf,
   questionOf,
@@ -351,13 +352,13 @@ test.each<[string, ApiError, Sent<Field>]>([
     problem(409, "no_prior_warning"),
     { kind: "refused", refusal: "decide.no_prior_warning", certain: true },
   ],
-  ...(["explanation", "ground", "law", "rule", "delist_media", "suspend_until"] as const).map(
-    (field): [string, ApiError, Sent<Field>] => [
-      `invalid_decision at /${field}`,
-      problem(422, "invalid_decision", `/${field}`),
-      { kind: "field", field },
-    ],
-  ),
+  ...(
+    ["explanation", "fields", "ground", "law", "rule", "delist_media", "suspend_until"] as const
+  ).map((field): [string, ApiError, Sent<Field>] => [
+    `invalid_decision at /${field}`,
+    problem(422, "invalid_decision", `/${field}`),
+    { kind: "field", field },
+  ]),
   [
     "invalid_decision at a pointer the form has no field for",
     problem(422, "invalid_decision", "/outcome"),
@@ -626,6 +627,11 @@ test.each<[string, ProfileRead, RegExp, ProfileWords | null, RegExp, boolean]>([
   expect(unseenOf(t, content)?.includes("without having seen the reported words") ?? false).toBe(
     unseen,
   );
+});
+
+test("a profile reported without a bio offers no bio to remove", () => {
+  const content = { kind: "profile", shown: profileShown(profile("shown", bio, bio)) } as const;
+  expect(offeredFields(content)).toEqual(["handle", "display_name"]);
 });
 
 test.each([[true], [false]])(

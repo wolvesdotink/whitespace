@@ -125,7 +125,7 @@
   "ownProfile.handle": "@{handle}",
   "ownProfile.numbers": "{followedBy, plural, one {# person follows you} other {# people follow you}} · You follow {follows, number}",
   "ownProfile.numbersPrivate": "Only you see these numbers.",
-  "ownProfile.removed": "{field, select, handle {Whitespace removed your handle, so only you see this profile. With another handle everyone sees it again.} display_name {Whitespace removed your name, so only you see it. Everyone else sees your handle in its place.} other {Whitespace removed your bio, so only you see it.}}",
+  "ownProfile.removed": "{field, select, handle {Whitespace removed your handle, so only you see this profile. With another handle everyone sees it again.} display_name {Whitespace removed your name, so only you see it. In public your handle stands in its place.} other {Whitespace removed your bio, so only you see it.}}",
   "ownProfile.removedAction": "Change what was removed",
   "ownProfile.edit": "Edit profile",
   "ownProfile.refresh": "Refresh",

@@ -125,7 +125,7 @@
   "ownProfile.handle": "@{handle}",
   "ownProfile.numbers": "{followedBy, plural, one {# Person folgt dir} other {# Personen folgen dir}} · Du folgst {follows, number}",
   "ownProfile.numbersPrivate": "Nur du siehst diese Zahlen.",
-  "ownProfile.removed": "{field, select, handle {Whitespace hat deinen Handle entfernt, deshalb siehst nur du dieses Profil. Mit einem anderen Handle sehen es alle wieder.} display_name {Whitespace hat deinen Namen entfernt, deshalb siehst nur du ihn. Alle anderen sehen an seiner Stelle deinen Handle.} other {Whitespace hat den Text über dich entfernt, deshalb siehst nur du ihn.}}",
+  "ownProfile.removed": "{field, select, handle {Whitespace hat deinen Handle entfernt, deshalb siehst nur du dieses Profil. Mit einem anderen Handle sehen es alle wieder.} display_name {Whitespace hat deinen Namen entfernt, deshalb siehst nur du ihn. Öffentlich steht an seiner Stelle dein Handle.} other {Whitespace hat den Text über dich entfernt, deshalb siehst nur du ihn.}}",
   "ownProfile.removedAction": "Entferntes ändern",
   "ownProfile.edit": "Profil bearbeiten",
   "ownProfile.refresh": "Aktualisieren",
