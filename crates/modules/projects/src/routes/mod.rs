@@ -1,0 +1,321 @@
+//! The HTTP routes of the projects module, mounted under `/projects`.
+//!
+//! Every route is signed. Someone who may not know that a project exists
+//! gets the answer for an id that does not exist.
+
+mod bodies;
+mod invitations;
+
+use axum::Json;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{HeaderValue, header};
+use axum::middleware::map_response;
+use axum::response::{IntoResponse, Response};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use ws_core::{
+    AccountStanding, AppState, BlockCheck, LimitClass, PathId, Problem, SignedRequest, created,
+    hex, limited, no_query, page_query, parse_hex, path_id,
+};
+
+pub use bodies::*;
+
+use crate::error::{Code, Failure};
+use crate::{store, text};
+
+/// The largest body a route that takes one reads: above a name of 60 and a
+/// description of 300 grapheme clusters of 16 characters of 4 bytes, with
+/// the creation key.
+const BODY_LIMIT: usize = 24_000;
+
+/// The routes.
+pub(crate) fn router() -> OpenApiRouter<AppState> {
+    let with_body = OpenApiRouter::default()
+        .routes(limited(LimitClass::ProjectWrite, routes!(create_project)))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(invitations::invite_to_project),
+        ))
+        .layer(DefaultBodyLimit::max(BODY_LIMIT));
+    // A body of one byte or more gets 413 before the signature is checked.
+    let without_body = OpenApiRouter::default()
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(invitations::accept_project_invitation),
+        ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(invitations::remove_project_invitation),
+        ))
+        .routes(limited(LimitClass::AccountRead, routes!(get_project)))
+        .routes(limited(LimitClass::AccountRead, routes!(list_my_projects)))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(invitations::list_my_project_invitations),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(invitations::list_project_invitations),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(invitations::list_project_members),
+        ))
+        .layer(DefaultBodyLimit::max(0));
+    with_body.merge(without_body).layer(map_response(no_store))
+}
+
+fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
+    state
+        .account_standing()
+        .ok_or(Failure::Internal("the app has no account standing"))
+}
+
+fn block_check(state: &AppState) -> Result<&dyn BlockCheck, Failure> {
+    state
+        .block_check()
+        .ok_or(Failure::Internal("the app has no block check"))
+}
+
+async fn no_store(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn malformed(detail: &'static str) -> Failure {
+    Failure::refuse(Code::Malformed, detail)
+}
+
+/// The project id of a path.
+fn project_id(path: PathId) -> Result<[u8; 16], Failure> {
+    path_id(path, "A project id is 32 lowercase hex digits.")
+}
+
+fn view(project: store::Project) -> ProjectViewResponse {
+    ProjectViewResponse {
+        id: hex(&project.id),
+        name: project.name,
+        description: project.description,
+        created_at: project.created_at.unix_timestamp(),
+        is_private: project.is_private,
+        role: store::role_name(project.role).to_owned(),
+    }
+}
+
+/// Create a project.
+///
+/// The caller creates a project with a name and a description, and
+/// becomes its owner. A retry with the same `creation_key` returns the
+/// existing project and compares nothing of the body: the answer
+/// shows the stored name, so it claims nothing false. An account creates
+/// no project while it owns 25 or more.
+#[utoipa::path(
+    post,
+    path = "",
+    tag = "projects",
+    request_body = CreateProjectInput,
+    security(("whitespace_signature" = [])),
+    responses(
+        (
+            status = 201,
+            description = "The project was created. The caller is its owner.",
+            body = ProjectViewResponse,
+            headers(("Location" = String, description = "The path of this project.")),
+        ),
+        (
+            status = 200,
+            description = "The creation key was used before. The existing project.",
+            body = ProjectViewResponse,
+        ),
+        (
+            status = 400,
+            description = "`malformed`: the body does not parse, the creation key is \
+                           not 32 lowercase hex digits, or the request has a query. \
+                           `name_too_short`, `name_too_long`, `name_bad_characters`: \
+                           the name is invalid. \
+                           `description_too_long`, `description_bad_characters`, \
+                           `too_many_line_breaks`: the description is invalid.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 409,
+            description = "`project_limit_reached`: the caller already owns 25 or \
+                           more projects.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted this account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is too large.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn create_project(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Response, Failure> {
+    no_query::<Code>(&signed)?;
+    let input: CreateProjectInput = serde_json::from_slice(signed.body()).map_err(|_| {
+        malformed("The body is not a valid JSON object with name, description and creation_key.")
+    })?;
+    let name = text::name(&input.name)?;
+    let description = text::description(&input.description)?;
+    let client_key = parse_hex(input.creation_key.as_bytes()).ok_or_else(|| {
+        malformed("creation_key is 32 lowercase hex digits the client drew at random.")
+    })?;
+    let (stored, new) = store::create(
+        state.pool(),
+        standing(&state)?,
+        &signed.caller().account(),
+        &client_key,
+        &name,
+        &description,
+    )
+    .await?;
+    let view = view(stored);
+    if new {
+        created(&format!("/projects/{}", view.id), view)
+    } else {
+        Ok(Json(view).into_response())
+    }
+}
+
+/// Read one project.
+///
+/// Returns the project if the caller is a member. For anyone else,
+/// and for an id that does not exist, the same 404 with the same body
+/// and headers, so the route tells nobody whether a project exists.
+#[utoipa::path(
+    get,
+    path = "/{id}",
+    tag = "projects",
+    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The project, as the caller's membership sees it.", body = ProjectViewResponse),
+        (
+            status = 400,
+            description = "`malformed`: the id is not 32 lowercase hex digits, \
+                           or the request has a query.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`not_found`: the project does not exist, or the caller \
+                           is not a member.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted this account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The request has a body.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn get_project(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Json<ProjectViewResponse>, Failure> {
+    let id = project_id(path)?;
+    no_query::<Code>(&signed)?;
+    let caller = signed.caller().account();
+    let found = store::get(state.pool(), standing(&state)?, &caller, &id).await?;
+    Ok(Json(view(found)))
+}
+
+/// Your projects.
+///
+/// The projects the caller is a member of, newest membership first,
+/// in pages.
+#[utoipa::path(
+    get,
+    path = "",
+    tag = "projects",
+    params(
+        ("cursor" = Option<String>, Query, description = "A position, as the `next_cursor` of the page before gives it. Without it, the first page."),
+        ("limit" = Option<u32>, Query, description = "How many entries a page holds at most: 1 to 100, by default 50.", minimum = 1, maximum = 100),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "One page of the caller's projects, newest membership first.", body = ProjectPage),
+        (
+            status = 400,
+            description = "`invalid_cursor`: the cursor is malformed. \
+                           `invalid_limit`: the limit is not a whole number from 1 to 100. \
+                           `malformed`: the query has another parameter, or one twice.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted this account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The request has a body.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn list_my_projects(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<ProjectPage>, Failure> {
+    let (after, limit) = page_query::<Code>(&signed, store::CURSOR_MINE)?;
+    let caller = signed.caller().account();
+    let page = store::list(state.pool(), standing(&state)?, &caller, after, limit).await?;
+    Ok(Json(ProjectPage {
+        projects: page
+            .items
+            .into_iter()
+            .map(|(id, name, role, _)| ProjectEntry {
+                id: hex(&id),
+                name,
+                role: store::role_name(role).to_owned(),
+            })
+            .collect(),
+        next_cursor: page.next,
+    }))
+}

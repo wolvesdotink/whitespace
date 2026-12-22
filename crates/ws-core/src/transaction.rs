@@ -1,0 +1,80 @@
+//! The transactions a module's store runs in, begun for a caller.
+//!
+//! The isolation level is set in each transaction, so it does not depend on
+//! the settings of the server.
+
+use sqlx::{PgPool, Postgres, Transaction};
+use ws_protocol::AccountId;
+
+use crate::{AccountStanding, Failure, RefusalCode, Standing};
+
+fn deleted<C: RefusalCode>() -> Failure<C> {
+    Failure::refuse(C::ACCOUNT_DELETED, "The hub deleted this account.")
+}
+
+/// Begins a writing transaction at `READ COMMITTED`.
+pub async fn begin_write(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+/// Begins a writing transaction for `caller`, with its account locked
+/// against deletion until the end. Refuses a deleted caller.
+pub async fn begin_write_as<C: RefusalCode>(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+) -> Result<Transaction<'static, Postgres>, Failure<C>> {
+    let mut tx = begin_write(pool).await?;
+    let standings = standing
+        .lock_standing(&mut tx, std::slice::from_ref(caller))
+        .await?;
+    if standings.contains(&Standing::Deleted) {
+        return Err(deleted());
+    }
+    Ok(tx)
+}
+
+/// Begins a writing transaction for `caller` that acts on `other`, with
+/// both accounts locked against deletion until the end. Refuses a deleted
+/// caller, and returns the standing of `other`.
+pub async fn begin_write_on<C: RefusalCode>(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    other: &AccountId,
+) -> Result<(Transaction<'static, Postgres>, Standing), Failure<C>> {
+    let mut tx = begin_write(pool).await?;
+    let standings = standing.lock_standing(&mut tx, &[*caller, *other]).await?;
+    let [caller, other] = standings.as_slice() else {
+        return Err(Failure::Internal("a standing for each account is missing"));
+    };
+    if *caller == Standing::Deleted {
+        return Err(deleted());
+    }
+    Ok((tx, *other))
+}
+
+/// Begins a reading transaction for `caller`: every query in it sees one
+/// snapshot. Refuses a deleted caller.
+pub async fn begin_read_as<C: RefusalCode>(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+) -> Result<Transaction<'static, Postgres>, Failure<C>> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let gone = standing
+        .deleted(&mut tx, std::slice::from_ref(caller))
+        .await?;
+    if gone.is_empty() {
+        Ok(tx)
+    } else {
+        Err(deleted())
+    }
+}
