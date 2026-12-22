@@ -138,8 +138,9 @@ export function complaintUnseenOf(
 
 /**
  * What the question before the decision says: what happens to the content
- * of `kind`, that the moderator made the case's decision themselves when
- * `firstModerator`, and that it is final.
+ * of `kind`, that a reversal ends the suspension the case's decision made
+ * when it `suspended` the author, that the moderator made that decision
+ * themselves when `firstModerator`, and that it is final.
  */
 export function complaintQuestionOf(
   t: Format,
@@ -148,8 +149,11 @@ export function complaintQuestionOf(
   reversal: Reversal,
   firstModerator: boolean,
   kind: Kind,
+  suspended: boolean,
 ): string {
   const parts = [happens(t, body, party, reversal, kind)];
+  if (suspended && body.outcome === "reversed" && reversal === "lift")
+    parts.push(t("complaint.question_reversed_suspension", { kind }));
   if (firstModerator) parts.push(t("complaint.question_first"));
   parts.push(t("complaint.question_once"));
   return parts.join(" ");
