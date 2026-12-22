@@ -7,12 +7,14 @@ import {
   commentProblemCodes,
   costProblemCodes,
   mediaProblemCodes,
+  messagingProblemCodes,
   moderationProblemCodes,
   notificationProblemCodes,
   opsActionProblemCodes,
   opsProblemCodes,
   opsReadProblemCodes,
   organisationProblemCodes,
+  paymentProblemCodes,
   postProblemCodes,
   projectProblemCodes,
   staffProblemCodes,
@@ -22,13 +24,13 @@ import {
 const repo = join(__dirname, "..", "..", "..");
 
 /**
- * The codes of the `as_str` match of an error module, in its order: the
- * first one, or the first after `after`.
+ * The codes of the match in the function `name` of an error module, in its
+ * order: the first such function, or the first after `after`.
  */
-function codesOf(path: string, after = ""): string[] {
+function codesOf(path: string, after = "", name = "as_str"): string[] {
   const text = readFileSync(join(repo, path), "utf8");
   const source = text.slice(text.indexOf(after));
-  const body = source.split("fn as_str")[1]?.split("fn ")[0] ?? "";
+  const body = source.split(`fn ${name}`)[1]?.split("fn ")[0] ?? "";
   return [...body.matchAll(/=> "([a-z_]+)"/g)].map((match) => match[1] ?? "");
 }
 
@@ -50,6 +52,7 @@ test.each([
   ["notifications", "crates/modules/notifications/src/error.rs", notificationProblemCodes],
   ["organisations", "crates/modules/organisations/src/error.rs", organisationProblemCodes],
   ["projects", "crates/modules/projects/src/error.rs", projectProblemCodes],
+  ["payments", "crates/modules/payments/src/error.rs", paymentProblemCodes],
   ["costs", "crates/modules/costs/src/error.rs", costProblemCodes],
 ] as const)("the %s codes are those of its module", (_, path, codes) => {
   const rust = codesOf(path);
@@ -64,4 +67,15 @@ test.each([
   const rust = codesOf("bins/ws-ops/src/problems.rs", `impl ${name}`);
   expect(rust.length).toBeGreaterThan(1);
   expect([...codes]).toEqual(rust);
+});
+
+test("the messaging codes are those of its module, of ws-mls and of a certificate", () => {
+  const own = codesOf("crates/modules/messaging/src/error.rs");
+  const mls = codesOf("crates/ws-mls/src/hub_group.rs", "impl HubError", "code");
+  expect(mls.length).toBeGreaterThan(1);
+  const known = [...new Set([...own, ...mls])];
+  expect(messagingProblemCodes.slice(0, known.length)).toEqual(known);
+  const certificate = codesOf("crates/ws-protocol/src/error.rs", "impl Error", "code");
+  const rest = messagingProblemCodes.slice(known.length);
+  expect(certificate.filter((code) => rest.some((known) => known === code))).toEqual(rest);
 });

@@ -47,6 +47,8 @@ impl Hub<'_> {
         .bind(&entry.id().to_bytes()[..])
         .execute(&mut *tx)
         .await?;
+        let provider = self.hosted.storage.provider_id();
+        record_at_provider(&mut tx, &provider, &[entry.id()]).await?;
         tx.commit().await?;
         let object = (entry.id(), entry.size(), entry.media_type());
         let grant = sign_grant(

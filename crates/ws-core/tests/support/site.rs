@@ -265,6 +265,15 @@ pub struct Site {
 
 impl Site {
     pub async fn with(pool: PgPool, module: impl Module) -> Self {
+        Self::with_state(pool, module, |state| state).await
+    }
+
+    /// The same with what else the module takes from the state.
+    pub async fn with_state(
+        pool: PgPool,
+        module: impl Module,
+        add: impl FnOnce(AppState) -> AppState,
+    ) -> Self {
         let name = module.name();
         let mut registry = ModuleRegistry::new();
         registry.register(module).unwrap();
@@ -278,7 +287,7 @@ impl Site {
             .with_account_exports(registry.account_exports());
         let (router, _openapi) = registry.router().split_for_parts();
         Self {
-            router: router.with_state(state),
+            router: router.with_state(add(state)),
             pool,
             registry: Arc::new(registry),
             name,

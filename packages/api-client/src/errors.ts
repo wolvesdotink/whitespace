@@ -403,6 +403,7 @@ export const mediaProblemCodes = [
   "storage_full",
   "manifest_deleted",
   "manifest_not_found",
+  "not_found",
   "manifest_in_use",
   "hosted_storage_off",
   "unavailable",
@@ -730,7 +731,25 @@ export const organisationProblemCodes = [
 /** A `code` of the organisations module, for `/organisations/...`. */
 export type OrganisationProblemCode = (typeof organisationProblemCodes)[number];
 
-/** Codes the messaging module returns. */
+/**
+ * Every `code` of the hub's payments module for an account, in the order of
+ * `crates/modules/payments/src/error.rs`, checked against it by a test.
+ */
+export const paymentProblemCodes = [
+  "malformed",
+  "account_deleted",
+  "payments_off",
+  "words_outdated",
+  "country_not_supported",
+  "country_fixed",
+  "not_started",
+  "provider_unavailable",
+] as const;
+
+/** A `code` of the payments module, for `/payments/onboarding...`. */
+export type PaymentProblemCode = (typeof paymentProblemCodes)[number];
+
+/** Codes the messaging module returns: its own, those of `ws-mls`, those of a certificate. */
 export const messagingProblemCodes = [
   "malformed",
   "account_deleted",
@@ -738,6 +757,25 @@ export const messagingProblemCodes = [
   "batch_too_large",
   "device_package_limit_reached",
   "too_many_devices",
+  "direct_chat_full",
+  "not_reachable",
+  "welcome_not_found",
+  "over_limit",
+  "epoch_conflict",
+  "forbidden_proposal",
+  "stale_epoch",
+  "future_epoch",
+  "group_full",
+  "not_a_member",
+  "post_quantum_guard",
+  "unknown_version",
+  "unknown_critical_extension",
+  "unsupported_algorithm",
+  "wrong_structure_type",
+  "wrong_signer",
+  "bad_signature",
+  "not_yet_valid",
+  "wrong_account",
 ] as const;
 
 /** A `code` of the messaging module, for `/messaging/...`. */

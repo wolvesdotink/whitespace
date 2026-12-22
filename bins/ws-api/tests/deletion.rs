@@ -116,12 +116,42 @@ struct Filled {
     post_ids: Vec<String>,
 }
 
+/// The rows of a direct chat of two devices of `gone` with `other`. They
+/// stand in for a real one, which only an MLS client can make. The state
+/// stands for a tree, which names the account.
+async fn direct_chat(pool: &PgPool, gone: &Device, second: &Device, other: &Device) {
+    sqlx::query(
+        "INSERT INTO messaging.groups (group_id, epoch, direct, state) \
+         VALUES (sha256($1), 1, ARRAY[$1, $2], $1)",
+    )
+    .bind(&gone.account.as_bytes()[..])
+    .bind(&other.account.as_bytes()[..])
+    .execute(pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    for device in [gone, second, other] {
+        for rows in [
+            "INSERT INTO messaging.members (group_id, account, device_key_id) \
+             SELECT group_id, $1, $2 FROM messaging.groups",
+            "INSERT INTO messaging.queues (account, device_key_id) VALUES ($1, $2)",
+        ] {
+            sqlx::query(rows)
+                .bind(&device.account.as_bytes()[..])
+                .bind(&KeyId::of(device.key.verifying_key()).as_bytes()[..])
+                .execute(pool)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+    }
+}
+
 /// Fills every module with data of one account, and some of another
 /// account that refers to it.
 async fn fill(setup: &Setup) -> Filled {
     let gone = setup.device().await;
     let other = setup.device().await;
     let second = setup.second_device(&gone).await;
+    direct_chat(setup.state.pool(), &gone, &second, &other).await;
     setup.revoke(&second).await;
     let path = format!("/social/following/{}", hex(other.account.as_bytes()));
     assert_status(&setup.call(&gone, "PUT", &path).await, StatusCode::CREATED);
@@ -211,6 +241,15 @@ async fn fill(setup: &Setup) -> Filled {
     )
     .bind(&gone.account.as_bytes()[..])
     .bind(&KeyId::of(gone.key.verifying_key()).as_bytes()[..])
+    .execute(setup.state.pool())
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    // It set up to receive money. This hub has no payment provider.
+    sqlx::query(
+        "INSERT INTO payments.payees (account, stated_at, words, country, connected_account) \
+         VALUES ($1, 0, 1, 'DE', 'acct_1')",
+    )
+    .bind(&gone.account.as_bytes()[..])
     .execute(setup.state.pool())
     .await
     .unwrap_or_else(|err| panic!("{err}"));
@@ -648,6 +687,10 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
     assert_eq!(status.json()["complete"], true, "{:?}", status.body);
     let deleted_at = status.json()["deleted_at"].as_i64().unwrap_or(-1);
     assert_retained(&pool, gone, deleted_at).await;
+    let queue = setup.call(other, "GET", "/messaging/queue").await.json();
+    let entries = queue["entries"].as_array().cloned().unwrap_or_default();
+    let kinds: Vec<&Value> = entries.iter().map(|entry| &entry["kind"]).collect();
+    assert_eq!(kinds, ["device_revoked", "account_deleted"]);
 
     // The provider keeps the ids of the account's grants, without the
     // account, until each grant's expiry plus the clock skew: the
@@ -662,6 +705,11 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         (
             "identity.retired_keys.key_id",
             &["first device key id", "second device key id"],
+        ),
+        ("messaging.groups.state", &["account id"]),
+        (
+            "messaging.messages.data",
+            &["account id", "second device key id"],
         ),
         ("moderation.cases.content_id", &["kept post id"]),
         ("profiles.handles.handle", &["handle"]),
@@ -733,6 +781,11 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         (
             "identity.retired_keys.key_id",
             &["first device key id", "second device key id"],
+        ),
+        ("messaging.groups.state", &["account id"]),
+        (
+            "messaging.messages.data",
+            &["account id", "second device key id"],
         ),
         ("moderation.cases.content_id", &["kept post id"]),
         ("storage.ended_accounts.account", &["account id"]),
@@ -824,7 +877,9 @@ async fn the_export_bundles_every_module(pool: PgPool) {
             "moderation",
             "notifications",
             "organisations",
-            "projects"
+            "projects",
+            "messaging",
+            "payments"
         ])
     );
     let end = &lines[lines.len() - 1];
@@ -860,6 +915,8 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         ("stories", "deleted_story"),
         ("moderation", "report"),
         ("notifications", "notification"),
+        ("payments", "recipient"),
+        ("messaging", "group"),
     ]
     .into_iter()
     .map(|(section, kind)| (section.to_owned(), kind.to_owned()))
@@ -876,6 +933,14 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         json!({"kind": "report_decided", "report_id": "0d".repeat(16)}),
     ];
     assert_eq!(notifications, about.iter().map(Value::to_string).collect());
+    // The direct chat, with whom, and both devices that have a leaf in it.
+    let group = records.iter().find(|r| r["section"] == "messaging");
+    let group = &group.unwrap_or(&Value::Null)["data"];
+    assert_eq!(
+        group["other_accounts"],
+        json!([hex(filled.other.account.as_bytes())])
+    );
+    assert_eq!(group["device_key_ids"].as_array().map(Vec::len), Some(2));
     // The sections come in the header's order.
     let order: Vec<&str> = records
         .iter()
@@ -894,6 +959,8 @@ async fn the_export_bundles_every_module(pool: PgPool) {
             "stories",
             "moderation",
             "notifications",
+            "messaging",
+            "payments",
         ]
         .iter()
         .position(|s| *s == section)
@@ -901,13 +968,37 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     sorted.sort_by_key(|section| rank(section));
     assert_eq!(order, sorted);
     // Another account appears only as the other end of a follow or of a
-    // like of the account's post.
+    // like of the account's post, and beside the account in a group.
     let other = hex(filled.other.account.as_bytes());
     for record in records {
         if record["data"].to_string().contains(&other) {
-            assert_eq!(record["section"], "social", "{record}");
+            let section = record["section"].as_str().unwrap_or_default();
+            assert!(["social", "messaging"].contains(&section), "{record}");
         }
     }
+
+    // Nobody is named in a group that no device of the account follows.
+    sqlx::query("UPDATE messaging.members SET fell_behind = TRUE WHERE account = $1")
+        .bind(&gone.account.as_bytes()[..])
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let (_, bundle) = setup.export(gone).await;
+    let bundle = String::from_utf8(bundle.unwrap_or_default()).unwrap_or_default();
+    assert!(bundle.contains("\"other_accounts\":[]"), "{bundle}");
+
+    // The other account's export names it no more once it is deleted, also
+    // before the event of the deletion arrives.
+    let body = deletion_body(&setup, gone);
+    let deletion = request("POST", &deletion_path(gone), body, None);
+    assert_status(&setup.send(deletion).await, StatusCode::ACCEPTED);
+    let (_, bundle) = setup.export(&filled.other).await;
+    let bundle = String::from_utf8(bundle.unwrap_or_default()).unwrap_or_default();
+    let group = bundle
+        .lines()
+        .find(|line| line.contains("\"section\":\"messaging\""));
+    let group = group.unwrap_or_default();
+    assert!(group.contains("\"other_accounts\":[]"), "{group}");
 }
 
 /// Another account's own text stays when it quotes the deleted account,
