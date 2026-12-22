@@ -12,7 +12,10 @@
     "ios": {
       "bundleIdentifier": "ink.wolves.whitespace",
       "supportsTablet": true,
-      "infoPlist": { "UIStatusBarStyle": "UIStatusBarStyleLightContent" }
+      "infoPlist": {
+        "UIStatusBarStyle": "UIStatusBarStyleLightContent",
+        "UIViewControllerBasedStatusBarAppearance": false
+      }
     },
     "androidStatusBar": { "barStyle": "light-content" },
     "android": {
