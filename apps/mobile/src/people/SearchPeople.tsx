@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
-import { type FocusTarget, focus } from "../components/focus";
+import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
@@ -61,11 +61,12 @@ export function SearchPeople({ api }: { api: AccountApi }) {
   const abortRef = useRef<AbortController | null>(null);
   const genRef = useRef(0);
 
-  // "Show more" left the screen while its page was read, so focus would
-  // fall to the page's start: it goes to the row the page names.
+  // "Show more" left the screen while its page was read, so focus fell to
+  // the page's start: it goes to the row the page names. Focus that the
+  // person moved elsewhere meanwhile stays where they put it.
   const landing = list.kind === "done" ? list.landing : null;
   useEffect(() => {
-    if (landing !== null) focus(focusRef.current);
+    if (landing !== null) refocus(focusRef.current);
   }, [landing]);
 
   /** Ends the request in flight: an aborted read is no problem to show, and its answer is dropped. */

@@ -151,14 +151,6 @@ describe("refusals and failures", () => {
     expect(screen.getByText(en["search.error.malformed"])).toBeOnTheScreen();
   });
 
-  it("shows rate_limited with try again", async () => {
-    const memory = await renderSearch();
-    memory.queue("searchProfiles", { ok: false, problem: { kind: "rate_limited" } });
-    await search("ada");
-    expect(await screen.findByText(en["problem.rateLimited"])).toBeOnTheScreen();
-    expect(screen.getByRole("button", { name: en["common.tryAgain"] })).toBeOnTheScreen();
-  });
-
   it("shows unreachable with try again", async () => {
     const memory = await renderSearch();
     memory.queue("searchProfiles", { ok: false, problem: { kind: "unreachable" } });

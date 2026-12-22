@@ -40,7 +40,11 @@ async function press(name: string) {
       (element) => element.textContent === name,
     );
     if (found !== undefined) {
-      await act(async () => found.click());
+      // A person's press focuses the button, so focus falls to the page when the button leaves.
+      await act(async () => {
+        found.focus();
+        found.click();
+      });
       for (let settle = 0; settle < 10; settle += 1) await act(async () => {});
       return;
     }
