@@ -5284,7 +5284,7 @@
           "moderation"
         ],
         "summary": "One case with its reports. Requires `moderate`.",
-        "description": "Each report shows its category, ground, explanation and the time the\nhub received it, and for an `illegal` report the name and email address\nthe reporter gave. No report names the reporter's account. The case\nnames the content; read the post through the routes that serve it to\neveryone. Every read writes an entry `case_read` to the staff log.",
+        "description": "Each report shows its category, ground, explanation and the time the\nhub received it, and for an `illegal` report the name and email address\nthe reporter gave. No report names the reporter's account. The case\nnames the content; the routes below this one read it. Every read writes an entry `case_read` to the staff log.",
         "operationId": "get_case",
         "parameters": [
           {
@@ -15983,7 +15983,7 @@
               "string",
               "null"
             ],
-            "description": "The post id, 66 lowercase hex digits: the post, or the post the\ncomment stands under. Read the post through `GET /posts/{post_id}`\nand the comment through `GET /moderation/cases/{case_id}/comment`.\nAbsent for a story and a profile, whose words a moderator reads\nthrough `GET /moderation/cases/{case_id}/profile`."
+            "description": "The post id, 66 lowercase hex digits: the post, or the post the\ncomment stands under. Read a reported post through\n`GET /moderation/cases/{case_id}/post`, a comment through\n`GET /moderation/cases/{case_id}/comment` and the post above it\nthrough `GET /posts/{post_id}`.\nAbsent for a story and a profile, whose words a moderator reads\nthrough `GET /moderation/cases/{case_id}/profile`."
           },
           "story_id": {
             "type": [

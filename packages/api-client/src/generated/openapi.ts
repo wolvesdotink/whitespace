@@ -1341,8 +1341,7 @@ export interface paths {
          * @description Each report shows its category, ground, explanation and the time the
          *     hub received it, and for an `illegal` report the name and email address
          *     the reporter gave. No report names the reporter's account. The case
-         *     names the content; read the post through the routes that serve it to
-         *     everyone. Every read writes an entry `case_read` to the staff log.
+         *     names the content; the routes below this one read it. Every read writes an entry `case_read` to the staff log.
          */
         get: operations["get_case"];
         put?: never;
@@ -3920,8 +3919,10 @@ export interface components {
             kind: components["schemas"]["ContentKind"];
             /**
              * @description The post id, 66 lowercase hex digits: the post, or the post the
-             *     comment stands under. Read the post through `GET /posts/{post_id}`
-             *     and the comment through `GET /moderation/cases/{case_id}/comment`.
+             *     comment stands under. Read a reported post through
+             *     `GET /moderation/cases/{case_id}/post`, a comment through
+             *     `GET /moderation/cases/{case_id}/comment` and the post above it
+             *     through `GET /posts/{post_id}`.
              *     Absent for a story and a profile, whose words a moderator reads
              *     through `GET /moderation/cases/{case_id}/profile`.
              */
