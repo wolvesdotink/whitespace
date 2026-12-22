@@ -29,12 +29,12 @@ chmod 711 /etc/whitespace
 [ ! -d /etc/whitespace/certificates ] || chmod -R a+rX /etc/whitespace/certificates /etc/whitespace/providers.json
 
 # --- Packages: Ubuntu's, and two projects' own repositories -----------------
-apt-get update -q
 packages=(nftables unattended-upgrades curl jq openssl ca-certificates)
-# Each repository once: a renewed certificate or the way back must not wait
-# for somebody's server.
+# Each repository and package once: a renewed certificate or the way back must
+# not wait for somebody's server.
 if has database; then
   if [ ! -f /etc/apt/sources.list.d/pgdg.sources ]; then
+    apt-get update -q
     apt-get install -qy postgresql-common
     mkdir -p /etc/postgresql-common/createcluster.d
     echo "create_main_cluster = false" >/etc/postgresql-common/createcluster.d/whitespace.conf
@@ -44,6 +44,7 @@ if has database; then
 fi
 if has hub; then
   if [ ! -f /etc/apt/keyrings/caddy.gpg ]; then
+    apt-get update -q
     apt-get install -qy curl gpg
     curl --proto '=https' -sSfL https://dl.cloudsmith.io/public/caddy/stable/gpg.key -o /tmp/caddy.asc
     echo "783dfee04b19e851a928cd87b34710213ebbe7628f98d9f34595ab83be578c00  /tmp/caddy.asc" | sha256sum --check --quiet
@@ -52,11 +53,14 @@ if has hub; then
   fi
   echo "deb [signed-by=/etc/apt/keyrings/caddy.gpg] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main" \
     >/etc/apt/sources.list.d/caddy.list
-  apt-get update -q
   packages+=(caddy restic openssh-client)
 fi
 # What is there stays as it is: unattended-upgrades updates it.
-apt-get install -qy --no-upgrade "${packages[@]}"
+installed=$(dpkg-query -W -f '${db:Status-Abbrev}\n' "${packages[@]}" 2>/dev/null | grep -c '^ii' || true)
+if [ "$installed" != ${#packages[@]} ]; then
+  apt-get update -q
+  apt-get install -qy --no-upgrade "${packages[@]}"
+fi
 cat >/etc/apt/apt.conf.d/52whitespace <<'EOF'
 Unattended-Upgrade::Origins-Pattern { "site=apt.postgresql.org"; "site=dl.cloudsmith.io"; };
 EOF
@@ -93,6 +97,11 @@ if has database; then
   install -m 640 -o root -g postgres /etc/whitespace/{pgbackrest.conf,backup.known_hosts,backup.key.pub} /etc/pgbackrest/
   install -m 400 -o postgres /etc/whitespace/backup.key /etc/pgbackrest/
   ln -sfn /etc/pgbackrest/pgbackrest.conf /etc/pgbackrest.conf
+  # A rebuilt server with its old volume: pg_createcluster may refuse what
+  # lies there, and the restore replaces it anyway.
+  if [ -n "${RESTORE:-}" ] && [ ! -d /etc/postgresql/19/main ] && [ -e /srv/whitespace/postgres ]; then
+    mv /srv/whitespace/postgres "/srv/whitespace/postgres.replaced-$(date +%s)"
+  fi
   [ -e /srv/whitespace/postgres ] || new=1
   [ -d /etc/postgresql/19/main ] || pg_createcluster 19 main --locale C.UTF-8 -d /srv/whitespace/postgres
   cat >/etc/postgresql/19/main/conf.d/whitespace.conf <<EOF

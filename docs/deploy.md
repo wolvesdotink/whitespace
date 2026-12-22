@@ -205,9 +205,11 @@ The same command fills a new, empty server. After `tofu apply` has made it, copy
 
 ```sh
 # database server, if it was lost
-RESTORE=1 whitespace-*/deploy/setup.sh database
+tar xzf whitespace-<version>.tar.gz
+RESTORE=1 whitespace-<version>/deploy/setup.sh database
 # hub server, if it or its volume was lost
-RESTORE=1 whitespace-*/deploy/setup.sh hub worker
+tar xzf whitespace-<version>.tar.gz
+RESTORE=1 whitespace-<version>/deploy/setup.sh hub worker
 ```
 
 If both were lost, start with the database. Switch the old database server off first if it still runs: two servers must not write to one backup.

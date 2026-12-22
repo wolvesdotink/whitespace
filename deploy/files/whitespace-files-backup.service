@@ -16,4 +16,6 @@ ExecStartPre=/bin/sh -c 'restic cat config >/dev/null 2>&1 || restic init'
 ExecStart=/usr/bin/restic backup --quiet --exclude /srv/whitespace/files/staging /srv/whitespace/files
 # As long as the database's backups, see docs/deploy.md. --max-unused 0: by
 # default a deleted photo stays while unused data is below 5% of the whole.
-ExecStart=/usr/bin/restic forget --quiet --keep-within 14d --prune --max-unused 0
+# Grouped by path alone: a server with another name must not keep the
+# snapshots of the one before.
+ExecStart=/usr/bin/restic forget --quiet --group-by paths --keep-within 14d --prune --max-unused 0
