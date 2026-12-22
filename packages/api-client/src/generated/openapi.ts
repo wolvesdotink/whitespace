@@ -934,6 +934,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/messaging/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a group.
+         * @description Takes epoch 0 of a new MLS group with its first commit and welcome, all
+         *     or nothing (messaging section 7.3). A group created with two accounts is
+         *     a direct chat. The commit goes into the queue of the calling device, the
+         *     welcome into that of each added one. A creation sent twice is refused
+         *     with `epoch_conflict`, and the commit in the queue shows that the first
+         *     one counted.
+         */
+        post: operations["create_group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/messaging/groups/{group}/commits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Commit to a group.
+         * @description Takes a commit with its welcome as the transition of the group to its
+         *     next epoch (messaging section 8.2). The hub takes one commit per epoch.
+         *     The commit goes into the queue of every member device, the calling one
+         *     included, and the welcome into that of each added one. After
+         *     `epoch_conflict`, or without an answer, the queue shows which commit
+         *     counted.
+         */
+        post: operations["commit_to_group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/messaging/groups/{group}/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Leave a group.
+         * @description Takes one Remove proposal for each leaf of the caller's account (messaging
+         *     section 7.8). They go into the queue of every other device of the group.
+         *     From then on the hub takes nothing from the account for this group, a
+         *     second leave included, and the next commit has to remove its leaves. The
+         *     hub deletes a group in which nobody else is left.
+         */
+        post: operations["leave_group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/messaging/key-packages": {
         parameters: {
             query?: never;
@@ -983,6 +1057,74 @@ export interface paths {
          *     the same empty list with 200.
          */
         get: operations["fetch_key_packages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/messaging/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read your queue.
+         * @description Returns the oldest entries of the calling device's queue, at most 100 and
+         *     about 2 MiB. They stay until the device acknowledges them or 30 days
+         *     passed. The hub does not record that the device asked.
+         */
+        get: operations["read_queue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/messaging/queue/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Acknowledge entries.
+         * @description Deletes the entries of the calling device's queue up to and including
+         *     `number`. The device stores what it made of them first, because a message
+         *     cannot be decrypted twice (messaging section 8.3). Asking again changes
+         *     nothing.
+         */
+        delete: operations["acknowledge"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/messaging/queue/{number}/tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the tree for a welcome.
+         * @description Returns the ratchet tree of the epoch that the welcome with this number in
+         *     the calling device's queue leads to. It is there as long as the welcome
+         *     waits. The device compares its hash with the one in the welcome before it
+         *     acknowledges the welcome (messaging section 8.6).
+         */
+        get: operations["welcome_tree"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3103,6 +3245,16 @@ export interface components {
          * @enum {string}
          */
         CommentState: "waiting" | "published" | "rephrase" | "held" | "unreviewable" | "hidden";
+        /** @description A commit with its welcome. */
+        CommitInput: {
+            /** @description The commit, an MLS `PublicMessage` in base64url without padding. */
+            commit: string;
+            /**
+             * @description The welcome for every device the commit adds, without the ratchet
+             *     tree. Absent if it adds none.
+             */
+            welcome?: string | null;
+        };
         /**
          * @description Whether the person who reads a decision can contest it through the
          *     platform (article 20 of the Digital Services Act). Out-of-court
@@ -3426,6 +3578,16 @@ export interface components {
              * @description How many accounts the caller may follow at most: 5,000.
              */
             following_limit: number;
+        };
+        /** @description The body of `POST /messaging/groups`. */
+        CreateGroupInput: components["schemas"]["CommitInput"] & {
+            /**
+             * @description The signed `GroupInfo` of epoch 0 as an `MLSMessage`, without the
+             *     `external_pub` extension, in base64url without padding.
+             */
+            group_info: string;
+            /** @description The ratchet tree of epoch 0, in base64url without padding. */
+            tree: string;
         };
         /** @description The body of `POST /organisations`. */
         CreateInput: {
@@ -3818,6 +3980,16 @@ export interface components {
          * @enum {string}
          */
         Ground: "illegal" | "guideline";
+        /** @description A group after a commit. */
+        GroupEpoch: {
+            /**
+             * Format: int64
+             * @description The epoch the commit led to.
+             */
+            epoch: number;
+            /** @description The group id, 64 hex digits. */
+            group_id: string;
+        };
         /** @description The body of a successful health check. */
         Health: {
             /**
@@ -3913,6 +4085,14 @@ export interface components {
              *     ascending order of key id, in base64url without padding.
              */
             answers: string[];
+        };
+        /** @description The body of `POST /messaging/groups/{group}/leave`. */
+        LeaveInput: {
+            /**
+             * @description A Remove proposal for each leaf of the caller's account, each an MLS
+             *     `PublicMessage` in base64url without padding.
+             */
+            proposals: string[];
         };
         /** @description Whether the caller likes a post. */
         LikeView: {
@@ -5140,6 +5320,41 @@ export interface components {
              */
             publication: string;
         };
+        /** @description One entry of the calling device's queue. */
+        QueueEntry: {
+            /**
+             * @description The MLS message in base64url without padding. For `device_revoked` the
+             *     32 bytes of the id of the device key, and for `account_deleted` the 16
+             *     bytes of the account id, in the same encoding.
+             */
+            data: string;
+            /** @description The group it belongs to, 64 hex digits. */
+            group_id: string;
+            /** @description What the entry holds. */
+            kind: components["schemas"]["EntryKind"];
+            /**
+             * Format: int64
+             * @description The number of the entry. It rises along the queue.
+             */
+            number: number;
+            /**
+             * Format: int64
+             * @description When the hub received it, in seconds since the Unix epoch by the hub
+             *     clock.
+             */
+            received_at: number;
+        };
+        /** @description The response of `GET /messaging/queue`. */
+        QueuePage: {
+            /** @description The oldest entries, in order. Empty when nothing waits. */
+            entries: components["schemas"]["QueueEntry"][];
+            /**
+             * @description The groups for which the hub dropped entries of this device, 64 hex
+             *     digits each. The device has to be added to them again (messaging
+             *     section 7.7).
+             */
+            fell_behind: string[];
+        };
         /**
          * @description How far a decision reaches.
          * @enum {string}
@@ -5561,6 +5776,14 @@ export interface components {
             days: components["schemas"]["UsageDay"][];
             /** @description The `before` of the next page, or null on the last page. */
             next_before?: string | null;
+        };
+        /** @description The response of `GET /messaging/queue/{number}/tree`. */
+        WelcomeTree: {
+            /**
+             * @description The ratchet tree in the form of RFC 9420, section 12.4.3.3, in
+             *     base64url without padding.
+             */
+            tree: string;
         };
         /**
          * @description One of the caller's comments that a moderator removed, as only its
@@ -8220,6 +8443,298 @@ export interface operations {
             };
         };
     };
+    create_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateGroupInput"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupEpoch"];
+                };
+            };
+            /** @description `malformed` or `over_limit`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_reachable`, naming an account, or `not_a_member` for a revoked device. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A leaf, a certificate or a proposal is refused; the code says why. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `group_create`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    commit_to_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group id, 64 hex digits. */
+                group: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommitInput"];
+            };
+        };
+        responses: {
+            /** @description Accepted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupEpoch"];
+                };
+            };
+            /** @description `malformed` or `over_limit`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_a_member`, also when there is no such group, or `not_reachable`, naming an account. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `epoch_conflict`, `future_epoch`, `group_full` or `direct_chat_full`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A leaf, a certificate or a proposal is refused; the code says why. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `group_commit`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    leave_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group id, 64 hex digits. */
+                group: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaveInput"];
+            };
+        };
+        responses: {
+            /** @description The account left. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`, also for fewer or more proposals than the account has leaves, or `over_limit`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_a_member`, also when the account left before or there is no such group. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `epoch_conflict` or `future_epoch`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden_proposal` or `bad_signature`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `group_commit`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     count_key_packages: {
         parameters: {
             query?: never;
@@ -8497,6 +9012,214 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_package_fetch`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_queue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The oldest entries, possibly none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueuePage"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `message_queue`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    acknowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The number of the last entry the device processed. */
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `message_queue`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    welcome_tree: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The number of the welcome. */
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tree. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WelcomeTree"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `welcome_not_found`: the device acknowledged the welcome, a later commit overtook it, or the entry is none. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `message_queue`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

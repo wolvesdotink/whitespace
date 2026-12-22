@@ -718,7 +718,7 @@ export const organisationProblemCodes = [
 /** A `code` of the organisations module, for `/organisations/...`. */
 export type OrganisationProblemCode = (typeof organisationProblemCodes)[number];
 
-/** Codes the messaging module returns. */
+/** Codes the messaging module returns: its own, those of `ws-mls`, those of a certificate. */
 export const messagingProblemCodes = [
   "malformed",
   "account_deleted",
@@ -726,6 +726,25 @@ export const messagingProblemCodes = [
   "batch_too_large",
   "device_package_limit_reached",
   "too_many_devices",
+  "direct_chat_full",
+  "not_reachable",
+  "welcome_not_found",
+  "over_limit",
+  "epoch_conflict",
+  "forbidden_proposal",
+  "stale_epoch",
+  "future_epoch",
+  "group_full",
+  "not_a_member",
+  "post_quantum_guard",
+  "unknown_version",
+  "unknown_critical_extension",
+  "unsupported_algorithm",
+  "wrong_structure_type",
+  "wrong_signer",
+  "bad_signature",
+  "not_yet_valid",
+  "wrong_account",
 ] as const;
 
 /** A `code` of the messaging module, for `/messaging/...`. */
