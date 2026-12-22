@@ -120,6 +120,8 @@ classes! {
     ProfileWrite = "profile_write",
     /// Signed reads of the caller's own records.
     AccountRead = "account_read",
+    /// Registering where the hub wakes the caller's device.
+    PushTarget = "push_target",
     /// Following, unfollowing and removing followers.
     Follow = "follow",
     /// Blocking an account and taking the block back.
@@ -209,6 +211,7 @@ impl LimitClass {
             | LimitClass::AccountExport
             | LimitClass::ProfileWrite
             | LimitClass::AccountRead
+            | LimitClass::PushTarget
             | LimitClass::Follow
             | LimitClass::Block
             | LimitClass::Like
@@ -290,6 +293,7 @@ impl LimitClass {
             // `Health` on what no account signs.
             LimitClass::DeviceKeys
             | LimitClass::OwnKeys
+            | LimitClass::PushTarget
             | LimitClass::AccountExport
             | LimitClass::AccountRead
             | LimitClass::Feed

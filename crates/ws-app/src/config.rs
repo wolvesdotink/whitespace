@@ -3,15 +3,19 @@
 //! The types and the shared settings live in [`ws_process::config`] and are
 //! re-exported here, so every binary reaches them through the same path.
 //! This module adds the settings of the comment reviewer, which only the
-//! worker reads.
+//! worker reads, and those of web push, which both processes read.
 
 pub use ws_process::config::*;
 
 use ws_reviewer_http::{HttpReviewer, InvalidSetting};
+use ws_web_push::WebPush;
+use zeroize::Zeroizing;
 
 const REVIEWER_URL: &str = "WS_REVIEWER_URL";
 const REVIEWER_MODEL: &str = "WS_REVIEWER_MODEL";
 const REVIEWER_TOKEN: &str = "WS_REVIEWER_TOKEN";
+const WEB_PUSH_KEY: &str = "WS_WEB_PUSH_KEY";
+const WEB_PUSH_CONTACT: &str = "WS_WEB_PUSH_CONTACT";
 
 /// The comment reviewer that `WS_REVIEWER_URL`, `WS_REVIEWER_MODEL` and
 /// `WS_REVIEWER_TOKEN` name, or `None` without `WS_REVIEWER_URL`, so that
@@ -43,6 +47,46 @@ pub fn comment_reviewer(vars: &Vars<'_>) -> Result<Option<HttpReviewer>, ConfigE
                 reason: err.to_string(),
             }
         })
+}
+
+/// The sender of web pushes with the key and the contact that
+/// `WS_WEB_PUSH_KEY` and `WS_WEB_PUSH_CONTACT` name, or `None` without
+/// either, so that no browser registers. The worker sends with it, the API
+/// server checks endpoints with it and names its public key.
+///
+/// # Errors
+///
+/// If one is set without the other, the key is not 64 lowercase hex digits
+/// of a private key of P-256, or the contact is not a `mailto:` or
+/// `https://` address. No error quotes the key.
+pub fn web_push(vars: &Vars<'_>) -> Result<Option<WebPush>, ConfigError> {
+    let refused = |var, reason: &str| ConfigError {
+        var,
+        reason: reason.to_owned(),
+    };
+    let key = vars.get(WEB_PUSH_KEY).map(Zeroizing::new);
+    let (key, contact) = match (key, vars.get(WEB_PUSH_CONTACT)) {
+        (None, None) => return Ok(None),
+        (Some(key), Some(contact)) => (key, contact),
+        (Some(_), None) => {
+            let reason = "is not set, and the push services ask for it";
+            return Err(refused(WEB_PUSH_CONTACT, reason));
+        }
+        (None, Some(_)) => {
+            let reason = "is not set, and WS_WEB_PUSH_CONTACT is";
+            return Err(refused(WEB_PUSH_KEY, reason));
+        }
+    };
+    let key = ws_core::parse_hex(key.as_bytes())
+        .map(Zeroizing::new)
+        .ok_or_else(|| refused(WEB_PUSH_KEY, "is not 64 lowercase hex digits"))?;
+    WebPush::new(&key, &contact).map(Some).map_err(|err| {
+        let var = match err {
+            ws_web_push::InvalidSetting::Key => WEB_PUSH_KEY,
+            ws_web_push::InvalidSetting::Contact => WEB_PUSH_CONTACT,
+        };
+        refused(var, &err.to_string())
+    })
 }
 
 #[cfg(test)]
@@ -111,6 +155,30 @@ mod tests {
                 !shown.contains("hunter2") && !shown.contains("t0ken"),
                 "{shown}"
             );
+        }
+    }
+
+    #[test]
+    fn reads_web_push_and_refuses_a_part_of_it_or_a_bad_key() {
+        let (key, zero) = ("07".repeat(32), "00".repeat(32));
+        let (key, contact) = (Some(key.as_str()), Some("mailto:push@example.org"));
+        let sender = |key: Option<&str>, contact: Option<&str>| {
+            let named = [(WEB_PUSH_KEY, key), (WEB_PUSH_CONTACT, contact)];
+            let set = named.into_iter().filter_map(|(name, v)| Some((name, v?)));
+            web_push(&vars(&set.collect::<Vec<_>>()))
+        };
+        assert!(matches!(sender(None, None), Ok(None)));
+        assert!(matches!(sender(key, contact), Ok(Some(_))));
+        for (key, contact, var) in [
+            (key, None, WEB_PUSH_CONTACT),
+            (key, Some("me"), WEB_PUSH_CONTACT),
+            (None, contact, WEB_PUSH_KEY),
+            (Some("0707"), contact, WEB_PUSH_KEY),
+            (Some(zero.as_str()), contact, WEB_PUSH_KEY),
+        ] {
+            let err = sender(key, contact).expect_err(var);
+            assert_eq!(err.var, var);
+            assert!(!err.to_string().contains("0707"), "{err}");
         }
     }
 

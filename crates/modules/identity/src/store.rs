@@ -744,7 +744,8 @@ pub(crate) async fn account_creation(
 /// Records a device key for an existing account and accepts `request`, the
 /// enrolment request of section 10.8 signed by that key. `root_key` is the
 /// one that signed the certificate. Returns the recorded device and whether
-/// this call recorded it.
+/// this call recorded it, in which case it published
+/// [`ws_core::AccountKeysChanged`] too.
 ///
 /// A key that already acts for this account keeps the certificate recorded
 /// first. Then `request` is a retry, and it is accepted like any signed
@@ -786,6 +787,10 @@ pub(crate) async fn add_device(
     }
     if created {
         stamp_device(&mut tx, &device.key_id, clock).await?;
+        let changed = ws_core::AccountKeysChanged::new(account, &device.key_id);
+        ws_core::publish(&mut tx, &changed)
+            .await
+            .map_err(unpublished)?;
     }
     if let Err(refusal) = record_nonce(&mut tx, request, clock).await? {
         // Only a retry can get here: a new key has no records.
@@ -1138,7 +1143,11 @@ pub(crate) async fn record_revocation(
             .bind(&key_id.as_bytes()[..])
             .execute(&mut *tx)
             .await?;
-        ws_core::publish(&mut tx, &ws_core::DeviceRevoked::new(account, key_id))
+        let revoked = ws_core::DeviceRevoked {
+            signed_out: kind == RevocationKind::SignOut,
+            ..ws_core::DeviceRevoked::new(account, key_id)
+        };
+        ws_core::publish(&mut tx, &revoked)
             .await
             .map_err(unpublished)?;
     }

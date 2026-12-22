@@ -27,6 +27,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Announcements } from "../components/Announcements";
 import { UnloadGuard } from "../compose/UnloadGuard";
 import { COSTS_PATH } from "../costs/routes";
+import { AccountNotices } from "../devices/AccountNotices";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { LEGAL_PATH } from "../legal/routes";
 import { DocumentTitle } from "../navigation/DocumentTitle";
@@ -226,6 +227,7 @@ function Navigation() {
   return (
     <NavigationThemeProvider value={theme}>
       <StatusBar style={STATUS_BAR_STYLE} />
+      {signedIn && <AccountNotices key={state.record} api={state.api} />}
       <View
         ref={covered}
         style={{ flex: 1 }}
@@ -236,6 +238,8 @@ function Navigation() {
           onboarding={onboarding}
           signedIn={signedIn}
           withAccount={state.status === "signed_in"}
+          withPhrase={state.status === "signed_in" && state.phraseDue}
+          empty={state.status === "none"}
         />
       </View>
       {loading && <LoadingCover />}
@@ -272,10 +276,16 @@ function Routes({
   onboarding,
   signedIn,
   withAccount,
+  withPhrase,
+  empty,
 }: {
   onboarding: boolean;
   signedIn: boolean;
   withAccount: boolean;
+  /** This device still has the recovery phrase to show. */
+  withPhrase: boolean;
+  /** This device holds no account, so one can sign in. */
+  empty: boolean;
 }) {
   const intl = useIntl();
   return (
@@ -302,6 +312,10 @@ function Routes({
         <Stack.Screen
           name="blocked-accounts"
           options={{ title: intl.formatMessage({ id: "block.listTitle" }) }}
+        />
+        <Stack.Screen
+          name="signed-in-devices"
+          options={{ title: intl.formatMessage({ id: "devices.title" }) }}
         />
         <Stack.Screen
           name="likes/[post]"
@@ -370,6 +384,18 @@ function Routes({
         <Stack.Screen
           name="welcome"
           options={{ title: intl.formatMessage({ id: "welcome.tabTitle" }) }}
+        />
+      </Stack.Protected>
+      <Stack.Protected guard={empty}>
+        <Stack.Screen
+          name="sign-in-with-phrase"
+          options={{ title: intl.formatMessage({ id: "signIn.title" }) }}
+        />
+      </Stack.Protected>
+      <Stack.Protected guard={withPhrase}>
+        <Stack.Screen
+          name="recovery-phrase"
+          options={{ title: intl.formatMessage({ id: "recovery.title" }) }}
         />
       </Stack.Protected>
       {/* Any signed-in device can sign out, also during onboarding: a hub
