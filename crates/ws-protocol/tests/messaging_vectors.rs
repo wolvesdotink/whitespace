@@ -172,9 +172,7 @@ fn cases() -> Vec<Case> {
         "the encoder disagrees with the hand-encoded payload"
     );
 
-    let e = |p: Vec<u8>| {
-        EnvelopeSpec::new(StructureType::MlsKeyCertificate, p, &device).build()
-    };
+    let e = |p: Vec<u8>| EnvelopeSpec::new(StructureType::MlsKeyCertificate, p, &device).build();
 
     let payload_without_ext = payload[..payload.len() - 1].to_vec();
     let appended = |mut p: Vec<u8>, tail: &[u8]| {
@@ -200,7 +198,11 @@ fn cases() -> Vec<Case> {
             "mls-key-certificate-with-optional-extension",
             "A certificate with optional extension 7, issued 300 seconds after now.",
             e(appended(
-                patch(payload_without_ext.clone(), 2610, &(NOW + 300).to_be_bytes()),
+                patch(
+                    payload_without_ext.clone(),
+                    2610,
+                    &(NOW + 300).to_be_bytes(),
+                ),
                 &[1, 0, 7, 0, 3, b'a', b'b', b'c'],
             )),
             "device",
@@ -232,7 +234,12 @@ fn cases() -> Vec<Case> {
         Case::new(
             "mls-key-wrong-signer",
             "Signed by other-device, verified with device.",
-            EnvelopeSpec::new(StructureType::MlsKeyCertificate, payload.clone(), &other_device).build(),
+            EnvelopeSpec::new(
+                StructureType::MlsKeyCertificate,
+                payload.clone(),
+                &other_device,
+            )
+            .build(),
             "device",
             Some(WrongSigner),
         ),

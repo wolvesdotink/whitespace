@@ -123,15 +123,15 @@ pub use certificate::{
 pub use deletion::{
     ACCOUNT_DELETION_VERSION, AccountDeletion, SignedAccountDeletion, VerifiedAccountDeletion,
 };
-pub use messaging_key::{
-    MLS_KEY_ALGORITHM, MLS_KEY_CERTIFICATE_VERSION, MlsKeyCertificate, SignedMlsKeyCertificate,
-    VerifiedMlsKeyCertificate,
-};
 pub use export::{
     EXPORT_HEADER_VERSION, EXPORT_KEM_ALGORITHM, EXPORT_KEY_CONTEXT, ExpectedExport, ExportHeader,
     ExportOpenError, ExportOpener, ExportSealer, MAX_EXPORT_CERTIFICATES, MAX_EXPORT_CHUNK_LEN,
     SEALED_EXPORT_MAGIC, SEALED_EXPORT_VERSION, SignedExportHeader, VerifiedExportHeader,
     check_export_signer, open_sealed_export, request_id,
+};
+pub use messaging_key::{
+    MLS_KEY_ALGORITHM, MLS_KEY_CERTIFICATE_VERSION, MlsKeyCertificate, SignedMlsKeyCertificate,
+    VerifiedMlsKeyCertificate,
 };
 pub use request::{
     Audience, CanonicalQuery, HttpRequest, REQUEST_CONTEXT, REQUEST_MAGIC, REQUEST_VERSION,

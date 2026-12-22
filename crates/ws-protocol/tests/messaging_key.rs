@@ -85,7 +85,8 @@ fn parsing_and_verification_refusals() {
         Case {
             name: "signer not ML-DSA-65",
             envelope: {
-                let spec = EnvelopeSpec::new(StructureType::MlsKeyCertificate, payload.clone(), &root);
+                let spec =
+                    EnvelopeSpec::new(StructureType::MlsKeyCertificate, payload.clone(), &root);
                 spec.build()
             },
             key: "root",
@@ -97,7 +98,11 @@ fn parsing_and_verification_refusals() {
         Case {
             name: "wrong signer",
             envelope: {
-                let spec = EnvelopeSpec::new(StructureType::MlsKeyCertificate, payload.clone(), &other_device);
+                let spec = EnvelopeSpec::new(
+                    StructureType::MlsKeyCertificate,
+                    payload.clone(),
+                    &other_device,
+                );
                 spec.build()
             },
             key: "device",
@@ -169,12 +174,9 @@ fn parsing_and_verification_refusals() {
         Case {
             name: "not yet valid (301s ahead)",
             envelope: {
-                let future_cert = MlsKeyCertificate::new(
-                    account(),
-                    mls_bytes,
-                    UnixTime::from_secs(NOW + 301),
-                )
-                .unwrap();
+                let future_cert =
+                    MlsKeyCertificate::new(account(), mls_bytes, UnixTime::from_secs(NOW + 301))
+                        .unwrap();
                 future_cert.sign(&device).unwrap().as_bytes().to_vec()
             },
             key: "device",
@@ -199,14 +201,14 @@ fn parsing_and_verification_refusals() {
 
     for case in &cases {
         let key = identity_key(case.key);
-        let result = SignedMlsKeyCertificate::from_bytes(&case.envelope)
-            .and_then(|s| s.verify(key.verifying_key(), &case.account, UnixTime::from_secs(case.now)));
-        assert_eq!(
-            result.err(),
-            Some(case.expected),
-            "case: {}",
-            case.name
-        );
+        let result = SignedMlsKeyCertificate::from_bytes(&case.envelope).and_then(|s| {
+            s.verify(
+                key.verifying_key(),
+                &case.account,
+                UnixTime::from_secs(case.now),
+            )
+        });
+        assert_eq!(result.err(), Some(case.expected), "case: {}", case.name);
     }
 }
 
@@ -223,9 +225,10 @@ fn issued_300_seconds_ahead_is_accepted() {
     .unwrap()
     .sign(&device)
     .unwrap();
-    assert!(cert
-        .verify(device.verifying_key(), &account(), now())
-        .is_ok());
+    assert!(
+        cert.verify(device.verifying_key(), &account(), now())
+            .is_ok()
+    );
 }
 
 /// A revoked device key fails step 5.
@@ -270,7 +273,8 @@ fn unknown_critical_extension_is_refused() {
     let device = device_key();
     let mls = mls_key();
     let payload_without_ext = {
-        let cert = MlsKeyCertificate::new(account(), mls.verifying_key().as_bytes(), now()).unwrap();
+        let cert =
+            MlsKeyCertificate::new(account(), mls.verifying_key().as_bytes(), now()).unwrap();
         let mut p = cert.to_payload_bytes().unwrap();
         // Remove the trailing zero (empty extension list).
         p.pop();
@@ -279,8 +283,7 @@ fn unknown_critical_extension_is_refused() {
     // One critical extension of type 2.
     let mut p = payload_without_ext;
     p.extend_from_slice(&[1, 0, 2, 0, 0]);
-    let envelope =
-        EnvelopeSpec::new(StructureType::MlsKeyCertificate, p, &device).build();
+    let envelope = EnvelopeSpec::new(StructureType::MlsKeyCertificate, p, &device).build();
     let result = SignedMlsKeyCertificate::from_bytes(&envelope)
         .and_then(|s| s.verify(device.verifying_key(), &account(), now()));
     assert_eq!(result.err(), Some(Error::UnknownCriticalExtension));
@@ -290,7 +293,6 @@ fn unknown_critical_extension_is_refused() {
 #[test]
 fn constructor_refuses_non_ml_dsa_87_key() {
     let ml_dsa_65_key = device_key();
-    let result =
-        MlsKeyCertificate::new(account(), ml_dsa_65_key.verifying_key().as_bytes(), now());
+    let result = MlsKeyCertificate::new(account(), ml_dsa_65_key.verifying_key().as_bytes(), now());
     assert_eq!(result.err(), Some(Error::UnsupportedAlgorithm));
 }
