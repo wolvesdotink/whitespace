@@ -130,6 +130,14 @@ pub const MAX_COMMENT_TEXT_CLUSTERS: usize = 2000;
 /// when clusters are long, see section 8 of `docs/protocol/comments.md`.
 pub const MAX_COMMENT_TEXT_BYTES: usize = 10_000;
 
+/// Most grapheme clusters in the text of a message. Not a parser limit: the
+/// sender keeps it, see section 13.2 of `docs/protocol/messaging.md`.
+pub const MAX_MESSAGE_TEXT_CLUSTERS: usize = 2000;
+
+/// Most bytes of UTF-8 in the text of a message. Not a parser limit, like
+/// [`MAX_MESSAGE_TEXT_CLUSTERS`].
+pub const MAX_MESSAGE_TEXT_BYTES: usize = 10_000;
+
 /// Most code points in one grapheme cluster of a post's text. Not a parser
 /// limit, like [`MAX_POST_TEXT_CLUSTERS`].
 pub const MAX_CLUSTER_CHARS: usize = 16;

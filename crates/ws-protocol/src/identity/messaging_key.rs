@@ -149,6 +149,20 @@ impl Structure for MlsKeyCertificate {
 }
 
 impl Signed<MlsKeyCertificate> {
+    /// The payload, read without checking the signature or the signer.
+    ///
+    /// For a member that has to take a leaf whose device key the directory no
+    /// longer lists, and that then removes it (messaging section 5.3).
+    /// Nothing else may rest on this answer.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::WrongStructureType`] and the payload errors of
+    /// [`verify`](Self::verify).
+    pub fn unverified_contents(&self) -> Result<MlsKeyCertificate, Error> {
+        envelope::read_unverified(self)
+    }
+
     /// Verifies all five steps of messaging section 5.2: the envelope
     /// against `device_key`, the payload, the account, the time, and
     /// the device key's standing in the directory.
