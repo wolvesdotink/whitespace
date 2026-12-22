@@ -1,6 +1,6 @@
 # Whitespace identity protocol, version 1
 
-Status: draft, 2026-12-11. The reference implementation is the `identity` module of `crates/ws-protocol`. The hub's records and checks are implemented in `crates/modules/identity`.
+Status: draft, 2026-12-22. The reference implementation is the `identity` module of `crates/ws-protocol`. The hub's records and checks are implemented in `crates/modules/identity`.
 
 This document defines which keys act for which account, how an account's root key certifies and revokes device keys and deletes the account, and how the app signs every API request with a device key. It is written so that anyone can build a hub, an app or a verifier from this text alone, under any licence, without our code.
 
@@ -45,7 +45,7 @@ Every account has one root key and one or more device keys.
 
 1. When a user creates an account, the app generates a root key and a device key. The root key signs a device certificate, which says that the device key acts for the account. The app sends the root key's verifying key and the certificate to the hub, in a request signed by the new device key (section 10.8). The hub assigns the account id before the certificate is signed, see section 5.
 2. The app signs every API request with its device key. The hub looks up the device key by the key id the request names, checks that a valid certificate of the account's root key covers it and that it is not revoked, and verifies the request.
-3. A second device gets its own device key. The root key signs a certificate for it, and the second device sends the certificate in a request it signs with its new key (section 10.8). How the root key reaches the second device is open, see section 18.
+3. A second device gets its own device key. The root key signs a certificate for it, and the second device sends the certificate in a request it signs with its new key (section 10.8). The account holder brings the root key to it by typing their recovery phrase (sections 6.1 to 6.3).
 4. A device that signs out signs a sign-out with its own key. The root key can revoke any device key of the account with a device revocation, for example after a phone was lost.
 5. Anyone who knows an account's root key can check every device certificate and revocation of that account without trusting the hub.
 
@@ -53,7 +53,7 @@ Every account has one root key and one or more device keys.
 
 ### Account holder
 
-A person with an account. They hold the root key, through a recovery phrase or a device that stores it (section 18), and one device key per signed-in device. The account holder is trusted for one thing: the choice of which device keys act for the account.
+A person with an account. They hold the root key, in their recovery phrase and on every device they signed in (sections 6.1 and 6.2), and one device key per signed-in device. The account holder is trusted for one thing: the choice of which device keys act for the account.
 
 ### Device
 
@@ -96,11 +96,17 @@ It can:
 
 ### A stolen device
 
-An attacker who holds a device and its key can act for the account until the key is revoked. They cannot:
+A device holds two keys, and it matters which of them the attacker gets. A device stores the root key beside its device key (section 6.2), so an attacker who can read that storage has what a stolen recovery phrase gives (next heading).
+
+An attacker who holds only the device key, for example through a signer that never gives out the root key, can act for the account until the key is revoked. They cannot:
 
 - certify a new device key, because that needs the root key;
 - revoke another device key of the account (section 9.3);
 - make their own sign-out take effect earlier than when the hub receives it (section 9.4), so they cannot use it to invalidate what the device did before.
+
+### A stolen recovery phrase
+
+Whoever holds the phrase holds the account: they can sign in on a device of their own, revoke every device of the holder and delete the account. They need the account's handle or id as well, which is public. Nothing in version 1 takes this back. A revocation ends one device key, and the phrase certifies the next one. Until a root key can change (section 18, question 2), all the holder can do is delete the account. The holder sees the thief's device in the hub's list of the account's keys, unless the hub hides it.
 
 ### A malicious hub
 
@@ -166,6 +172,67 @@ Rules:
 - The key id of a key is computed by storage section 6.4. Because the tag byte is part of the hash, a root key and a device key never share a key id.
 
 Room for more key kinds. Each device generates a separate ML-DSA-87 key for MLS messaging, certified by the device key. The MLS key certificate is structure type 19 under the context `whitespace/identity/v1/messaging-key-certificate`, defined in `docs/protocol/messaging.md` section 5.2.
+
+### 6.1 Decision: the recovery phrase is the root key's seed in BIP-39 words
+
+The recovery phrase is the 32-byte FIPS 204 seed of the root key, encoded as BIP-39 encodes 256 bits of entropy with its English word list. It is 24 words.
+
+Writing a phrase:
+
+1. Append the first byte of the SHA-256 of the seed to the seed. That is 264 bits.
+2. Split them into 24 groups of 11 bits, from the highest bit of the first byte.
+3. Each group is an index, from 0, into the word list. Write the words in this order, in lowercase, with one space between them.
+
+Reading a phrase, in this order:
+
+1. Split the text at white space, that is at every run of characters with the Unicode property White_Space. White space before the first and after the last word means nothing.
+2. Compare each word with the list, with ASCII letters equal in either case. The first word that is not in the list is an error that MUST name its position, from 1. A reader MAY stop at a 25th word, which is a wrong count.
+3. Any count but 24 is an error.
+4. Turn the words back into 264 bits. If the last byte is not the first byte of the SHA-256 of the first 32 bytes, the checksum is wrong.
+
+An implementation MUST tell the account holder which of the three errors it met, MUST NOT correct or complete a word, and MUST NOT put the phrase or a word of it into an error, a log or a request.
+
+The word list is `bip-0039/english.txt` of https://github.com/bitcoin/bips: 2048 words of 3 to 8 letters `a` to `z`, one to a line, each line ended by a line feed. Its SHA-256 is `2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda`. The repository holds a copy with its MIT licence in `crates/ws-ffi/third_party/bip39`.
+
+Version. The count of words is the version: 24 words of this list are version 1, for good, so a phrase written down today reads the same later. A later format MUST use another count, and a reader that knows both decides by the count.
+
+A phrase made for a wallet. Phrases of 12, 15, 18 or 21 words have a wrong count here. A wallet's English phrase of 24 words is well formed here, because the format is the same, and gives a root key that no account has. Signing in with it ends at the check of section 6.3, before anything about it leaves the device. The other way round, a wallet accepts a Whitespace phrase and shows an empty wallet. Because the same words would then open both, an app MUST generate the seed of a root key itself, from a secure random source, and MUST NOT create an account from a phrase a person brings.
+
+A checksum of 8 bits lets one in 256 texts of 24 wrong list words through. Section 6.3 catches those.
+
+Rejected alternatives:
+
+- A format of our own, or BIP-39 with a tag for Whitespace in the checksum. It would refuse a wallet's phrase at once, and nobody could check or restore a phrase with the many tools that read BIP-39. Section 6.3 stops a wallet's phrase as safely.
+- A version word in front of the 24. It would make every phrase longer, and no BIP-39 tool could read it. The count does the same.
+- The 64-byte seed that BIP-39 derives from the words and a passphrase with PBKDF2, from which wallets make their keys. The phrase could not be made from a root key that exists, and a forgotten passphrase would give another key instead of an error.
+- A new secret from which the root key and later the messaging backup key are derived. Accounts that exist would have no phrase. The backup key can be derived from the root key's seed (messaging section 11.2).
+- The NFKD normalisation of BIP-39. The list is ASCII, which no Unicode normalisation form changes. It would only turn letters such as full-width ones into ASCII. They are a wrong word here, with its position.
+- Accepting the first four letters of a word, which are unique in the list, or guessing the nearest word. A mistyped word would pass for another one.
+- Word lists in other languages. A phrase would then need its language to be read, and some words are in two lists.
+
+### 6.2 Decision: every device that signs in keeps the root key
+
+A device that creates an account, or signs in to one with the recovery phrase, stores the root key beside its device key. A sign-out deletes the device key and leaves the root key, until the account holder removes the account from the device.
+
+What this means: each signed-in device can revoke a lost one, show the phrase again and delete the account. A thief who can read one device's storage holds the account, as with a stolen phrase (section 4), and revoking that device does not take the root key from them.
+
+Rejected alternative: a device that signs in with the phrase certifies its device key and forgets the root key. A thief would then get less from such a device. But the device that created the account holds the root key in any case, and is as easily lost. Its holder could then revoke it, or delete the account, only by typing the phrase again, on the day they lost a device. When a root key can change (section 18, question 2), this decision is to be made again.
+
+### 6.3 Signing in with the phrase
+
+The new device has the phrase and the account's handle, from the account holder, and the hub root key, from the app. It MUST do this in order:
+
+1. Read the phrase (section 6.1). On an error it sends nothing.
+2. Ask the hub for the account id of the handle, and for the account's root key statement with the hub key certificates.
+3. Verify the statement for that account id with the hub root key, as directory section 11.4 says, and compare the root key it names with the phrase's root key. If the statement does not verify, or names another key, the device stops. Until here it has sent nothing that depends on the phrase.
+4. Make a device key, certify it with the root key (section 8), and store both keys.
+5. Send the enrolment request (section 10.8). If no answer comes, it sends the same certificate again under a new signature, so that one sign-in never leaves two device keys at the hub.
+
+Step 3 is what tells a person that the phrase is not this account's: a phrase with a typo that passes the checksum, the phrase of another account, of an account at another hub, or of a wallet.
+
+An account without a public handle cannot be found this way. A handle of a deleted account is answered like one that nobody ever had.
+
+Rejected alternative: ask the hub for the account of a root key. It would need a route that tells anyone which account a root key belongs to, and an app that sends the public key of whatever phrase a person typed, a wallet's included.
 
 ## 7. Encoding and signatures
 
@@ -320,7 +387,7 @@ A device that signs out SHOULD send the sign-out to the hub and then delete its 
 
 The hub cannot revoke a device key in the sense of this section. It can refuse requests from any key, which is availability and is in its hands anyway.
 
-Why a device key must not revoke other device keys: the person who steals a device gets its key. If a device key could revoke others, the thief could sign out every other device of the owner. The owner would need the root key to certify a new device, so stealing one device would lock the owner out of the account. In a recovery through a second signed-in device (section 18), the thief could also race the owner and revoke the device the owner recovers with. The power to change which devices act for an account stays with the root key, which a stolen device does not hold if the root key is kept off devices, see section 18.
+Why a device key must not revoke other device keys: the person who steals a device gets its key. If a device key could revoke others, the thief could sign out every other device of the owner. The owner would need the root key to certify a new device, so stealing one device would lock the owner out of the account. In a recovery through a second signed-in device (section 18), the thief could also race the owner and revoke the device the owner recovers with. The power to change which devices act for an account stays with the root key. In version 1 a signed-in device stores that key too (section 6.2), so this protects against a thief of the device key alone.
 
 ### 9.4 When a revocation takes effect
 
@@ -354,7 +421,7 @@ Parsing: version other than 1 gives `unknown_version`, then the fields, the exte
 
 Verifying, with the account's root key and the verifier's own audience: storage section 6.2 as structure type 21 (the key and signature must be ML-DSA-87), then parsing, then `wrong_account` if the account differs from the expected one, then `wrong_audience` if the audience is not the verifier's own, then `not_yet_valid` if signed at is more than 300 seconds after the current time, then `expired` if the current time is more than 300 seconds after signed at. Each bound is inclusive, as for requests (section 13).
 
-Why the root key signs it, and never a device key: a deletion cannot be undone. A thief who holds a stolen device must not be able to end the owner's account, for the reason section 9.3 gives for revocations. And a holder who lost every device can still delete the account, because the root key does not live on one device.
+Why the root key signs it, and never a device key: a deletion cannot be undone. A thief who holds only a device key must not be able to end the owner's account, for the reason section 9.3 gives for revocations. And a holder who lost every device can still delete the account, because their recovery phrase holds the root key.
 
 Why the deletion names its hub: the holder may use the same root key with another hub. A deletion sent to one hub, or seen in flight by a network attacker, must not delete an account elsewhere. The audience is the one of signed requests, so the app already knows it.
 
@@ -367,7 +434,7 @@ What the hub does. The hub takes the root key from its record of the account (se
 - The hub MUST NOT assign the account id again (section 5.1).
 - The hub MUST stop serving the account's root key, its device keys and everything they signed, and serves no directory answer for them: a verifier gets "no such key" (directory section 7.1). An answer the hub signed before D stays usable by a verifier until it is no longer fresh (directory section 10).
 
-The hub records the deletion at once. There is no delay in which the holder can cancel it, for three reasons: only the root key signs it, which a thief of a device does not hold; a delay would keep data that the holder asked to delete; and a cancel would need another statement of the root key, with its own rules, for little gain.
+The hub records the deletion at once. There is no delay in which the holder can cancel it, for three reasons: only the root key signs it, which a thief of a device key does not hold; a delay would keep data that the holder asked to delete; and a cancel would need another statement of the root key, with its own rules, for little gain.
 
 What the hub keeps after D, and nothing more:
 
@@ -750,7 +817,9 @@ The signatures were made in the deterministic mode of FIPS 204, so an implementa
 
 The file `crates/ws-protocol/tests/vectors/identity-export-v1.json` holds a stored sealed export (section 10.9) for an independent opener: the hub root key, the directory key and its certified time, the recipient's ML-KEM-1024 seed and encapsulation key, the expected account and request id, the export time, the sealed bytes, and cases that each give a prefix length of the sealed bytes, a verification time and the expected outcome: the plaintext, or the error. Its keys are test-only values generated for the vector. Sealing is randomized, so the sealed bytes cannot be reproduced; the reference tests open them and keep them while they still open as the cases say.
 
-The command that regenerates the file is in its `regenerate` member:
+The file `crates/ws-protocol/tests/vectors/identity-phrase-v1.json` holds the vectors of the recovery phrase (section 6.1): seeds in hex with their phrases, other spellings that read as the last of these, and texts that are refused with the fault and the position of a wrong word. The entries named after BIP-39 are published vectors of that scheme. A test of `crates/ws-ffi` checks the file.
+
+The command that regenerates `identity-v1.json` is in its `regenerate` member:
 
 ```sh
 WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test identity_vectors
@@ -764,12 +833,12 @@ These are undecided. None of them blocks version 1 of the formats. Each lists th
 
 1. Key transparency. Signed directory answers are answered by `docs/protocol/directory.md`: its answers carry certificates and revocations as the exact envelopes of sections 8 and 9 with R, a time, and a signature by the hub directory key with a context under `whitespace/directory/`. A change of an account's root key is visible to the account's own devices, which check the hub's root key statement (directory section 8.3), and to verifiers that pinned the old key, which refuse the new one. It is not visible to verifiers on first contact, and the hub can show different root keys to different verifiers (directory section 8.4). Closing that needs key transparency, which stays open (directory section 18, question 1).
 2. Root key rotation and recovery after a compromise. The account id stays the same (section 5.1). A planned rotation could be a statement signed by both the old and the new root key. A recovery after the root key is lost or stolen needs the hub to vouch for the new key, and MUST then be visible under question 1, with a delay and a notice to every signed-in device, so the real owner can object. Device certificates signed by the old root key stop counting when the new root key takes over, unless the new root key signs them again. Type code 20 is a candidate.
-3. The recovery phrase and how the root key reaches a second device. Constraints: the root key is ML-DSA-87 and derives from a 32-byte seed, so a phrase that encodes the seed recovers it. The hub MUST never receive the root key or its seed. A transfer between devices MUST be authenticated by the signed-in device and encrypted with ML-KEM, never relying on TLS. Where the root key lives decides how much a stolen device can do: if every device holds it, a stolen device can certify new keys and revoke others, which section 9.3 tries to prevent. The plan states recovery by phrase or by a second signed-in device; the design must say which device may hold the root key and for how long.
+3. Bringing the root key to a new device from one that is signed in, without the phrase, for example by a QR code. The recovery phrase and which device holds the root key are decided in sections 6.1 to 6.3. Constraints: the hub MUST never receive the root key or its seed. A transfer between devices MUST be authenticated by the signed-in device and encrypted with ML-KEM, never relying on TLS.
 4. Email verification. Login is email plus a device key. Email is not a key and signs nothing: a confirmed email address MUST NOT by itself let anyone make a device key act for an account, since only the root key signs certificates. What email does then is for the HTTP API document: account lookup, notices, and the delay of question 2.
 5. Response signing. Section 10.9 authenticates the signed export header and the encrypted chunk sequence of a sealed export. Other identity HTTP responses, including deletion status and error responses, are unsigned and can be changed in transit. Certificates and revocations inside responses are signed already. If responses get signatures, they get their own context, `whitespace/identity/v1/api-response`, with the hub's key, and bind the request's nonce, so a response cannot be replayed for another request.
 6. Hardware key storage. On iOS the device key is to live in the Secure Enclave, on Android in Keystore where it supports ML-DSA (plan, section Cryptography). Constraints: the platform MUST sign in pure ML-DSA-65 with a context string, and the key cannot be exported, which this document already requires. `canonical_request` in the reference implementation returns the bytes such a signer needs. Where Android falls back to a software key wrapped by a Keystore key, the device key exists in memory while signing.
-7. Device suspension by another device. A user who loses a phone and has another device signed in, but no access to the root key, cannot revoke the lost device under section 9.3. The hub MAY offer to refuse requests from a device key at the request of another device of the account. That is a hub decision, not a revocation, and other verifiers do not see it. Whether to offer it, and how it relates to question 3, is open.
-8. Certificate expiry. Certificates do not expire (section 8). If the root key ends up online on devices, an expiry with automatic renewal limits how long a forgotten key acts. It would come as a critical extension or a new payload version.
+7. Device suspension by another device. A device that holds only a device key cannot revoke a lost one under section 9.3. In version 1 every signed-in device holds the root key (section 6.2), so this matters only once some do not. The hub MAY offer to refuse requests from a device key at the request of another device of the account. That is a hub decision, not a revocation, and other verifiers do not see it. Whether to offer it, and how it relates to question 3, is open.
+8. Certificate expiry. Certificates do not expire (section 8). As the root key is on every signed-in device (section 6.2), an expiry with automatic renewal would limit how long a forgotten key acts. It would come as a critical extension or a new payload version.
 9. Signing more of a request. `Content-Type` and other headers are not signed, and section 10.6 makes servers ignore them for meaning. If an endpoint ever needs a header to decide what to do, the canonical form must grow a field for it.
 10. Storage providers that verify requests. The audience already allows it (section 10.2). Version 1 of the storage HTTP binding signs no request to a provider, see section 5.7 of `docs/protocol/storage-http.md`.
 11. A cargo-fuzz target for the identity parsers and the query canonicalisation, which this version covers with property tests.
