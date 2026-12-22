@@ -3781,6 +3781,118 @@
         "x-whitespace-limit-class": "group_commit"
       }
     },
+    "/messaging/groups/{group}/messages": {
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Send a message.",
+        "description": "Puts an application message of the group's current epoch into the queue of\nevery other member device, the caller's own other devices included\n(messaging section 8.3). After `stale_epoch` the device reads its queue,\nencrypts the message again and sends it again. Without an answer it does\nthe same: the hub cannot tell the two apart and delivers both, and the\nreceivers drop the second by its message id. The answer does not say which\ndevices the message reached.",
+        "operationId": "send_message",
+        "parameters": [
+          {
+            "name": "group",
+            "in": "path",
+            "description": "The group id, 64 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The hub took the message."
+          },
+          "400": {
+            "description": "`malformed`, also for a commitment that is not 32 bytes, or `over_limit`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_a_member`, also when the account left or there is no such group. In a direct chat `not_reachable`, when one of the two blocks the other.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`stale_epoch` or `future_epoch`, or `fell_behind`, when the device missed entries of the group and has to be added again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `message_send`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "message_send"
+      }
+    },
     "/messaging/key-packages": {
       "get": {
         "tags": [
@@ -12130,6 +12242,91 @@
         "x-whitespace-limit-class": "staff"
       }
     },
+    "/storage/v1/providers/{provider_id}/delistings": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Read a page of a storage provider's delist list.",
+        "description": "A storage provider the hub does not run polls this route to learn which\nof its objects the hub delisted (section 7.1 of\ndocs/protocol/storage-http.md). The answer is one signed envelope, which\nthe provider verifies by section 16.2 of docs/protocol/storage.md: at\nmost 1024 content ids, in the order the hub numbered them. The list\nstarts at cursor 0, and only grows.\n\nThe request is not signed: anyone who knows a provider id can read\nwhich objects granted to that provider or leased there the hub delisted.",
+        "operationId": "get_delistings",
+        "parameters": [
+          {
+            "name": "provider_id",
+            "in": "path",
+            "description": "The provider id, 64 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The cursor: 0, or the next of the page read last. Decimal, without leading zeros.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The delist page envelope the hub grant key signed, structure type 5.",
+            "content": {
+              "application/vnd.whitespace.delist-page": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelistPageBytes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the provider id is not 64 lowercase hex digits, or the query is not one `after` with a decimal number.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: the hub keeps no list for this provider, or `after` is neither 0 nor the sequence number of an entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hosted_storage_off`: the hub runs without hosted storage, and so without its grant key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "key_directory"
+      }
+    },
     "/stories/by-account/{account}": {
       "get": {
         "tags": [
@@ -14071,6 +14268,11 @@
           }
         }
       },
+      "DelistPageBytes": {
+        "type": "string",
+        "format": "binary",
+        "description": "The body of a delist page in the API description: bytes, not text."
+      },
       "DerivationView": {
         "type": "object",
         "description": "What the hub derived from an original of a manifest.",
@@ -15103,6 +15305,37 @@
               "null"
             ],
             "description": "The cursor of the next page, or null on the last page."
+          }
+        }
+      },
+      "MessageInput": {
+        "type": "object",
+        "description": "The body of `POST /messaging/groups/{group}/messages`.",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "The application message, an MLS `PrivateMessage` with the 32 bytes of\nthe franking commitment as its `authenticated_data`, in base64url\nwithout padding."
+          }
+        }
+      },
+      "MessageSender": {
+        "type": "object",
+        "description": "Who sent a message, as the signature of the request showed it. The device\ncompares it with the leaf that the message was encrypted by (messaging\nsection 9.2).",
+        "required": [
+          "account",
+          "device_key_id"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account id, 32 hex digits."
+          },
+          "device_key_id": {
+            "type": "string",
+            "description": "The id of the device key, 64 hex digits."
           }
         }
       },
@@ -16962,6 +17195,17 @@
             "type": "integer",
             "format": "int64",
             "description": "When the hub received it, in seconds since the Unix epoch by the hub\nclock."
+          },
+          "sender": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageSender",
+                "description": "Who sent it, for a `message` only."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

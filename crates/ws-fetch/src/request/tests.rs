@@ -23,7 +23,7 @@ impl Network for Arc<Fake> {
         Box::pin(async { found.ok_or_else(|| std::io::Error::other("no such name")) })
     }
 
-    fn connect(&self, _addr: SocketAddr) -> IoFuture<'_, TcpStream> {
+    fn connect(&self, _addr: SocketAddr) -> IoFuture<'_, Box<dyn Connection>> {
         if self.tried.fetch_add(1, SeqCst) < self.silent {
             Box::pin(std::future::pending())
         } else {

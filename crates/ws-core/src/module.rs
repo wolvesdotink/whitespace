@@ -427,6 +427,13 @@ pub trait Module: Send + Sync + 'static {
         OpenApiRouter::default()
     }
 
+    /// Routes whose whole path a protocol fixes, which the registry mounts
+    /// as they stand. Defaults to none. Every other route belongs in
+    /// [`Module::routes`], where no two modules can claim one path.
+    fn fixed_routes(&self) -> OpenApiRouter<AppState> {
+        OpenApiRouter::default()
+    }
+
     /// The events the module handles. Defaults to none.
     ///
     /// A module that keeps data about accounts subscribes to
@@ -471,6 +478,7 @@ struct RegisteredModule {
     name: &'static str,
     migrations: Vec<Migration>,
     routes: OpenApiRouter<AppState>,
+    fixed_routes: OpenApiRouter<AppState>,
     account_export: Option<Arc<dyn AccountExport>>,
     tasks: Vec<Task>,
 }
@@ -522,6 +530,7 @@ impl ModuleRegistry {
             name,
             migrations,
             routes: module.routes(),
+            fixed_routes: module.fixed_routes(),
             account_export: module.account_export(),
             tasks: module.tasks(),
         });
@@ -581,12 +590,14 @@ impl ModuleRegistry {
     /// All module routes in one router, together with their OpenAPI paths
     /// and components. Each module's routes are nested under `/{name}`,
     /// in the router and in the description alike, so two modules can never
-    /// claim the same path.
+    /// claim the same path. Its [`Module::fixed_routes`] keep their paths.
     pub fn router(&self) -> OpenApiRouter<AppState> {
         self.modules
             .iter()
             .fold(OpenApiRouter::default(), |router, m| {
-                router.nest(&format!("/{}", m.name), m.routes.clone())
+                router
+                    .nest(&format!("/{}", m.name), m.routes.clone())
+                    .merge(m.fixed_routes.clone())
             })
     }
 
