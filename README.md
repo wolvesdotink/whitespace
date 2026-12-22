@@ -20,6 +20,7 @@ bins/         Rust binaries
   ws-api      HTTP API
   ws-rootkey  Offline tool for the hub root key: generates it and signs hub key certificates
   ws-worker   Background work: delivers outbox events and runs the modules' tasks, such as the review of comments
+  ws-node     Self-hostable storage provider: serves the storage protocol's HTTP binding for one hub: see bins/ws-node/README.md
   ws-ops      Holds the provider's API token, lists the servers and volumes for operators and reboots a server: see bins/ws-ops/README.md
 crates/       Rust library crates
   ws-core     Module trait, migrations and event outbox
