@@ -6,7 +6,7 @@
 import * as core from "@whitespace/crypto";
 import { startHub, stopAllHubs, type TestHub } from "@whitespace/crypto/test-hub";
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, renderRouter, screen } from "expo-router/testing-library";
+import { fireEvent, renderRouter, screen, within } from "expo-router/testing-library";
 import { IDBFactory } from "fake-indexeddb";
 import type { ReactNode } from "react";
 import { SessionController } from "../session/controller";
@@ -105,8 +105,10 @@ it("likes another account's post, which the author sees with the total, and take
 
   const openPage = async () => {
     await fireEvent.press(await button("Explore, tab, 2 of 5"));
-    await fireEvent.changeText(screen.getByLabelText(en["find.label"]), "@liked.one");
-    await fireEvent.press(screen.getByRole("button", { name: en["find.open"] }));
+    await fireEvent.changeText(screen.getByLabelText(en["search.label"]), "@liked.one");
+    await fireEvent.press(screen.getByRole("button", { name: en["search.go"] }));
+    expect(await screen.findByTestId("search-results")).toBeOnTheScreen();
+    await fireEvent.press(within(screen.getByTestId("search-results")).getByText("@liked.one"));
     expect(await heading("Liked One")).toBeOnTheScreen();
     await text("Worth a like.");
     return button(en["like.toggle"]);

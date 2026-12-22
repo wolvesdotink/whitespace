@@ -173,6 +173,8 @@ export type Problem =
    * never publishes those bytes, so the app signs anew.
    */
   | { readonly kind: "story_stale" }
+  /** The post's author turned comments off (409 `comments_closed`). Nothing was stored. */
+  | { readonly kind: "comments_closed" }
   /**
    * The account has as many comments waiting for review as the hub allows
    * (409 `too_many_waiting`). Nothing was stored.
@@ -191,6 +193,10 @@ export type Problem =
    * request gets the same answer, so only an update of the app helps.
    */
   | { readonly kind: "costs_unreadable" }
+  /** The search query has fewer than 2 characters (400 `query_too_short`). */
+  | { readonly kind: "query_too_short" }
+  /** The search query is too long, has too many words, or is otherwise malformed (400 `malformed`). */
+  | { readonly kind: "search_malformed" }
   /** Storage on this device failed. */
   | { readonly kind: "storage" }
   /** Anything else. The app has no better words for it. */
@@ -318,6 +324,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
           return { kind: "too_many_waiting" };
       }
       if (context === "comment") {
+        if (error.status === 409 && code === "comments_closed") return { kind: "comments_closed" };
         if (error.status === 409 && code === "not_replaceable") return { kind: "not_replaceable" };
         if (error.status === 404 && code === "comment_not_found")
           return { kind: "not_replaceable" };
@@ -372,6 +379,15 @@ export function problemOfExport(error: ApiError): Problem {
 export function problemOfDeletion(error: ApiError): Problem {
   if (error.kind === "problem" && error.status === 409 && error.is("account_busy")) {
     return { kind: "account_busy" };
+  }
+  return problemOf(error);
+}
+
+/** What an error from `GET /profiles/search` means. */
+export function searchProblemOf(error: ApiError): Problem {
+  if (error.kind === "problem" && error.status === 400) {
+    if (error.is("query_too_short")) return { kind: "query_too_short" };
+    if (error.is("malformed")) return { kind: "search_malformed" };
   }
   return problemOf(error);
 }
@@ -459,6 +475,8 @@ export function messageOf(problem: Problem): {
       return { id: "complaint.error.gone" };
     case "report_field":
       return { id: REPORT_FIELD_MESSAGES[problem.field] };
+    case "comments_closed":
+      return { id: "comments.closed" };
     case "too_many_waiting":
       return { id: "comments.error.tooManyWaiting" };
     case "not_replaceable":
@@ -467,6 +485,10 @@ export function messageOf(problem: Problem): {
       // A browser tab gets the newest version by a reload; an installed app
       // only by an update.
       return { id: Platform.OS === "web" ? "costs.unreadableWeb" : "costs.unreadableApp" };
+    case "query_too_short":
+      return { id: "search.error.tooShort" };
+    case "search_malformed":
+      return { id: "search.error.malformed" };
     case "storage":
       return { id: "problem.storage" };
     case "unexpected":

@@ -24,12 +24,18 @@ pub(crate) enum Code {
     WrongAccount,
     NotYetValid,
     Expired,
+    ManifestMismatch,
+    UnknownSource,
+    MediaMismatch,
+    LastingManifest,
     InvalidCharacters,
     NotNormalized,
     InvalidFormat,
     ClusterTooLong,
     TooLong,
-    ImageStoryNotSupported,
+    AspectMismatch,
+    UnusedMedia,
+    MediaNotScanned,
     StoryIdMismatch,
     StoryDeleted,
     StoryNotFound,
@@ -52,12 +58,18 @@ impl Code {
             Self::WrongAccount => "wrong_account",
             Self::NotYetValid => "not_yet_valid",
             Self::Expired => "expired",
+            Self::ManifestMismatch => "manifest_mismatch",
+            Self::UnknownSource => "unknown_source",
+            Self::MediaMismatch => "media_mismatch",
+            Self::LastingManifest => "lasting_manifest",
             Self::InvalidCharacters => "invalid_characters",
             Self::NotNormalized => "not_normalized",
             Self::InvalidFormat => "invalid_format",
             Self::ClusterTooLong => "cluster_too_long",
             Self::TooLong => "too_long",
-            Self::ImageStoryNotSupported => "image_story_not_supported",
+            Self::AspectMismatch => "aspect_mismatch",
+            Self::UnusedMedia => "unused_media",
+            Self::MediaNotScanned => "media_not_scanned",
             Self::StoryIdMismatch => "story_id_mismatch",
             Self::StoryDeleted => "story_deleted",
             Self::StoryNotFound => "story_not_found",
@@ -83,20 +95,26 @@ impl Code {
             Self::UnsupportedBlock
             | Self::NotYetValid
             | Self::Expired
+            | Self::UnknownSource
+            | Self::MediaMismatch
+            | Self::LastingManifest
             | Self::InvalidCharacters
             | Self::NotNormalized
             | Self::InvalidFormat
             | Self::ClusterTooLong
             | Self::TooLong
-            | Self::ImageStoryNotSupported => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::StoryDeleted => StatusCode::CONFLICT,
+            | Self::AspectMismatch
+            | Self::UnusedMedia => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::ManifestMismatch | Self::MediaNotScanned | Self::StoryDeleted => {
+                StatusCode::CONFLICT
+            }
             Self::StoryNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
         }
     }
 
     /// The code of a protocol error the hub can meet when it parses and
-    /// verifies a text story, or `None` for one it cannot meet.
+    /// verifies a story, or `None` for one it cannot meet.
     const fn from_protocol(error: ws_protocol::Error) -> Option<Self> {
         use ws_protocol::Error as E;
         Some(match error {
@@ -112,12 +130,16 @@ impl Code {
             E::WrongAccount => Self::WrongAccount,
             E::NotYetValid => Self::NotYetValid,
             E::Expired => Self::Expired,
+            E::ManifestMismatch | E::PublicationMismatch => Self::ManifestMismatch,
+            E::UnknownSource => Self::UnknownSource,
+            E::MediaMismatch => Self::MediaMismatch,
+            E::LastingManifest => Self::LastingManifest,
             _ => return None,
         })
     }
 
-    /// The code of a refusal of the publish rule of a text story, or
-    /// `None` for one a text story cannot meet.
+    /// The code of a refusal of the publish rule, or `None` for one a
+    /// story cannot meet.
     const fn from_publish(code: PublishCode) -> Option<Self> {
         Some(match code {
             PublishCode::InvalidCharacters => Self::InvalidCharacters,
@@ -125,6 +147,8 @@ impl Code {
             PublishCode::InvalidFormat => Self::InvalidFormat,
             PublishCode::ClusterTooLong => Self::ClusterTooLong,
             PublishCode::TooLong => Self::TooLong,
+            PublishCode::UnusedMedia => Self::UnusedMedia,
+            PublishCode::AspectMismatch => Self::AspectMismatch,
             _ => return None,
         })
     }
