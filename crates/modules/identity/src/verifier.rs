@@ -35,8 +35,11 @@ use crate::store;
 /// 4. The atomic acceptance step of section 11: in one transaction, with
 ///    the key's lock held, check that the key still acts and record the
 ///    nonce.
+/// 5. Refuse a request of a suspended account with 403
+///    `account_suspended` and the end as `until`, unless its route is
+///    open to suspended accounts. The nonce is spent all the same.
 ///
-/// Every refusal is a problem with the error code of the specification and
+/// Every other refusal is a problem with the error code of the specification and
 /// the status of [`status`](crate::status) for
 /// [`Place::Signature`](crate::Place::Signature).
 pub struct IdentityVerifier {
@@ -92,7 +95,7 @@ impl IdentityVerifier {
         &self,
         pool: &PgPool,
         request: UnverifiedRequest<'_>,
-    ) -> Result<Caller, Failure> {
+    ) -> Result<Caller, Problem> {
         let signature = parse_signature(&request)?;
         let account = signature.claimed_account();
         let key_id = signature.signer_key_id();
@@ -101,17 +104,22 @@ impl IdentityVerifier {
             Some((bytes, false)) => VerifyingKey::from_bytes(&bytes)
                 .map_err(|_| Failure::Internal("a stored device key does not parse"))?,
             _ => {
-                return Err(Failure::refuse(
+                return Err(Problem::from(Failure::refuse(
                     Code::WrongSigner,
                     Place::Signature,
                     "The signing key does not act for the account.",
-                ));
+                )));
             }
         };
 
         let verified = self.verify_with_key(&signature, &device_key, &account, &request)?;
-        store::accept_request(pool, &verified, &self.env).await?;
-        Ok(Caller::new(verified.account(), verified.key_id()))
+        let suspended_until = store::accept_request(pool, &verified, &self.env).await?;
+        let caller =
+            Caller::new(verified.account(), verified.key_id()).with_suspension(suspended_until);
+        if !request.open_to_suspended {
+            caller.refuse_suspended()?;
+        }
+        Ok(caller)
     }
 
     /// Steps 1 to 7 of section 10.6 with `device_key` as the signer's key,
@@ -150,7 +158,7 @@ pub(crate) fn parse_signature(
 
 impl RequestVerifier for IdentityVerifier {
     fn verify<'a>(&'a self, pool: &'a PgPool, request: UnverifiedRequest<'a>) -> VerifyFuture<'a> {
-        Box::pin(async move { self.check(pool, request).await.map_err(Problem::from) })
+        Box::pin(self.check(pool, request))
     }
 }
 

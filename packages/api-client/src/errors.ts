@@ -30,6 +30,7 @@ const problemMembers = [
   "pointer",
   "block",
   "objects",
+  "until",
 ] as const;
 
 // If the spec adds a member to `Problem`, this fails to compile until the list
@@ -120,6 +121,8 @@ export interface ProblemData {
    * a provider reported absent, or null if the problem names none.
    */
   readonly objects: readonly string[] | null;
+  /** When a suspension ends, in seconds since the Unix epoch, or null if the problem names none. */
+  readonly until: number | null;
   /** The members of the problem object that the spec does not declare. */
   readonly extensions: Record<string, unknown>;
   /** The response headers, for example `Date` to compare clocks. */
@@ -142,6 +145,7 @@ export interface ProblemMembers {
   readonly block: number | null;
   readonly objects: readonly string[] | null;
   readonly code: string | null;
+  readonly until?: number | null;
 }
 
 interface StoredProblem extends ProblemMembers {
@@ -190,6 +194,7 @@ export class ApiProblem extends ApiErrorBase {
       pointer: members.pointer,
       block: members.block,
       objects: members.objects === null ? null : Object.freeze([...members.objects]),
+      until: members.until ?? null,
       extensions: JSON.stringify(extensions),
       headers,
     });
@@ -216,6 +221,7 @@ export class ApiProblem extends ApiErrorBase {
       pointer: stored.pointer,
       block: stored.block,
       objects: stored.objects === null ? null : [...stored.objects],
+      until: stored.until ?? null,
       extensions: JSON.parse(stored.extensions) as Record<string, unknown>,
       headers: new Headers(stored.headers),
     };
@@ -375,6 +381,13 @@ export class ApiRequestError extends ApiErrorBase {
   }
 }
 named(ApiRequestError, "ApiRequestError");
+
+/**
+ * The `code` of a signed request that the hub refuses, with 403, because a
+ * moderator suspended the account until the problem's `until`. Every route
+ * that publishes, follows or uploads answers it.
+ */
+export const ACCOUNT_SUSPENDED = "account_suspended";
 
 /**
  * Every `code` the hub's media module sends, in the order of
@@ -658,6 +671,7 @@ export const moderationProblemCodes = [
   "reversal_not_built",
   "comment_not_found",
   "cannot_publish",
+  "no_prior_warning",
   "story_not_found",
   "profile_not_found",
   "report_not_found",
@@ -828,7 +842,7 @@ function stringOrNull(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-/** A block index as the spec declares it: an integer from 0 to 2^32 - 1. */
+/** A block index, or the end of a suspension, as the spec has them: an integer from 0 to 2^32 - 1. */
 function indexOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff
     ? value
@@ -848,8 +862,8 @@ function stringsOrNull(value: unknown): readonly string[] | null {
  * Each member is read on its own. A member of the wrong type is ignored, as
  * RFC 9457 section 3.1 says: a `type` that is not a string becomes
  * `about:blank`, `title`, `detail`, `instance`, `pointer` and `code`
- * become null, and so does a `block` that is not a whole number from 0 and
- * an `objects` that is not a list of strings.
+ * become null, and so does a `block` or `until` that is not a whole number
+ * from 0 and an `objects` that is not a list of strings.
  * The `status` member is not read at all: the HTTP status is the status.
  */
 export function parseProblem(
@@ -868,6 +882,7 @@ export function parseProblem(
     pointer: stringOrNull(record.pointer),
     block: indexOrNull(record.block),
     objects: stringsOrNull(record.objects),
+    until: indexOrNull(record.until),
     code: stringOrNull(record.code),
   };
   // Object.fromEntries defines own properties, so a member named __proto__

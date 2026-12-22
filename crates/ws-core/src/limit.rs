@@ -37,7 +37,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use utoipa::openapi::path::{Operation, PathItem};
 use utoipa::openapi::{ContentBuilder, Ref, RefOr, ResponseBuilder};
@@ -118,6 +118,8 @@ classes! {
     AccountRead = "account_read",
     /// Following, unfollowing and removing followers.
     Follow = "follow",
+    /// Blocking an account and taking the block back.
+    Block = "block",
     /// Liking a post and taking a like back.
     Like = "like",
     /// Publishing and deleting posts.
@@ -206,6 +208,7 @@ impl LimitClass {
             | LimitClass::ProfileWrite
             | LimitClass::AccountRead
             | LimitClass::Follow
+            | LimitClass::Block
             | LimitClass::Like
             | LimitClass::PostWrite
             | LimitClass::Feed
@@ -242,7 +245,75 @@ impl LimitClass {
             | LimitClass::PaymentWebhook => false,
         }
     }
+
+    /// Whether a suspended account may send a signed request with `method`
+    /// to a route of the class. The identity module's
+    /// [`RequestVerifier`](crate::RequestVerifier) refuses every other one.
+    ///
+    /// Reads are open. A new class needs its answer here before it compiles.
+    /// A route that is open here and lets some requests reach others refuses
+    /// those itself, with
+    /// [`Caller::refuse_suspended`](crate::Caller::refuse_suspended).
+    pub fn open_to_suspended(self, method: &Method) -> bool {
+        if matches!(*method, Method::GET | Method::HEAD) {
+            return true;
+        }
+        match self {
+            // What others see, what reaches them unasked, and what costs
+            // the hub storage or work for either. In these classes `DELETE`
+            // takes back what the account put there, or its membership.
+            LimitClass::ProfileWrite
+            | LimitClass::Follow
+            | LimitClass::Like
+            | LimitClass::PostWrite
+            | LimitClass::MediaManifest
+            | LimitClass::CommentWrite
+            | LimitClass::InvitationWrite => *method == Method::DELETE,
+            LimitClass::MediaGrant
+            | LimitClass::OrganisationWrite
+            | LimitClass::WebsiteCheck
+            | LimitClass::ProjectWrite
+            | LimitClass::PaymentSetup
+            | LimitClass::SupportWrite
+            | LimitClass::GroupCreate
+            | LimitClass::Other => false,
+            // The account's own keys and data, contesting and reporting,
+            // protection from others, the conversations it is in, and from
+            // `Health` on what no account signs.
+            LimitClass::DeviceKeys
+            | LimitClass::AccountExport
+            | LimitClass::AccountRead
+            | LimitClass::Feed
+            | LimitClass::Report
+            | LimitClass::Block
+            | LimitClass::CommentHide
+            | LimitClass::KeyPackagePublish
+            | LimitClass::KeyPackageFetch
+            | LimitClass::GroupCommit
+            | LimitClass::MessageSend
+            | LimitClass::MessageQueue
+            | LimitClass::Health
+            | LimitClass::Preflight
+            | LimitClass::AccountCreation
+            | LimitClass::AccountDeletion
+            | LimitClass::HandleLookup
+            | LimitClass::PostRead
+            | LimitClass::OpenReport
+            | LimitClass::KeyDirectory
+            | LimitClass::CostRead
+            | LimitClass::LegalRead
+            | LimitClass::Staff
+            | LimitClass::ProfileSearch
+            | LimitClass::PaymentWebhook => true,
+        }
+    }
 }
+
+/// The API server puts it into the extensions of a request that a suspended
+/// account may send, see [`LimitClass::open_to_suspended`]. Without it the
+/// request is closed to a suspended account.
+#[derive(Debug, Clone, Copy)]
+pub struct OpenToSuspended;
 
 impl fmt::Display for LimitClass {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

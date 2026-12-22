@@ -162,6 +162,7 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "outcome",
   "reach",
   "ends_at",
+  "suspended_until",
   "decided_at",
   "started_by",
   "automated",
@@ -188,6 +189,8 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
  * photos, so its statement says nothing of them. A story is removed until
  * its own end, whatever the hub's null in `ends_at` says of the decision. A
  * profile has no photos either, and its owner can show another at any time.
+ * A suspension of the author has a sentence of its own, with its end, which
+ * a reversal turns to the past.
  */
 export function statementText(statement: Statement): StatementText {
   // Read as strings: a newer hub may send what the generated types do not name.
@@ -248,6 +251,13 @@ export function statementText(statement: Statement): StatementText {
           ? { id: content === "story" ? "statements.storyEnd" : "statements.noEnd" }
           : { id: "statements.endsAt", values: { date: dateOf(ends) } },
       );
+    }
+    const suspendedUntil = statement.suspended_until ?? null;
+    if (suspendedUntil !== null) {
+      decision.push({
+        id: reversedAt === null ? "statements.suspendedUntil" : "statements.suspendedWas",
+        values: { date: dateOf(suspendedUntil) },
+      });
     }
     const law = statement.law ?? null;
     const rule: string | null = statement.rule ?? null;

@@ -81,7 +81,8 @@ pub(crate) async fn complain(
             case_id,
             "SELECT d.case_id
              FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
-             WHERE d.case_id = $1 AND c.author = $2 AND d.withheld",
+             WHERE d.case_id = $1 AND c.author = $2
+               AND (d.withheld OR d.suspended_until IS NOT NULL)",
         ),
         Contested::Report(report_id) => (
             Party::Reporter,
@@ -200,7 +201,8 @@ const ATTEMPTS: usize = 3;
 
 /// Decides the complaint `complaint_id` for `caller`, on one transaction:
 /// for a reversal of the author's complaint lifts the case's withholding
-/// of the content through `with`; for a reversal of a
+/// of the content and its suspension of the author through `with`; for a
+/// reversal of a
 /// reporter's complaint against no action removes the
 /// content as a case's decision does (see
 /// [`remove_on_reversal`]); then stores the decision and appends the
@@ -297,10 +299,11 @@ async fn decide_complaint_once(
                 Removed::Changed => return Ok(None),
             }
         }
-        // An author's complaint is always against a removal that withheld
-        // the content.
+        // An author's complaint is against a removal that withheld the
+        // content, suspended them, or both: each lift undoes what there is.
         (ComplaintOutcome::Reversed, Party::Author, _, None) => {
             with.lift(&mut tx, &content, case_id).await?;
+            with.suspension.lift(&mut tx, case_id).await?;
             None
         }
         (ComplaintOutcome::Upheld, _, _, Some(_))
@@ -376,7 +379,7 @@ async fn decide_complaint_once(
             .map_err(|_| Failure::Internal("publishing an event failed"))?;
     }
     if let Some(made) = &removal {
-        log_decision(&mut tx, log, caller, made.case_id, made.delisted).await?;
+        log_decision(&mut tx, log, caller, made.case_id, made.delisted, false).await?;
     }
     let entry = StaffLogEntry {
         action: StaffAction::ComplaintDecide,

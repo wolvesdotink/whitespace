@@ -16,12 +16,18 @@ import {
 import { problem } from "../testing/fakeHub";
 
 /** What `problemOf` makes of the hub answering `status` with `code`. */
-async function refusal(status: number, code: string, context?: ProblemContext, pointer?: string) {
+async function refusal(
+  status: number,
+  code: string,
+  context?: ProblemContext,
+  pointer?: string,
+  until?: number,
+) {
   const answer = problem(status, code, pointer);
   const hub = createApiClient({
     baseUrl: "https://hub.example",
     fetch: async () =>
-      new Response(JSON.stringify(answer.body), {
+      new Response(JSON.stringify(until === undefined ? answer.body : { code, until }), {
         status,
         headers: { "Content-Type": "application/problem+json" },
       }),
@@ -49,6 +55,14 @@ describe("following", () => {
     const found = await refusal(409, "block_limit_reached", "signed");
     expect(found).toEqual({ kind: "block_limit" });
     expect(sentence(found)).toBe(MESSAGES.en["problem.blockLimit"]);
+  });
+});
+
+it("says until when the account is suspended, on a screen that knows nothing of it", async () => {
+  const found = await refusal(403, "account_suspended", "signed", undefined, 1_767_225_600);
+  expect(messageOf(found)).toEqual({
+    id: "problem.accountSuspendedUntil",
+    values: { date: new Date(Date.UTC(2026, 0, 1)) },
   });
 });
 

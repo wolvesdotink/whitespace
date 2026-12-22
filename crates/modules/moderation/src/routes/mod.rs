@@ -137,6 +137,10 @@ fn restrictions(state: &AppState) -> Result<store::Restrictions<'_>, Failure> {
         profiles: profiles(state)?,
         delisting: wired(state.media_delisting(), "the app has no delist list")?,
         standing: standing(state)?,
+        suspension: wired(
+            state.account_suspension(),
+            "the app has no account suspension",
+        )?,
         directory: wired(state.key_directory(), "the app has no key directory")?,
     })
 }

@@ -32,6 +32,7 @@ use crate::store::{self, Decided};
 
 fn decision_view(decided: Decided) -> DecisionView {
     let (outcome, ground, law, rule) = decided.decision.ruling.columns();
+    let suspended_until = decided.decision.ruling.suspends_until();
     DecisionView {
         outcome,
         ground,
@@ -44,6 +45,7 @@ fn decision_view(decided: Decided) -> DecisionView {
         automated: decided.automated,
         reach: decided.reach,
         ends_at: decided.ends_at,
+        suspended_until,
         staff: hex(decided.staff.as_bytes()),
         decided_at: decided.decided_at,
     }
@@ -398,9 +400,15 @@ pub(super) async fn get_case_profile(
 /// one with another handle. A removal of content its author or the account
 /// deletion removed before, of a story that ended, or of a profile that says
 /// other words than the case is about still decides the case, and answers
-/// `withheld` false: nothing is withheld or delisted. Each decision writes an entry `case_decide` to the
-/// staff log, and one that delists the media of content it withheld a second
-/// entry, `media_delist`. The same moderator sending the same decision again
+/// `withheld` false: nothing is withheld or delisted.
+///
+/// A removal of illegal content with `suspend_until` also suspends the
+/// content's author until then: the hub refuses what would publish, follow or
+/// upload, while the account reads, exports, contests and deletes as before.
+/// What the author published stays. The suspension ends by itself, or at once
+/// when their complaint reverses the decision. Each decision writes an entry
+/// `case_decide` to the staff log, one that delists the media of content it
+/// withheld also `media_delist`, and one that suspends `account_suspend`. The same moderator sending the same decision again
 /// gets the first, unchanged; any other decision of a closed case is refused.
 #[utoipa::path(
     post,
@@ -416,8 +424,8 @@ pub(super) async fn get_case_profile(
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the decision's log entry.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case has this id.", body = Problem, content_type = PROBLEM),
-        (status = 409, description = "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
+        (status = 409, description = "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided before this case opened; the case stays open.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn decide_case(

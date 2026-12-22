@@ -64,7 +64,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::AccountRead, routes!(get_me)))
         .routes(limited(LimitClass::AccountRead, routes!(blocks::get_block)))
         .routes(limited(
-            LimitClass::Follow,
+            LimitClass::Block,
             routes!(blocks::put_block, blocks::delete_block),
         ))
         .routes(limited(
