@@ -62,8 +62,8 @@ async function renderApp(
 const heading = (name: string) => screen.findByRole("heading", { name });
 const button = (name: string) => screen.findByRole("button", { name });
 
-/** The question before a sign-out of `@quill`, who has not kept the phrase. */
-const QUESTION = `${en["account.confirm"].replace("{handle}", "\u2068@quill\u2069")} ${en["account.confirmDue"]}`;
+/** The question before a sign-out of a person who has not kept the phrase. */
+const QUESTION = `${en["account.confirm"]} ${en["account.confirmDue"]}`;
 /** The question that also gives up an unfinished post. */
 const UNSENT = `${QUESTION} ${en["account.confirmUnsent"]}`;
 
@@ -569,10 +569,10 @@ describe("the profile step", () => {
     hub.queue("GET /profiles/me", problem(401, "wrong_signer"));
     await fireEvent.press(await button(en["recovery.finish"]));
     expect(await screen.findByText(en["problem.deviceNotAccepted"])).toBeOnTheScreen();
-    expect(screen.getByRole("heading", { name: en["profileSetup.title"] })).toBeOnTheScreen();
+    expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
     expect(screen.queryByLabelText(en["profileForm.handle"])).toBeNull();
     await fireEvent.press(await button(en["account.signOut"]));
-    expect(await heading(en["account.title"])).toBeOnTheScreen();
+    expect(await screen.findByText(en["account.dataTitle"])).toBeOnTheScreen();
   });
 
   it("shows the screen at once and no form to save while the read is slow", async () => {
@@ -587,7 +587,7 @@ describe("the profile step", () => {
     await fireEvent.press(await button(en["recovery.finish"]));
     // The frame, the step's heading and the line show before the hub answers.
     expect(await screen.findByText(en["profileSetup.checking"])).toBeOnTheScreen();
-    expect(screen.getByRole("heading", { name: en["profileSetup.title"] })).toBeOnTheScreen();
+    expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
     expect(screen.getByTestId("profile-setup")).toBeOnTheScreen();
     expect(screen.queryByLabelText(en["profileForm.handle"])).toBeNull();
     expect(screen.queryByRole("button", { name: en["profileSetup.save"] })).toBeNull();
