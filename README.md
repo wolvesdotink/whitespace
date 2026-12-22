@@ -485,6 +485,7 @@ The social module in `crates/modules/social` keeps the follow graph, blocks and 
 | `GET /social/me` | The caller's following and follower counts |
 | `PUT /social/blocks/{account}` | The caller blocks the account. Ends both follows. Idempotent |
 | `DELETE /social/blocks/{account}` | The caller lifts the block. Idempotent |
+| `GET /social/blocks/{account}` | Whether the caller blocks the account |
 | `GET /social/blocks` | The accounts the caller blocks, newest block first, in pages |
 | `PUT /social/post-likes/{post_id}` | The caller likes the post. Idempotent |
 | `DELETE /social/post-likes/{post_id}` | The caller takes back its like. Idempotent |
