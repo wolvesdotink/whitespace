@@ -2,33 +2,31 @@
 // crates/modules/organisations/README.md). It decides only what the app
 // offers: the hub checks each request again and has the last word.
 
-import type { IntlShape } from "react-intl";
-import { ROLES, type Role } from "./api";
+import type { Offers, RoleWords } from "../members/roles";
+import { type OrganisationEntry, ROLES, type Role } from "./api";
+
+export const ROLE_WORDS: RoleWords<Role> = {
+  name: (role, intl) => intl.formatMessage({ id: `organisations.role.${role}` }),
+  means: (role, intl) => intl.formatMessage({ id: `organisations.roleMeans.${role}` }),
+};
 
 /** The roles up to and including `role`, lowest first. */
-export function upTo(role: Role): readonly Role[] {
+function upTo(role: Role): readonly Role[] {
   return ROLES.slice(0, ROLES.indexOf(role) + 1);
 }
 
-/** A role's name in the person's language. */
-export function roleName(role: Role, intl: IntlShape): string {
-  return intl.formatMessage({ id: `organisations.role.${role}` });
-}
-
-/** Whether `role` invites people and manages members. */
-export function manages(role: Role): boolean {
-  return role === "admin" || role === "owner";
+/** The roles a person may invite with, lowest first; none for who invites nobody. */
+export function invites({ role }: OrganisationEntry): readonly Role[] {
+  return role === "admin" || role === "owner" ? upTo(role) : [];
 }
 
 /**
- * What a person with the role `own` may do to a member with the role
- * `member`: the roles they may give instead, and whether they may remove
- * them. A person may lower their own role, and leaves instead of removing
- * themselves.
+ * What a person may do to a member with the role `member`. They may lower
+ * their own role, and leave instead of removing themselves.
  */
-export function offers(own: Role, member: Role, self: boolean) {
-  if (self)
-    return { roles: upTo(own).filter((role) => !upTo(role).includes(member)), remove: false };
-  const allowed = manages(own) && upTo(own).includes(member);
-  return { roles: allowed ? upTo(own).filter((role) => role !== member) : [], remove: allowed };
+export function offers(own: OrganisationEntry, member: Role, self: boolean): Offers<Role> {
+  const given = upTo(own.role);
+  if (self) return { roles: given.filter((role) => !upTo(role).includes(member)), remove: false };
+  const remove = invites(own).includes(member);
+  return { roles: remove ? given.filter((role) => role !== member) : [], remove };
 }

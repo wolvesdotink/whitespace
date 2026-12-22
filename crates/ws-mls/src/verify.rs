@@ -1,7 +1,7 @@
 //! The checks of messaging section 5.3: one leaf, a whole tree, a commit.
 
 use openmls::prelude::{
-    CredentialType, LeafNode, MlsGroup, OpenMlsCrypto, Proposal, Sender, StagedCommit,
+    CredentialType, LeafNode, MlsGroup, OpenMlsCrypto, Proposal, PublicGroup, Sender, StagedCommit,
     tls_codec::{Deserialize as _, Serialize, VLBytes},
 };
 use ws_crypto::{EncapsulationKey, VerifyingKey};
@@ -55,18 +55,8 @@ pub fn verify_leaf<'a>(
         return Err(Error::BadEncryptionKey(leaf_index));
     }
 
-    // Steps 1 to 3: what the leaf claims.
-    if leaf.credential().credential_type() != CredentialType::Basic {
-        return Err(Error::NotBasicCredential(leaf_index));
-    }
-    let account = <[u8; 16]>::try_from(leaf.credential().serialized_content())
-        .map(AccountId::from_bytes)
-        .map_err(|_| Error::BadIdentityLength(leaf_index))?;
-    let extension = leaf
-        .extensions()
-        .unknown(CERTIFICATE_EXTENSION_TYPE_ID)
-        .ok_or(Error::MissingCertificateExtension(leaf_index))?;
-    let certificate = SignedMlsKeyCertificate::from_bytes(&extension.0).map_err(invalid)?;
+    // Steps 1 to 3.
+    let (account, certificate) = claims(leaf, leaf_index)?;
 
     // Step 6: the signer is a device of the account the credential names.
     // Without this a device of one account could certify a key under
@@ -88,19 +78,43 @@ pub fn verify_leaf<'a>(
     Ok(())
 }
 
+/// What a leaf claims to be: the account of its credential, and the
+/// certificate it carries, whose signature nobody checked yet.
+pub(crate) fn claims(
+    leaf: &LeafNode,
+    leaf_index: u32,
+) -> Result<(AccountId, SignedMlsKeyCertificate), Error> {
+    if leaf.credential().credential_type() != CredentialType::Basic {
+        return Err(Error::NotBasicCredential(leaf_index));
+    }
+    let account = <[u8; 16]>::try_from(leaf.credential().serialized_content())
+        .map(AccountId::from_bytes)
+        .map_err(|_| Error::BadIdentityLength(leaf_index))?;
+    let extension = leaf
+        .extensions()
+        .unknown(CERTIFICATE_EXTENSION_TYPE_ID)
+        .ok_or(Error::MissingCertificateExtension(leaf_index))?;
+    let certificate = SignedMlsKeyCertificate::from_bytes(&extension.0)
+        .map_err(|error| Error::CertificateInvalid(leaf_index, error))?;
+    Ok((account, certificate))
+}
+
 /// Whether `bytes` are a FIPS 203 ML-KEM-1024 encapsulation key, as MLS
 /// carries it: without the `ws-crypto` tag.
 pub(crate) fn is_ml_kem_1024_key(bytes: &[u8]) -> bool {
     EncapsulationKey::from_bytes(&[&[ML_KEM_1024_ENCAPSULATION_KEY_TAG], bytes].concat()).is_ok()
 }
 
-/// Whether the first field of `node`, an encryption key or a parent node, is
-/// an ML-KEM-1024 key. OpenMLS shows the bytes of these keys only in the TLS
-/// form.
+/// The first field of `node`: the encryption key of a leaf, or the key of a
+/// parent node. OpenMLS shows the bytes of these keys only in the TLS form.
+pub(crate) fn first_key(node: &impl Serialize) -> Option<VLBytes> {
+    let bytes = node.tls_serialize_detached().ok()?;
+    VLBytes::tls_deserialize(&mut &bytes[..]).ok()
+}
+
+/// Whether [`first_key`] of `node` is an ML-KEM-1024 key.
 fn starts_with_ml_kem_1024_key(node: &impl Serialize) -> bool {
-    node.tls_serialize_detached()
-        .and_then(|bytes| VLBytes::tls_deserialize(&mut &bytes[..]))
-        .is_ok_and(|key| is_ml_kem_1024_key(key.as_slice()))
+    first_key(node).is_some_and(|key| is_ml_kem_1024_key(key.as_slice()))
 }
 
 /// Checks every leaf in a group (messaging section 5.3), and that the
@@ -124,7 +138,13 @@ pub fn verify_all_leaves<'a>(
     now: UnixTime,
 ) -> Result<(), Error> {
     leaves(group).try_for_each(|(index, leaf)| verify_leaf(leaf, index, lookup, now))?;
-    let mut parents = group.public_group().treesync().full_parents();
+    verify_parents(group.public_group())
+}
+
+/// Checks that the encryption key of every parent node of `group` is an
+/// ML-KEM-1024 key.
+pub(crate) fn verify_parents(group: &PublicGroup) -> Result<(), Error> {
+    let mut parents = group.treesync().full_parents();
     if !parents.all(|(_, parent)| starts_with_ml_kem_1024_key(parent)) {
         return Err(Error::BadParentNode);
     }

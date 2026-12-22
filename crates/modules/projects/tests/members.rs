@@ -187,7 +187,10 @@ async fn an_archived_project_only_loses_members_who_leave(pool: PgPool) {
     reply.assert_refused(StatusCode::FORBIDDEN, "forbidden");
     let page = async || {
         let reply = site.ask("GET", account(3), &format!("/{project}")).await;
-        reply.assert_status(StatusCode::OK)["archived_at"].clone()
+        let archived = reply.assert_status(StatusCode::OK)["archived_at"].clone();
+        let list = site.ask("GET", account(3), "").await;
+        assert_eq!(list.body["projects"][0]["archived_at"], archived);
+        archived
     };
     assert!(page().await.is_null());
     for _ in 0..2 {
