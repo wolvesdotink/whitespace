@@ -216,3 +216,13 @@ it("deletes an account: its handle is held, its posts leave the feed, and the de
   leaving.controller.dispose();
   reader.controller.dispose();
 });
+
+it("reads the signed-in account's usage as an empty page from the real hub", async () => {
+  const { controller, state } = await account("usage.reader");
+  const answer = await state.api.readUsage(null);
+  expect(answer).toMatchObject({ ok: true });
+  if (!answer.ok) throw new Error("unexpected");
+  expect(Array.isArray(answer.value.days)).toBe(true);
+  expect(answer.value.days).toHaveLength(0);
+  controller.dispose();
+});
