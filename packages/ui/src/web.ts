@@ -11,7 +11,8 @@ import { Platform } from "react-native";
  * the DOM's methods, so the platform decides and not the class.
  */
 export function webElement(handle: unknown): HTMLElement | null {
-  return Platform.OS === "web" && handle instanceof HTMLElement ? handle : null;
+  if (Platform.OS !== "web" || typeof HTMLElement === "undefined") return null;
+  return handle instanceof HTMLElement ? handle : null;
 }
 
 declare module "react-native" {

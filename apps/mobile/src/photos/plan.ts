@@ -230,7 +230,10 @@ export function complete(bytes: Uint8Array, mediaType: DecodedType): boolean {
       let scan = 2;
       while (bytes[scan + 1] !== 0xda) {
         if (scan + 4 > bytes.length) return false;
-        scan += bytes[scan + 1] === 0xff ? 1 : 2 + data.getUint16(scan + 2);
+        const marker = bytes[scan + 1] ?? 0;
+        // A fill byte, or a marker without a length, as in `headerSize`.
+        const alone = marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7);
+        scan += marker === 0xff ? 1 : alone ? 2 : 2 + data.getUint16(scan + 2);
       }
       let end = bytes.lastIndexOf(0xd9);
       while (end > scan && bytes[end - 1] !== 0xff) end = bytes.lastIndexOf(0xd9, end - 1);

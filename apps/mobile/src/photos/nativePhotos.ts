@@ -13,7 +13,7 @@ import {
   UIImagePickerPreferredAssetRepresentationMode,
 } from "expo-image-picker";
 import { Platform } from "react-native";
-import { PUBLISH_QUALITY, sniff, withoutMetadata } from "./plan";
+import { PICK_MAX_BYTES, PUBLISH_QUALITY, sniff, withoutMetadata } from "./plan";
 import type { FileBytes, PhotoEncoder, PickedPhoto } from "./prepare";
 
 const FOLDER = "whitespace-images";
@@ -76,25 +76,29 @@ function onDisk(picked: File, stated: Size): FileBytes {
     }),
     release: () => {
       discard(picked);
-      void ready?.then(discard);
+      void ready?.then(discard, () => undefined);
     },
   };
 }
 
 /**
  * The JPEG the platform makes of a HEIC photo. Any other file stays as it
- * is, and so does a HEIC photo the platform cannot decode, as Android
- * before version 8: the app then refuses it by the name of its format.
+ * is, and so does a HEIC photo that is too large or that the platform
+ * cannot decode, as Android before version 9 and some later phones: the app
+ * then refuses it by the name of its format.
  */
 async function heicAsJpeg(file: File, stated: Size): Promise<File> {
   const kind = sniff(await readPart(file, 0, 16));
   if (kind.kind !== "other" || kind.format !== "HEIC" || !(stated.width * stated.height > 0)) {
     return file;
   }
+  if (file.size > PICK_MAX_BYTES) return file;
   try {
     const decoded = await decode(file, stated, DECODE_PIXELS);
     try {
-      const saved = await decoded.saveAsync({ format: SaveFormat.JPEG, compress: 1 });
+      const white = await overWhite(decoded);
+      const saved = await white.saveAsync({ format: SaveFormat.JPEG, compress: 1 });
+      if (white !== decoded) white.release();
       discard(file);
       return new File(saved.uri);
     } finally {

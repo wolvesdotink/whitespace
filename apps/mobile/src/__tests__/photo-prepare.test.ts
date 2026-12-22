@@ -60,6 +60,8 @@ const ascii = (text: string) => [...text].map((char) => char.charCodeAt(0));
 const jpeg = Uint8Array.of(
   ...[0xff, 0xd8, 0xff, 0xe1, 0, 8, 0xff, 0xd8, 1, 2, 0xff, 0xd9],
   ...[0xff, 0xc0, 0, 8, 8, 300 >> 8, 300 & 255, 400 >> 8, 400 & 255, 1],
+  // Markers without a length, which are legal before the scan.
+  ...[0xff, 0x01, 0xff, 0xd0],
   ...[0xff, 0xda, 0, 2, 7, 0xd9, 0xff, 0, 7, 0xff, 0xd9],
 );
 const webp = Uint8Array.of(

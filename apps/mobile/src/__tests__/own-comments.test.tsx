@@ -52,7 +52,7 @@ it("keeps the text after a lost answer and sends the same signed comment again",
   await press(en["comments.send"]);
   expect(await screen.findByTestId("comment-problem")).toHaveTextContent(en["problem.unreachable"]);
   expect(screen.getByLabelText(en["comments.label"])).toHaveProp("value", "Once only.");
-  expect(screen.getByTestId("announcements")).toHaveTextContent(en["problem.unreachable"]);
+  expect(screen.getByTestId("announcements")).toHaveTextContent("");
   await press(en["comments.sendAgain"]);
   expect(await screen.findByTestId("own-comment")).toHaveTextContent(
     `${en["comments.state.waiting"]}Once only.`,
@@ -276,7 +276,7 @@ it.each([
   expect(screen.getByTestId("replace-comment")).toBeDisabled();
   if (during) await deleteFirst();
   answer.resolve(refused({ kind: "unreachable" }));
-  await announced(en["problem.unreachable"]);
+  expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
   if (!during) await deleteFirst();
   expect(screen.queryByTestId("replacing-notice")).toBeNull();
   // The hub may hold the first try: the same request goes out again.

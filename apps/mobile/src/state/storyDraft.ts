@@ -362,7 +362,8 @@ export class StoryDraftStore {
   #fail(draft: StoryDraft, problem: Problem): false {
     this.#set({ ...draft, status: { kind: "open", problem } });
     const { id, values } = messageOf(problem);
-    this.#announcer.say(id, values);
+    // A writer on screen shows it as an alert, which says it.
+    if (this.#listeners.size === 0) this.#announcer.say(id, values);
     return false;
   }
 
