@@ -173,7 +173,7 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 use crate::env::Env;
 
 pub use error::Code;
-pub use graph::SocialGraph;
+pub use graph::{SocialBlockCheck, SocialGraph};
 pub use routes::{
     AccountEntry, AccountPage, BODY_LIMIT_BYTES, BlockView, CountsView, DEFAULT_PAGE_LIMIT,
     FollowView, LikeView, LikersPage, LikesView, MAX_LIKE_QUERY, MAX_PAGE_LIMIT, NO_STORE,

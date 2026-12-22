@@ -40,15 +40,16 @@ use std::sync::Arc;
 use sqlx::PgConnection;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, CommentOf, HeldComment, LookupError, LookupFuture, Migration, Module,
-    PublishedComments, Subscription, Task,
+    AccountExport, AppState, AppealCaseComment, AppealableComment, CommentOf, HeldComment,
+    KeyDirectory, LookupError, LookupFuture, Migration, Module, PublishedComments, Subscription,
+    Task,
 };
-use ws_protocol::ContentId;
+use ws_protocol::{AccountId, ContentId};
 
 pub use error::Code;
 pub use review::{Round, RoundError, review_round};
 pub use routes::{
-    BODY_LIMIT_BYTES, CommentDirectory, CommentPage, CommentReason, CommentState,
+    Appeal, BODY_LIMIT_BYTES, CommentDirectory, CommentPage, CommentReason, CommentState,
     DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, MyComments, NO_STORE, NewComment, OwnComment,
     PublishedComment, WithheldComment,
 };
@@ -90,6 +91,11 @@ impl Module for Comments {
                 4,
                 "comments turned off for a post",
                 include_str!("../migrations/0004_closed.sql"),
+            ),
+            Migration::new(
+                5,
+                "the appeal state of a comment",
+                include_str!("../migrations/0005_appeals.sql"),
             ),
         ]
     }
@@ -165,6 +171,58 @@ impl PublishedComments for CommentRecords {
     ) -> LookupFuture<'a, ()> {
         Box::pin(async move {
             store::lift(conn, comment_id, case_id)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn appealable_comment<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<AppealableComment>> {
+        Box::pin(async move {
+            store::appealable(conn, comment_id, account)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn publish_on_appeal<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+        post_id: &'a ContentId,
+        directory: &'a dyn KeyDirectory,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            store::publish_appealed(conn, directory, comment_id, post_id)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn set_appeal<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+        appeal: &'a str,
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            store::set_appeal(conn, comment_id, appeal)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn comment_for_appeal<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<AppealCaseComment>> {
+        Box::pin(async move {
+            store::comment_for_appeal(conn, comment_id)
                 .await
                 .map_err(lookup_error)
         })
