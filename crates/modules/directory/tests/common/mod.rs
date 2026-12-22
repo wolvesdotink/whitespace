@@ -391,6 +391,7 @@ impl KeyRecords for TestIdentity {
             Ok(row.map(|(root_key, at)| RecordedRootKey {
                 root_key,
                 recorded_at: from_db(at),
+                changes: Vec::new(),
             }))
         })
     }
@@ -412,6 +413,7 @@ impl KeyRecords for TestIdentity {
             Ok(row.map(|(root_key, at)| RecordedRootKey {
                 root_key,
                 recorded_at: from_db(at),
+                changes: Vec::new(),
             }))
         })
     }

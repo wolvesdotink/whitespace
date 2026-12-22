@@ -957,13 +957,14 @@ pub trait StoryCases: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Vec<ContentId>>;
 }
 
-/// A revocation or sign-out the hub recorded for a device key, exactly as
-/// received, and R, when the hub recorded it (section 9.4 of
-/// `docs/protocol/identity.md`). The first one recorded for a key stays.
+/// What revoked a device key, exactly as received, and R, when the hub
+/// recorded it (section 9.4 of `docs/protocol/identity.md`). The first one
+/// recorded for a key stays.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedRevocation {
-    /// The device revocation (structure type 17) or sign-out (structure
-    /// type 18) envelope, as received.
+    /// The envelope of the device revocation (structure type 17), the
+    /// sign-out (structure type 18) or the root key change (structure type
+    /// 20), as received.
     pub envelope: Vec<u8>,
     /// R, by the hub clock.
     pub revoked_at: UnixTime,
@@ -980,17 +981,21 @@ pub struct RecordedDevice {
     pub certificate: Vec<u8>,
     /// When the hub recorded the certificate, by the hub clock.
     pub certified_at: UnixTime,
-    /// The first revocation or sign-out the hub recorded for the key.
+    /// The first revocation the hub recorded for the key.
     pub revocation: Option<RecordedRevocation>,
 }
 
-/// The root key the hub recorded for an account.
+/// The root key the hub recorded for an account, and how it became that.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedRootKey {
     /// The encoded ML-DSA-87 verifying key, in the encoding of `ws-crypto`.
     pub root_key: Vec<u8>,
     /// When the hub recorded it, by the hub clock.
     pub recorded_at: UnixTime,
+    /// The envelope of every root key change (structure type 20) of the
+    /// account, as received, oldest first. The last one made `root_key` the
+    /// account's.
+    pub changes: Vec<Vec<u8>>,
 }
 
 /// The envelopes behind the identity module's records, for the module
@@ -1004,12 +1009,12 @@ pub trait KeyRecords: Any + Send + Sync + 'static {
     /// has no record of it.
     ///
     /// Locks the key as [`KeyDirectory::lock_device_key`] does: against
-    /// the recording of a revocation or sign-out until the caller's
-    /// transaction ends, waiting for one in progress, and without waiting
-    /// for other shared locks. Run it in a transaction at `READ
-    /// COMMITTED`, before the caller reads the hub clock, so that a
-    /// revocation recorded after the caller commits gets an R at or after
-    /// every time the caller read from the clock.
+    /// the recording of a revocation until the caller's transaction ends,
+    /// waiting for one in progress, and without waiting for other shared
+    /// locks. Run it in a transaction at `READ COMMITTED`, before the caller
+    /// reads the hub clock, so that a revocation recorded after the caller
+    /// commits gets an R at or after every time the caller read from the
+    /// clock.
     fn lock_recorded_device<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -1026,8 +1031,8 @@ pub trait KeyRecords: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Option<Vec<KeyId>>>;
 
     /// The root key the hub recorded for `account`, or `None` if the
-    /// account does not exist. Locks nothing: version 1 of the identity
-    /// protocol has no operation that changes a recorded root key.
+    /// account does not exist. The root key and its changes are of one
+    /// moment. Locks nothing, so a root key change can commit after it.
     fn root_key<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -1036,15 +1041,15 @@ pub trait KeyRecords: Any + Send + Sync + 'static {
 
     /// The root key as [`root_key`](Self::root_key) reads it, for a caller
     /// that stores something about the account. An account deletion
-    /// removes the root key (section 9.5 of `docs/protocol/identity.md`),
-    /// so this locks the account against its deletion until the caller's
-    /// transaction ends, as [`AccountStanding::lock_standing`] does, and
-    /// waits for a deletion in progress: the caller commits before the
-    /// deletion, whose handlers then remove what it stored, or finds no
-    /// root key. Take it before any device key lock of the identity
-    /// module, which the deletion takes after the account, and run it in
-    /// a transaction at `READ COMMITTED`, before the caller reads the hub
-    /// clock.
+    /// removes the root key (section 9.5 of `docs/protocol/identity.md`)
+    /// and a root key change replaces it (section 9.6), so this locks the
+    /// account against both until the caller's transaction ends, as
+    /// [`AccountStanding::lock_standing`] does, and waits for one in
+    /// progress: the caller commits before the deletion, whose handlers
+    /// then remove what it stored, or finds no root key. Take it before any
+    /// device key lock of the identity module, which the deletion takes
+    /// after the account, and run it in a transaction at `READ COMMITTED`,
+    /// before the caller reads the hub clock.
     fn lock_root_key<'a>(
         &'a self,
         conn: &'a mut PgConnection,

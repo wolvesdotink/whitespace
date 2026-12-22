@@ -632,7 +632,15 @@ async fn create(
             "The account was already created with another certificate.",
         )),
         Some(_) => {
-            store::add_device(state.pool(), &account, &device, &enrolment, verifier.env()).await?;
+            store::add_device(
+                state.pool(),
+                &account,
+                &root_bytes,
+                &device,
+                &enrolment,
+                verifier.env(),
+            )
+            .await?;
             acknowledge(state, &account, StatusCode::OK).await
         }
     }
@@ -851,8 +859,15 @@ async fn enrol(
         certificate: &certificate,
         issued_at: verified.contents().issued_at(),
     };
-    let (recorded, created) =
-        store::add_device(state.pool(), &account, &device, &enrolment, verifier.env()).await?;
+    let (recorded, created) = store::add_device(
+        state.pool(),
+        &account,
+        root_key.as_bytes(),
+        &device,
+        &enrolment,
+        verifier.env(),
+    )
+    .await?;
     Ok((created_or_ok(created), Json(device_view(&recorded))))
 }
 
@@ -931,6 +946,7 @@ async fn revoke(
         .map_err(|err| Failure::protocol(err, Place::Content, "revocation"))?;
     let record = NewRevocationRecord {
         kind: RevocationKind::DeviceRevocation,
+        root_key: Some(root_key.as_bytes()),
         envelope: &bytes,
         signed_at: verified.contents().signed_at(),
     };
@@ -1038,6 +1054,7 @@ async fn sign_out(
         .map_err(|err| Failure::protocol(err, Place::Content, "sign-out"))?;
     let record = NewRevocationRecord {
         kind: RevocationKind::SignOut,
+        root_key: None,
         envelope: &bytes,
         signed_at: verified.contents().signed_at(),
     };

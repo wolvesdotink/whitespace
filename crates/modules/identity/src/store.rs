@@ -55,7 +55,8 @@
 //! |---|---|---|---|---|---|
 //! | [`create_account`] | | inserts it | inserts one | last | |
 //! | [`add_device`] | | `FOR SHARE` first | inserts one, or one `FOR NO KEY UPDATE` | last | |
-//! | [`accept_request`], [`record_revocation`] | | | one `FOR NO KEY UPDATE` | last | |
+//! | [`accept_request`], [`record_revocation`] of a sign-out | | | one `FOR NO KEY UPDATE` | last | |
+//! | [`record_revocation`] of a device revocation | | `FOR SHARE` first | one `FOR NO KEY UPDATE` | last | |
 //! | [`lock_key_standing`], [`lock_recorded_device`], for another module | | | one `FOR SHARE` | the caller's, last | |
 //! | [`lock_standing`], for another module | | `FOR SHARE`, in id order, before any lock of the caller | | the caller's, last | |
 //! | [`lock_recorded_root_key`], for the directory module | | `FOR SHARE`, before any lock of the caller but the configuration row | | the caller's, last | |
@@ -78,6 +79,11 @@
 //! n)` for `n` below [`MAX_EXPORTS`], tried without waiting. Every process
 //! of the hub shares the database, so the bound holds across processes,
 //! and the lock ends with the export's transaction or connection.
+//!
+//! Why nothing that a replaced root key signed lands after the root key
+//! change (section 9.6): an enrolment, a device revocation and a deletion
+//! are verified before their transaction, and each compares the root key
+//! again under its lock of the account row, which a change updates.
 //!
 //! Why nothing lands after a deletion:
 //!
@@ -107,7 +113,7 @@
 //! and the export peeks for the time of its header.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{ExportHeaderSigner, LookupError};
+use ws_core::{ExportHeaderSigner, LookupError, RecordedRootKey};
 use ws_protocol::limits::MAX_CLOCK_SKEW_SECS;
 use ws_protocol::{AccountId, KeyId, UnixTime, identity::VerifiedRequest};
 
@@ -581,11 +587,12 @@ async fn record_nonce(
     Ok(Ok(()))
 }
 
-/// A revocation or sign-out to record: its kind, the envelope as
-/// received, and its signed at.
+/// A revocation or sign-out to record: its kind, the root key that signed
+/// it, if it is no sign-out, the envelope as received, and its signed at.
 #[derive(Clone, Copy)]
 pub(crate) struct NewRevocationRecord<'a> {
     pub(crate) kind: RevocationKind,
+    pub(crate) root_key: Option<&'a [u8]>,
     pub(crate) envelope: &'a [u8],
     pub(crate) signed_at: UnixTime,
 }
@@ -719,8 +726,9 @@ pub(crate) async fn account_creation(
 }
 
 /// Records a device key for an existing account and accepts `request`, the
-/// enrolment request of section 10.8 signed by that key. Returns the
-/// recorded device and whether this call recorded it.
+/// enrolment request of section 10.8 signed by that key. `root_key` is the
+/// one that signed the certificate. Returns the recorded device and whether
+/// this call recorded it.
 ///
 /// A key that already acts for this account keeps the certificate recorded
 /// first. Then `request` is a retry, and it is accepted like any signed
@@ -729,6 +737,7 @@ pub(crate) async fn account_creation(
 pub(crate) async fn add_device(
     pool: &PgPool,
     account: &AccountId,
+    root_key: &[u8],
     device: &NewDevice<'_>,
     request: &VerifiedRequest,
     env: &Env,
@@ -737,17 +746,7 @@ pub(crate) async fn add_device(
     let mut tx = begin(pool).await?;
     // The account first, as every writer does: a deletion either committed
     // before, or waits until this transaction ends.
-    match lock_standing(&mut tx, std::slice::from_ref(account)).await?[..] {
-        [ws_core::Standing::Active] => {}
-        [ws_core::Standing::Deleted] => return Err(account_deleted()),
-        _ => {
-            return Err(Failure::refuse(
-                Code::UnknownAccount,
-                Place::Content,
-                "No account has this id.",
-            ));
-        }
-    }
+    lock_current_root_key(&mut tx, account, root_key).await?;
     let created = match insert_device(&mut tx, account, device).await? {
         Ok(()) => true,
         Err(Conflict::SameAccount) => false,
@@ -806,7 +805,7 @@ pub(crate) type KeyStanding = (AccountId, Vec<u8>, Option<UnixTime>);
 
 /// The standing of `key_id`, locked against the recording of a revocation
 /// until the caller's transaction ends. `FOR SHARE` conflicts with the
-/// `FOR NO KEY UPDATE` that [`record_revocation`] takes first, and not with
+/// `FOR NO KEY UPDATE` that [`record_revocation`] takes, and not with
 /// another `FOR SHARE`. The statement that waits for the lock reads only
 /// the key's row, and the revocation is read in a second statement, after
 /// the lock is held, as the module docs explain.
@@ -874,7 +873,8 @@ pub(crate) async fn key_standings(
 
 /// What the hub records for one device key, with the envelopes: the
 /// account, the certificate as received, when the hub recorded it, and
-/// the revocation or sign-out as received with R, if one is recorded.
+/// the revocation, sign-out or root key change that revoked it as received
+/// with R, if one is recorded.
 pub(crate) struct RecordedDevice {
     pub(crate) account: AccountId,
     pub(crate) certificate: Vec<u8>,
@@ -900,11 +900,16 @@ pub(crate) async fn lock_recorded_device(
     let Some((account, certificate, recorded_at)) = row else {
         return Ok(None);
     };
-    let revocation: Option<(Vec<u8>, i64)> =
-        sqlx::query_as("SELECT envelope, recorded_at FROM identity.revocations WHERE key_id = $1")
-            .bind(&key_id.as_bytes()[..])
-            .fetch_optional(&mut *conn)
-            .await?;
+    let revocation: Option<(Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT COALESCE(r.envelope, c.envelope), r.recorded_at
+         FROM identity.revocations r LEFT JOIN identity.root_key_changes c
+              ON c.account = $2 AND c.number = r.change_number
+         WHERE r.key_id = $1",
+    )
+    .bind(&key_id.as_bytes()[..])
+    .bind(&account)
+    .fetch_optional(&mut *conn)
+    .await?;
     Ok(Some(RecordedDevice {
         account: account_id(&account)?,
         certificate,
@@ -944,37 +949,79 @@ pub(crate) async fn account_device_keys(
         .map(Some)
 }
 
-/// The root key of `account` and when the hub recorded it, if the
-/// account exists.
+/// The root key of `account`, when the hub recorded it and the changes that
+/// led to it, if the account exists. One statement reads them, so they are
+/// of one moment.
 pub(crate) async fn recorded_root_key(
     conn: &mut PgConnection,
     account: &AccountId,
-) -> Result<Option<(Vec<u8>, UnixTime)>, Failure> {
-    let row: Option<(Vec<u8>, i64)> =
-        sqlx::query_as("SELECT root_key, recorded_at FROM identity.accounts WHERE account = $1")
-            .bind(&account.as_bytes()[..])
-            .fetch_optional(&mut *conn)
-            .await?;
-    row.map(|(root_key, at)| Ok((root_key, UnixTime::from_secs(from_db(at)?))))
-        .transpose()
-}
-
-/// [`recorded_root_key`], with the account row locked shared, as
-/// [`lock_standing`] does, so the deletion of the account, which removes
-/// the root key, waits until the caller's transaction ends, and a caller
-/// that waited for a deletion finds no root key.
-pub(crate) async fn lock_recorded_root_key(
-    conn: &mut PgConnection,
-    account: &AccountId,
-) -> Result<Option<(Vec<u8>, UnixTime)>, Failure> {
-    let row: Option<(Vec<u8>, i64)> = sqlx::query_as(
-        "SELECT root_key, recorded_at FROM identity.accounts WHERE account = $1 FOR SHARE",
+) -> Result<Option<RecordedRootKey>, Failure> {
+    let row: Option<(Vec<u8>, i64, Vec<Vec<u8>>)> = sqlx::query_as(
+        "SELECT root_key, recorded_at,
+                ARRAY(SELECT envelope FROM identity.root_key_changes c
+                      WHERE c.account = a.account ORDER BY number)
+         FROM identity.accounts a WHERE account = $1",
     )
     .bind(&account.as_bytes()[..])
     .fetch_optional(&mut *conn)
     .await?;
-    row.map(|(root_key, at)| Ok((root_key, UnixTime::from_secs(from_db(at)?))))
-        .transpose()
+    row.map(|(root_key, at, changes)| {
+        Ok(RecordedRootKey {
+            root_key,
+            recorded_at: UnixTime::from_secs(from_db(at)?),
+            changes,
+        })
+    })
+    .transpose()
+}
+
+/// [`recorded_root_key`], with the account row locked shared, as
+/// [`lock_standing`] does, so a root key change and the deletion of the
+/// account wait until the caller's transaction ends. A caller that waited
+/// for one of them reads what it left, in a statement after the lock.
+pub(crate) async fn lock_recorded_root_key(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<RecordedRootKey>, Failure> {
+    sqlx::query("SELECT 1 FROM identity.accounts WHERE account = $1 FOR SHARE")
+        .bind(&account.as_bytes()[..])
+        .execute(&mut *conn)
+        .await?;
+    recorded_root_key(conn, account).await
+}
+
+/// Locks the account row shared and refuses unless `root_key`, which signed
+/// what the caller is about to record, is still the account's: a root key
+/// change can commit between the caller's verification and this lock, and
+/// none commits after it until the caller's transaction ends (section 9.6).
+async fn lock_current_root_key(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    root_key: &[u8],
+) -> Result<(), Failure> {
+    let current: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT root_key FROM identity.accounts WHERE account = $1 FOR SHARE")
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+    match current {
+        Some(current) if current == root_key => Ok(()),
+        Some(_) => Err(root_key_replaced()),
+        None if deleted_at(conn, account).await?.is_some() => Err(account_deleted()),
+        None => Err(Failure::refuse(
+            Code::UnknownAccount,
+            Place::Content,
+            "No account has this id.",
+        )),
+    }
+}
+
+fn root_key_replaced() -> Failure {
+    Failure::refuse(
+        Code::WrongSigner,
+        Place::Content,
+        "The root key that signed this is no longer the root key of the account.",
+    )
 }
 
 fn account_id(bytes: &[u8]) -> Result<AccountId, Failure> {
@@ -996,9 +1043,10 @@ fn unpublished(err: ws_core::Error) -> Failure {
 /// revocation. If the key is revoked already, the first record stands and
 /// R does not change.
 ///
-/// Takes the key's lock first, then reads the hub clock for R. A request of
-/// the key is therefore accepted before R is recorded, or sees the
-/// revocation and is refused. A new record whose `signed_at` is more than
+/// Takes the lock of the account first if the root key signed, and checks
+/// that key again. Then takes the key's lock and reads the hub clock for
+/// R. A request of the key is therefore accepted before R is recorded, or
+/// sees the revocation and is refused. A new record whose `signed_at` is more than
 /// the clock skew after R is refused with `not_yet_valid`, and the
 /// refusal commits the clock reading.
 pub(crate) async fn record_revocation(
@@ -1010,11 +1058,15 @@ pub(crate) async fn record_revocation(
 ) -> Result<(Device, bool), Failure> {
     let NewRevocationRecord {
         kind,
+        root_key,
         envelope,
         signed_at,
     } = *revocation;
     hook!(env, RevocationVerified);
     let mut tx = begin(pool).await?;
+    if let Some(root_key) = root_key {
+        lock_current_root_key(&mut tx, account, root_key).await?;
+    }
     let owner: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT account FROM identity.device_keys WHERE key_id = $1 FOR NO KEY UPDATE",
     )
@@ -1115,10 +1167,9 @@ pub(crate) async fn accept_request(
 /// Whether the key of `request`, whose `device_keys` row names `owner`,
 /// still acts for the request's account: certified for it and not revoked.
 ///
-/// Every certificate the hub records was verified with the account's root
-/// key, and root keys do not change yet. Once root key rotation exists,
-/// this check must also compare the certifying root key with the current
-/// one.
+/// The root key that signed its certificate may have been replaced since. A
+/// root key change is recorded as the revocation of every key that does not
+/// go on (section 9.6), so a key without one was kept by every change.
 async fn still_acts(
     conn: &mut PgConnection,
     owner: Option<&[u8]>,
@@ -1152,10 +1203,12 @@ macro_rules! select_devices {
 
 fn device_from_row(row: DeviceRow) -> Result<Device, Failure> {
     let (id, certificate, recorded_at, kind, envelope, revoked_at) = row;
-    let revocation = match (kind, envelope, revoked_at) {
-        (Some(kind), Some(envelope), Some(recorded_at)) => Some(Revocation {
+    let revocation = match (kind, revoked_at) {
+        (Some(kind), Some(recorded_at)) => Some(Revocation {
+            // Fails for a root key change: no answer that shows the device
+            // has a kind for it, and no route records one.
             kind: RevocationKind::parse(&kind)?,
-            envelope,
+            envelope: envelope.ok_or(Failure::Internal("a revocation without its envelope"))?,
             recorded_at: from_db(recorded_at)?,
         }),
         _ => None,
@@ -1286,14 +1339,16 @@ pub(crate) enum Deletion {
 /// check that it still holds the root key the deletion verified with, then
 /// lock every device key row of the account in key id order, then read the
 /// hub clock. Then record the deletion, retire the key ids, delete the
-/// account's replay records, revocations, device keys and account row, and
-/// call [`ws_core::erase_account`], which publishes the deletion event.
+/// account's replay records, revocations, root key changes, device keys and
+/// account row, and call [`ws_core::erase_account`], which publishes the
+/// deletion event.
 ///
 /// The account lock conflicts with [`lock_standing`], which every other
-/// module takes before it writes about an account, with [`add_device`] and
-/// with [`lock_for_export`]. The key locks conflict with the acceptance
-/// step of a request, with the recording of a revocation and with
-/// [`lock_key_standing`]. Each of those either committed before this
+/// module takes before it writes about an account, with [`add_device`],
+/// with [`record_revocation`] of a device revocation and with
+/// [`lock_for_export`]. The key locks conflict with the acceptance
+/// step of a request, with the recording of a revocation or sign-out and
+/// with [`lock_key_standing`]. Each of those either committed before this
 /// transaction got its lock, or waits for it and then finds the account
 /// and its keys gone. A lock of the transaction, the clock row's included,
 /// that another transaction holds for longer than the lock timeout gives
@@ -1359,11 +1414,7 @@ async fn delete_locked(
             .await?;
     match locked_root {
         Some(locked) if locked == stored_root => {}
-        Some(_) => {
-            return Err(Failure::Internal(
-                "the root key of an account changed during its deletion",
-            ));
-        }
+        Some(_) => return Err(root_key_replaced()),
         None => {
             // A statement of its own, after the wait: a deletion that held
             // the row has committed by now.
@@ -1406,9 +1457,11 @@ async fn delete_locked(
     ] {
         sqlx::query(statement).bind(&keys).execute(&mut *tx).await?;
     }
-    // Device keys before the account: their foreign key to the account is
-    // checked at once, the account's to its creation key at commit.
+    // Device keys and changes before the account: their foreign keys to the
+    // account are checked at once, the account's to its creation key at
+    // commit.
     for statement in [
+        "DELETE FROM identity.root_key_changes WHERE account = $1",
         "DELETE FROM identity.device_keys WHERE account = $1",
         "DELETE FROM identity.accounts WHERE account = $1",
         "UPDATE identity.account_ids SET issued_at = NULL WHERE account = $1",
