@@ -19,7 +19,7 @@ export type ContentOfStatement =
   | { readonly kind: "failed"; readonly problem: Problem }
   /**
    * Nothing to read: the statement names a story, which the hub serves to
-   * its author no more, content of a kind this version cannot read, or a removal that was reversed, whose content the hub no
+   * its author no more, a profile, whose words it holds itself, content of a kind this version cannot read, or a removal that was reversed, whose content the hub no
    * longer serves as withheld (moderation protocol section 8.4).
    */
   | { readonly kind: "none" };
@@ -46,8 +46,9 @@ type Withheld = { readonly kind: "post" | "comment"; readonly id: string };
 function withheldOf(statement: Statement): Withheld | null {
   if ((statement.reversed_at ?? null) !== null) return null;
   const kind = removedContent(statement);
-  // The hub serves a withheld story to nobody but its case's staff.
-  if (kind === null || kind === "story") return null;
+  // The hub serves a withheld story to nobody but its case's staff, and the
+  // statement about a profile holds its words.
+  if (kind !== "post" && kind !== "comment") return null;
   const id = kind === "post" ? statement.content.post_id : statement.content.comment_id;
   return id == null ? null : { kind, id };
 }

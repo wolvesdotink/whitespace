@@ -321,7 +321,8 @@ macro_rules! select_profile {
 /// removed its handle.
 macro_rules! shown {
     () => {
-        "handle NOT IN (SELECT handle FROM profiles.handles WHERE removed_by IS NOT NULL)"
+        "NOT EXISTS (SELECT 1 FROM profiles.handles taken
+                     WHERE taken.handle = profiles.handle AND taken.removed_by IS NOT NULL)"
     };
 }
 pub(crate) use shown;
@@ -777,7 +778,9 @@ pub(crate) async fn put(
         }
     }
     if let Claim::Existing {
-        owner, held_until, ..
+        owner,
+        held_until,
+        removed,
     } = &claim
     {
         // A hold whose account the hub deleted has no owner, and counts as
@@ -788,14 +791,17 @@ pub(crate) async fn put(
             }
         } else {
             match held_until {
-                None => {
+                None if !removed => {
                     return Err(Failure::refuse(
                         Code::HandleTaken,
                         "Another profile uses this handle.",
                     )
                     .at(Field::Handle.pointer()));
                 }
-                Some(until) if now < from_db(*until)? => {
+                Some(until) if from_db(*until)? <= now => {}
+                // Held, or removed by a decision. No public read shows the
+                // profile then, so "taken" would tell of the decision.
+                _ => {
                     return Err(Failure::refuse(
                         Code::HandleHeld,
                         "This handle was given up recently and is held for its former \
@@ -803,7 +809,6 @@ pub(crate) async fn put(
                     )
                     .at(Field::Handle.pointer()));
                 }
-                Some(_) => {}
             }
         }
     }

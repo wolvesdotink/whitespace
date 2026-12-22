@@ -154,6 +154,11 @@ impl Site {
         self.setup.call(device, "GET", path).await.json()
     }
 
+    async fn export(&self, device: &Device) -> String {
+        let (_, bundle) = self.setup.export(device).await;
+        String::from_utf8_lossy(&bundle.unwrap_or_default()).into_owned()
+    }
+
     async fn run_outbox(&self) {
         let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
         let state = ws_app::handler_state(self.setup.state.pool().clone());
@@ -226,6 +231,8 @@ async fn a_case_is_about_the_words_of_its_first_report(pool: PgPool) {
     assert_eq!(site.shown(&first).await.len(), 4);
     let statements = site.own(&site.owner, "/moderation/statements").await;
     assert_eq!(statements["profile_statements"], json!([]));
+    // Nor does the export tell the owner of the report.
+    assert!(!site.export(&site.owner).await.contains("removed_profile"));
 }
 
 #[sqlx::test(migrations = false)]
@@ -278,7 +285,7 @@ async fn a_removed_profile_is_shown_to_its_owner_alone_until_they_take_another_h
     for step in ["withheld", "replaced"] {
         for (who, code) in [
             (&site.owner, "handle_removed"),
-            (&site.reporter, "handle_taken"),
+            (&site.reporter, "handle_held"),
         ] {
             let refused = site.save(who, &words("moss.eater", None)).await;
             let problem = refused.assert_problem(StatusCode::CONFLICT);
@@ -353,9 +360,18 @@ async fn a_report_answers_alike_for_every_account_that_shows_no_profile(pool: Pg
     site.decide(&case_id, removed()).await;
     refused("withheld").await;
 
+    // Deleting the profile does not free its handle for the owner.
+    let deleted = site
+        .send(&site.owner, "DELETE", "/profiles/me", &Value::Null)
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{:?}", deleted.body);
+    refused("profile deleted").await;
+    let again = site.save(&site.owner, &reported).await;
+    let problem = again.assert_problem(StatusCode::CONFLICT);
+    assert_eq!(problem["code"], "handle_removed");
+
     // The words are in the owner's export, and go with their account.
-    let (_, bundle) = site.setup.export(&site.owner).await;
-    let bundle = String::from_utf8_lossy(&bundle.unwrap_or_default()).into_owned();
+    let bundle = site.export(&site.owner).await;
     for kind in ["removed_profile", "removed_handle"] {
         assert!(bundle.contains(&format!("\"{kind}\"")), "{kind}: {bundle}");
     }
@@ -371,6 +387,15 @@ async fn a_report_answers_alike_for_every_account_that_shows_no_profile(pool: Pg
     for column in ["author", "content_id", "handle", "display_name", "bio"] {
         assert_eq!(case[column], Value::Null, "{column}");
     }
+    let handle: Value = sqlx::query_scalar("SELECT to_jsonb(h) FROM profiles.handles h")
+        .fetch_one(site.setup.state.pool())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        (&handle["account"], &handle["removed_by"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert!(handle["held_until"].is_i64(), "{handle}");
     let reports = site.own(&site.reporter, "/moderation/reports").await;
     assert_eq!(reports["profile_reports"][0]["account"], Value::Null);
 }

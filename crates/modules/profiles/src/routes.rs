@@ -425,7 +425,7 @@ async fn get_own(
 /// The handle is then held for this account for 30 days, as after a
 /// handle change. A new profile of this account may take it back. Creating
 /// a profile again is a handle change, so the 14 days between changes
-/// apply.
+/// apply. A handle that a moderation decision removed stays removed.
 #[utoipa::path(
     delete,
     path = "/me",
