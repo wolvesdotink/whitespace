@@ -1,8 +1,7 @@
 import ExpoModulesCore
 import UIKit
 
-/// Covers the app before iOS takes the picture that the app switcher shows
-/// and stores.
+/// Covers the app before iOS takes its picture for the app switcher.
 public class SwitcherModule: Module {
   private var hides = false
   private var cover: UIView?

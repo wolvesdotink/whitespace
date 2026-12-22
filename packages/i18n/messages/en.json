@@ -48,7 +48,7 @@
   "unavailable.hubTitle": "This build is not connected to Whitespace",
   "unavailable.hubBody": "It does not say which server to create accounts on. Whoever built it has to set one.",
   "storeFailed.title": "The app could not read this device's storage",
-  "storeFailed.body": "So it cannot tell whether an account is stored here. Nothing was deleted. If Whitespace is open in other tabs, close them, then try again. If that does not help, close the app and open it again.",
+  "storeFailed.body": "So it cannot tell whether an account is stored here. Nothing was deleted. If Whitespace is open in other tabs, close them, then try again. If that does not help, restart the device and open the app again. If it still says this, the last way out is to delete the app or its data from this device. That removes an account stored here, and signing in to it again takes its 24 words.",
   "welcome.tabTitle": "Welcome",
   "welcome.title": "Welcome to Whitespace",
   "welcome.body": "Share photos, videos and text with the people who follow you. No ads, and no feed that decides for you.",

@@ -48,7 +48,7 @@
   "unavailable.hubTitle": "Diese Version ist nicht mit Whitespace verbunden",
   "unavailable.hubBody": "Sie gibt keinen Server an, auf dem Konten entstehen. Wer sie gebaut hat, muss einen festlegen.",
   "storeFailed.title": "Die App konnte den Speicher dieses Geräts nicht lesen",
-  "storeFailed.body": "Deshalb weiß sie nicht, ob hier ein Konto gespeichert ist. Es wurde nichts gelöscht. Ist Whitespace noch in anderen Tabs offen, schließe sie und versuche es dann noch einmal. Hilft das nicht, schließe die App und öffne sie neu.",
+  "storeFailed.body": "Deshalb weiß sie nicht, ob hier ein Konto gespeichert ist. Es wurde nichts gelöscht. Ist Whitespace noch in anderen Tabs offen, schließe sie und versuche es dann noch einmal. Hilft das nicht, starte das Gerät neu und öffne die App noch einmal. Steht das dann immer noch hier, bleibt nur, die App oder ihre Daten von diesem Gerät zu löschen. Ein hier gespeichertes Konto ist dann von diesem Gerät weg, und zum Anmelden brauchst du wieder seine 24 Wörter.",
   "welcome.tabTitle": "Willkommen",
   "welcome.title": "Willkommen bei Whitespace",
   "welcome.body": "Teile Fotos, Videos und Texte mit den Menschen, die dir folgen. Ohne Werbung und ohne Feed, der für dich entscheidet.",
