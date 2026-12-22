@@ -81,7 +81,7 @@ table inet host {
 }
 EOF
 systemctl enable -q nftables
-nft -f /etc/nftables.conf
+systemctl reload-or-restart nftables
 
 install -D -m 755 "$here/check.sh" /opt/whitespace/check.sh
 install -m 644 "$here"/files/whitespace-check.* /etc/systemd/system/

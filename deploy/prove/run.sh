@@ -135,7 +135,7 @@ alerts() { on "$1" /opt/whitespace/check.sh >/dev/null || true; on box grep -q "
 on hub sh -c 'cd /srv/whitespace && mv files kept && install -d -o ws-api files'
 fails on hub systemctl start whitespace-files-backup
 alerts hub 'hub: failed: .*whitespace-files-backup'
-on hub sh -c 'cd /srv/whitespace && rmdir files && mv kept files; sed -i s/^DATABASE_URL=/NO_&/ /etc/whitespace/worker.env; systemctl restart ws@worker || true'
+on hub sh -c 'cd /srv/whitespace && rmdir files && mv kept files; sed -i "s/^DATABASE_URL=/NO_&/" /etc/whitespace/worker.env; systemctl restart ws@worker || true'
 until [ "$(on hub systemctl show -P NRestarts ws@worker)" -gt 1 ]; do sleep 0.2; done
 alerts hub 'hub: ws@worker '
 on database systemctl stop postgresql@19-main
