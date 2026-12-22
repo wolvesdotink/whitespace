@@ -31,13 +31,13 @@ Every leaf holds its fields and no byte more. Inside `moov` a box states its siz
 
 **Sample tables.** One function reads the rows of every table and refuses a count that does not fill the box exactly; a count never sizes an allocation. The `stsc` runs start at chunk 1 and increase, with at least one sample per chunk and entry 1. `stts` and `ctts` count as many samples as `stsz`. Each sample lies in a chunk, each chunk in `mdat`, and the chunks of a track follow each other without overlap. For `inspect`, the chunks of both tracks together fill `mdat` from its first byte to its last. `stss` starts at sample 1 and increases. All of this is one pass over the rows; samples of one size take one step per chunk, however many there are.
 
-**Durations.** No stated duration may be zero: `mvhd`, and in each track `tkhd`, `mdhd`, the `stts` sum and the edit list. For `inspect`, each of them is within the limit, and each is at most one second away from the `stts` sum of the video track, which is the duration the description gives. An edit list holds no edit, one media edit, or an empty edit and a media edit, at rate 1; `inspect` counts what an edit skips at the start as a difference too, so it may skip at most one second.
+**Durations.** No stated duration may be zero: `mvhd`, and in each track `tkhd`, `mdhd`, the `stts` sum and each edit. For `inspect`, each of them is within the limit, and each is at most one second away from the `stts` sum of the video track, which is the duration the description gives. An edit list holds no edit, one media edit, or an empty edit and a media edit, at rate 1; `inspect` counts what an edit skips at the start as a difference too, so it may skip at most one second, and an empty edit may last at most one second.
 
 **Rotation.** The `tkhd` matrix is one of the four right-angle rotations, and the `mvhd` matrix, which turns every track, turns nothing.
 
-**Video.** Each sequence parameter set in `avcC` must state the profile, constraint flags and level of `avcC` and, after cropping, the width and height of `avc1`. It must be progressive, 8-bit and 4:2:0.
+**Video.** Each sequence parameter set in `avcC` must state the profile, constraint flags and level of `avcC` and, after cropping, the width and height of `avc1`. It must be progressive, 8-bit and 4:2:0. The emulation prevention bytes come out of the whole set before anything of it is read, as decoders do it. `inspect` refuses the colour codes of high dynamic range (transfer 16 and 18), which `describe` reports.
 
-**Audio.** The sample rate and channels come from the `AudioSpecificConfig`, and `mp4a` must state the same or 0. The config is two bytes: AAC-LC, a rate from the table, one or two channels, the three `GASpecificConfig` bits zero. The three bytes `56 E5 00`, which say that there is no SBR, may follow.
+**Audio.** The sample rate and channels come from the `AudioSpecificConfig`, and `mp4a` must state the same or 0. Its 16 bits cannot hold 88,200 and 96,000 Hz, so for these its rate is not compared. The config is two bytes: AAC-LC, a rate from the table, one or two channels, the three `GASpecificConfig` bits zero. The three bytes `56 E5 00`, which say that there is no SBR, may follow.
 
 ## Limits
 
@@ -68,7 +68,7 @@ H.264 Baseline, Main or High profile at 8 bits and 4:2:0, progressive only, with
 | `multiple_audio_tracks` | More than one audio track (inspect only) |
 | `disallowed_track` | A track that is not video or audio (inspect only) |
 | `unsupported_codec` | The video sample entry is not `avc1` |
-| `unsupported_profile` | Not Baseline, Main or High, or not 8-bit, or not 4:2:0, or interlaced, or a parameter set with another profile or level than `avcC` |
+| `unsupported_profile` | Not Baseline, Main or High, or not 8-bit, or not 4:2:0, or interlaced, or a parameter set with another profile or level than `avcC`; for `inspect` also high dynamic range |
 | `unsupported_rotation` | The `tkhd` matrix is not a right-angle rotation, or the `mvhd` matrix is not the identity |
 | `unsupported_edit_list` | The edit list is outside the accepted pattern or the media rate is not 1 |
 | `unsupported_audio` | The audio is not AAC-LC, or its config or descriptor flags have another shape than the accepted one |

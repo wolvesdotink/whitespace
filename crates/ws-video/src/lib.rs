@@ -256,6 +256,10 @@ pub fn inspect(
     if !desc.non_allowlist_boxes.is_empty() {
         return Err(Refusal::NonAllowlistBoxes);
     }
+    // The transfer codes of PQ and HLG.
+    if desc.colour.is_some_and(|c| matches!(c.transfer, 16 | 18)) {
+        return Err(Refusal::UnsupportedProfile("high dynamic range"));
+    }
     parse::check_cover(parsed.chunks, &parsed.mdat)?;
 
     let long = desc.display_width.max(desc.display_height);
@@ -267,7 +271,9 @@ pub fn inspect(
     if durations.iter().any(|d| d.exceeds(max_duration_secs)) {
         return Err(Refusal::OverLimit(Limit::Duration));
     }
-    if !durations.iter().all(|d| d.agrees_with(parsed.played)) {
+    if !durations.iter().all(|d| d.agrees_with(parsed.played))
+        || parsed.waits.iter().any(|wait| wait.exceeds(1))
+    {
         return Err(Refusal::Malformed("the durations disagree"));
     }
     if desc.average_bitrate_bps > MAX_BITRATE_BPS {

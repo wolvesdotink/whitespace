@@ -59,15 +59,10 @@ fn read_avcc(body: &[u8], size: (u32, u32)) -> Result<(H264Profile, u8), Refusal
     for _ in 0..sets {
         let len = c.u16()?;
         let mut nal = Cursor(c.bytes(len.into())?);
-        if nal.u8()? & 0x1F != 7 {
+        if nal.u8()? & 0x9F != 7 {
             return Err(Refusal::Malformed("not a sequence parameter set"));
         }
-        if nal.array()? != stated {
-            return Err(Refusal::UnsupportedProfile(
-                "the parameter set and avcC state another profile or level",
-            ));
-        }
-        if read_sps(nal.0, profile)? != size {
+        if read_sps(nal.0, stated, profile)? != size {
             return Err(Refusal::Malformed(
                 "the parameter set and avc1 state another size",
             ));
@@ -79,7 +74,7 @@ fn read_avcc(body: &[u8], size: (u32, u32)) -> Result<(H264Profile, u8), Refusal
     }
     for _ in 0..pictures {
         let len = c.u16()?;
-        if Cursor(c.bytes(len.into())?).u8()? & 0x1F != 8 {
+        if Cursor(c.bytes(len.into())?).u8()? & 0x9F != 8 {
             return Err(Refusal::Malformed("not a picture parameter set"));
         }
     }
@@ -95,10 +90,20 @@ fn read_avcc(body: &[u8], size: (u32, u32)) -> Result<(H264Profile, u8), Refusal
     Ok((profile, level))
 }
 
-/// Reads a sequence parameter set after its profile and level, up to the
-/// cropping. Returns the cropped width and height.
-fn read_sps(rest: &[u8], profile: H264Profile) -> Result<(u32, u32), Refusal> {
+/// Reads a sequence parameter set after its first byte, up to the cropping.
+/// It must start with the `stated` profile, constraint flags and level.
+/// Returns the cropped width and height.
+fn read_sps(rest: &[u8], stated: [u8; 3], profile: H264Profile) -> Result<(u32, u32), Refusal> {
     let mut r = Bits(unescape(rest)?.into_iter());
+    for byte in stated {
+        for mask in MASKS {
+            if r.bit()? != (byte & mask != 0) {
+                return Err(Refusal::UnsupportedProfile(
+                    "the parameter set and avcC state another profile or level",
+                ));
+            }
+        }
+    }
     r.ue()?; // set id
     if profile == H264Profile::High {
         if (r.ue()?, r.ue()?, r.ue()?) != (1, 0, 0) {
@@ -124,7 +129,8 @@ fn read_sps(rest: &[u8], profile: H264Profile) -> Result<(u32, u32), Refusal> {
                 r.ue()?;
             }
         }
-        _ => {}
+        2 => {}
+        _ => return Err(Refusal::Malformed("unknown picture order count type")),
     }
     r.ue()?; // reference frames
     r.bit()?; // gaps allowed
@@ -170,6 +176,9 @@ fn skip_scaling_list(r: &mut Bits, size: u32) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// The bits of a byte, the highest first.
+const MASKS: [u8; 8] = [0x80, 0x40, 0x20, 0x10, 8, 4, 2, 1];
+
 /// The bits of a parameter set without its emulation prevention bytes. Three
 /// bytes that would start or end a unit are refused: decoders stop there.
 fn unescape(nal: &[u8]) -> Result<Vec<bool>, Refusal> {
@@ -185,7 +194,7 @@ fn unescape(nal: &[u8]) -> Result<Vec<bool>, Refusal> {
             (_, 0) => zeros = zeros.saturating_add(1),
             _ => zeros = 0,
         }
-        bits.extend([0x80, 0x40, 0x20, 0x10, 8, 4, 2, 1].map(|mask| byte & mask != 0));
+        bits.extend(MASKS.map(|mask| byte & mask != 0));
     }
     Ok(bits)
 }

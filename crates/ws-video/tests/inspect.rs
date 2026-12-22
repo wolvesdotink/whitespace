@@ -72,6 +72,8 @@ const ACCEPTED: &[(&str, Edit, Says)] = &[
     ("a scaling list before the size", |f| picture(f, "0 0 u0", "0 1 1 1111111111111111 0000000 u0"), |d| d.coded_width == 320),
     ("escaped bytes before the size", |f| picture(f, "u4", "u16777216"), |d| d.coded_width == 320),
     ("Baseline", |f| { let base = [66, 0xC0, 30]; f.at("avcC").data = avcc(base, &[sps(base, "u0 u1 u0 u0 0 0", "u0")]); }, |d| (d.profile, d.level) == (H264Profile::Baseline, 30)),
+    ("an escape byte right after the level", |f| { let base = [66, 0, 0]; let mut set = sps(base, "u0 u1 u0 u0 0 0", "u0"); set.insert(4, 3); f.at("avcC").data = avcc(base, &[set]); }, |d| (d.coded_width, d.level) == (320, 0)),
+    ("96 kHz, which mp4a cannot state", |f| { config(f, &[0x10, 0x08]); f.at("mp4a").put(24, 48000 << 16); }, |d| d.audio.is_some_and(|a| a.sample_rate == 96000)),
     ("stereo without an extension", |f| { config(f, &[0x11, 0x90]); f.at("mp4a").put(16, 2 << 16 | 16); f.at("mp4a").put(24, 48000 << 16); }, |d| d.audio.is_some_and(|a| (a.sample_rate, a.channels) == (48000, 2))),
     ("colour codes", |f| f.at("avc1").kids.push(leaf(b"colr", b"nclx\0\x01\0\x0D\0\x06\x80")), |d| d.colour == Some(ColourDesc { primaries: 1, transfer: 13, matrix: 6, full_range: true })),
     ("64-bit times", |f| { set(f, "mdhd", &[1 << 24, 0, 0, 0, 0, 15360, 0, 15360, 0]); set(f, "elst", &[1 << 24, 1, 0, 44100, 0, 1024, 1 << 16]); }, |d| d.duration_ticks == 15360),
@@ -125,6 +127,7 @@ const SYNC: Refusal = Refusal::Malformed("stss does not list samples in order fr
 const SMALL: Refusal = Refusal::Malformed("box size smaller than its header");
 const OTHER_SIZE: Refusal = Refusal::Malformed("the parameter set and avc1 state another size");
 const DEPTH: Refusal = Refusal::UnsupportedProfile("not 8-bit 4:2:0");
+const HDR: Refusal = Refusal::UnsupportedProfile("high dynamic range");
 const EXTENSION: Refusal = Refusal::UnsupportedAudio("AudioSpecificConfig extension");
 const GA_BITS: Refusal = Refusal::UnsupportedAudio("GASpecificConfig bits");
 const EDITS: Refusal = Refusal::UnsupportedEditList;
@@ -168,6 +171,8 @@ const REFUSED: &[(&str, Refusal, Edit)] = &[
     ("an edit that starts late", APART, |f| { stretch(f, 5); f.at("elst").put(12, 15361); }),
     ("an edit that starts after the end", ZERO, |f| f.at("elst").put(12, 15360)),
     ("an empty edit of 3 seconds", APART, |f| set(f, "elst", &[0, 2, 132_300, u32::MAX, 1 << 16, 44100, 0, 1 << 16])),
+    ("an empty edit over a second", APART, |f| { stretch(f, 10); set(f, "elst", &[0, 2, 44101, u32::MAX, 1 << 16, 9 * 44100, 0, 1 << 16]); }),
+    ("an empty edit of 0 ticks", ZERO, |f| set(f, "elst", &[0, 2, 0, u32::MAX, 1 << 16, 44100, 0, 1 << 16])),
     ("movie timescale 0", ZERO, |f| f.at("mvhd").put(12, 0)),
     ("media timescale 0", ZERO, |f| f.at("mdhd").put(12, 0)),
     ("an edit at half speed", EDITS, |f| f.at("elst").put(16, 0x8000)),
@@ -222,10 +227,14 @@ const REFUSED: &[(&str, Refusal, Edit)] = &[
     ("4:2:2", DEPTH, |f| picture(f, "u1 u0 u0", "u2 u0 u0")),
     ("10-bit luma", DEPTH, |f| picture(f, "u1 u0 u0", "u1 u2 u0")),
     ("10-bit chroma", DEPTH, |f| picture(f, "u1 u0 u0", "u1 u0 u2")),
-    ("10-bit in avcC", Refusal::UnsupportedProfile("avcC is not 8-bit 4:2:0"), |f| *f.at("avcC").data.last_mut().unwrap() = 1),
+    ("10-bit in avcC", Refusal::UnsupportedProfile("avcC is not 8-bit 4:2:0"), |f| { let data = &mut f.at("avcC").data; let at = data.len() - 3; data[at] |= 2; }),
     ("avcC of version 2", Refusal::Malformed("unknown avcC version"), |f| f.at("avcC").data[0] = 2),
     ("no parameter set", Refusal::Malformed("avcC without parameter sets"), |f| f.at("avcC").data = avcc(HIGH, &[])),
     ("a slice as a parameter set", Refusal::Malformed("not a sequence parameter set"), |f| f.at("avcC").data[8] = 0x65),
+    ("a parameter set with the forbidden bit", Refusal::Malformed("not a sequence parameter set"), |f| f.at("avcC").data[8] = 0xE7),
+    ("a picture order count type of 3", Refusal::Malformed("unknown picture order count type"), |f| picture(f, "u0 u0 u2 u4", "u0 u3 u4")),
+    ("PQ colours", HDR, |f| f.at("avc1").kids.push(leaf(b"colr", b"nclx\0\x09\0\x10\0\x09\0"))),
+    ("HLG colours", HDR, |f| f.at("avc1").kids.push(leaf(b"colr", b"nclc\0\x09\0\x12\0\x09"))),
     ("a parameter set past avcC", Refusal::Truncated, |f| f.at("avcC").data[6] = 0xFF),
     ("a parameter set that ends early", Refusal::Malformed("a parameter set ends early"), |f| f.at("avcC").data = avcc(HIGH, &[vec![0x67, 100, 0, 31, 0, 0, 1, 0x80]])),
     ("a parameter set number of 33 bits", Refusal::Malformed("a parameter set number over 32 bits"), |f| f.at("avcC").data = avcc(HIGH, &[vec![0x67, 100, 0, 31, 0, 0, 3, 0, 0, 3, 0, 0x80]])),

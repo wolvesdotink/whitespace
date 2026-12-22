@@ -44,6 +44,8 @@ pub(crate) struct Track {
     pub media: Duration,
     /// Every other duration of the track.
     pub others: Vec<Duration>,
+    /// How long an empty edit makes the track wait at the start.
+    pub wait: Option<Duration>,
     pub sample_count: u32,
     pub chunks: Vec<Range<u64>>,
 }
@@ -111,14 +113,16 @@ pub(crate) fn read(
     let media = read_mdhd(mdhd)?;
     let played = Duration::new(samples.ticks, media.timescale)?;
     let mut others = vec![header];
+    let mut wait = None;
     if let Some(edts) = edts {
         let ([elst], []) = walk(edts, [b"elst"], [], noted)?;
-        read_elst(elst, movie_timescale, played, &mut others)?;
+        wait = read_elst(elst, movie_timescale, played, &mut others)?;
     }
     let track = |samples: Samples<'_>| Track {
         played,
         media,
         others,
+        wait,
         sample_count: samples.sizes.left,
         chunks: samples.chunks,
     };
@@ -220,13 +224,13 @@ fn read_hdlr(body: &[u8]) -> Result<Kind, Refusal> {
 
 /// Reads `elst`: no edit, one media edit, or an empty edit and a media edit.
 /// Adds how long the edits last, how long the media edit does, and what is
-/// left of `played` where it starts.
+/// left of `played` where it starts. Returns the empty edit.
 fn read_elst(
     body: &[u8],
     movie_timescale: u32,
     played: Duration,
     durations: &mut Vec<Duration>,
-) -> Result<(), Refusal> {
+) -> Result<Option<Duration>, Refusal> {
     let mut c = Cursor(body);
     let version = c.version(1)?;
     let count = if version == 0 {
@@ -235,7 +239,7 @@ fn read_elst(
         rows::<5>(c)?.len()
     };
     c.u32()?;
-    let mut whole = 0u64;
+    let (mut whole, mut wait) = (0u64, None);
     for left in (0..count).rev() {
         let ticks = c.long(version)?;
         let start = c.long(version)?;
@@ -250,12 +254,15 @@ fn read_elst(
         if rate != 0x0001_0000 || !(left == 0 && media || left == 1 && start == empty) {
             return Err(Refusal::UnsupportedEditList);
         }
+        let lasts = Duration::new(ticks, movie_timescale)?;
         if media {
             let rest = played.ticks.saturating_sub(start);
-            durations.push(Duration::new(ticks, movie_timescale)?);
+            durations.push(lasts);
             durations.push(Duration::new(whole, movie_timescale)?);
             durations.push(Duration::new(rest, played.timescale)?);
+        } else {
+            wait = Some(lasts);
         }
     }
-    Ok(())
+    Ok(wait)
 }

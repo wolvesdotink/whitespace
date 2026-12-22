@@ -35,7 +35,9 @@ pub(crate) fn read_stsd(body: &[u8], noted: &mut Noted) -> Result<AudioInfo, Ref
         _ => return Err(Refusal::Malformed("not exactly one of esds and wave")),
     };
     let audio = read_esds(esds)?;
-    if sample_rate != 0 && sample_rate != audio.sample_rate
+    // The 16 bits of `mp4a` cannot hold 88,200 and 96,000 Hz.
+    let fits = audio.sample_rate <= u16::MAX.into();
+    if fits && sample_rate != 0 && sample_rate != audio.sample_rate
         || channels != 0 && channels != audio.channels.into()
     {
         return Err(Refusal::Malformed(

@@ -29,6 +29,8 @@ pub(crate) struct Parsed {
     pub played: Duration,
     /// Every duration the file states.
     pub durations: Vec<Duration>,
+    /// How long each track waits before its first sample.
+    pub waits: Vec<Duration>,
     /// Where the chunks of the first video and the first audio track lie.
     pub chunks: Vec<Range<u64>>,
     /// The payload of `mdat`.
@@ -207,16 +209,18 @@ fn parse_moov(
 
     let played = video.played;
     let mut durations = vec![movie];
-    let mut chunks = Vec::new();
+    let (mut waits, mut chunks) = (Vec::new(), Vec::new());
     for track in [Some(video), audio].into_iter().flatten() {
         durations.extend([track.played, track.media]);
         durations.extend(track.others);
+        waits.extend(track.wait);
         chunks.extend(track.chunks);
     }
     Ok(Parsed {
         desc,
         played,
         durations,
+        waits,
         chunks,
         mdat,
     })
