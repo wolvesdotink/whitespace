@@ -22,7 +22,8 @@ use ws_protocol::{
 };
 use ws_storage::{
     ByteRange, FsBackend, HubKeys, KeySource, ManualClock, PgStateStore, Provider, ProviderError,
-    Refusal, StorageBackend, UploadReceipt,
+    Refusal, ServedAccounts, ServesFuture, StorageBackend, StorageError, UploadPolicy,
+    UploadReceipt,
 };
 
 /// Upper bound for any wait. Tests that pass never wait this long.
@@ -35,6 +36,22 @@ pub const T0: u64 = 1_800_000_000;
 pub const GRANT_LIFETIME: u64 = 900;
 
 pub type TestProvider = Provider<FsBackend, PgStateStore, HubKeys, ManualClock>;
+
+/// Serves one account, or with `None` cannot tell which it serves.
+#[derive(Debug)]
+struct Only(Option<[u8; 16]>);
+
+impl ServedAccounts for Only {
+    fn serves(&self, account: AccountId) -> ServesFuture<'_> {
+        let served = self.0.map(|only| only == *account.as_bytes());
+        Box::pin(async move { served.ok_or(StorageError::Task) })
+    }
+}
+
+/// A policy that serves only `account`; with `None` every check fails.
+pub fn serve_only(account: Option<[u8; 16]>) -> UploadPolicy {
+    UploadPolicy::new().serve_only(Arc::new(Only(account)))
+}
 
 /// What a provider is built from.
 pub struct Parts {

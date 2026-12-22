@@ -1,11 +1,13 @@
-//! What a provider accepts uploads for, and how much: the abuse limits of
+//! Which accounts a provider stores for, and how much: the abuse limits of
 //! section 10 of the HTTP binding that the provider decides.
 
-use std::collections::HashSet;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use ws_protocol::AccountId;
+
+use crate::{ProviderError, Refusal, StorageError};
 
 /// Per-account limits that the state store enforces in the atomic step
 /// that reserves a grant id, so that they hold across every process that
@@ -99,12 +101,25 @@ pub const DEFAULT_MAX_STORED_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 /// The product default for per-account concurrent uploads.
 pub const DEFAULT_MAX_UPLOADS: u32 = 8;
 
+/// The future [`ServedAccounts::serves`] returns.
+pub type ServesFuture<'a> = Pin<Box<dyn Future<Output = Result<bool, StorageError>> + Send + 'a>>;
+
+/// The accounts a self-hosted provider stores for, kept by whoever runs the
+/// provider. The provider asks on every upload and every lease and keeps no
+/// answer, so a change holds from the next request on.
+pub trait ServedAccounts: std::fmt::Debug + Send + Sync {
+    /// Whether the provider stores for `account`. An error fails the
+    /// request as a failure of the provider's own storage, which the sender
+    /// tries again; it is never read as "not served".
+    fn serves(&self, account: AccountId) -> ServesFuture<'_>;
+}
+
 /// Which accounts a provider stores for, and how much each may use.
 ///
 /// The default serves every account without limits.
 #[derive(Debug, Clone, Default)]
 pub struct UploadPolicy {
-    served: Option<Arc<HashSet<AccountId>>>,
+    served: Option<Arc<dyn ServedAccounts>>,
     limits: AccountLimits,
 }
 
@@ -114,13 +129,13 @@ impl UploadPolicy {
         Self::default()
     }
 
-    /// Stores only for these accounts, as a self-hosted provider that
-    /// serves only its operator's accounts does. An upload under a grant
-    /// for any other account is refused with `account_not_served` before
-    /// the grant id is reserved.
+    /// Stores only for the accounts `served` names, as a self-hosted
+    /// provider does. For any other account an upload is refused with
+    /// `account_not_served` before the grant id is reserved, and a lease
+    /// before it changes anything.
     #[must_use]
-    pub fn serve_only(mut self, accounts: impl IntoIterator<Item = AccountId>) -> Self {
-        self.served = Some(Arc::new(accounts.into_iter().collect()));
+    pub fn serve_only(mut self, served: Arc<dyn ServedAccounts>) -> Self {
+        self.served = Some(served);
         self
     }
 
@@ -141,11 +156,12 @@ impl UploadPolicy {
         self
     }
 
-    /// Whether the provider stores for `account`.
-    pub fn serves(&self, account: &AccountId) -> bool {
-        self.served
-            .as_ref()
-            .is_none_or(|served| served.contains(account))
+    /// Refuses an account the provider does not store for.
+    pub(crate) async fn check_served(&self, account: AccountId) -> Result<(), ProviderError> {
+        match &self.served {
+            Some(served) if !served.serves(account).await? => Err(Refusal::AccountNotServed.into()),
+            _ => Ok(()),
+        }
     }
 
     /// The per-account limits.
