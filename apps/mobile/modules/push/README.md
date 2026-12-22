@@ -7,7 +7,7 @@ The phone shows the notification itself while the app is closed, with the texts 
 ## The builds
 
 - **iPhone.** The entitlement `aps-environment` is `development` in the Debug configuration and `production` in Release (`ios/WhitespacePush.podspec`). A hub serves one of the two (`WS_APPLE_PUSH_ENVIRONMENT`).
-- **Android.** `WS_FIREBASE_CONFIG` in the environment of the Gradle build holds the Firebase project's `google-services.json` in base64. Without it the app builds, runs, and says on the account screen that this version cannot be notified. A file for another package name fails the build. Of Firebase the app has `firebase-messaging` and what that needs, no analytics and no crash reports, and it registers nothing before the person turned notifications on.
+- **Android.** `WS_FIREBASE_CONFIG` in the environment of the Gradle build holds the Firebase project's `google-services.json` in base64. Without it the app builds, runs, and says on the account screen that this version cannot be notified. A file for another package name fails the build. Of Firebase the app has `firebase-messaging` and what that needs, no analytics and no crash reports, and Firebase does not start before the person turned notifications on. While they are on, it notes on which days the app was opened, up to 30, and sends that to Google when it registers.
 
 ## What the owner sets up, once
 
@@ -16,15 +16,14 @@ Values for the hub go to both `ws-api` and `ws-worker`. Keep the two key files o
 At Apple, with the Apple Developer Program:
 
 1. [Identifiers](https://developer.apple.com/account/resources/identifiers/list), "+", "App IDs", "App": the explicit bundle id `ink.wolves.whitespace`, tick "Push Notifications", register.
-2. "Keys", "+": tick "Apple Push Notifications service (APNs)", download the `.p8` file. `base64 -i AuthKey_<key id>.p8` goes into `WS_APPLE_PUSH_KEY`, the key id into `WS_APPLE_PUSH_KEY_ID`.
-3. "Membership details": the team id goes into `WS_APPLE_PUSH_TEAM_ID`. `WS_APPLE_PUSH_TOPIC` is `ink.wolves.whitespace`.
-4. `WS_APPLE_PUSH_ENVIRONMENT` is `production` for TestFlight and the App Store, and `sandbox` for a Debug build from Xcode.
-5. In Xcode, choose the team under "Signing & Capabilities" of the generated project. The repository names none. A free account cannot sign an app that takes pushes.
+2. Make the key and set `WS_APPLE_PUSH_KEY`, `WS_APPLE_PUSH_KEY_ID`, `WS_APPLE_PUSH_TEAM_ID` and `WS_APPLE_PUSH_TOPIC`: steps 1 to 4 of "Set up Apple" in [ws-phone-push](../../../../crates/ws-phone-push/README.md). Under "Configure" the environment has to be the one of the next step, or both: with another one Apple refuses every push (`BadEnvironmentKeyIdInToken`). The topic is `ink.wolves.whitespace`.
+3. `WS_APPLE_PUSH_ENVIRONMENT` is `production` for TestFlight and the App Store, and `sandbox` for a Debug build from Xcode.
+4. In Xcode, choose the team under "Signing & Capabilities" of the generated project. The repository names none. A free account cannot sign an app that takes pushes.
 
 At Google:
 
 1. [Firebase console](https://console.firebase.google.com): create a project, without Analytics.
-2. "Add app", Android, package name `ink.wolves.whitespace`. Download `google-services.json` and skip the other steps the console shows. `base64 -i google-services.json` goes into `WS_FIREBASE_CONFIG` where the app is built.
+2. "Add app", Android, package name `ink.wolves.whitespace`. Download `google-services.json` and skip the other steps the console shows. `base64 -w0 google-services.json`, on macOS `base64 -i google-services.json`, prints the value of `WS_FIREBASE_CONFIG` where the app is built.
 3. Check that the "Firebase Cloud Messaging API" is on, create the service account and its key, and put it into `WS_GOOGLE_PUSH_SERVICE_ACCOUNT`: steps 3 to 6 of "Set up Google" in [ws-phone-push](../../../../crates/ws-phone-push/README.md).
 
 ## Decisions
@@ -33,7 +32,7 @@ At Google:
 |---|---|---|
 | The code | A module of our own | `expo-notifications`: on Android it gives a registration token, which the hub refuses, and brings a `firebase-messaging` without installation ids. For the iPhone alone it would be a second way beside ours, with scheduling, badges and a receiver that starts with the phone, which nobody needs here |
 | Where Firebase's values come from | One variable with the whole file | Four variables: four chances of a mistake. The Google Services plugin: it wants the file in the project |
-| When Android registers | On a press, and at each start while the person wants it | Firebase's own start (`firebase_messaging_auto_init_enabled`): Google would learn of every phone that opens the app |
+| When Android starts Firebase and registers | On a press, and at each start while the person wants it | Firebase's own start (`FirebaseInitProvider`, `firebase_messaging_auto_init_enabled`): Google would learn of every phone that opens the app, and on which days before the press |
 | Who shows the notification on Android | The app | Google's services in the app's name (`firebase_messaging_notification_delegation_enabled`), the library's default |
 | How Android's module hears of a press | From the activity (`PushPackage`), which runs before the JavaScript | The module's own `OnNewIntent`: Android ends an app in the background and starts it again with its old intent and then the press, before a module exists, so the press led to the feed |
 | An app in front | Shows the notification too | Silence: the notice in the app comes only when the app reads the devices again |

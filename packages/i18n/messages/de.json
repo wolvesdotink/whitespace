@@ -219,7 +219,7 @@
   "push.off": "Dieses Gerät kann eine Benachrichtigung zeigen, wenn sich ein anderes Gerät in deinem Konto anmeldet. Das ist ausgeschaltet. Apple, Google oder der Hersteller deines Browsers stellt die Benachrichtigung zu und erfährt, wann eine kommt, aber nicht warum.",
   "push.on": "Dieses Gerät zeigt eine Benachrichtigung, wenn sich ein anderes Gerät in deinem Konto anmeldet und wenn dieses gesperrt wird. Sie kann spät kommen, in einem Browser nur, solange er läuft.",
   "push.unsupported": "Diese Version von Whitespace kann auf diesem Gerät nicht benachrichtigt werden. Von einer neuen Anmeldung erfährst du also nichts, solange die App geschlossen ist.",
-  "push.noKey": "Dieser Whitespace-Server verschickt keine Benachrichtigungen. Von einer neuen Anmeldung erfährst du also nichts, solange die App geschlossen ist.",
+  "push.noKey": "Dieser Whitespace-Server verschickt keine Benachrichtigungen an dieses Gerät. Von einer neuen Anmeldung erfährst du also nichts, solange die App geschlossen ist.",
   "push.denied": "Die Einstellungen dieses Geräts oder Browsers erlauben keine Benachrichtigungen von Whitespace. Du erfährst so nicht von einer neuen Anmeldung. Du kannst sie dort erlauben.",
   "push.refused": "Benachrichtigungen ließen sich für dieses Gerät nicht einschalten. Du erfährst so nicht von einer neuen Anmeldung.",
   "push.turnOn": "Benachrichtigungen einschalten",
