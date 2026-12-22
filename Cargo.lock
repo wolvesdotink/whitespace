@@ -5039,6 +5039,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rustls-pki-types",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",

@@ -74,15 +74,16 @@ The table holds one row per thing that happened: a unique key on the account, th
 
 ```
 GET /notifications/push   (signed)
-200 {"kinds": ["web", "apple"], "application_server_key": "BPx...", "registered": null}
+200 {"kinds": ["web", "apple", "google"], "application_server_key": "BPx...", "registered": null}
 
 PUT /notifications/push   (signed)
 {"kind": "web", "endpoint": "https://updates.push.services.mozilla.com/wpush/v2/..."}
 {"kind": "apple", "token": "00fc13ad..."}
+{"kind": "google", "installation_id": "dR3kX9v_T0y..."}
 204
 ```
 
-A device registers one target, for itself alone: the key that signed names it. `kind` is `web`, with the `endpoint` of the browser's subscription, or `apple`, with the device token of the app on an iPhone in lowercase hex. The hub takes a kind that it has a `ws_core::PushProvider` for, and `kinds` lists them, so an app asks before it registers. A second registration replaces the first, and an address that another device had moves to the one that registers it. A target ends when its device removes it or signs out, when the account is deleted, and when the push service says that it reaches nobody. So an app asks `GET /notifications/push` when it opens, and registers again when `registered` is null although the person wants pushes, when the key it subscribed with is no longer the `application_server_key`, and when the browser changes its subscription. A new registration after failed pushes starts fresh.
+A device registers one target, for itself alone: the key that signed names it. `kind` is `web`, with the `endpoint` of the browser's subscription, `apple`, with the device token of the app on an iPhone in lowercase hex, or `google`, with the Firebase installation id of the app on an Android phone. The hub takes a kind that it has a `ws_core::PushProvider` for, and `kinds` lists them, so an app asks before it registers. A second registration replaces the first, and an address that another device had moves to the one that registers it. A target ends when its device removes it or signs out, when the account is deleted, and when the push service says that it reaches nobody. So an app asks `GET /notifications/push` when it opens, and registers again when `registered` is null although the person wants pushes, when the key it subscribed with is no longer the `application_server_key`, and when the browser changes its subscription. A new registration after failed pushes starts fresh.
 
 A device that the root key revokes gets one last push, at once and also when none was waiting, and then its target goes. Whoever has the 24 words can sign in and revoke the owner's devices in the same minute, and without this push nobody would tell the owner. The address of a revoked device therefore stays until that push is taken, refused as gone or given up, at most six days while the worker runs. No later sign-in keeps it, and the device cannot register again. A hub that has no key for its kind any more removes it at once. The deletion of the account removes every target at once and so wins over a push that still waits.
 
@@ -90,7 +91,7 @@ The handler `notifications.wake_devices` of `identity.account_keys_changed` mark
 
 ## Who learns what
 
-The push service of the browser's maker, such as Google, Mozilla, Apple or Microsoft, carries each push and learns that this installation got one and when, which hub sent it, by its public key, and the contact in `WS_WEB_PUSH_CONTACT`. It does not learn why: the push has no content, and is the same whatever happened. It can guess that installations woken in the same second belong to one account. A push to an iPhone carries the names of two texts of the app, always the same, because a closed app shows nothing by itself: see [`ws-phone-push`](../../ws-phone-push/README.md). For it Apple knows the hub by its team, its key and the app's id. What else a service knows of the installation, such as its network address or the person's account there, it knows without the hub.
+The push service of the browser's maker, such as Google, Mozilla, Apple or Microsoft, carries each push and learns that this installation got one and when, which hub sent it, by its public key, and the contact in `WS_WEB_PUSH_CONTACT`. It does not learn why: the push has no content, and is the same whatever happened. It can guess that installations woken in the same second belong to one account. A push to a phone carries the names of two texts of the app, always the same, because a closed app shows nothing by itself: see [`ws-phone-push`](../../ws-phone-push/README.md). Apple knows the hub by its team, its key and the app's id, Google by its Firebase project and service account. What else a service knows of the installation, such as its network address or the person's account there, it knows without the hub.
 
 The hub keeps the address of each target with the device and account it belongs to, answers no request with it and writes it to no log. Whoever knows an address can register it for a device of their own and so end the push to its owner, which is one more reason to show it to nobody.
 
@@ -131,4 +132,4 @@ The plan's principle "No pull-back mechanics" limits what this module may ever h
 
 ## Not here
 
-Each is a later change: the sender for Google, so that the hub cannot wake an Android phone yet; the half of the phone app that registers and holds the texts; a push for anything but a new or a revoked device; quiet hours; a mark for something new outside the app's account page; email; a daily digest; settings per kind; a notification of a reversal to the author, the writer and the reporters, which needs an event of the moderation module that does not exist yet; filling in the decisions made before `report_decided` existed; likes, comments, follows and messages.
+Each is a later change: the half of the phone app that registers and holds the texts; a push for anything but a new or a revoked device; quiet hours; a mark for something new outside the app's account page; email; a daily digest; settings per kind; a notification of a reversal to the author, the writer and the reporters, which needs an event of the moderation module that does not exist yet; filling in the decisions made before `report_decided` existed; likes, comments, follows and messages.
