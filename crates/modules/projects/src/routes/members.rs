@@ -147,12 +147,16 @@ pub(super) async fn remove_project_member(
 ) -> Result<StatusCode, Failure> {
     let (project, account) = path_ids::<Code>(path)?;
     no_query::<Code>(&signed)?;
+    let account = AccountId::from_bytes(account);
+    if account != signed.caller().account() {
+        signed.caller().refuse_suspended()?;
+    }
     members::remove(
         state.pool(),
         standing(&state)?,
         &signed.caller().account(),
         &project,
-        &AccountId::from_bytes(account),
+        &account,
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)

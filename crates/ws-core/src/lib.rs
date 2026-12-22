@@ -40,7 +40,8 @@
 //!   a post that its account deleted it, [`PostRemoved`] tells the
 //!   media module that a moderator withheld a post, [`CommentRemoved`]
 //!   and [`ProfileRemoved`] tell the notifications module that a moderator
-//!   withheld a comment or a profile,
+//!   withheld a comment or a profile, [`AccountSuspended`] that one
+//!   suspended an account,
 //!   [`ReportDecided`] that a report's case was decided, and
 //!   [`ComplaintDecided`] that a complaint was decided.
 //! - [`AccountExport`] and [`write_bundle`]: the account export, to which
@@ -172,8 +173,8 @@ mod usage;
 
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME,
-    SIGNED_REQUEST_HEADERS, SignableRequest, SignedParts, SignedRequest, UnspentSignedRequest,
-    UnverifiedRequest, VerifyFuture, signature_rejection,
+    SIGNED_REQUEST_HEADERS, SignableRequest, SignedParts, SignedRequest, Suspended,
+    UnspentSignedRequest, UnverifiedRequest, VerifyFuture, signature_rejection,
 };
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
 pub use erasure::{AccountDeleted, erase_account, erasure_pending};
@@ -187,13 +188,14 @@ pub use export::{
 pub use failure::{Failure, RefusalCode};
 pub use hex::{hex, parse_hex};
 pub use limit::{
-    AccountLimit, LIMIT_CLASS_EXTENSION, LimitClass, RATE_LIMITED, RateLimited, UnknownLimitClass,
-    classify, limited, operation_class, operations,
+    AccountLimit, LIMIT_CLASS_EXTENSION, LimitClass, OpenToSuspended, RATE_LIMITED, RateLimited,
+    UnknownLimitClass, classify, limited, operation_class, operations,
 };
 pub use message_tagger::MessageTagger;
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use moderation::{
-    CommentRemoved, ComplaintDecided, PostRemoved, ProfileRemoved, ReportDecided, StoryRemoved,
+    AccountSuspended, CommentRemoved, ComplaintDecided, PostRemoved, ProfileRemoved, ReportDecided,
+    StoryRemoved,
 };
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
@@ -203,13 +205,13 @@ pub use problem::{PROBLEM_JSON, Problem};
 pub use push::{PushError, PushKind, PushProvider, Wake, WakeFuture};
 pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{
-    AccountCount, AccountStanding, AnsweredStanding, BUSY, BlockCheck, CommentOf, CommentStanding,
-    DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment, HeldManifest, HeldProfile,
-    HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords, LookupError, LookupFuture,
-    ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting, ObjectHints, ProfileWords,
-    PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories, RecordedDevice,
-    RecordedRevocation, RecordedRootKey, SignedAnswers, Standing, StoryCases, StoryStanding,
-    without_blocked,
+    AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY, BlockCheck,
+    CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment,
+    HeldManifest, HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords,
+    LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting,
+    ObjectHints, ProfileWords, PublishedComments, PublishedPosts, PublishedProfiles,
+    PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
+    StoryCases, StoryStanding, without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};

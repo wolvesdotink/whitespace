@@ -173,6 +173,13 @@ describe("the sentences of a statement", () => {
 
   it.each<[string, Change, MessageId[], MessageId[]]>([
     ["an end date", { ends_at: DECIDED + 86_400 }, ["statements.endsAt"], ["statements.noEnd"]],
+    ["a suspension", { suspended_until: DECIDED }, ["statements.suspendedUntil"], []],
+    [
+      "a suspension that a reversal ended",
+      { ...REVERSED, suspended_until: DECIDED },
+      ["statements.suspendedWas"],
+      ["statements.suspendedUntil"],
+    ],
     ["automated means", { automated: true }, ["statements.automated"], ["statements.byPerson"]],
     [
       "media kept",
@@ -231,7 +238,7 @@ describe("the sentences of a statement", () => {
       { complaint: decided("partly") },
       ["statements.complaintUpheld", "statements.complaintReversed", "statements.complaintFinal"],
     ],
-    ["member", { suspended_until: DECIDED }, []],
+    ["member", { closed_at: DECIDED }, []],
     ["content", { content: { kind: "message", author: OWN, post_id: POST } }, REMOVAL],
     [
       "media of a comment",
