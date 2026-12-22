@@ -1,8 +1,8 @@
 # Whitespace moderation requests, version 1
 
-What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, what the reporter reads of the decision, how either complains about it, and how a moderator decides the complaint. A report, a read of the statements, a read of one's own reports and a complaint are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report, case and complaint ids 32 digits, post and comment ids 66. Times are seconds since the Unix epoch.
+What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, what the reporter reads of the decision, how either complains about it, and how a moderator decides the complaint. A report, a read of the statements, a read of one's own reports and a complaint are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report, case and complaint ids 32 digits, post, comment and story ids 66. Times are seconds since the Unix epoch.
 
-## 1. Reporting a post or a comment
+## 1. Reporting a post, a comment or a story
 
 `POST /moderation/reports`, signed by the reporter's account:
 
@@ -13,6 +13,7 @@ What a client sends to report content, what staff who moderate read and decide, 
 ```
 
 - `comment_id` is sent for a report of a comment only: the comment, which stands under the post `post_id` names. A client finds a comment through `GET /comments/by-post/{post_id}`, so it knows both. Without `comment_id` the report is of the post.
+- `story_id` is sent for a report of a story only, and then without `post_id` and `comment_id`: `{"story_id": "01b3...7d", "category": "hate", ...}`. `post_id` is required for the other two.
 - `category` is one of `violence_or_threat`, `harassment`, `hate`, `sexual_content`, `child_sexual_abuse`, `self_harm`, `fraud`, `intellectual_property`, `privacy`, `spam`, `other`.
 - `ground` is `illegal` or `guideline`.
 - `explanation` is 1 to 2000 characters, not only white space, with no control character but line feed and tab.
@@ -21,7 +22,9 @@ What a client sends to report content, what staff who moderate read and decide, 
 
 The hub takes a report of a comment that anyone can see under the post: a published comment, not hidden by the post's author, under a published post, of a writer and a post's author whose accounts the hub has not deleted. One exception: the hub does not check the comment's signing key here, as it does not check a reported post's. It takes a published comment that the post's list leaves out because of its key: a key revoked at or before the comment's receipt, a key of another account, or a hub key. Every member and rule above holds for a report of a comment as for a post.
 
-The answer, 201 for a new report and 200 when the account reported this post or comment in its open case before (the first report, unchanged):
+The hub takes a report of a story that is live when the report arrives: published less than 86400 seconds before by the hub clock, neither deleted nor withheld, of an account the hub has not deleted. It checks neither the story's signing key nor its manifest's expiry time.
+
+The answer, 201 for a new report and 200 when the account reported this content in its open case before (the first report, unchanged):
 
 ```json
 {"report_id": "3f0c...a1", "received_at": 1767225600}
@@ -31,9 +34,10 @@ Section 7 gives what became of the report.
 
 | Code | Status | When |
 |---|---|---|
-| `malformed` | 400 | The body is not JSON of this shape, has another member, names an unknown category or ground, or the post id or comment id does not parse |
+| `malformed` | 400 | The body is not JSON of this shape, has another member, names an unknown category or ground, names no content or more than one, or an id does not parse |
 | `post_not_found` | 404 | No published post has this id, or the hub deleted its author's account |
 | `comment_not_found` | 404 | For a report of a comment: no comment that the hub takes a report of (see above) has this id under this post. A comment the hub never received, one that waits for review, was sent back or held, one the post's author hid, one its writer deleted, one under another post, under a post the hub does not serve, or of a deleted account all get this same answer |
+| `story_not_found` | 404 | For a report of a story: no live story has this id. One that ended, was deleted, is withheld, or is of a deleted account all get this same answer |
 | `account_deleted` | 410 | The hub deleted the reporter's account |
 | `invalid_report` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/good_faith`, `/name` or `/email` |
 
@@ -105,6 +109,22 @@ A case of a comment names the comment's writer as `author`, the post it stands u
 
 `malformed` (400) refuses a case id that does not parse, `case_not_found` (404) one no case has, and `comment_not_found` (404) a case of a post. None of them reads a comment or writes to the staff log. Each read of a comment's case writes an entry `case_read` to the staff log before the hub asks the directory, so the log holds every read, also one that then fails with `hub_key_unusable` or `busy` (503). The staff refusals are those of section 3.
 
+### 3.2 The story a case names
+
+A case of a story names it as `{"kind": "story", "author": "6a1d...0f", "story_id": "01b3...7d"}`. `GET /moderation/cases/{case_id}/story` gives staff with `moderate` the story as the hub holds it now:
+
+```json
+{"author": "6a1d...0f", "state": "ended", "story": "d3NzcAFA...", "record": "d3NzcAFB...",
+ "manifest": null, "delisted": [],
+ "directory": {"key_standings": ["d3NzcAFC..."], "hub_key_certificates": ["d3NzcAFD..."]}}
+```
+
+- `state` is `live`, served to everyone; `withheld`, by a removal and not ended; `ended`, 24 hours or more after its publication; or `gone`, deleted by its author or with their account, or ended with no case that needs it. Of a story that is gone the answer holds nothing: `story`, `record` and `manifest` are null and the lists empty.
+- `story`, `record` and `directory` are what `GET /stories/by-account/{account}` serves for a live story. `manifest` is the manifest envelope of an image story, null for a text story and once the author deleted it, and `delisted` names its delisted objects. The hub does not vouch for the story: a client verifies it by section 9 of [stories](stories.md), and for one that ended takes the record's publication time in place of its clock for the story's end and the manifest's expiry.
+- The hub keeps an ended story for its cases alone: while a case about it is open, for 184 days after its decision, and while a complaint against it is open. It keeps no picture: the storage provider deletes the bytes after the story's end, and a client MUST say so rather than show an empty frame.
+
+`malformed`, `case_not_found`, the staff refusals, `hub_key_unusable`, `busy` and the entry `case_read` are those of section 3.1; a case of anything else answers `story_not_found` (404).
+
 ## 4. Deciding a case
 
 `POST /moderation/cases/{case_id}/decision`. The body holds the facts of a statement of reasons that the moderator gives (article 17(3) of the Digital Services Act):
@@ -118,7 +138,7 @@ A case of a comment names the comment's writer as `author`, the post it stands u
 - `ground` is sent with `removed` only, and is then required: `illegal` or `guideline`.
 - `law` is sent with the ground `illegal` only, and is then required: the law the content breaks, 1 to 200 characters on one line, not only white space, with no control character and no line or paragraph separator.
 - `rule` is sent with the ground `guideline` only, and is then required: the guideline rule the content breaks, one of the categories of section 1.
-- `delist_media` is true only with the ground `illegal` on a case of a post, and absent or false otherwise; absent means false. True on a removal that withheld the post delists every object of the post's media (section 5). A comment has no media.
+- `delist_media` is true only with the ground `illegal` on a case of a post or a story, and absent or false otherwise; absent means false. True on a removal that withheld the post delists every object of the content's media (section 5). A comment has no media.
 - `explanation` is required for every outcome, written for the person who will read it, with the rule of a report's explanation: 1 to 2000 characters, not only white space, with no control character but line feed and tab.
 
 The answer, 201 for a new decision and 200 when the same moderator sent this same decision of this case before (the first, unchanged):
@@ -135,6 +155,8 @@ The answer, 201 for a new decision and 200 when the same moderator sent this sam
 The hub adds what it knows without being told: `withheld`, whether the decision withheld the content, true for a removal of a post or a comment the hub still held and false for no action and for a removal of content its author deleted, or the hub deleted with its account or its post, before the decision; `started_by`, what started the case, `report` or `appeal`; `automated`, false, since a person decides; `reach`, `platform`, the decision holds everywhere; `ends_at`, null, no end; `staff`, the deciding moderator's staff id; `decided_at`, when the hub recorded it. The decision closes the case, which leaves the queue. A new report of the same content opens a new case. A removed post is no longer served from the answer on: the decision withholds it as it is recorded, a report of it is refused with `post_not_found`, and its author's deletion changes nothing. A decision with `delist_media` delists the post's media from the answer on, and the hub's provider stops serving the bytes shortly after (section 5). A removal with `withheld` false still decides the case, and withholds and delists nothing.
 
 A removed comment is served to nobody but its writer, and to staff through its case (section 3.1), from the answer on: it leaves the post's list and the post's author's list of hidden comments, the post's author cannot show it again, a report of it is refused with `comment_not_found`, and every route of the comments module answers it as a deleted comment, its writer's own reads and a new send of it included. Its writer reads it, with the `case_id`, at `GET /comments/withheld/{comment_id}`, and may still delete it, which takes it away for good. A comment that was published or hidden when the decision arrived is withheld; one its writer deleted, or one the hub removed with its post or an account, is not.
+
+A removed story is served to nobody but staff through its case (section 3.2), from the answer on, and a report of it is refused with `story_not_found`. A removal of a story that had ended decides the case with `withheld` false.
 
 | Code | Status | When |
 |---|---|---|
@@ -162,7 +184,7 @@ No answer lists the content ids the hub delisted, apart from those of the manife
 
 ## 6. The statements of reasons about one's own content
 
-`GET /moderation/statements`, signed by an account, with the optional query `cursor`, the `next_cursor` of the page before. The statement of reasons (article 17 of the Digital Services Act) of each decision that restricts content the signer wrote: a removal that withheld a post or a comment (section 4, `withheld` true), and an appeal decision on a comment of theirs (section 4.1). Newest first, 50 a page. The route names no account and answers only about the signer. The author reads the post itself, with its `case_id`, at `GET /posts/withheld/{post_id}` of the posts module, and the writer of a comment the comment at `GET /comments/withheld/{comment_id}` of the comments module. For a post the hub also puts a notification of kind `post_removed` with the `case_id` into the author's notifications, which the author's device reads at `GET /notifications/mine` (`crates/modules/notifications/README.md`). For a comment it puts one of kind `comment_removed` with the `case_id` into the writer's notifications.
+`GET /moderation/statements`, signed by an account, with the optional query `cursor`, the `next_cursor` of the page before. The statement of reasons (article 17 of the Digital Services Act) of each decision that restricts content the signer wrote: a removal that withheld a post, a comment or a story (section 4, `withheld` true), and an appeal decision on a comment of theirs (section 4.1). A removal of a story that had ended withheld nothing and has none. Newest first, 50 a page. The route names no account and answers only about the signer. The author reads the post itself, with its `case_id`, at `GET /posts/withheld/{post_id}` of the posts module, and the writer of a comment the comment at `GET /comments/withheld/{comment_id}` of the comments module. For a post the hub also puts a notification of kind `post_removed` with the `case_id` into the author's notifications, which the author's device reads at `GET /notifications/mine` (`crates/modules/notifications/README.md`). For a comment it puts one of kind `comment_removed` with the `case_id` into the writer's notifications.
 
 ```json
 {"statements": [{"case_id": "9a3e...0c",
@@ -177,6 +199,8 @@ No answer lists the content ids the hub delisted, apart from those of the manife
 ```
 
 The statements about comments are listed apart, in `comment_statements`, each with a `content` of kind `comment` that names the comment and the post it stands under, so that a client that knows only statements about posts shows none of them as one about a post: `{"statements": [...], "comment_statements": [{"case_id": "4b7d...12", "content": {"kind": "comment", "author": "6a1d...0f", "post_id": "01a4...9e", "comment_id": "01d6...0c"}, "outcome": "removed", ..., "media_delisted": false, ...}], "next_cursor": null}`. A page holds at most 50 statements in the two lists together, and its cursor follows the last of both.
+
+The statements about stories are listed apart for the same reason, in `story_statements`, each with a `content` that names the story: `{"kind": "story", "author": "6a1d...0f", "story_id": "01b3...7d"}`. They count in the same 50. No route gives the author a withheld story but their account export. For each the hub puts a notification of kind `story_removed` with the `case_id` into the author's notifications.
 
 Each member is what the decision of section 4 stores: `case_id` names the decision, and a complaint will name it; `content` the post or the comment, whose `author` is the signer; `outcome`, `reach`, `ends_at`, `decided_at`, `started_by`, `automated`, `ground`, `law`, `rule` and `explanation` as section 4 answers them; `media_delisted` the decision's `delist_media`, true when every object of the post's media is delisted (section 5), so the author knows the bytes cannot be uploaded again, and always false for a comment; `complaint` where the signer's own complaint against the decision stands (section 8.2); `reversed_at` when a moderator reversed the decision on a complaint, or null while it stands (section 8.4).
 
@@ -214,6 +238,8 @@ A statement never holds anything of the reports: not their number, text, categor
 ```
 
 The reports of comments are listed apart, in `comment_reports`, each with `comment_id` and as `post_id` the post the comment stands under, so that a client that knows only reports of posts shows none of them as a report of a post: `{"reports": [...], "comment_reports": [{"report_id": "7b2e...c4", "received_at": 1767225700, "post_id": "01a4...9e", "comment_id": "01d6...0c", "decision": null}], "next_cursor": null}`. A page holds at most 50 reports in the two lists together, and its cursor follows the last of both.
+
+The reports of stories are listed apart for the same reason, in `story_reports`, each with `story_id` in place of `post_id`. They count in the same 50.
 
 `report_id` and `received_at` are what the confirmation of section 1 gave, `post_id` the post the report named. `decision` is null while the report's case is open. Once a moderator decides it: `decided_at`, `outcome` and `automated` as section 4 answers them; `ground`, for `removed`, whether the post was removed as illegal or as against the guideline, and null for `no_action`; `complaint` where the signer's own complaint against the decision stands (section 8.2); `reversed_at` when a moderator reversed the decision on a complaint, or null while it stands. It never says who complained. A client that shows a decision whose `reversed_at` is not null MUST say that the decision was reversed on that day and no longer applies, and MUST NOT show it as a decision that stands.
 
@@ -316,6 +342,8 @@ The hub adds `staff`, the deciding moderator's staff id; `same_moderator`, wheth
 A reversal of the author's complaint against a removal serves the post again from the answer on, where it was served before; `GET /posts/withheld/{post_id}` answers it no more. Media the removal delisted stays delisted (section 5). A post its author deleted while it was withheld is deleted now and served nowhere, and a post of a deleted account is not served either; the decision succeeds in both. A post that is back can be reported again, which opens a new case. A complaint of a deleted account can be decided like any other.
 
 A reversal of the writer's complaint against the removal of a comment serves the comment again from the answer on, in the state it had before the removal: in the post's list where it stood, or among the comments the post's author hid when the author had hidden it. `GET /comments/withheld/{comment_id}` answers it no more. A comment its writer deleted while it was withheld, or that went with its post or an account, is served nowhere, and the decision succeeds.
+
+A reversal of the author's complaint against the removal of a story serves the story again until its end, and no longer. After the end it corrects the record only.
 
 A reversal of a reporter's complaint against no action removes the post from the answer on, as a decision of section 4 with the outcome `removed` and the members of `removal`: the post is withheld, a removal with `delist_media` delists its media (section 5), the author reads the removal's statement of reasons (section 6) and can complain about it by its `case_id`. The removal decides the post's open case, if one exists, or a new case closed at once; `removal_case_id` names it. The moderator may not have read the open case's reports, which can name another category or ground, and its reporters then read the removal on their reports with the ground the moderator chose; the admin app SHOULD say so before the moderator confirms. It writes `case_decide`, and `media_delist` for a delisting, before `complaint_decide`, naming the removal's case. A removal of a post that was gone withholds nothing and answers as `withheld` false in that case's decision. While another case's removal of the post stands, the hub records no removal and refuses with `reversal_not_built`: the post is withheld meanwhile, and once that removal is reversed the moderator can reverse the complaint with a removal that withholds the post and gives the author a statement. Every reporter of the contested case reads `replaced_by` (section 7). On a case of a comment the reversal removes the comment in the same way, with these rules: the removal withholds the comment, its writer reads the statement, and `delist_media` true in the removal is refused with `invalid_decision` at `/removal/delist_media`, since a comment has no media. A later reversal of another complaint against the same decision makes no removal and names none; once the author's complaint reversed that removal, a later reversal is refused with `reversal_not_built`, since the moderator who decided the author's complaint found the removal wrong and a second removal on the same decision is not built. The same outcome, reasons and removal sent again by the same moderator answer the first decision and remove nothing twice.
 
