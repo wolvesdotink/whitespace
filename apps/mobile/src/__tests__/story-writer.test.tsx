@@ -159,9 +159,12 @@ it("keeps the text and the language while the person is elsewhere, and empties o
   await act(async () => answer.resolve({ ok: true, value: null }));
   expect(screen.getByTestId("announcements")).toHaveTextContent(en["storyWriter.published"]);
   expect(screen).toHavePathname("/profile");
-  expect(memory.world.stories.get(OWN)?.map(({ text, language }) => ({ text, language }))).toEqual([
-    { text: WORDS, language: null },
-  ]);
+  expect(
+    memory.world.stories.get(OWN)?.map(({ content, language }) => ({
+      text: content.kind === "text" ? content.text : null,
+      language,
+    })),
+  ).toEqual([{ text: WORDS, language: null }]);
   await comeBack();
   expect(field()).toHaveDisplayValue("");
 });

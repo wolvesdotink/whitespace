@@ -254,7 +254,7 @@ function storyOf(account: string, ago: number): Story {
   return {
     id: `s-${account}`,
     account,
-    text: "A story.",
+    content: { kind: "text", text: "A story." },
     language: "en",
     publishedAt,
     expiresAt: publishedAt + 86_400,
