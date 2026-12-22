@@ -30,6 +30,10 @@ use crate::store::{self, GrantRequest, KeptScan, Outcome, Receipt};
 use crate::text;
 use crate::video::{ScanState, VIDEO_TYPES};
 
+mod nodes;
+
+pub use nodes::{ConnectBody, NodeView, OwnNodeView};
+
 /// The largest body the module reads: the JSON of a registration with the
 /// largest envelope the protocol allows, in base64url, and room for the
 /// member name. A grant request is far smaller, and the other routes take
@@ -56,6 +60,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             routes!(put_manifest, delete_manifest),
         ))
         .routes(limited(LimitClass::AccountRead, routes!(get_manifest)))
+        .merge(nodes::router())
         .routes(limited(LimitClass::MediaManifest, routes!(put_scan)))
         .routes(limited(LimitClass::AccountRead, routes!(get_scan)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
@@ -274,13 +279,13 @@ fn no_body(body: &[u8]) -> Result<(), Failure> {
     }
 }
 
-fn directory(state: &AppState) -> Result<&dyn KeyDirectory, Failure> {
+pub(crate) fn directory(state: &AppState) -> Result<&dyn KeyDirectory, Failure> {
     state
         .key_directory()
         .ok_or(Failure::Internal("the app has no key directory"))
 }
 
-fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
+pub(crate) fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
     state
         .account_standing()
         .ok_or(Failure::Internal("the app has no account standing"))

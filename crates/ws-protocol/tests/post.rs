@@ -5,6 +5,8 @@
 
 mod support;
 
+use core::num::{NonZeroU16, NonZeroU32};
+
 use support::posts::*;
 use support::*;
 use ws_protocol::{
@@ -14,9 +16,9 @@ use ws_protocol::{
         MAX_TEXT_LEN,
     },
     post::{
-        AspectRatio, Block, DirectoryAnswers, IMAGE_BLOCK, ImageBlock, KeyStatus, LanguageTag,
-        Post, Publication, PublishCode, PublishedPost, Receipts, SignedPost, SignedPublication,
-        TEXT_BLOCK, TextBlock, UnsupportedBlock, VIDEO_BLOCK, VerifiedPost,
+        AspectRatio, AudioBlock, Block, DirectoryAnswers, IMAGE_BLOCK, ImageBlock, KeyStatus,
+        LanguageTag, Post, Publication, PublishCode, PublishedPost, Receipts, SignedPost,
+        SignedPublication, TEXT_BLOCK, TextBlock, UnsupportedBlock, VerifiedPost, VideoBlock,
     },
 };
 
@@ -134,11 +136,12 @@ fn a_photo_post_round_trips() {
     assert_eq!(verified.contents(), &post);
     assert_eq!(verified.id(), ContentId::of(signed.as_bytes()));
     assert_eq!(verified.signer(), signed.signer_key_id());
-    let images: Vec<_> = verified.contents().images().collect();
-    assert_eq!(images.len(), 1);
-    assert_eq!(images[0].original(), ContentId::of(&photo()));
-    assert_eq!(images[0].alt_text(), Some("A lake at dawn"));
-    assert_eq!(images[0].aspect_ratio(), AspectRatio::Portrait4x5);
+    let [Block::Image(image), Block::Text(_)] = verified.contents().blocks() else {
+        panic!("not a photo and a caption");
+    };
+    assert_eq!(image.original(), ContentId::of(&photo()));
+    assert_eq!(image.alt_text(), Some("A lake at dawn"));
+    assert_eq!(image.aspect_ratio(), AspectRatio::Portrait4x5);
     assert!(verified.contents().paid_partnership());
     assert_eq!(verified.contents().language().unwrap().as_str(), "en");
 }
@@ -389,14 +392,14 @@ fn media_binding_errors_in_order() {
 
 #[test]
 fn unsupported_blocks_stay_verifiable_and_round_trip() {
-    let video = UnsupportedBlock::new(VIDEO_BLOCK, b"a later block").unwrap();
+    let unknown_type = UnsupportedBlock::new(9, b"a later block").unwrap();
     let critical = UnsupportedBlock::new(TEXT_BLOCK, &[0, 1, b'x', 1, 0, 2, 0, 0]).unwrap();
     let mut wide = ContentId::of(&photo()).to_bytes().to_vec();
     wide.extend([7, 0, 0, 0]);
     let unknown_ratio = UnsupportedBlock::new(IMAGE_BLOCK, &wide).unwrap();
     let blocks = vec![
         text("before"),
-        Block::Unsupported(video),
+        Block::Unsupported(unknown_type),
         Block::Unsupported(critical),
         Block::Unsupported(unknown_ratio),
         text("after"),
@@ -459,6 +462,21 @@ fn constructors_check_the_format_rule() {
         ImageBlock::new(id, AspectRatio::Square, "\u{0}"),
         Err(Error::Malformed)
     );
+    let (ms, size) = (NonZeroU32::MIN, [NonZeroU16::MIN; 2]);
+    let other = ContentId::of(b"another original");
+    for (poster, alt) in [(other, "\u{0}"), (id, "")] {
+        let video = VideoBlock::new(id, size, ms, Some(poster), alt);
+        assert_eq!(video, Err(Error::Malformed), "{alt:?}");
+    }
+    for (cover, title, alt) in [
+        (other, "", ""),
+        (other, "\u{0}", ""),
+        (other, "x", "\u{0}"),
+        (id, "x", ""),
+    ] {
+        let audio = AudioBlock::new(id, ms, title).and_then(|block| block.with_cover(cover, alt));
+        assert_eq!(audio, Err(Error::Malformed), "{title:?} {alt:?}");
+    }
     // A post too large for one envelope.
     let big = text(&"a".repeat(MAX_TEXT_LEN));
     let post = Post::new(account(), now(), None, vec![big; MAX_POST_BLOCKS]).unwrap();

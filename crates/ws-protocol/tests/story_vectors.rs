@@ -208,7 +208,11 @@ fn cases() -> Vec<Case> {
     let mut stranger = S::text();
     stranger.account = *other_account().as_bytes();
     let mut video = S::image("story", 4);
-    video.block = block(3, b"a video this version does not know");
+    // A complete video block: the original, 9 by 16 pixels, 1 ms, no poster,
+    // no alt text and no extensions.
+    let facts = [0, 9, 0, 16, 0, 0, 0, 1, 0, 0, 0, 0];
+    let body = [&ContentId::of(&photo()).to_bytes()[..], &facts].concat();
+    video.block = block(3, &body);
     vec![
         case(
             "image",
@@ -349,7 +353,7 @@ fn cases() -> Vec<Case> {
         ),
         case(
             "video",
-            "A block of type 3, reserved for video.",
+            "A video block, which no story of version 1 holds.",
             &video.sign(),
             Some("story"),
             NOW,

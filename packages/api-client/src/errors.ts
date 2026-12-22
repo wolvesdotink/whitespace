@@ -391,6 +391,7 @@ export const mediaProblemCodes = [
   "unknown_media_type",
   "wrong_signer",
   "bad_signature",
+  "wrong_audience",
   "wrong_account",
   "not_yet_valid",
   "expired",
@@ -418,6 +419,12 @@ export const mediaProblemCodes = [
   "image_unsupported_orientation",
   "image_location_metadata",
   "image_personal_metadata",
+  "address_not_allowed",
+  "node_unreachable",
+  "node_mismatch",
+  "node_refused",
+  "node_check_failed",
+  "node_conflict",
   "scan_not_found",
   "scan_pending",
   "scan_failed",
@@ -430,7 +437,7 @@ export const mediaProblemCodes = [
   "video_not_clean_copy",
 ] as const;
 
-/** A `code` of the media module, for `POST /media/grants`, `/media/manifests/...` and `/media/scans/...`. */
+/** A `code` of the media module, for `POST /media/grants`, `/media/manifests/...`, `/media/scans/...` and `/media/nodes`. */
 export type MediaProblemCode = (typeof mediaProblemCodes)[number];
 
 /**

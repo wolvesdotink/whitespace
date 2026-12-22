@@ -42,7 +42,7 @@ Also:
 
 ## 2. Overview
 
-A post is an ordered list of typed blocks. Version 1 has two block types: text and image. The creator's device key signs the whole list in one envelope, together with the account, a creation time, the language of the text, the paid-partnership label, and the id of the media manifest when the post has images.
+A post is an ordered list of typed blocks. Version 1 has four block types: text, image, video and audio. The creator's device key signs the whole list in one envelope, together with the account, a creation time, the language of the text, the paid-partnership label, and the id of the media manifest when the post has media.
 
 A post with images is made in these steps.
 
@@ -51,6 +51,8 @@ A post with images is made in these steps.
 3. The composer signs the post. Each image block names one original of the manifest by content id. The post names the manifest by its manifest id.
 4. The app sends both to the hub, and asks it to publish the post in a signed request. The hub verifies both, runs the publish gate of storage section 8 for the manifest, checks the rules of section 12, publishes the post, and signs a publication record for it with the hub media key (section 12.4).
 5. A viewer gets the publication record, the post, the manifest and the derivations from the hub. It verifies the record, then the post, then the manifest against both, by section 11, and shows each image only through its block.
+
+A post with a video or a recording is made the same way. The composer uploads a clean copy of the file and, for a video, a poster image; both are originals of the manifest, and the block names both. A recording may have a cover image in the same way. A viewer plays the HLS objects of a derivation that the hub signed for the original (storage section 9). The hub does not publish these posts yet (section 12.1).
 
 A post with text only has no manifest. The composer signs it, the hub checks and publishes it and signs its record, and a viewer verifies both by section 11.
 
@@ -116,7 +118,7 @@ It can:
 
 ### A malicious storage provider
 
-It holds media only. Everything storage section 4 says holds. It cannot change a post, which never passes through it. Every object a viewer shows is checked against the content id of its own signed entry: an original against the entry its image block names in the creator's manifest, and a rendition against its entry in a hub-signed derivation of that original, which the viewer verifies by storage section 9 against the post's exact manifest (section 10.3). A provider can still withhold objects, and a viewer then withholds the image or the post (section 10.3).
+It holds media only. Everything storage section 4 says holds. It cannot change a post, which never passes through it. Every object a viewer shows is checked against the content id of its own signed entry: an original against the entry its block names in the creator's manifest, and a rendition against its entry in a hub-signed derivation of that original, which the viewer verifies by storage section 9 against the post's exact manifest (section 10.3). A provider can still withhold objects, and a viewer then withholds the block or the post (section 10.3).
 
 ### A compromised device key
 
@@ -248,16 +250,24 @@ Parsing, in this order:
 6. A manifest id with an algorithm byte other than `0x01`: `unsupported_algorithm`.
 7. Block count 0: `malformed`.
 8. Block count above 32: `over_limit`.
-9. Each block by section 8. After each block, if it is an image block this version shows (section 8.4): `malformed` if the manifest flag is 0, and `malformed` if an earlier image block names the same original.
+9. Each block by section 8. After each block, for each original it names, in the order of its fields: `malformed` if the manifest flag is 0, and `malformed` if an earlier block, or an earlier field of the same block, names the same original, unless both are the cover of a recording (section 7.1). An image block names one original, a video block its video and its poster, an audio block its recording and its cover if it has one. A text block and an unsupported block (section 8.2) name none.
 10. The extension list, then no trailing bytes.
 
-A post with a manifest and no image block is valid here, because a block this version does not know may show the manifest's media. The hub refuses such a post if no block uses the media (section 12).
+A post with a manifest and no block that names an original is valid here, because a block this version does not know may show the manifest's media. The hub refuses such a post if no block uses the media (section 12).
 
 The whole payload, blocks included, fits the envelope's limit of 524288 bytes (storage section 14). That is the limit of bytes per post.
 
 What a viewer may conclude from a valid post: the holder of that device key signed exactly these blocks in this order, for this account, with the media of exactly this manifest, in this language, with or without the label, and claims to have done so at the creation time by its clock. Nothing about whether or when the hub received or published it, how it ranks, or whether it still exists. The publication record states when the hub received and published it (section 12.4).
 
 A post carries no counts, no reference to likes, comments, views or followers, and nothing about engagement. It carries no styling either: no font, size, colour or layout. The viewer lays out each block from its type and content alone, for example a short text in display type and a long one as an article card. A later version MUST NOT add a field that holds engagement or styling.
+
+### 7.1 Decision: a post names each original once
+
+An original has one place in a post. It is reused, and the post `malformed`, when two fields of the post's supported blocks hold the same content id, whatever each field shows it as: two image blocks, an image block and a poster, an image block and a cover, or the video and the poster of one block.
+
+One exception: several recordings may name the same cover. The recordings of an album have one cover, and each block shows it with its own alt text. A delisted cover then goes from each of them.
+
+Rejected alternative: no exception. An album would then carry its cover on one recording, or a copy with other bytes on each, and a later version could not allow it: readers already installed would refuse the post. Also rejected: let any fields share. A post has no use for the same picture twice, and the format never allowed it for images.
 
 ## 8. Blocks
 
@@ -277,7 +287,7 @@ Parsing, in this order:
 
 1. Type 0: `malformed`.
 2. Fewer than `length` bytes left in the payload: `malformed`.
-3. The body by its type: section 8.3 for text, 8.4 for image. A body of any other type is not read. The block is unsupported.
+3. The body by its type: section 8.3 for text, 8.4 for image, 8.6 for video, 8.7 for audio. A body of any other type is not read. The block is unsupported.
 
 Block types:
 
@@ -286,7 +296,8 @@ Block types:
 | 0 | invalid | |
 | 1 | text | section 8.3 |
 | 2 | image | section 8.4 |
-| 3 | reserved: video | a later revision, section 8.6 |
+| 3 | video | section 8.6 |
+| 4 | audio | section 8.7 |
 
 Other codes are unassigned.
 
@@ -299,19 +310,19 @@ Rejected alternatives:
 
 A block is unsupported when this version cannot show it:
 
-- its type is not 1 or 2;
-- it is a text or image block whose extension list holds an even, critical, type that this version does not know. Version 1 defines no block extension types, so that is every even type;
+- its type is not 1 to 4;
+- it is a block of a known type whose extension list holds an even, critical, type that this version does not know. Version 1 defines no block extension types, so that is every even type;
 - it is an image block with an aspect ratio code this version does not know.
 
-The body of a text or image block is still read by its layout, also when the block turns out to be unsupported. A body that breaks the layout makes the whole post `malformed`. The layout of a block type never changes. New values only take codes that were unknown before, and new fields only come as extensions, so a well-formed body stays well-formed for every later version.
+The body of a block of a known type is still read by its layout, also when the block turns out to be unsupported. A body that breaks the layout makes the whole post `malformed`. The layout of a block type never changes. New values only take codes that were unknown before, and new fields only come as extensions, so a well-formed body stays well-formed for every later version.
 
 The extension list of a block is the one of storage section 6.6, with one difference: a critical type that the reader does not know does not refuse the post. It makes the block unsupported. Optional, odd, types are kept and ignored. The other rules hold: count at most 8, `over_limit`; types strictly ascending, `malformed`; length at most 1024, `over_limit`; enough bytes, `malformed`. So a later revision can add a field to a block that older viewers must not ignore, and they show the fallback card for that block instead of refusing the post.
 
-An unsupported block is not interpreted any further. Its content is not checked against the manifest, and the rules of section 7 for image blocks do not apply to it.
+An unsupported block is not interpreted any further. Its content is not checked against the manifest, and the rules of section 7 for the originals a block names do not apply to it.
 
 What a viewer does with each block, in order:
 
-1. A supported block: show it, by section 8.3 or 8.4.
+1. A supported block: show it, by section 8.3, 8.4, 8.6 or 8.7. A viewer that has no player for a video or a recording yet runs every check of this document and then shows the fallback card, without the poster, the cover, the title or the alt text.
 2. An unsupported block: show a neutral fallback card in its place. The card shows nothing of the body. It says that this part of the post needs a newer version of the app. A viewer MAY show one card for several unsupported blocks in a row. It MUST keep the order of the blocks around them.
 
 The author, the label and the supported blocks of a post with unsupported blocks are shown as usual. The viewer MUST show the paid-partnership label of such a post, also when every block is unsupported (section 13).
@@ -380,15 +391,105 @@ Section 10 says how a viewer checks an image block against the manifest and when
 
 The blocks are shown in their order. How the viewer arranges them on screen, for example several image blocks in a row as a set the reader swipes through, is the viewer's choice and is the same for every post. It is not part of the post.
 
-### 8.6 Later block types
+### 8.6 Video block
+
+Type 3. One video with an optional poster, originals of the post's media manifest.
+
+| Field | Type | Rule |
+|---|---|---|
+| original | `bytes[33]` | content id of an entry with role original in the manifest, a video |
+| width | `u16` | pixels, not 0, section 8.6.2 |
+| height | `u16` | pixels, not 0, section 8.6.2 |
+| duration | `u32` | milliseconds, not 0, section 8.6.1 |
+| poster flag | `u8` | 0 without a poster, 1 with, section 8.6.3 |
+| poster | `bytes[33]`, only if the flag is 1 | content id of another entry with role original in the manifest, an image |
+| alt text length | `u16` | 0 to 65535; 0 means no alt text |
+| alt text | `bytes[alt text length]` | section 9 |
+| extensions | extension list | section 8.2 |
+
+Parsing, in this order:
+
+1. An original with an algorithm byte other than `0x01`: `unsupported_algorithm`.
+2. Width or height 0: `malformed`.
+3. Duration 0: `malformed`.
+4. Poster flag other than 0 or 1: `malformed`.
+5. A poster with an algorithm byte other than `0x01`: `unsupported_algorithm`.
+6. An alt text that breaks the format rule of section 9.1: `malformed`.
+7. The extension list by section 8.2.
+8. Bytes left in the body after the extension list: `malformed`.
+
+The viewer reserves a box of the ratio of width to height before the file arrives, and shows the whole video in it. It gives a video narrower than 9:16 a box of 9:16 and one wider than 16:9 a box of 16:9, with empty space beside or above the video, so that no post is taller or flatter than an image can be. It shows the verified poster in the box until the person starts the video, cropping if it does not match, and a plain box without a poster. The alt text describes the video, and the viewer passes it to the screen reader as the description of the whole block, poster included. The poster is what the creator chose to show: nothing states that it is a frame of the video.
+
+#### 8.6.1 Decision: the duration is signed in milliseconds, and the file decides
+
+The duration of a video or audio block is how long its original plays, in whole milliseconds, rounded to the nearest and at least 1. The `u32` holds up to 49 days, and a reader applies no other limit. How long a video a hub publishes is the hub's rule, not part of the format: installed viewers refuse a `malformed` post for good, so a limit in the format could never be raised.
+
+A viewer shows the signed duration before the file is loaded. Once the player knows the file's own time, the viewer uses that for the position and the end. When the two disagree, it MUST NOT refuse the post, withhold the block or stop the file at the signed duration. The signature covers the file by its content id, so a wrong duration shows a wrong number, never another file.
+
+Rejected alternatives:
+
+- Whole seconds. A clip of less than a second would have duration 0, and a hub could compare the field with the file only to the second.
+- Ticks and a timescale, as the file holds them. Every reader would divide by a number a stranger wrote, for a precision nobody sees.
+- Refusing a block whose file plays for another time. Players measure the ends of the first and last frame differently, so the same post would show on one phone and not on another.
+- No duration. The viewer would have to load a playlist to say how long a video is.
+
+#### 8.6.2 Decision: the size as shown is signed, in pixels
+
+Width and height are those a player shows: after the rotation the file states, and with the width stretched by the shape of its pixels, rounded down. They are the size the hub's scan reads from the file, so a hub compares the fields with it directly. A video of any ratio is well-formed. Which ratios a hub publishes is the hub's rule (section 12.1), so it can change without a new version of the format. When the file shows another size, the viewer keeps the box and shows the whole video in it.
+
+Rejected alternatives:
+
+- The six ratio codes of an image. Phones and cameras also record 3:2 or 16:10, and the app cannot crop a video in version 1, so such a video could not be posted. An installed viewer shows the fallback card for a code added later.
+- A ratio in lowest terms. It says less than the size, and a reader would have to refuse 2:4 or accept two ways to write one ratio.
+
+#### 8.6.3 Decision: a video may come without a poster
+
+The flag lets a later hub make the poster itself and put it into the derivation, or show a frame of the video, for a creator who chose none. The first hub that publishes videos asks for a poster (section 12.1), since it cannot make one. Rejected: a poster in every video block, as the first app will send it. Installed viewers would then refuse a video without one for good.
+
+### 8.7 Audio block
+
+Type 4. One sound recording with its title and an optional cover image, originals of the post's media manifest.
+
+| Field | Type | Rule |
+|---|---|---|
+| original | `bytes[33]` | content id of an entry with role original in the manifest, a recording |
+| duration | `u32` | milliseconds, not 0, section 8.6.1 |
+| title length | `u16` | 1 to 65535 |
+| title | `bytes[title length]` | section 9 |
+| cover flag | `u8` | 0 without a cover, 1 with |
+| cover | `bytes[33]`, only if the flag is 1 | content id of another entry with role original in the manifest, an image |
+| alt text length | `u16`, only if the flag is 1 | 0 to 65535; 0 means no alt text |
+| alt text | `bytes[alt text length]`, only if the flag is 1 | section 9 |
+| extensions | extension list | section 8.2 |
+
+Parsing, in this order:
+
+1. An original with an algorithm byte other than `0x01`: `unsupported_algorithm`.
+2. Duration 0: `malformed`.
+3. Title length 0: `malformed`.
+4. A title that breaks the format rule of section 9.1: `malformed`.
+5. Cover flag other than 0 or 1: `malformed`.
+6. With a cover: an algorithm byte other than `0x01`, `unsupported_algorithm`; then an alt text that breaks the format rule, `malformed`.
+7. The extension list by section 8.2.
+8. Bytes left in the body after the extension list: `malformed`.
+
+The viewer shows the title as plain text by section 8.3, and the verified cover in a square, cropping if it is not one. It passes the alt text to the screen reader as the description of the cover.
+
+#### 8.7.1 Decision: a recording has a title, and only a cover has an alt text
+
+The title is never empty. A recording has no picture of its own, so without a title neither a person who looks nor one who uses a screen reader can tell what the play button starts. Rejected: an empty title that the viewer replaces with a word such as "Audio", which hides from the creator that the post says nothing.
+
+The alt text describes the cover, so the format has no place for one without a cover. Rejected: an alt text beside every recording. Without a picture it would be a text that only some people get, and a description or a transcript of the sound helps everyone when it stands in a text block.
+
+### 8.8 Later block types
 
 A new block type needs a code and a body layout in a revision of this document. Nothing else changes: the post version stays 1, older viewers show the fallback card, and the hub refuses the type until it knows it (section 12).
 
-The video block will take code 3. Storage protocol version 1 already carries video: the manifest lists the creator's video as an original with a video media type, and the hub's derivation lists the HLS playlists and segments (storage sections 7.1 and 9.3). A video block will name the original as an image block does, and add what a video needs, such as the aspect ratio and a poster frame. Until then, an image block that names a video original fails verification with `media_mismatch`.
+A reader built before a type was defined does not read the body of such a block. It shows the fallback card also for a body that breaks the layout, where a later reader refuses the post as `malformed`. No hub publishes such a post.
 
 ## 9. Text
 
-The text of a text block and the alt text of an image block follow two rules: the format rule, which every reader checks, and the publish rule, which the hub and the composer check.
+The text of a text block, the title of an audio block and every alt text follow two rules: the format rule, which every reader checks, and the publish rule, which the hub and the composer check.
 
 ### 9.1 Decision: a fixed format rule for readers, a full publish rule for the hub
 
@@ -492,14 +593,15 @@ Lengths of the publish rule count grapheme clusters, as the profiles rules do, s
 
 - All text blocks of a post together: at most 5000 grapheme clusters. A short post renders in display type and a long one as an article card with an excerpt, by the design system's rules. Otherwise `too_long`.
 - Each alt text: at most 1500 grapheme clusters. Otherwise `too_long`.
+- The title of an audio block: at most 200 grapheme clusters, otherwise `too_long`, and no LF, otherwise `invalid_format`.
 
-The format rule counts bytes, because grapheme clusters depend on the Unicode version: each text and each alt text has at most 65535 bytes of UTF-8. A text within the cluster limit but above the byte limit, which takes clusters of 13 bytes or more on average, cannot be signed. The composer refuses it before it signs.
+The format rule counts bytes, because grapheme clusters depend on the Unicode version: each text, title and alt text has at most 65535 bytes of UTF-8. A text within the cluster limit but above the byte limit, which takes clusters of 13 bytes or more on average, cannot be signed. The composer refuses it before it signs.
 
 ## 10. Media
 
 ### 10.1 Decision: the post names its manifest by manifest id
 
-A post with images holds the manifest id of its media manifest (storage section 8): the content id of the exact manifest envelope. Each image block names one original of that manifest by content id. The manifest itself does not change and does not name the post.
+A post with media holds the manifest id of its media manifest (storage section 8): the content id of the exact manifest envelope. Each image, video and audio block names one or two originals of that manifest by content id. The manifest itself does not change and does not name the post.
 
 What this gives:
 
@@ -508,7 +610,7 @@ What this gives:
 - The hub cannot attach other media. Another manifest has another manifest id, and a viewer refuses the pair with `manifest_mismatch`.
 - The hub cannot reuse a manifest under another post. A post of another account that names the manifest fails with `wrong_account`. A post of the same account that names it is the creator's own choice, signed by the creator.
 
-What remains possible: a manifest is still a valid storage structure on its own, and the hub can serve it without a post, as it always could. A viewer that follows this document shows an original only as an image block of a post that names the manifest (section 10.3), so such a manifest shows nothing. The creator can name one manifest in several posts; each is a post the creator signed.
+What remains possible: a manifest is still a valid storage structure on its own, and the hub can serve it without a post, as it always could. A viewer that follows this document shows an original only through a block of a post that names the manifest (section 10.3), so such a manifest shows nothing. The creator can name one manifest in several posts; each is a post the creator signed.
 
 Rejected alternatives:
 
@@ -520,13 +622,21 @@ Rejected alternatives:
 
 - It names the same account as the post. A device key of that account signed it. It need not be the same key that signed the post.
 - It has no expiry time. A post's media must not end before the post, and a manifest with an expiry time is a story's (storage section 8.1). A post that names one fails with `expiring_manifest`. Stories get their own structure, section 14.
-- Every image block names an entry with role original in it, whose media type is an image type: `image/jpeg`, `image/png`, `image/webp`, `image/avif` or `image/heic` (storage section 7.1). An original of a known type that is not an image fails with `media_mismatch`. An original of a media type the viewer does not know passes: the viewer skips the object (storage section 11) and shows the fallback card for that block.
+- Every original a block names is an entry with role original in it, with a media type (storage section 7.1) that fits the field:
 
-The manifest MAY list objects with other roles, such as a preview the creator made. An image block that names one of them fails with `unknown_source`.
+  | Field | Media types |
+  |---|---|
+  | original of an image block, poster of a video block, cover of an audio block | `image/jpeg`, `image/png`, `image/webp`, `image/avif`, `image/heic` |
+  | original of a video block | `video/mp4`, `video/quicktime` |
+  | original of an audio block | `audio/mp4` |
+
+  An original of another known type fails with `media_mismatch`, so an image never passes as a video, nor a video as a poster. An original of a media type the viewer does not know passes: the viewer skips the object (storage section 11) and shows the fallback card for the whole block.
+
+The manifest MAY list objects with other roles, such as a preview the creator made. A block that names one of them, also as a poster or a cover, fails with `unknown_source`.
 
 ### 10.3 Checks
 
-At step 11 of section 11, first check whether a manifest envelope is required and whether the content id of its raw bytes matches the post. Only then parse the envelope. For a matching envelope, verify it under storage section 8 using a device key certified for the account named by the manifest, then apply the expiry, account and image-source checks below.
+At step 11 of section 11, first check whether a manifest envelope is required and whether the content id of its raw bytes matches the post. Only then parse the envelope. For a matching envelope, verify it under storage section 8 using a device key certified for the account named by the manifest, then apply the expiry, account and media checks below.
 
 In this order:
 
@@ -537,28 +647,31 @@ In this order:
 5. The key is not a device key of the account the manifest names: `wrong_signer`.
 6. The manifest has an expiry time: `expiring_manifest`.
 7. The manifest names another account than the post: `wrong_account`.
-8. For each image block this version shows, in order: its original is not the content id of an entry with role original in the manifest, `unknown_source`; that entry's media type is known and not an image type, `media_mismatch`.
+8. For each original the supported blocks name, in the order of the blocks and of the fields in each: it is not the content id of an entry with role original in the manifest, `unknown_source`; that entry's media type is known and does not fit the field by section 10.2, `media_mismatch`.
 
 The manifest envelope is checked only here, after every check of the post itself, so a post that fails its own checks gives that error whatever its manifest is, also when the manifest envelope does not parse. The manifest's revocation is decided by its own receipt time, not the post's, because a device key revoked after it signed the manifest and before the post arrived does not make the manifest invalid (section 12.6).
 
-For each supported image block, the viewer MUST apply the display procedure of storage section 11 and the delisting rules of storage section 16. It MAY display a rendition only after verifying its derivation under storage section 9 against the exact bound manifest and the block's named original. If the bound manifest is unavailable or fails verification, the viewer MUST withhold the entire post. If an individual image is unavailable or delisted, the viewer MUST withhold that image. It MUST NOT show an original of the manifest that no image block names, and MUST NOT show an object of the manifest outside the post. This narrows storage section 11 for posts: there, any object of a published manifest may be shown.
+For each original a supported block names, the viewer MUST apply the display procedure of storage section 11 and the delisting rules of storage section 16. It MAY display a rendition only after verifying its derivation under storage section 9 against the exact bound manifest and the block's named original. If the bound manifest is unavailable or fails verification, the viewer MUST withhold the entire post. If an individual image is unavailable or delisted, the viewer MUST withhold that image; a video or a recording can still play without its poster or cover. If the original of a video or audio block is unavailable or delisted, the viewer MUST withhold the whole block, its poster or cover included. It MUST NOT show an original of the manifest that no block names, and MUST NOT show an object of the manifest outside the post. This narrows storage section 11 for posts: there, any object of a published manifest may be shown.
 
-### 10.4 Decision: the creator signs the aspect ratio and the alt text, the hub supplies display hints
+### 10.4 Decision: the creator signs what a block says, the hub supplies display hints
 
 | Item | Who supplies it | Signed by the creator |
 |---|---|---|
 | which original, in which block | creator | yes |
 | aspect ratio | creator | yes |
 | alt text | creator | yes |
+| poster of a video, title and cover of a recording | creator | yes |
+| size of a video | creator | yes, section 8.6.2 |
+| duration of a video or a recording | creator | yes, section 8.6.1 |
 | pixel width and height | hub, from the image | no |
 | blurhash | hub | no |
 | dominant colour and luminance | hub | no |
 | preview | hub, or the creator as a manifest entry with role preview | only if in the manifest |
 | renditions and HLS | hub, in a derivation (storage section 9) | no, signed by the hub media key |
 
-The aspect ratio and the alt text are signed because they say what the creator shows: the frame of the image and its meaning for people who cannot see it. The hub could otherwise crop a photo differently or describe it wrongly to screen reader users.
+The aspect ratio and the alt text are signed because they say what the creator shows: the frame of the image and its meaning for people who cannot see it. The hub could otherwise crop a photo differently or describe it wrongly to screen reader users. The poster and the title are signed for the same reason: they are what a person sees before they decide to play.
 
-The display hints are hub data, outside the signature. A viewer uses them only to draw a placeholder until the verified image is there, and to choose a scrim and text colour over the image. It MUST replace the placeholder with the verified image, and MUST NOT treat any hint as a statement about the image's content. The plan has the server extract dominant colour and luminance, which keeps that work and its fixes on the hub.
+The display hints are hub data, outside the signature. Those of a poster or a cover are the hints of that image. A viewer uses them only to draw a placeholder until the verified image is there, and to choose a scrim and text colour over the image. It MUST replace the placeholder with the verified image, and MUST NOT treat any hint as a statement about the image's content. The plan has the server extract dominant colour and luminance, which keeps that work and its fixes on the hub.
 
 Rejected alternatives:
 
@@ -619,13 +732,15 @@ Before it publishes a post, the hub MUST, in this order:
 
 1. Verify the post by steps 4 to 11 of section 11, with the account of the publication request in place of the record's account, the receipt times it records for the post and its manifest (section 12.2) in place of the record's, each signer key's standing as the hub recorded it, and its own clock as the current time.
 2. For a post with media, have published the manifest through the publish gate of storage section 8, or publish it in the same step as the post.
-3. Check, for each block in order: a block this version cannot show, or an image whose original has a media type the hub does not know, `unsupported_block`; for a text block and the alt text of an image block, the publish rule of section 9.1; an alt text of more than 1500 grapheme clusters, `too_long`.
+3. Check, for each block in order: a block this version cannot show, a video or audio block, or an image whose original has a media type the hub does not know, `unsupported_block`; for a text block and the alt text of an image block, the publish rule of section 9.1; an alt text of more than 1500 grapheme clusters, `too_long`.
 4. All text blocks together of more than 5000 grapheme clusters: `too_long`.
-5. A manifest that lists an original no image block names: `unused_media`.
+5. A manifest that lists an original no block names: `unused_media`. A poster and a cover count as named.
 6. For each image block, decode the original and check that its pixel size matches the block's aspect ratio (section 10.5): `aspect_mismatch`.
 7. For a post that a collaboration names as its deliverable, the paid-partnership label: `missing_partnership_label` (section 13).
 
-The hub refuses unsupported blocks because it cannot check what it does not know: it scans media and text before publication, and it would publish content it never looked at. Once a revision defines a block type, the hub accepts it.
+The hub refuses unsupported blocks because it cannot check what it does not know: it scans media and text before publication, and it would publish content it never looked at. Once a hub can check a block type, it accepts it.
+
+A video or audio block gets the answer of an unknown type because no hub checks one against its file yet. A hub that starts to publish them MUST, before it does, check what a viewer cannot: that its scan accepted the file, that the video's size as shown is the one in the block and its ratio lies between 9:16 and 16:9, that the duration agrees with the file, that the block has a poster unless the hub makes one, that the poster has the ratio of the video within the tolerance of section 10.5, that a derivation it signed lets a viewer play the file, and the publish rule and lengths of section 9 on the title and the alt text. The revision that adds these checks gives their order and codes. Rejected alternative: publish such a post now, since it verifies. Nobody could play it, and the hub would have published a file it never looked at.
 
 The hub MAY keep optional extensions it does not know, at the post or block level, and publish the post with them. They are signed, and viewers ignore them.
 
@@ -796,11 +911,15 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | bytes per post | the envelope's payload limit, 524288 bytes (storage section 14) |
 | blocks per post | 1 to 32 |
 | text of a text block | 1 to 65535 bytes |
-| alt text of an image block | 0 to 65535 bytes |
+| title of an audio block | 1 to 65535 bytes |
+| alt text of an image or video block, or of a cover | 0 to 65535 bytes |
+| width and height of a video block | 1 to 65535 pixels each |
+| duration of a video or audio block | 1 to 4294967295 milliseconds |
 | language tag | 0 to 35 bytes |
 | extensions per list, extension value | as in storage section 14 |
 | text of all text blocks of a post | 5000 grapheme clusters |
-| alt text of an image block | 1500 grapheme clusters |
+| title of an audio block | 200 grapheme clusters, no line break |
+| alt text of an image or video block, or of a cover | 1500 grapheme clusters |
 | code points in one grapheme cluster | 16 |
 | line breaks in a row | 2 |
 | clock skew | 300 seconds |
@@ -825,7 +944,7 @@ What each kind of change needs:
 
 | Change | How |
 |---|---|
-| a new block type, such as video | a code and a body layout in a revision of this document |
+| a new block type | a code and a body layout in a revision of this document |
 | a new aspect ratio | a code in the table of section 8.4 |
 | mentions and links | an optional extension of the text block (section 9.3) |
 | a field that older viewers must not ignore in one block | a critical extension of that block |
@@ -843,7 +962,7 @@ Verification uses the codes of storage section 18 and identity section 16. An im
 
 | Code | Meaning for posts |
 |---|---|
-| `malformed` | the bytes break the format: truncated, trailing bytes, a forbidden zero, a value the rules forbid, a text that breaks the format rule, a language tag that is not well-formed, an image block without a manifest, the same original in two image blocks, a publication record whose times are out of order |
+| `malformed` | the bytes break the format: truncated, trailing bytes, a forbidden zero, a value the rules forbid, a text that breaks the format rule, a language tag that is not well-formed, a block that names an original in a post without a manifest, the same original named twice, a duration of 0, a recording without a title, a publication record whose times are out of order |
 | `over_limit` | a count or length above its limit: blocks, language tag, extensions |
 | `unknown_version` | an envelope or payload version the implementation does not know |
 | `unknown_critical_extension` | a critical extension of unknown type on the post or its publication record |
@@ -854,9 +973,9 @@ Verification uses the codes of storage section 18 and identity section 16. An im
 | `not_yet_valid` | created at, or the publication time of the record, lies more than the allowed skew in the future |
 | `wrong_account` | the post names another account than its record, the record names another account than the viewer asked for, or the post's manifest names another account than the post |
 | `manifest_mismatch` | the post names another manifest than the one given, or names one and none is given, or the reverse |
-| `unknown_source` | an image block names an object that is not an original of the manifest |
+| `unknown_source` | a block names an object that is not an original of the manifest |
 | `expiring_manifest` | the post names a manifest that has an expiry time. New in this document |
-| `media_mismatch` | an image block names an original of a known media type that is not an image. New in this document |
+| `media_mismatch` | a block names an original of a known media type that does not fit the field, such as an image as the video or a video as the poster. New in this document |
 | `publication_mismatch` | the viewer has no publication record for the post, or the record names another post id than the post or than the viewer asked for, or another manifest than the post. New in this document |
 
 ### 18.2 Publishing
@@ -865,13 +984,13 @@ The hub refuses a post that verified with these codes, in the `code` member of a
 
 | Code | Given by |
 |---|---|
-| `unsupported_block` | a block the hub cannot show, or an image of an unknown media type |
+| `unsupported_block` | a block the hub cannot show, a video or audio block (section 12.1), or an image of an unknown media type |
 | `invalid_characters` | a text or alt text with a character the publish rule refuses (section 9.2) |
 | `not_normalized` | a text or alt text not in NFC |
 | `invalid_format` | a text or alt text with U+0020, U+00A0, U+202F or LF at an end, or more than 2 line breaks in a row |
 | `cluster_too_long` | a grapheme cluster of more than 16 code points |
 | `too_long` | the text blocks together above 5000 grapheme clusters, or an alt text above 1500 |
-| `unused_media` | an original of the manifest that no image block names |
+| `unused_media` | an original of the manifest that no block names |
 | `aspect_mismatch` | an image whose pixel size does not match its block's aspect ratio |
 | `missing_partnership_label` | a collaboration deliverable without the label |
 
@@ -909,7 +1028,7 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 These are undecided. None of them blocks version 1 of the format.
 
 1. How a brand approves a story, an open question of the stories protocol (its section 14).
-2. The video block, code 3 (section 8.6): its fields, such as a poster frame, and whether a short video loops.
+2. Whether a short video loops. The video block (section 8.6) does not say.
 3. Mentions and links as an optional extension of the text block (section 9.3): the byte ranges, how the hub checks that a mentioned account exists, and whether a mentioned account can remove itself from a post it did not sign.
 4. Edits (section 5.2). Constraints: an edit names the post id it replaces, comes from the same account, and older viewers must not show it as an unrelated post.
 5. A signed deletion (section 5.3), type code 35. The open part is who may sign one: any device key, which lets a thief delete posts that cannot come back, or the root key only, which is often offline. A hub-side delay with a way to restore may answer it.
@@ -918,5 +1037,5 @@ These are undecided. None of them blocks version 1 of the format.
 8. Which Unicode version the hub's publish rule uses, and how it upgrades. A post published under an older version stays valid, and the hub never re-checks published posts against newer data.
 9. Whether the hub checks language tags against the registry of BCP 47, and refuses invalid tags such as a duplicate variant, before it publishes.
 10. A cargo-fuzz target for the post and publication record parsers, which this version covers with property tests.
-11. The concrete limits of section 16 and the aspect ratios of section 8.4 are a first choice and need checking against real posts before version 1 is frozen: 32 blocks, 5000 grapheme clusters of text, 1500 of alt text, and the six ratios.
+11. The concrete limits of section 16 and the aspect ratios of section 8.4 are a first choice and need checking against real posts before version 1 is frozen: 32 blocks, 5000 grapheme clusters of text, 1500 of alt text, 200 of a title, and the six ratios.
 12. Whether the publication record should carry the creator's signed publication request, so that a viewer can check that the account asked for the post to be published, which section 12.7 leaves to the hub's honesty. The request is about 4.5 KB and its canonical form includes the path and query of an HTTP request, which a viewer would have to rebuild.

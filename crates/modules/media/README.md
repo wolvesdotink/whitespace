@@ -14,6 +14,9 @@ Every answer carries `Cache-Control: no-store`, so a deleted manifest stops bein
 | `PUT /media/manifests/{manifest_id}` | yes | Registers a manifest of the caller | 201 accepted, 200 accepted before, 400, 401, 403, 409, 410, 413, 422, 503 |
 | `GET /media/manifests/{manifest_id}` | yes | A manifest of the caller, its receipt and its objects | 200, 400, 401, 404, 413, 503 |
 | `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller | 204, 400, 401, 404, 409, 410, 413, 503 |
+| `POST /media/nodes` | yes | Connects the caller's storage node | 200, 400, 401, 403, 409, 410, 413, 422, 429, 503 |
+| `GET /media/nodes` | yes | The caller's storage node, or null | 200, 400, 401, 413 |
+| `DELETE /media/nodes` | yes | Disconnects the caller's storage node | 204, 400, 401, 413 |
 | `PUT /media/scans/{media_type}/{content_id}` | yes | Reports an uploaded video or file of sound to be scanned | 200, 400, 401, 409, 410, 413, 422, 503 |
 | `GET /media/scans/{media_type}/{content_id}` | yes | Reads where that scan stands | 200, 400, 401, 404, 413, 422, 503 |
 | `GET /storage/v1/providers/{provider_id}/delistings` | no | A page of a storage provider's delist list, signed by the hub grant key (see "The list of each provider") | 200, 400, 404, 503 |
@@ -27,9 +30,10 @@ Bodies. Envelopes are base64url without padding, content ids and manifest ids 66
 - `POST /media/grants` takes `{"content_id", "size", "media_type", "role"}` with the codes of sections 7.1 and 7.2, and answers `{"grant", "grant_id", "provider_id", "base_url", "expires_at"}`. The app uploads to `base_url` by [the HTTP binding](../../../docs/protocol/storage-http.md).
 - `PUT /media/manifests/{manifest_id}` takes `{"manifest": "<envelope>"}` and answers `{"manifest_id", "received_at", "expires_at"}`, with `expires_at` null for a manifest that does not expire. A 201 also has `Location: /media/manifests/{manifest_id}`.
 - `GET /media/manifests/{manifest_id}`: `{"manifest_id", "account", "manifest", "received_at", "expires_at", "objects": [{"content_id", "size", "media_type", "role", "locations": [{"provider_id", "base_url"}], "lost", "unconfirmed", "delisted"}]}`, and `derivations` for a manifest the hub derived objects for (see "Derived objects"). `lost` means the latest recorded acknowledgement reported the object absent. When the latest acknowledgement reports it present, the hub uses the greatest acknowledged retention deadline recorded for the manifest. The object is `unconfirmed` and has no location once the hub clock reaches that deadline. A lost object has no location either, and neither has a `delisted` one, which the hub delisted (see "Delisting"). The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing.
+- `POST /media/nodes` takes `{"code"}`, the text `ws-node --connect` printed, and answers `{"provider_id", "base_url", "connected_at", "answered_at", "answering"}`. `GET /media/nodes` answers `{"node"}` with the same object or null.
 - `PUT` and `GET /media/scans/{media_type}/{content_id}` take no body and answer `{"content_id", "media_type", "state", "code"}`, see "Videos and sound".
 
-Rate limit classes of `ws-api`: `POST /media/grants` is `media_grant`, limited per client and per account: the limit of 64 unexpired grants per account, each at least 900 seconds long, bounds the grants issued, and the account budget also bounds the requests the module refuses. `PUT` and `DELETE /media/manifests/{manifest_id}` and the `PUT` of a scan are `media_manifest`, and the `GET` routes of both are `account_read`, limited per client and per account. The delist list is `key_directory`, limited per client: like the directory, it serves signed answers to anyone. The routes of the hosted provider under `/hosted-storage` are outside the layer and keep the provider's own limits. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: `POST /media/grants` is `media_grant`, limited per client and per account: the limit of 64 unexpired grants per account, each at least 900 seconds long, bounds the grants issued, and the account budget also bounds the requests the module refuses. `PUT` and `DELETE /media/manifests/{manifest_id}` the `PUT` of a scan, and `POST` and `DELETE /media/nodes` are `media_manifest`, and the three signed `GET` routes are `account_read`, limited per client and per account. The delist list is `key_directory`, limited per client: like the directory, it serves signed answers to anyone. The routes of the hosted provider under `/hosted-storage` are outside the layer and keep the provider's own limits. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 ## Refusals
 
@@ -38,15 +42,15 @@ Every refusal is an RFC 9457 problem with a stable `code`. Missing-object, size-
 | Status | Codes |
 |---|---|
 | 400 | `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`, `unknown_media_type`, `manifest_id_mismatch` |
-| 403 | `wrong_signer`, `bad_signature`, `wrong_account`, and `delisted` for a grant of a content id the hub delisted, or for a manifest that names it as a video or a file of sound |
+| 403 | `wrong_signer`, `bad_signature`, `wrong_account`, `wrong_audience`, and `delisted` for a grant of a content id the hub delisted, or for a manifest that names it as a video or a file of sound |
 | 404 | `manifest_not_found`, `scan_not_found`, and `not_found` for a delist list the hub does not keep or a cursor the list does not have |
-| 409 | `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_in_use`, `scan_pending` with `Retry-After: 5`. `manifest_in_use` answers the deletion of a manifest that a post names which the hub published and the account has not deleted. `storage_full` answers a grant whose object would pass the account's byte limit (an object a live hold of the account already charges adds nothing), and a registration whose lease the provider refused for that limit |
+| 409 | `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_in_use`, `scan_pending` with `Retry-After: 5`, `node_conflict`. `manifest_in_use` answers the deletion of a manifest that a post names which the hub published and the account has not deleted. `storage_full` answers a grant whose object would pass the account's byte limit (an object a live hold of the account already charges adds nothing), and a registration whose lease the provider refused for that limit |
 | 410 | `account_deleted`: the caller's account was deleted while the request ran. A request signed after the deletion fails earlier, at the signature check, because the account's device keys are gone |
-| 422 | `not_yet_valid`, `expired`, `unsupported_location`, `size_mismatch`, `hash_mismatch`, `media_type_not_supported`, and the refusals of the scan: `image_type_mismatch`, `image_over_limit`, `image_truncated`, `image_trailing_data`, `image_malformed`, `image_unsupported_orientation`, `image_location_metadata`, `image_personal_metadata` (see "Scanning"), `video_too_long`, `video_too_large`, `video_quality_too_high`, `video_unsupported_format`, `video_type_mismatch`, `video_malformed`, `video_not_clean_copy` (see "Videos and sound") |
-| 429 | `rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`. |
+| 422 | `not_yet_valid`, `expired`, `unsupported_location`, `size_mismatch`, `hash_mismatch`, `media_type_not_supported`, and the refusals of the scan: `image_type_mismatch`, `image_over_limit`, `image_truncated`, `image_trailing_data`, `image_malformed`, `image_unsupported_orientation`, `image_location_metadata`, `image_personal_metadata` (see "Scanning"), `video_too_long`, `video_too_large`, `video_quality_too_high`, `video_unsupported_format`, `video_type_mismatch`, `video_malformed`, `video_not_clean_copy` (see "Videos and sound"). For a node: `address_not_allowed`, `node_unreachable`, `node_mismatch`, `node_refused`, `node_check_failed` (see "Storage nodes") |
+| 429 | `rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`. For a connect, `Retry-After` says when the next attempt may start |
 | 503 | `hosted_storage_off`, `scan_failed`, `unavailable` with `Retry-After: 5` |
 
-The codes of section 18 of the storage protocol keep their names, `delisted` among them, and so do `rate_limited` and `not_found` of the binding and `wrong_account` of the post protocol. `manifest_id_mismatch`, `unsupported_location`, `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_in_use`, `manifest_not_found`, `account_deleted`, `hosted_storage_off`, `media_type_not_supported` and the `image_`, `video_` and `scan_` codes are the module's own.
+The codes of section 18 of the storage protocol keep their names, `delisted` among them, and so do `rate_limited` and `not_found` of the binding and `wrong_account` of the post protocol. `manifest_id_mismatch`, `unsupported_location`, `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_in_use`, `manifest_not_found`, `account_deleted`, `hosted_storage_off`, `media_type_not_supported`, `address_not_allowed`, the `node_` codes and the `image_`, `video_` and `scan_` codes are the module's own.
 
 ## Registering a manifest
 
@@ -132,9 +136,42 @@ Decisions:
 - Media type 17 (QuickTime) stays refused: the clean copy is an MP4. Rejected: taking the clean copy under the type of the recording it came from, which would tell a viewer the wrong container.
 - One `video_` code for each thing a person can do about a file. Rejected: a code for each refusal of `ws-video`, of which most end in the same advice.
 
+## Storage nodes
+
+A person connects one storage node of their own, by [decision 0005](../../../docs/decisions/0005-connect-a-node.md). Uploads still go to hosted storage, whether or not a node is connected: step 11 of the decision changes that.
+
+**What the hub keeps.** `media.nodes` holds one record per provider id: its key, address, the time of the last code the hub accepted, and what the daily check found. It names no account. `media.node_accounts` holds one row per account that ever tried: its upload target (a provider id, or none for hosted storage), when it last connected, and its attempts. A record goes within ten minutes once no account uploads to the node, no live manifest names it, and 3900 seconds have passed since the time of its last code. Until then an old code is refused as `expired`, also after a disconnect.
+
+**Connecting.** The API description of `POST /media/nodes` gives the checks in their order. The hub asks the node through [`ws-fetch`](../../ws-fetch/README.md) between two transactions and holds no lock and no connection meanwhile. The second transaction checks the account, its target and the time of the code again, opens the node's delist list and writes the record.
+
+| Code | The person fixes it by |
+|---|---|
+| `expired`, `malformed` | running the command on the node again, and pasting all of it |
+| `not_yet_valid` | setting the node's clock |
+| `wrong_account`, `wrong_audience` | running the command with their own account and this hub |
+| `address_not_allowed` | giving the node an HTTPS address with a public DNS name on port 443 |
+| `node_unreachable` | checking the name, the certificate and that the node is up |
+| `node_mismatch` | pointing the address at the node that printed the code |
+| `node_refused` | running the command on the node, which records the hub and the account |
+| `node_check_failed` | running `ws-conformance` against the node |
+| `node_conflict` | disconnecting the other node first |
+
+An attempt counts against the limit of 3 a day from before the hub contacts anyone. It is taken back when it succeeds and when the hub itself failed, so one that a restart or a lost connection cut off counts.
+
+**Disconnecting** ends the upload target and nothing else. It deletes no media and moves none: what the node holds stays there, posts load it from there while the node serves it, and once the node is off those posts show their placeholder.
+
+**The daily check.** The hub asks each node for its description once in 23 to 24 hours, at a time its provider id shifts, and after a failure 10 minutes later, then at doubling intervals up to a day. A node that fails stays connected, and its owner reads `answering: false` with the time of the last answer. A name that leads to an address outside the public internet also sets `suspended`, until a check passes. The directory and the grants of later steps must not use a suspended node.
+
+Decisions:
+
+- `GET /media/nodes` does not show `suspended`, and `node_unreachable` never says why. Rejected: showing it, because whether a name resolves inside the hub's network is an answer a stranger could collect. The reason is in the hub's log, with the provider id and without the account.
+- The limit on changes counts from the last connect that left hosted storage, and a new address of the same node is free of it. Rejected: counting from the disconnect, which would make a person wait who connected months ago.
+- The checks run in a task of their own. Rejected: the renewal pass, where one silent node would hold up the leases of hosted storage.
+- A check that fails is repeated up to a day apart. Rejected: hourly at the longest, as for leases, with which nodes that never answer would take 24 times the checks. An owner whose node is back runs `--connect` again to be checked at once.
+
 ## Account deletion
 
-The module handles `identity.account_deleted`. Its handler removes every row that names the account: the account's manifests in `media.manifests`, each with its `media.manifest_objects` and `media.leases` rows, its scans without a verdict in `media.video_scans`, and its grants in `media.grants`. The verdicts there, `media.scanned_objects`, `media.derived_objects` and `media.provider_objects` name no account and stay, because other manifests may name the same bytes; "The list of each provider" says more about the last. The events the module published name the account, and the outbox removes them when the erasure finishes.
+The module handles `identity.account_deleted`. Its handler removes every row that names the account: the account's manifests in `media.manifests`, each with its `media.manifest_objects` and `media.leases` rows, its scans without a verdict in `media.video_scans`, its grants in `media.grants`, and its row of `media.node_accounts`. The record of a node it was connected to names no account and goes by the rule of "Storage nodes"; the node's delist list stays. The verdicts there, `media.scanned_objects`, `media.derived_objects` and `media.provider_objects` name no account and stay, because other manifests may name the same bytes; "The list of each provider" says more about the last. The events the module published name the account, and the outbox removes them when the erasure finishes.
 
 Before it removes the grant rows, the handler ends the account at the hosted provider (`ws_storage::end_account`, rule 6 in the docs of `ws_storage::state::postgres`):
 
@@ -169,7 +206,7 @@ The hub's list and the provider's list are two pieces of state with two owners, 
 
 A provider the hub does not run polls `GET /storage/v1/providers/{provider_id}/delistings` (section 7.1 of the HTTP binding, section 16.2 of the storage protocol). The hub keeps for it, for good:
 
-- `media.delist_feeds`: a row for each provider that has a list. The row comes before the first grant for the provider. A provider without one reads 404 `not_found`, and so does the hosted provider, which learns delistings inside the hub. Nothing adds a row yet: `POST /media/nodes` will.
+- `media.delist_feeds`: a row for each provider that has a list. The row comes before the first grant for the provider. A provider without one reads 404 `not_found`, and so does the hosted provider, which learns delistings inside the hub. `POST /media/nodes` adds the row with the provider record.
 - `media.provider_objects`: every object for which the hub gave a grant for such a provider, also one it derived itself, and every object of a manifest it leased there, whether or not it granted them, since a provider can hold bytes the hub never granted. The row is written in the transaction of the grant or the registration, and gets the sequence number of its entry once the object is delisted.
 
 **No page skips an entry.** The handler of a removal gives the entries their numbers right after it listed what was derived from the media, from what is committed at that moment, in one transaction at a time per provider. Each renewal pass does the same. So a decision that began first and committed last gets the later number, and a grant that crosses a decision is on the list after the next pass, up to ten minutes later. A poll only reads, so what it costs does not grow with the lists. Rejected: a number given by the poll that first finds the entry, for which every poll, which anyone may send, would compare everything the provider holds with everything the hub delisted. Rejected: a number given in the decision's transaction, for which every decision would wait on a lock per provider, and which would miss that grant; and one list of all delistings for every provider, which would tell each provider, and anyone who asks, about content it never held.
@@ -193,10 +230,11 @@ What this cannot guarantee: an object the hub names can still be missing when a 
 
 ## Account export
 
-The module adds the section `media` to the account export of the identity module (bundle format in `crates/modules/identity/README.md`): one record for every manifest of the account, in the order of the manifest ids.
+The module adds the section `media` to the account export of the identity module (bundle format in `crates/modules/identity/README.md`): a record of the account's storage node if it ever tried to connect one, then one record for every manifest, in the order of the manifest ids.
 
 | Kind | Data |
 |---|---|
+| `node` | `provider_id` and `base_url` (null while no node is connected), `last_connected_at` (null if none ever was), `attempts` and `attempts_since` of the daily limit |
 | `manifest` | `manifest_id`, `signer_key_id`, `received_at`, `expires_at` (null for a manifest that does not expire), `envelope` (as received, base64url) |
 | `deleted_manifest` | `manifest_id`, `signer_key_id`, `received_at`, `expires_at`, `deleted_at` |
 
@@ -204,7 +242,7 @@ The envelope lists every object with its content id, size, media type and role, 
 
 ## Settings
 
-The binary reads them, see the top-level README for the whole list. Hosted storage runs when `WS_STORAGE_DIR`, `WS_STORAGE_PROVIDER_ID`, `WS_STORAGE_BASE_URL` and `WS_HUB_GRANT_KEY_SEED` are set. When no setting of this table other than `WS_HUB_GRANT_KEY_SEED` is set, hosted storage is off, and every route under `/media` and the delist list of a storage provider return 503 `hosted_storage_off` for otherwise valid requests. When any setting of this table other than `WS_HUB_GRANT_KEY_SEED` is set and one of those four is missing, the hub refuses to start, names the first missing one and lists all four. `WS_HUB_GRANT_KEY_SEED` alone does not turn hosted storage on: the key directory certifies the grant key also without hosted storage.
+The binary reads them, see the top-level README for the whole list. Hosted storage runs when `WS_STORAGE_DIR`, `WS_STORAGE_PROVIDER_ID`, `WS_STORAGE_BASE_URL` and `WS_HUB_GRANT_KEY_SEED` are set. When no setting of this table other than `WS_HUB_GRANT_KEY_SEED` is set, hosted storage is off, and every media route but `GET` and `DELETE /media/nodes`, and the delist list of a storage provider, return 503 `hosted_storage_off` for otherwise valid requests. When any setting of this table other than `WS_HUB_GRANT_KEY_SEED` is set and one of those four is missing, the hub refuses to start, names the first missing one and lists all four. `WS_HUB_GRANT_KEY_SEED` alone does not turn hosted storage on: the key directory certifies the grant key also without hosted storage.
 
 | Variable | Default | Meaning |
 |---|---|---|

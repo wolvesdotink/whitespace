@@ -588,6 +588,19 @@ pub fn with_hosted_media(state: AppState, media: HostedMedia) -> AppState {
     state.with_extension(media)
 }
 
+/// `state` with the way to people's storage nodes. A system that cannot set
+/// up HTTPS keeps the hub running: it logs the error, and nobody can
+/// connect a node.
+fn with_nodes(state: AppState, hub_root: &VerifyingKey) -> AppState {
+    match ws_media::Nodes::new(hub_root) {
+        Ok(nodes) => state.with_extension(nodes),
+        Err(error) => {
+            error!(%error, "the hub cannot reach storage nodes");
+            state
+        }
+    }
+}
+
 /// Mounts the hosted provider's router under `/hosted-storage` of `app`.
 ///
 /// The router comes after the API's middleware, so none of it applies:
@@ -945,7 +958,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     }
 
     let settings = HubKeySettings {
-        root_key: config.root_key,
+        root_key: config.root_key.clone(),
         certificates: config.certificates,
         media_key: config.media_key,
         directory_key: config.directory_key,
@@ -1014,6 +1027,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     if let Some(hosted) = &hosted {
         state = with_hosted_media(state, hosted.media.clone());
     }
+    state = with_nodes(state, &config.root_key);
     let mut router = app(&registry, state.clone(), config.limits)?;
     let connection_limits = match &hosted {
         Some(hosted) => {
@@ -1029,6 +1043,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     // In both configurations: with hosted storage off it still removes
     // expired grants.
     let renewal = tokio::spawn(renew_leases(state.clone()));
+    let checks = tokio::spawn(check_nodes(state.clone()));
     let closing = tokio::spawn(close_cost_months(state));
 
     let claim_lost = hosted
@@ -1045,6 +1060,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     .await;
 
     renewal.abort();
+    checks.abort();
     closing.abort();
     scans.iter().for_each(tokio::task::JoinHandle::abort);
     if let Some(hosted) = hosted {
@@ -1072,6 +1088,20 @@ async fn renew_leases(state: AppState) {
             Ok(report) if report == ws_media::RenewReport::default() => {}
             Ok(report) => info!(?report, "media leases renewed"),
             Err(error) => warn!(%error, "renewing media leases failed"),
+        }
+    }
+}
+
+/// Checks the connected storage nodes that are due every
+/// [`ws_media::RENEW_INTERVAL_SECS`], the first time at once. Runs until
+/// aborted; a check that the abort cuts off comes again.
+async fn check_nodes(state: AppState) {
+    let mut interval = tokio::time::interval(Duration::from_secs(ws_media::RENEW_INTERVAL_SECS));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        if let Err(error) = ws_media::check_nodes(&state).await {
+            warn!(%error, "checking storage nodes failed");
         }
     }
 }
