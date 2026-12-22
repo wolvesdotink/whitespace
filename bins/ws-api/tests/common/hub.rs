@@ -208,7 +208,7 @@ impl Viewer {
     /// The protocol's error.
     pub fn pin(&mut self, account: &AccountId, body: &Value, now: UnixTime) -> Result<(), Error> {
         let statement = SignedRootKeyStatement::from_bytes(&unb64(&body["statement"]))?;
-        self.state.pin(account, &statement, now).map(|_| ())
+        self.state.pin(account, &statement, &[], now).map(|_| ())
     }
 
     /// Verifies the post of `body`, the JSON of `GET /posts/{post_id}`, at

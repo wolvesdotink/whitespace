@@ -1,0 +1,129 @@
+// A report without an account: what an address names, the code after a lost
+// answer, and what the code shows, with the hub's answers in place of the hub.
+
+import { MESSAGES } from "@whitespace/i18n";
+import { fireEvent, screen } from "expo-router/testing-library";
+import OpenReportRoute from "../app/report-content";
+import { namedBy } from "../report/openReport";
+import { problem } from "../testing/fakeHub";
+import { memoryApi } from "../testing/memoryApi";
+import { renderScreens } from "../testing/screens";
+
+jest.mock("../session/config", () => ({
+  ...jest.requireActual("../session/config"),
+  buildHubSettings: () => ({ url: "https://hub.example", rootKey: "AAAA" }),
+}));
+
+const { en } = MESSAGES;
+const POST = `01${"ab".repeat(32)}`;
+const COMMENT = `01${"cd".repeat(32)}`;
+const AT = "https://app.example";
+const CODE = "0123456789abcdef".repeat(2);
+const RECEIVED = { report_id: "3".repeat(32), received_at: 1_800_000_000 };
+
+const globals = globalThis as { fetch?: unknown };
+const original = globals.fetch;
+afterEach(() => {
+  globals.fetch = original;
+});
+
+type Answer = { status: number; body: unknown } | "lost";
+
+/** Answers the requests in order and records them. */
+function hub(...answers: Answer[]) {
+  const sent: { url: string; body: Record<string, unknown>; signed: boolean }[] = [];
+  globals.fetch = async (url: string, init: RequestInit) => {
+    // The client sends a body as bytes.
+    const body =
+      init.body instanceof Uint8Array ? JSON.parse(new TextDecoder().decode(init.body)) : {};
+    sent.push({ url, body, signed: new Headers(init.headers).has("Signature") });
+    const answer = answers.shift();
+    if (answer === undefined || answer === "lost") throw new TypeError("connection reset");
+    const type = `application/${answer.status < 300 ? "" : "problem+"}json`;
+    const headers = { "Content-Type": type };
+    return new Response(JSON.stringify(answer.body), { status: answer.status, headers });
+  };
+  return sent;
+}
+
+const press = async (name: string) => fireEvent.press(await screen.findByRole("button", { name }));
+
+async function open() {
+  await renderScreens(memoryApi().api, { "report-content": OpenReportRoute }, "/report-content");
+  // A real answer's body needs real timers to arrive.
+  jest.useRealTimers();
+}
+
+async function name(address: string) {
+  await fireEvent.changeText(screen.getByLabelText(en["openReport.address"]), address);
+  await press(en["openReport.addressSend"]);
+}
+
+it.each([
+  [` ${AT}/post-comments/${POST}?author=x `, { kind: "post", post: POST }],
+  [`${AT}/report/${POST}?comment=${COMMENT}`, { kind: "comment", post: POST, comment: COMMENT }],
+  [`${AT}/report/${POST}?comment=x`, null],
+  [`${AT}/report/${POST}?comment=${COMMENT}&comment=${POST}`, null],
+  [`${AT}/report/${POST}/x`, null],
+  [`ftp://app.example/report/${POST}`, null],
+  [`${AT}/u/@Ada`, { kind: "handle", handle: "ada" }],
+  [`${AT}/post-comments/${COMMENT.slice(1)}`, null],
+  [`${AT}/explore/${POST}`, null],
+  ["ada", null],
+])("%s names %j", (address, named) => {
+  expect(namedBy(address)).toEqual(named);
+});
+
+it("gives the code only from the hub's answer, and repeats a lost report as the same one", async () => {
+  const sent = hub(
+    { status: 200, body: { account: "5".repeat(32) } },
+    "lost",
+    { status: 201, body: RECEIVED },
+    problem(429, "rate_limited"),
+    { status: 200, body: { ...RECEIVED, code: CODE } },
+  );
+  await open();
+  await name(`${AT}/u/ada`);
+  await press(en["report.category.spam"]);
+  await press(en["report.ground.guideline"]);
+  await fireEvent.changeText(screen.getByLabelText(en["report.explanation"]), "Sells followers.");
+  await press(en["report.send"]);
+  expect(await screen.findByText(en["openReport.lost"])).toBeOnTheScreen();
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByText(en["problem.server"])).toBeOnTheScreen();
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByText(en["problem.rateLimited"])).toBeOnTheScreen();
+  // A refusal of the repeat says nothing of the first request.
+  expect(screen.getByText(en["openReport.lost"])).toBeOnTheScreen();
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByText("0123 4567 89ab cdef 0123 4567 89ab cdef")).toBeOnTheScreen();
+  expect(screen.getByText(en["openReport.keep"])).toBeOnTheScreen();
+  const [, first, ...repeats] = sent;
+  expect(first?.url).toBe("https://hub.example/moderation/open-reports");
+  const account = "5".repeat(32);
+  const request_id = expect.stringMatching(/^[0-9a-f]{64}$/);
+  expect(first?.body).toMatchObject({ account, category: "spam", request_id });
+  expect(repeats).toEqual([first, first, first]);
+  expect(sent.some(({ signed }) => signed)).toBe(false);
+});
+
+it("shows what became of the report of a code, however it is typed, and says when there is none", async () => {
+  const complaint = { state: "by_contact" };
+  const decision = { decided_at: 1, outcome: "removed", ground: "illegal", complaint };
+  const lists = { reports: [], comment_reports: [], story_reports: [] };
+  const body = { ...lists, profile_reports: [{ ...RECEIVED, account: null, decision }] };
+  const sent = hub({ status: 200, body }, problem(404, "report_not_found"));
+  await open();
+  const field = screen.getByLabelText(en["openReport.code"]);
+  await fireEvent.changeText(field, " 0123 4567-89AB CDEF 0123456789abcdef");
+  await press(en["openReport.codeSend"]);
+  expect(await screen.findByText(/^Whitespace removed the profile on/)).toBeOnTheScreen();
+  expect(screen.getByText(en["statements.complaintByContact"])).toBeOnTheScreen();
+  expect(screen.getByRole("link", { name: en["legal.contact"] })).toBeOnTheScreen();
+  expect(screen.queryByText(/^Reported profile/)).toBeNull();
+  expect(sent[0]?.body).toEqual({ code: CODE });
+  await fireEvent.changeText(field, "f".repeat(32));
+  await press(en["openReport.codeSend"]);
+  expect(await screen.findByText(en["openReport.codeNothing"])).toBeOnTheScreen();
+  expect(screen.queryByText(/^Whitespace removed the profile on/)).toBeNull();
+});

@@ -259,7 +259,8 @@ async fn google_ends_a_target_only_when_the_installation_is_gone() {
     let mut push = google(&service_account("an-app").0).unwrap().unwrap();
     let refused = (404, json!({"error": "invalid_grant"}));
     let granted = (200, json!({"access_token": "a", "expires_in": 3600}));
-    push.tokens = Host::new(&service(vec![refused, granted]).await.0);
+    let broken = (200, json!({"access_token": "a\nb", "expires_in": 3600}));
+    push.tokens = Host::new(&service(vec![refused, broken, granted]).await.0);
     let answers = cases.map(|(status, word, _)| {
         let details = json!([{"@type": "x"}, {"errorCode": word}]);
         (status, json!({"error": {"details": details}}))
@@ -267,6 +268,8 @@ async fn google_ends_a_target_only_when_the_installation_is_gone() {
     push.messages = Host::new(&service(answers.to_vec()).await.0);
     let refused = Err(failed("status 404, invalid_grant"));
     assert_eq!(push.wake("x").await, refused, "no access token");
+    let broken = Err(failed("no access token"));
+    assert_eq!(push.wake("x").await, broken, "not one a header takes");
     for (status, word, kept) in cases {
         let kept = kept.map(|reason| Err(failed(format!("status {status}, {reason}"))));
         let expected = kept.unwrap_or(Ok(Wake::Gone));
@@ -282,7 +285,11 @@ async fn google_ends_a_target_only_when_the_installation_is_gone() {
 #[test]
 fn a_service_account_that_is_none_is_refused_without_its_value() {
     assert!(GooglePush::from_vars(|_| None).unwrap().is_none());
-    for bad in ["/etc/account.json", &service_account("a/b").0] {
+    for bad in [
+        "/etc/account.json",
+        &service_account("a/b").0,
+        &service_account("..").0,
+    ] {
         let err = google(bad).unwrap_err();
         assert_eq!(err.var, "WS_GOOGLE_PUSH_SERVICE_ACCOUNT");
         assert!(!err.reason.contains(bad));

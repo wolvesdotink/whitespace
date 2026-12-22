@@ -7,6 +7,7 @@ import {
   type components,
   createApiClient,
   type FetchFunction,
+  ReadingPasses,
 } from "@whitespace/api-client";
 import type {
   Abandoned,
@@ -163,7 +164,8 @@ export type StatementsPage = {
  */
 export type OwnReport =
   | components["schemas"]["OwnReport"]
-  | components["schemas"]["OwnStoryReport"];
+  | components["schemas"]["OwnStoryReport"]
+  | components["schemas"]["OwnProfileReport"];
 
 export type ReportsPage = {
   /** The reports of posts, newest first. */
@@ -1848,9 +1850,10 @@ export class SessionController {
       return;
     }
     this.#session = session;
-    const client = createApiClient({
+    const client: ApiClient = createApiClient({
       baseUrl: env.hub.baseUrl,
       fetch: env.fetch,
+      readingPasses: new ReadingPasses(() => client.get("/identity/reading-pass")),
       signer: session.signer(() => env.core.unixSecondsFromMillis(this.#now())),
       allowCleartextSigning: env.hub.allowCleartextSigning,
     });

@@ -4581,6 +4581,7 @@ dependencies = [
  "ws-storage",
  "ws-storage-http",
  "ws-stories",
+ "ws-web-push",
  "zeroize",
 ]
 
@@ -5287,6 +5288,7 @@ dependencies = [
  "ws-app",
  "ws-core",
  "ws-reviewer-http",
+ "ws-web-push",
 ]
 
 [[package]]

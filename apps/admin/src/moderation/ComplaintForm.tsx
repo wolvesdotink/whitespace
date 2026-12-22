@@ -34,6 +34,7 @@ export function ComplaintForm({
   reversal,
   who,
   firstModerator,
+  suspended,
   onDecided,
   onFirst,
   readAgain,
@@ -48,6 +49,8 @@ export function ComplaintForm({
   who: string;
   /** Whether the signed-in member made the case's decision. */
   firstModerator: boolean;
+  /** Whether the case's decision suspended the author. */
+  suspended: boolean;
   onDecided: (decision: ComplaintDecision) => void;
   /** Someone decided the complaint first (`complaint_decided`). */
   onFirst: () => void;
@@ -146,7 +149,15 @@ export function ComplaintForm({
       <SendControls
         sending={sending}
         question={(asked) =>
-          complaintQuestionOf(t, asked.body, complaint.party, asked.reversal, firstModerator, kind)
+          complaintQuestionOf(
+            t,
+            asked.body,
+            complaint.party,
+            asked.reversal,
+            firstModerator,
+            kind,
+            suspended,
+          )
         }
         words={{
           submit: "decide.submit",

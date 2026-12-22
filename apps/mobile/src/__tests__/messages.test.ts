@@ -98,7 +98,7 @@ describe("message files", () => {
   it("speaks of the device, not of a browser, in every text a phone can show", () => {
     const web = ["unavailable.wasm", "unavailable.storage", "recovery.pointEvict"];
     const allowed = [...web, "recovery.notKept", "timeline.unsupported"];
-    allowed.push("stories.unsupported", "organisationPage.open");
+    allowed.push("stories.unsupported", "organisationPage.open", "openReport.addressIntro");
     allowed.push("push.off", "push.on", "push.denied");
     const wrong = Object.entries(catalogs).flatMap(([locale, messages]) =>
       Object.entries(messages)
