@@ -829,7 +829,7 @@ export class SessionController {
   #running = false;
   /** Another tab wrote the record while an action ran here. */
   #stale = false;
-  /** How the account left, as the last message from another tab says; an action here clears it. */
+  /** How the account left, as another tab said, until this tab acts, reads a record or shows it. */
   #told: Ended | undefined;
   /** The read of the record after another tab's message, while it runs. */
   #refreshing: Promise<void> | undefined;
@@ -1027,8 +1027,8 @@ export class SessionController {
    */
   async signIn(handle: string, phrase: string): Promise<Problem | null> {
     const bare = handle.trim().replace(/^@/, "");
-    // No handle, and in an address no path segment of its own.
-    if (/^\.{0,2}$/.test(bare)) return { kind: "sign_in", why: "no_account" };
+    // No handle, and in an address another route or no segment of its own.
+    if (/^(\.{0,2}|me|search)$/i.test(bare)) return { kind: "sign_in", why: "no_account" };
     let problem: Problem | null = null;
     await this.#action("none", async (env, crypto) => {
       let result: SignInResult;
@@ -1674,11 +1674,12 @@ export class SessionController {
       }
       return;
     }
+    const told = this.#told;
+    this.#told = undefined;
     if (record === null) {
       // Another tab ended the session, if this one was signed in until now.
       // Its message can come after an earlier one already led here.
-      const left =
-        ended ?? this.#told ?? (this.#state.status === "signed_in" ? "signed_out" : undefined);
+      const left = ended ?? told ?? (this.#state.status === "signed_in" ? "signed_out" : undefined);
       this.#set({
         status: "none",
         ...(left !== undefined && { ended: left }),
@@ -1755,6 +1756,7 @@ export class SessionController {
       await this.#settle({ resumePending: false });
       return;
     }
+    if (record !== null) this.#told = undefined;
     if (!this.#shows(record)) await this.#settle({ resumePending: false });
     else if (record?.rootKey === "phrase_only") this.#phraseGone();
   }
@@ -3023,7 +3025,8 @@ export class SessionController {
 
   /** Another tab wrote the record. */
   #heard = (ended?: Ended): void => {
-    this.#told = ended;
+    // A message without a reason takes none back: any write sends one.
+    if (ended !== undefined) this.#told = ended;
     if (this.#running) {
       this.#stale = true;
       return;

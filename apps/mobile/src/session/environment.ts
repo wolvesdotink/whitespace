@@ -70,7 +70,7 @@ export function broadcastChannel(): (SessionChannel & { close(): void }) | undef
     post: (ended) => channel.postMessage(ended ?? "record"),
     listen: (onChange) => {
       const handler = ({ data }: MessageEvent<unknown>) =>
-        onChange(isReason(data) ? data : undefined);
+        onChange(data === "signed_out" || isReason(data) ? data : undefined);
       channel.addEventListener("message", handler);
       return () => channel.removeEventListener("message", handler);
     },
