@@ -1,5 +1,6 @@
 //! The bytes of a clean copy before its samples: `ftyp`, `moov` and the
-//! header of `mdat`.
+//! header of `mdat`. The initialisation segment holds the same `moov`, without
+//! what it says of the samples.
 //!
 //! Every field is a constant or follows from what the parser read. A size or
 //! a time that 32 bits cannot hold is a refusal.
@@ -15,6 +16,10 @@ const ONE: u32 = 0x0001_0000;
 /// The brand and its version, then the brands the file fits: ISO base media,
 /// H.264 in it, MP4 with `esds`.
 const FTYP: &[u8] = b"isom\0\0\0\0isomavc1mp42";
+
+/// The same for the initialisation segment: the sixth edition of ISO base
+/// media, whose fragments state their time and count offsets from themselves.
+const FTYP_FRAGMENTS: &[u8] = b"iso6\0\0\0\0iso6avc1mp42";
 
 /// The language code `und`.
 const UNDETERMINED: u16 = 0x55C4;
@@ -34,6 +39,9 @@ struct Look {
     entry: Vec<u8>,
 }
 
+/// Where the samples lie: their chunks, and where the first one starts.
+type Places<'a> = (&'a [Chunk<'a>], u64);
+
 /// Every byte before the samples, of which the first will lie at `start` and
 /// which have `payload` bytes together.
 pub(crate) fn head(
@@ -42,6 +50,23 @@ pub(crate) fn head(
     start: u64,
     payload: u64,
 ) -> Result<Vec<u8>, Refusal> {
+    let mdat = u32::try_from(payload.saturating_add(8)).map_err(|_| FILE_SIZE)?;
+    let boxes = [
+        &boxed(b"ftyp", &[FTYP])?[..],
+        &moov(movie, Some((chunks, start)))?,
+        &mdat.to_be_bytes(),
+        b"mdat",
+    ];
+    Ok(boxes.concat())
+}
+
+/// The initialisation segment: the tracks without samples, durations and
+/// edits. The segments state their times so that no edit is needed.
+pub(crate) fn initialisation(movie: &Movie) -> Result<Vec<u8>, Refusal> {
+    Ok([boxed(b"ftyp", &[FTYP_FRAGMENTS])?, moov(movie, None)?].concat())
+}
+
+fn moov(movie: &Movie, places: Option<Places<'_>>) -> Result<Vec<u8>, Refusal> {
     let (video, picture) = &movie.video;
     let size = track_size(&picture.format);
     let look = Look {
@@ -53,7 +78,7 @@ pub(crate) fn head(
         size,
         entry: avc1(&picture.format)?,
     };
-    let mut traks = trak(video, &look, chunks, start)?;
+    let mut traks = trak(video, &look, places)?;
     let (mut longest, mut next_track) = (duration(video)?, 2);
     if let Some((audio, sound)) = &movie.audio {
         let look = Look {
@@ -65,8 +90,17 @@ pub(crate) fn head(
             size: [0, 0],
             entry: mp4a(sound)?,
         };
-        traks.extend(trak(audio, &look, chunks, start)?);
+        traks.extend(trak(audio, &look, places)?);
         (longest, next_track) = (longest.max(duration(audio)?), 3);
+    }
+    let mut mvex = Vec::new();
+    if places.is_none() {
+        longest = 0;
+        for number in 1..next_track {
+            // Sample entry 1; every fragment states the rest itself.
+            mvex.extend(leaf(b"trex", &[0, number, 1, 0, 0, 0])?);
+        }
+        mvex = boxed(b"mvex", &[&mvex])?;
     }
     let mvhd = [
         &[0, 0, 0, movie.timescale, longest][..], // version, created, modified
@@ -75,32 +109,26 @@ pub(crate) fn head(
         &[0, 0, 0, 0, 0, 0, next_track], // predefined
     ];
     let mvhd = leaf(b"mvhd", &mvhd.concat())?;
-    let mdat = u32::try_from(payload.saturating_add(8)).map_err(|_| FILE_SIZE)?;
-    let boxes = [
-        &boxed(b"ftyp", &[FTYP])?[..],
-        &boxed(b"moov", &[&mvhd, &traks])?,
-        &mdat.to_be_bytes(),
-        b"mdat",
-    ];
-    Ok(boxes.concat())
+    boxed(b"moov", &[&mvhd, &traks, &mvex])
 }
 
-fn trak(track: &Track, look: &Look, chunks: &[Chunk<'_>], start: u64) -> Result<Vec<u8>, Refusal> {
-    let lasts = duration(track)?;
+fn trak(track: &Track, look: &Look, places: Option<Places<'_>>) -> Result<Vec<u8>, Refusal> {
+    let (samples, lasts) = match places {
+        Some(_) => (&track.samples[..], duration(track)?),
+        None => (&[][..], 0),
+    };
     let tkhd = [
         &[3, 0, 0, look.number, 0, lasts][..], // enabled, in the movie
         &[0, 0, 0, look.volume],               // reserved, layer, group
         &look.matrix,
         &look.size,
     ];
-    let mut edits = Vec::new();
-    if track.edit.wait > 0 {
-        edits.push([ticks(track.edit.wait)?, u32::MAX, ONE]);
+    let mut edts = Vec::new();
+    if places.is_some() {
+        edts = boxed(b"edts", &[&elst(track)?])?;
     }
-    edits.push([ticks(track.edit.lasts)?, track.edit.start, ONE]);
-    let edts = boxed(b"edts", &[&table(b"elst", &edits)?])?;
 
-    let media = track.samples.last().map_or(0, Sample::end);
+    let media = samples.last().map_or(0, Sample::end);
     let mdhd = [
         &[0, 0, 0, track.played.timescale][..],
         &[ticks(media.unsigned_abs())?],
@@ -111,19 +139,27 @@ fn trak(track: &Track, look: &Look, chunks: &[Chunk<'_>], start: u64) -> Result<
     let url = leaf(b"url ", &[1])?;
     let dref = boxed(b"dref", &[&words(&[0, 1]), &url])?;
     let dinf = boxed(b"dinf", &[&dref])?;
-    let stbl = stbl(track, look, chunks, start)?;
+    let stbl = stbl(samples, look, places.unwrap_or_default())?;
     let minf = boxed(b"minf", &[&look.header, &dinf, &stbl])?;
     let mdia = boxed(b"mdia", &[&leaf(b"mdhd", &mdhd.concat())?, &hdlr, &minf])?;
     boxed(b"trak", &[&leaf(b"tkhd", &tkhd.concat())?, &edts, &mdia])
 }
 
-fn stbl(track: &Track, look: &Look, chunks: &[Chunk<'_>], start: u64) -> Result<Vec<u8>, Refusal> {
-    let samples = &track.samples;
+fn elst(track: &Track) -> Result<Vec<u8>, Refusal> {
+    let mut edits = Vec::new();
+    if track.edit.wait > 0 {
+        edits.push([ticks(track.edit.wait)?, u32::MAX, ONE]);
+    }
+    edits.push([ticks(track.edit.lasts)?, track.edit.start, ONE]);
+    table(b"elst", &edits)
+}
+
+fn stbl(samples: &[Sample], look: &Look, (chunks, start): Places<'_>) -> Result<Vec<u8>, Refusal> {
     let stsd = boxed(b"stsd", &[&words(&[0, 1]), &look.entry])?;
     let stts = table(b"stts", &runs(samples.iter().map(|s| s.ticks)))?;
     let shifts = runs(samples.iter().map(|s| s.shift.unsigned_abs()));
     let ctts = match shifts.as_slice() {
-        [[_, 0]] => Vec::new(),
+        [] | [[_, 0]] => Vec::new(),
         rows => table(b"ctts", rows)?,
     };
     let syncs: Vec<_> = (1..)
@@ -131,7 +167,7 @@ fn stbl(track: &Track, look: &Look, chunks: &[Chunk<'_>], start: u64) -> Result<
         .filter(|(_, sample)| sample.sync)
         .map(|(number, _)| [number])
         .collect();
-    let stss = if look.handler == *b"vide" {
+    let stss = if look.handler == *b"vide" && !samples.is_empty() {
         table(b"stss", &syncs)?
     } else {
         Vec::new()
@@ -230,7 +266,7 @@ fn mp4a(sound: &Sound) -> Result<Vec<u8>, Refusal> {
 
 /// The size a player shows the track at before it turns it. Only `pasp`
 /// stretches it: the reader does not look at what `tkhd` states.
-fn track_size(format: &Format) -> [u32; 2] {
+pub(crate) fn track_size(format: &Format) -> [u32; 2] {
     let [width, height] = [format.width, format.height].map(|side| side << 16);
     let stretched = format.spacing.and_then(|[across, down]| {
         let width = u64::from(width).saturating_mul(across.into());
@@ -288,7 +324,7 @@ fn runs(values: impl Iterator<Item = u32>) -> Vec<[u32; 2]> {
     runs
 }
 
-fn words(words: &[u32]) -> Vec<u8> {
+pub(crate) fn words(words: &[u32]) -> Vec<u8> {
     words.iter().flat_map(|word| word.to_be_bytes()).collect()
 }
 
@@ -298,11 +334,11 @@ fn table<const N: usize>(kind: &Kind, rows: &[[u32; N]]) -> Result<Vec<u8>, Refu
     boxed(kind, &[&words(&[0, count]), &words(rows.as_flattened())])
 }
 
-fn leaf(kind: &Kind, fields: &[u32]) -> Result<Vec<u8>, Refusal> {
+pub(crate) fn leaf(kind: &Kind, fields: &[u32]) -> Result<Vec<u8>, Refusal> {
     boxed(kind, &[&words(fields)])
 }
 
-fn boxed(kind: &Kind, parts: &[&[u8]]) -> Result<Vec<u8>, Refusal> {
+pub(crate) fn boxed(kind: &Kind, parts: &[&[u8]]) -> Result<Vec<u8>, Refusal> {
     let body = parts.concat();
     let size = u32::try_from(body.len().saturating_add(8)).map_err(|_| MOOV_SIZE)?;
     Ok([&size.to_be_bytes(), &kind[..], &body].concat())
