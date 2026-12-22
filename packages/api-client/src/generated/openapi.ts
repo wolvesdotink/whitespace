@@ -511,6 +511,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/identity/account-lookups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find the account of a root key.
+         * @description For a device that signs in with the recovery phrase, which gives the
+         *     root key and nothing else (section 6.3 of the identity protocol). A
+         *     root key has at most one account.
+         *
+         *     Not signed: the device has no key yet, and a root key is public. A root
+         *     key that no account has and that of a deleted account get the same
+         *     answer.
+         */
+        post: operations["find_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/identity/accounts": {
         parameters: {
             query?: never;
@@ -3279,6 +3305,14 @@ export interface components {
              */
             root_key_recorded_at: number;
         };
+        /** @description The root key to find the account of. */
+        AccountLookup: {
+            /**
+             * @description The root key's encoded ML-DSA-87 verifying key, tag byte `0x41`
+             *     included, in base64url without padding.
+             */
+            root_key: string;
+        };
         /** @description One page of a list of accounts. */
         AccountPage: {
             /** @description The accounts of this page, newest first. */
@@ -4327,6 +4361,15 @@ export interface components {
              *     digits, for the app to tell whether the person has opened it.
              */
             newest_story_id: string;
+        };
+        /** @description The account of a root key. */
+        FoundAccount: {
+            /**
+             * @description The account id, 32 lowercase hex digits. The hub's word alone: a
+             *     device checks it with the account's root key statement, from
+             *     `GET /directory/accounts/{account}/root-key`.
+             */
+            account: string;
         };
         /** @description What an upload grant is for. */
         GrantBody: {
@@ -8115,6 +8158,57 @@ export interface operations {
             };
         };
     };
+    find_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountLookup"];
+            };
+        };
+        responses: {
+            /** @description The account of the root key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundAccount"];
+                };
+            };
+            /** @description `malformed`: the body or key does not parse. `unsupported_algorithm`: the key is not ML-DSA-87. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unknown_account`: no account has this root key. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     create_account: {
         parameters: {
             query?: never;
@@ -8182,7 +8276,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate. */
+            /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account. */
             409: {
                 headers: {
                     [name: string]: unknown;

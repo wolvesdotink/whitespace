@@ -168,6 +168,14 @@ export const operationTable = {
       }
     }
   },
+  "/identity/account-lookups": {
+    "post": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/identity/accounts": {
     "post": {
       "signed": true,

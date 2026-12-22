@@ -1982,6 +1982,69 @@
         "x-whitespace-limit-class": "health"
       }
     },
+    "/identity/account-lookups": {
+      "post": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Find the account of a root key.",
+        "description": "For a device that signs in with the recovery phrase, which gives the\nroot key and nothing else (section 6.3 of the identity protocol). A\nroot key has at most one account.\n\nNot signed: the device has no key yet, and a root key is public. A root\nkey that no account has and that of a deleted account get the same\nanswer.",
+        "operationId": "find_account",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountLookup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The account of the root key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FoundAccount"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body or key does not parse. `unsupported_algorithm`: the key is not ML-DSA-87.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`unknown_account`: no account has this root key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "key_directory"
+      }
+    },
     "/identity/accounts": {
       "post": {
         "tags": [
@@ -2062,7 +2125,7 @@
             }
           },
           "409": {
-            "description": "`key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate.",
+            "description": "`key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14493,6 +14556,19 @@
           }
         }
       },
+      "AccountLookup": {
+        "type": "object",
+        "description": "The root key to find the account of.",
+        "required": [
+          "root_key"
+        ],
+        "properties": {
+          "root_key": {
+            "type": "string",
+            "description": "The root key's encoded ML-DSA-87 verifying key, tag byte `0x41`\nincluded, in base64url without padding."
+          }
+        }
+      },
       "AccountPage": {
         "type": "object",
         "description": "One page of a list of accounts.",
@@ -16296,6 +16372,19 @@
           "newest_story_id": {
             "type": "string",
             "description": "The story id of the account's newest live story, 66 lowercase hex\ndigits, for the app to tell whether the person has opened it."
+          }
+        }
+      },
+      "FoundAccount": {
+        "type": "object",
+        "description": "The account of a root key.",
+        "required": [
+          "account"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account id, 32 lowercase hex digits. The hub's word alone: a\ndevice checks it with the account's root key statement, from\n`GET /directory/accounts/{account}/root-key`."
           }
         }
       },
