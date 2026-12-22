@@ -1406,10 +1406,10 @@ export interface paths {
         get?: never;
         /**
          * Set a member's role.
-         * @description An admin or owner sets the role of another member, or steps down
-         *     from their own. Only an owner may change an owner or set the role
-         *     to owner. Setting the role a member already has returns the
-         *     membership unchanged.
+         * @description An admin or owner sets the role of another member. Any member may
+         *     lower their own role, and an owner only when another owner remains.
+         *     Setting the role a member already has returns the membership
+         *     unchanged.
          */
         put: operations["set_role"];
         post?: never;
@@ -8468,6 +8468,15 @@ export interface operations {
             };
             /** @description The signature is missing or was refused. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

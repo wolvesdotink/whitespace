@@ -4655,6 +4655,16 @@
               }
             }
           },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "409": {
             "description": "`organisation_limit_reached`.",
             "content": {
@@ -5616,7 +5626,7 @@
           "organisations"
         ],
         "summary": "Set a member's role.",
-        "description": "An admin or owner sets the role of another member, or steps down\nfrom their own. Only an owner may change an owner or set the role\nto owner. Setting the role a member already has returns the\nmembership unchanged.",
+        "description": "An admin or owner sets the role of another member. Any member may\nlower their own role, and an owner only when another owner remains.\nSetting the role a member already has returns the membership\nunchanged.",
         "operationId": "set_role",
         "parameters": [
           {
