@@ -234,7 +234,7 @@ impl Hub<'_> {
     ) -> Result<(), Failure> {
         const STORY_MS: i64 = ws_video::STORY_MAX_DURATION_SECS as i64 * 1000;
         let ids: Vec<ContentId> = videos.iter().map(|(id, _)| *id).collect();
-        refuse_delisted(self.pool, &ids).await?;
+        derivation::refuse_delisted(self.pool, &ids).await?;
         let (mut refused, mut pending) = (Vec::new(), Vec::new());
         for &(id, media_type) in videos {
             let mut kept = self.kept_scan(&account, id, media_type).await?;
