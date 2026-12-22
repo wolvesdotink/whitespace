@@ -20,7 +20,7 @@ bins/         Rust binaries
   ws-api      HTTP API
   ws-rootkey  Offline tool for the hub root key: generates it and signs hub key certificates
   ws-worker   Background work: delivers outbox events and runs the modules' tasks, such as the review of comments
-  ws-ops      Holds the provider's API token, lists the servers for operators and reboots one: see bins/ws-ops/README.md
+  ws-ops      Holds the provider's API token, lists the servers and volumes for operators and reboots a server: see bins/ws-ops/README.md
 crates/       Rust library crates
   ws-core     Module trait, migrations and event outbox
   ws-app      Module list and process setup shared by the binaries
@@ -33,7 +33,7 @@ crates/       Rust library crates
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
     profiles  The public face of an account: handle, display name and bio
-    social    The follow graph and likes of posts: who follows whom, who likes what, and each account's own counts
+    social    The follow graph, blocks and likes of posts: who follows whom, who blocks whom, who likes what, and each account's own counts
     posts     Text posts: publishing, reading, deleting, a creator's posts and the following feed
     directory The key directory: hub key certificates and signed key standings, root key statements and provider entries
     costs     Usage metering per account and day, and the cost ledger: what the platform paid per month, for everyone
@@ -329,7 +329,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `handle_lookup` | `GET /profiles/{handle}`, `GET /profiles/by-account/{account}` | 3000/60 | | 50 a second per address serves the users of a carrier address opening profiles, and slows one address that walks the handle space. It cannot stop probing spread across many addresses |
 | `profile_write` | `PUT` and `DELETE /profiles/me` | 6000/60 | 10/600 | A 409 tells whether a handle is taken or held, so writes are probes. 10 tries per account, then one a minute, is enough to pick a handle. Many accounts can still probe together |
 | `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /media/manifests/{manifest_id}`, `GET /costs/usage`, `GET /comments/{comment_id}`, `GET /comments/withheld/{comment_id}`, `GET /comments/mine`, `GET /comments/by-post/{post_id}/hidden`, `GET /moderation/statements`, `GET /moderation/reports`, `GET /posts/withheld/{post_id}`, `GET /notifications/mine`, `GET /organisations/{id}`, `GET /organisations` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
-| `follow` | `PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}` | 6000/60 | 60/600 | Follows send events to other accounts. 60, then one every 10 seconds, covers following friends after sign-up and stops follow spam from one account |
+| `follow` | `PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}`, `PUT` and `DELETE /social/blocks/{account}` | 6000/60 | 60/600 | Follows and blocks change the graph and publish events inside the hub. 60, then one every 10 seconds, covers following friends after sign-up and stops follow spam from one account |
 | `like` | `PUT` and `DELETE /social/post-likes/{post_id}` | 6000/60 | 120/600 | A like writes two rows and sends no event. 120, then one every 5 seconds, covers liking while scrolling a feed, whose pages come at most one a second, and bounds the rows one account adds |
 | `post_write` | `PUT` and `DELETE /posts/{post_id}`, `PUT` and `DELETE /stories/{story_id}` | 6000/60 | 30/600 | Each publication verifies a signature and is signed by the hub media key. 30, then one every 20 seconds per account |
 | `post_read` | `GET /posts/{post_id}`, `GET /posts/by-account/{account}`, `GET /comments/by-post/{post_id}`, `GET /stories/by-account/{account}` | 6000/60 | | Public reads that a scrolling viewer makes many of, without signing in. 100 a second per address serves many viewers of one carrier address |
@@ -340,7 +340,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `cost_read` | `GET /costs/months` | 600/60 | | The cost page reads one page as it opens, and its answer may be cached for an hour, so 10 a second per address is plenty for a shared address. Each read sums the entries of at most 120 months in the database and reads one row per month, category, day and kind |
 | `comment_write` | `PUT` and `DELETE /comments/{comment_id}` | 6000/60 | 20/600 | Each comment sent verifies a signature, is signed by the hub media key and costs a call to the reviewer, the hub's main cost per comment. 20, then one every 30 seconds per account, covers a lively conversation and bounds what one account costs in reviews. A retried send of a comment the hub holds costs no review but spends the budget, and so does a refused one |
 | `comment_hide` | `PUT` and `DELETE /comments/{comment_id}/hidden` | 6000/60 | 120/600 | A post's author hiding a comment or showing it again changes one row and costs no review. 120, then one every 5 seconds, lets an author clear a pile of comments under a post without spending the budget for writing comments |
-| `staff` | every `GET`, `POST`, `PUT` and `DELETE /staff/...`, `GET /moderation/cases`, `GET /moderation/cases/{case_id}`, `GET /moderation/cases/{case_id}/comment`, `POST /moderation/cases/{case_id}/decision`, `GET /moderation/complaints`, `POST /moderation/complaints/{complaint_id}/decision` | 600/60 | | Staff requests, signed by staff keys. Staff are not accounts, so the budget is spent against the client address alone. A handful of staff make few requests, so 10 a second per address leaves room for an office behind one address and bounds the signature checks one address can cause |
+| `staff` | every `GET`, `POST`, `PUT` and `DELETE /staff/...`, `GET /moderation/cases`, `GET /moderation/cases/{case_id}`, `GET /moderation/cases/{case_id}/comment`, `POST /moderation/cases/{case_id}/decision`, `GET /moderation/complaints`, `POST /moderation/complaints/{complaint_id}/decision`, `POST /costs/entries` | 600/60 | | Staff requests, signed by staff keys. Staff are not accounts, so the budget is spent against the client address alone. A handful of staff make few requests, so 10 a second per address leaves room for an office behind one address and bounds the signature checks one address can cause |
 | `report` | `POST /moderation/reports`, `POST /moderation/complaints` | 6000/60 | 10/3600 | Each report or complaint is a row a moderator reads. A person reports a few posts a day at most; 10, then one every 6 minutes per account, leaves room for a bad day and stops one account from flooding the queue. A repeated report of the same post spends the budget too |
 | `organisation_write` | `POST /organisations` | 6000/60 | 10/600 | Creating an organisation inserts rows and locks the caller's standing. 10, then one a minute, is enough for anyone and bounds the rows one account adds. A class of its own so creating organisations does not stop the person from editing their profile |
 
@@ -473,7 +473,7 @@ A handle is ASCII: `a` to `z`, digits, `_` and `.`, 3 to 30 characters. When an 
 
 ## Social
 
-The social module in `crates/modules/social` keeps the follow graph and the likes of posts in the Postgres schema `social`. Every route is signed, and the account that acts or reads is always the signer.
+The social module in `crates/modules/social` keeps the follow graph, blocks and the likes of posts in the Postgres schema `social`. Every route is signed, and the account that acts or reads is always the signer.
 
 | Route | Does |
 |---|---|
@@ -484,12 +484,15 @@ The social module in `crates/modules/social` keeps the follow graph and the like
 | `GET /social/followers` | The accounts that follow the caller, newest follow first, in pages |
 | `DELETE /social/followers/{account}` | The caller removes one of its followers. Idempotent |
 | `GET /social/me` | The caller's following and follower counts |
+| `PUT /social/blocks/{account}` | The caller blocks the account. Ends both follows. Idempotent |
+| `DELETE /social/blocks/{account}` | The caller lifts the block. Idempotent |
+| `GET /social/blocks` | The accounts the caller blocks, newest block first, in pages |
 | `PUT /social/post-likes/{post_id}` | The caller likes the post. Idempotent |
 | `DELETE /social/post-likes/{post_id}` | The caller takes back its like. Idempotent |
 | `GET /social/post-likes` | Whether the caller likes each of up to 50 posts |
 | `GET /social/post-likes/{post_id}/likers` | For the post's author only: the total and the accounts that like it, newest like first, in pages |
 
-Counts and lists are visible to their own account and to nobody else. An account follows at most 5,000 accounts and cannot follow itself. Pages take an opaque `cursor` and a `limit` of 1 to 100, 50 by default. The module cannot check that a followed account exists, so a follow of an id that no account has is inert. Removing a follower does not stop it from following again. A like is a statement to the post's author: the liker sees its own like, the author sees the total and who liked, and nobody else sees either. A like publishes no event, and the likes of a post go when the post or its author goes. `crates/modules/social/README.md` lists each decision and why.
+Counts and lists are visible to their own account and to nobody else. An account follows at most 5,000 accounts and cannot follow itself. A block ends both follows between the two accounts and prevents either from following the other; a follow that a block forbids is refused with `follow_not_allowed` (409) in both directions, which names no reason and not who blocked whom. Only the blocker reads their blocks. Pages take an opaque `cursor` and a `limit` of 1 to 100, 50 by default. The module cannot check that a followed or blocked account exists, so a follow or block of an id that no account has is inert. A like is a statement to the post's author: the liker sees its own like, the author sees the total and who liked, and nobody else sees either. A like publishes no event, and the likes of a post go when the post or its author goes. `crates/modules/social/README.md` lists each decision and why.
 
 ## Posts
 
@@ -553,6 +556,7 @@ The command needs only `DATABASE_URL` and the other shared settings, and a datab
 |---|---|---|
 | `GET /costs/usage` | yes | The caller's own usage per finished UTC day, newest first, in pages |
 | `GET /costs/months` | no | The platform's costs per finished month, the same for everyone, newest first, in pages |
+| `POST /costs/entries` | staff (`enter_costs`) | Takes in cost entries, all or none, and records who entered in the staff log |
 
 An account deletion removes the account's rows. The platform's daily totals, the ledger and the closed months name no account and stay. `crates/modules/costs/README.md` lists each decision and why, the file format and the fields of the public read.
 

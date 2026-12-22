@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   commentProblemCodes,
+  costProblemCodes,
   mediaProblemCodes,
   moderationProblemCodes,
   notificationProblemCodes,
@@ -47,6 +48,7 @@ test.each([
   ["ops", "bins/ws-ops/src/lib.rs", opsProblemCodes],
   ["notifications", "crates/modules/notifications/src/error.rs", notificationProblemCodes],
   ["organisations", "crates/modules/organisations/src/error.rs", organisationProblemCodes],
+  ["costs", "crates/modules/costs/src/error.rs", costProblemCodes],
 ] as const)("the %s codes are those of its module", (_, path, codes) => {
   const rust = codesOf(path);
   expect(rust.length).toBeGreaterThan(1);

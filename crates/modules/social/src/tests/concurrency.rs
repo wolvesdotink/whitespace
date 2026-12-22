@@ -310,6 +310,73 @@ async fn a_concurrent_mix_keeps_the_counts_equal_to_the_rows(pool: PgPool) {
     assert_eq!(followed - ended, edges);
 }
 
+/// A follow of the blocker by the blocked account that runs while the
+/// block commits ends as either no follow and a block (the block won) or
+/// a follow that the block then ends (the follow won and the block
+/// removed it). It never ends as both a follow and a block.
+#[sqlx::test(migrations = false)]
+async fn a_follow_in_flight_at_a_block_does_not_stand_beside_it(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let (quill, moss) = (account(1), account(2));
+
+    // Both accounts have rows so the follow and the block wait for the
+    // same locks instead of racing on inserts.
+    site.follow(quill, account(3))
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.follow(moss, account(3))
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.unfollow(quill, account(3))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    site.unfollow(moss, account(3))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    // Moss tries to follow quill while quill blocks moss. The block
+    // locks the smaller id first; the follow does the same. Whichever
+    // goes second waits for the first.
+    let lock = hold_account(&pool, account(1).min(account(2))).await;
+    let follow_task = {
+        let site = site.clone();
+        tokio::spawn(async move { site.follow(moss, quill).await })
+    };
+    let block_task = {
+        let site = site.clone();
+        tokio::spawn(async move { site.block(quill, moss).await })
+    };
+    site.wait_for_lock_waiters(2).await;
+    lock.rollback().await.unwrap_or_else(|err| panic!("{err}"));
+
+    let follow_reply = join(follow_task).await;
+    let block_reply = join(block_task).await;
+
+    // The block always succeeds.
+    assert!(
+        [StatusCode::CREATED, StatusCode::OK].contains(&block_reply.status),
+        "block: {:?}",
+        block_reply.body
+    );
+
+    // The follow either succeeded (and the block removed it) or was
+    // refused (the block was in place).
+    assert!(
+        [StatusCode::CREATED, StatusCode::CONFLICT].contains(&follow_reply.status),
+        "follow: {:?}",
+        follow_reply.body
+    );
+
+    // The end state: the block exists and no follow stands beside it.
+    let blocks = site.walk_blocks(quill, 50).await;
+    assert_eq!(blocks, [id(moss)]);
+    assert!(site.walk(moss, false, 50).await.is_empty());
+    assert!(site.walk(quill, true, 50).await.is_empty());
+    assert_eq!(site.counts(quill).await, (0, 0));
+    assert_eq!(site.counts(moss).await, (0, 0));
+    site.assert_counts_match_rows().await;
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_change_and_its_event_commit_together(pool: PgPool) {
     let (site, gates) = gated_site(pool).await;

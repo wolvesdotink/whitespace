@@ -494,3 +494,201 @@ async fn a_moderator_reads_the_comment_of_a_deleted_account_as_gone_before_it_is
                       "directory": {"key_standings": [], "hub_key_certificates": []}});
     assert_eq!((status, answer), (StatusCode::OK, gone));
 }
+
+#[sqlx::test(migrations = false)]
+async fn finance_enters_costs_and_the_public_read_shows_them(pool: PgPool) {
+    let generate =
+        || SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+    let (owner, finance, moderator, operator, nobody) =
+        (generate(), generate(), generate(), generate(), generate());
+    let setup = Setup::start_with_owner(pool, owner.verifying_key()).await;
+    let owner_id =
+        match ws_staff::enrol_first_owner(setup.state.pool(), owner.verifying_key()).await {
+            Ok(FirstOwner::Recorded(staff)) => hex(staff.as_bytes()),
+            other => panic!("{other:?}"),
+        };
+    let by_owner = (&owner, owner_id.as_str());
+    let enrol = |key: &SigningKey, roles: &[&str]| {
+        let body = json!({
+            "key": URL_SAFE_NO_PAD.encode(key.verifying_key().as_bytes()),
+            "roles": roles,
+        });
+        body
+    };
+    let (_, body) = staff_call(
+        &setup,
+        by_owner,
+        "POST",
+        "/staff/members",
+        Some(enrol(&finance, &["finance"])),
+    )
+    .await;
+    let finance_id = body["staff"].as_str().unwrap_or_default().to_owned();
+    let by_finance = (&finance, finance_id.as_str());
+
+    let (_, body) = staff_call(
+        &setup,
+        by_owner,
+        "POST",
+        "/staff/members",
+        Some(enrol(&moderator, &["moderator"])),
+    )
+    .await;
+    let moderator_id = body["staff"].as_str().unwrap_or_default().to_owned();
+    let by_moderator = (&moderator, moderator_id.as_str());
+
+    let (_, body) = staff_call(
+        &setup,
+        by_owner,
+        "POST",
+        "/staff/members",
+        Some(enrol(&operator, &["operator"])),
+    )
+    .await;
+    let operator_id = body["staff"].as_str().unwrap_or_default().to_owned();
+    let by_operator = (&operator, operator_id.as_str());
+
+    let (_, body) = staff_call(
+        &setup,
+        by_owner,
+        "POST",
+        "/staff/members",
+        Some(enrol(&nobody, &[])),
+    )
+    .await;
+    let nobody_id = body["staff"].as_str().unwrap_or_default().to_owned();
+    let by_nobody = (&nobody, nobody_id.as_str());
+
+    // Finance enters a cost and a correction.
+    let entries = json!({"entries": [
+        {"id": "2024-11-servers", "month": "2024-11", "category": "infrastructure",
+         "amount": "182.40", "currency": "EUR", "note": "invoice R-4711"},
+        {"id": "2024-11-servers-credit", "corrects": "2024-11-servers",
+         "amount": "-20.00", "currency": "EUR", "note": "credit note G-12"},
+    ]});
+    let (status, body) = staff_call(
+        &setup,
+        by_finance,
+        "POST",
+        "/costs/entries",
+        Some(entries.clone()),
+    )
+    .await;
+    assert_eq!(
+        (status, body["added"].as_u64()),
+        (StatusCode::CREATED, Some(2)),
+        "{body}"
+    );
+    assert_eq!(body["already"].as_u64(), Some(0));
+
+    // The public read shows them.
+    let months = setup
+        .send(common::get("/costs/months?before=2024-12"))
+        .await;
+    assert_eq!(months.status, StatusCode::OK);
+    let month = &months.json()["months"][0];
+    assert_eq!(month["month"], json!("2024-11"));
+    assert_eq!(month["total_cost_minor"], json!("16240"));
+    assert_eq!(month["categories"][0]["category"], json!("infrastructure"));
+    assert_eq!(month["categories"][0]["amount_minor"], json!("16240"));
+
+    // A second request with the same entries adds nothing.
+    let (status, body) =
+        staff_call(&setup, by_finance, "POST", "/costs/entries", Some(entries)).await;
+    assert_eq!(
+        (status, body["added"].as_u64()),
+        (StatusCode::OK, Some(0)),
+        "{body}"
+    );
+    assert_eq!(body["already"].as_u64(), Some(2));
+
+    // One bad entry among good ones adds none and names itself.
+    let bad = json!({"entries": [
+        {"id": "2024-12-ok", "month": "2024-12", "category": "other",
+         "amount": "1.00", "currency": "EUR"},
+        {"id": "2024-11-servers", "month": "2024-11", "category": "infrastructure",
+         "amount": "999.00", "currency": "EUR"},
+    ]});
+    let (status, body) = staff_call(&setup, by_finance, "POST", "/costs/entries", Some(bad)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], json!("entry_conflict"));
+    assert_eq!(body["pointer"].as_str(), Some("/entries/1/id"), "{body}");
+    let detail = body["detail"].as_str().unwrap_or_default();
+    assert!(
+        !detail.contains("2024-11-servers"),
+        "no entry id in the detail: {detail}"
+    );
+    assert!(!detail.contains("999"), "no amount in the detail: {detail}");
+
+    // The ledger holds what it held before: the good entry was not stored.
+    let months_after = setup
+        .send(common::get("/costs/months?before=2025-01"))
+        .await;
+    assert_eq!(months_after.status, StatusCode::OK);
+    let after = &months_after.json()["months"];
+    assert_eq!(
+        after[0]["month"],
+        json!("2024-11"),
+        "only the original month"
+    );
+    assert_eq!(
+        after[0]["total_cost_minor"],
+        json!("16240"),
+        "the total did not change"
+    );
+    let has_december = after
+        .as_array()
+        .unwrap_or(&vec![])
+        .iter()
+        .any(|m| m["month"] == json!("2024-12"));
+    assert!(!has_december, "no December month was added");
+
+    // A moderator, an operator and a member without roles get 403.
+    let empty = json!({"entries": [
+        {"id": "test", "month": "2024-12", "category": "other",
+         "amount": "1.00", "currency": "EUR"},
+    ]});
+    for (label, caller) in [
+        ("moderator", by_moderator),
+        ("operator", by_operator),
+        ("no roles", by_nobody),
+    ] {
+        let (status, body) = staff_call(
+            &setup,
+            caller,
+            "POST",
+            "/costs/entries",
+            Some(empty.clone()),
+        )
+        .await;
+        assert_eq!(
+            (status, body["code"].as_str()),
+            (StatusCode::FORBIDDEN, Some("missing_permission")),
+            "{label}: {body}"
+        );
+    }
+
+    // The staff log holds costs_enter for the first request and nothing of
+    // the amount or the note. No entry for the second (all-already) request.
+    let (status, log) = staff_call(&setup, by_owner, "GET", "/staff/log", None).await;
+    assert_eq!(status, StatusCode::OK, "{log}");
+    let entries = log["entries"].as_array().unwrap_or_else(|| panic!("{log}"));
+    let costs_entries: Vec<&Value> = entries
+        .iter()
+        .filter(|e| e["action"] == "costs_enter")
+        .collect();
+    assert_eq!(
+        costs_entries.len(),
+        1,
+        "one log entry for the first request"
+    );
+    let log_entry = costs_entries[0];
+    assert_eq!(log_entry["actor"], json!(finance_id));
+    assert_eq!(log_entry["resource"], json!("00"));
+    let log_text = serde_json::to_string(log_entry).unwrap_or_default();
+    assert!(
+        !log_text.contains("182"),
+        "no amount in the log: {log_text}"
+    );
+    assert!(!log_text.contains("4711"), "no note in the log: {log_text}");
+}

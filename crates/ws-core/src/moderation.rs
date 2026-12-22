@@ -1,9 +1,9 @@
 //! The events of the moderation module that other modules consume.
 //!
-//! [`PostRemoved`], [`CommentRemoved`] and [`ReportDecided`] live here, like
-//! [`PostDeleted`](crate::PostDeleted), so that the posts and
-//! notifications modules can subscribe to them without depending on the
-//! moderation module.
+//! [`PostRemoved`], [`CommentRemoved`], [`ReportDecided`] and
+//! [`ComplaintDecided`] live here, like [`PostDeleted`](crate::PostDeleted),
+//! so that the posts and notifications modules can subscribe to them without
+//! depending on the moderation module.
 
 use serde::{Deserialize, Serialize};
 use ws_protocol::{AccountId, ContentId};
@@ -126,6 +126,41 @@ impl Event for ReportDecided {
 
     fn accounts(&self) -> Vec<AccountId> {
         crate::usage::parse_account(&self.reporter)
+            .into_iter()
+            .collect()
+    }
+}
+
+/// `moderation.complaint_decided`: a moderator decided the complaint
+/// `complaint_id` of `complainant`.
+///
+/// The moderation module publishes one in the transaction that decides a
+/// complaint, whatever the outcome, for every kind of complaint it has:
+/// the author's on a post's case, the writer's on a comment's case, and a
+/// reporter's. It names the complaint id and the complainant's account and
+/// nothing else: the complainant reads the outcome in their statements or
+/// their reports. A complaint whose complainant's account was deleted
+/// publishes nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComplaintDecided {
+    /// The complaint id, as 32 lowercase hex digits.
+    pub complaint_id: String,
+    /// The complainant's account, as 32 lowercase hex digits.
+    pub complainant: String,
+}
+
+impl ComplaintDecided {
+    /// The complaint id, or `None` if the payload does not hold one.
+    pub fn complaint(&self) -> Option<[u8; 16]> {
+        crate::usage::parse_account(&self.complaint_id).map(|id| *id.as_bytes())
+    }
+}
+
+impl Event for ComplaintDecided {
+    const TOPIC: &'static str = "moderation.complaint_decided";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.complainant)
             .into_iter()
             .collect()
     }

@@ -252,6 +252,8 @@ export function memoryApi(
   };
   /** The id of every comment the hub received, retries included, in order. */
   const sentComments: string[] = [];
+  /** The `replaces` of each send, in order; `undefined` when none was given. */
+  const sentReplaces: (string | undefined)[] = [];
   /** What each signed comment says, by its id. */
   const signedComments = new Map<string, { postId: string; text: string }>();
   /** The signal of each read of comments, in order. */
@@ -641,19 +643,34 @@ export function memoryApi(
         },
       };
     },
-    sendComment: async (signed) => {
+    sendComment: async (signed, _signal, replaces) => {
       const id = signed.commentIdText;
       const { postId, text } = signedComments.get(id) ?? { postId: "", text: "" };
       requests.push(`PUT /comments/${id}`);
       sentComments.push(id);
-      // A queued yes is the hub's answer once it holds the comment.
+      sentReplaces.push(replaces);
+      // A queued refusal comes before the hub holds the comment.
       const answer = await queued<"waiting">("sendComment");
       if (answer?.ok === false) return answer;
       if (authorOfPost(postId) === undefined) return refused({ kind: "post_gone" });
+      // As the hub: a comment it already holds is answered before replaces.
       const own = state.ownComments.get(postId) ?? [];
-      if (!own.some((comment) => comment.id === id)) {
-        state.ownComments.set(postId, [{ id, text, state: "waiting", reason: null }, ...own]);
+      if (own.some((comment) => comment.id === id)) {
+        return answer ?? { ok: true, value: "waiting" };
       }
+      if (replaces !== undefined) {
+        const found = own.find((c) => c.id === replaces);
+        if (found === undefined) return refused({ kind: "not_replaceable" });
+        if (found.state !== "rephrase" && found.state !== "unreviewable") {
+          return refused({ kind: "not_replaceable" });
+        }
+        state.ownComments.set(
+          postId,
+          own.filter((c) => c.id !== replaces),
+        );
+      }
+      const after = state.ownComments.get(postId) ?? [];
+      state.ownComments.set(postId, [{ id, text, state: "waiting", reason: null }, ...after]);
       return answer ?? { ok: true, value: "waiting" };
     },
     deleteComment: async (commentId) => {
@@ -907,6 +924,7 @@ export function memoryApi(
     commentSignals,
     storySignals,
     sentComments,
+    sentReplaces,
     complaints,
     publications,
     released,
