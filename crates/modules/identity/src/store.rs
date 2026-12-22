@@ -112,11 +112,14 @@
 //! [`hub_clock_at_least`]. The deletion peeks to verify before it locks,
 //! and the export peeks for the time of its header.
 
+use std::sync::Arc;
+
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{ExportHeaderSigner, LookupError};
+use ws_core::{ExportHeaderSigner, LookupError, Problem};
 use ws_protocol::limits::MAX_CLOCK_SKEW_SECS;
 use ws_protocol::{AccountId, KeyId, UnixTime, identity::VerifiedRequest};
 
+use crate::clock::SystemClock;
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::hooks::hook;
@@ -1466,10 +1469,15 @@ pub(crate) async fn delete_account(
 ) -> Result<Deletion, Failure> {
     delete_locked(pool, account, deletion, audience, env)
         .await
-        .map_err(|failure| match failure {
-            Failure::Database(error) => busy_or_database(error),
-            other => other,
-        })
+        .map_err(or_busy)
+}
+
+/// `failure`, with a database error read by [`busy_or_database`].
+fn or_busy(failure: Failure) -> Failure {
+    match failure {
+        Failure::Database(error) => busy_or_database(error),
+        other => other,
+    }
 }
 
 async fn delete_locked(
@@ -1532,6 +1540,23 @@ async fn delete_locked(
             });
         }
     }
+    let in_time = |clock| verified.contents().check_not_expired(clock).is_ok();
+    let (tx, clock) = erase(tx, account, env, peeked, in_time).await?;
+    tx.commit().await?;
+    Ok(Deletion::Recorded(clock.as_secs()))
+}
+
+/// Deletes `account`, whose row `tx` holds locked, from its device key rows
+/// on, and returns the transaction to commit and the time of the deletion.
+/// Refuses it as expired unless `in_time` holds for that time.
+async fn erase(
+    mut tx: Transaction<'static, Postgres>,
+    account: &AccountId,
+    env: &Env,
+    peeked: UnixTime,
+    in_time: impl Fn(UnixTime) -> bool,
+) -> Result<(Transaction<'static, Postgres>, UnixTime), Failure> {
+    let bytes = &account.as_bytes()[..];
     let keys: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT key_id FROM identity.device_keys WHERE account = $1 ORDER BY key_id FOR UPDATE",
     )
@@ -1540,7 +1565,7 @@ async fn delete_locked(
     .await?;
     hook!(env, DeletionLocked);
     let clock = hub_clock_at_least(&mut tx, env, peeked).await?;
-    if verified.contents().check_not_expired(clock).is_err() {
+    if !in_time(clock) {
         // The reading this refusal acted on is stored, as for requests.
         tx.commit().await?;
         return Err(deletion_expired());
@@ -1580,8 +1605,71 @@ async fn delete_locked(
         .await
         .map_err(unpublished)?;
     hook!(env, DeletionRecorded);
-    tx.commit().await?;
-    Ok(Deletion::Recorded(clock.as_secs()))
+    Ok((tx, clock))
+}
+
+/// When the hub recorded `account`, in seconds since the Unix epoch, or
+/// `None` if it holds no such account.
+///
+/// # Errors
+///
+/// The database error.
+pub async fn recorded_at(pool: &PgPool, account: &AccountId) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar("SELECT recorded_at FROM identity.accounts WHERE account = $1")
+        .bind(&account.as_bytes()[..])
+        .fetch_optional(pool)
+        .await
+}
+
+/// Deletes `account` as [`delete_account`] does, without its keys, for the
+/// operator, in the returned transaction: nothing happened until the caller
+/// commits it with its record of who deleted. `None` if the hub holds no
+/// such account. Takes the locks of [`delete_account`] in the same order.
+///
+/// # Errors
+///
+/// `account_busy` if an export or a write of the account holds it, or the
+/// problem of a database that failed.
+pub async fn delete_unsigned(
+    pool: &PgPool,
+    account: &AccountId,
+) -> Result<Option<Transaction<'static, Postgres>>, Problem> {
+    let env = &Env::new(Arc::new(SystemClock));
+    let erased = async {
+        let mut tx = begin(pool).await?;
+        set_deletion_lock_timeout(&mut tx, env).await?;
+        let found: Option<i32> =
+            sqlx::query_scalar("SELECT 1 FROM identity.accounts WHERE account = $1 FOR UPDATE")
+                .bind(&account.as_bytes()[..])
+                .fetch_optional(&mut *tx)
+                .await?;
+        if found.is_none() {
+            return Ok(None);
+        }
+        let peeked = peek_hub_clock(&mut tx, env).await?;
+        let (tx, _) = erase(tx, account, env, peeked, |_| true).await?;
+        Ok(Some(tx))
+    };
+    erased.await.map_err(|failure| or_busy(failure).into())
+}
+
+/// Stores `reason`, 1 to 200 characters, for the entry `entry` of the staff
+/// log, on the transaction that wrote it.
+///
+/// # Errors
+///
+/// The database error.
+pub async fn give_reason(
+    conn: &mut PgConnection,
+    entry: i64,
+    reason: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO identity.operator_reasons (entry, reason) VALUES ($1, $2)")
+        .bind(entry)
+        .bind(reason)
+        .execute(conn)
+        .await
+        .map(drop)
 }
 
 /// Sets the deletion's lock timeout for the rest of the transaction: its
@@ -1897,7 +1985,8 @@ pub(crate) enum ExportLock {
 /// configuration row shared, so a process whose hub key configuration is
 /// not the active one signs no export header. The route holds that row
 /// while it reads the clock and signs the header, and then releases it
-/// and makes the transaction read-only with [`release_export_fence`].
+/// and makes the transaction read-only with [`release_export_fence`]. An
+/// export for the operator signs nothing and passes no `signer`.
 ///
 /// The configuration row comes after the account rows here, while the
 /// other transactions take it before them. That makes no cycle: only the
@@ -1934,7 +2023,7 @@ pub(crate) enum ExportLock {
 /// The slot and the locks end with the session.
 pub(crate) async fn lock_for_export(
     conn: &mut PgConnection,
-    signer: &dyn ExportHeaderSigner,
+    signer: Option<&dyn ExportHeaderSigner>,
     account: &AccountId,
     env: &Env,
     deadline: tokio::time::Instant,
@@ -2058,6 +2147,9 @@ pub(crate) async fn lock_for_export(
         Err(err) if is_export_timeout(&err) => return Ok(ExportLock::Busy),
         Err(err) => return Err(err.into()),
     }
+    let Some(signer) = signer else {
+        return Ok(ExportLock::Held);
+    };
     // The fence of every use of the directory key, inside the savepoint,
     // so [`release_export_fence`] lets go of its row lock once the header
     // is signed. Its row lock waits at most the export's lock timeout for

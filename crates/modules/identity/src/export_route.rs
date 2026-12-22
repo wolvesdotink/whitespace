@@ -1,6 +1,6 @@
 //! The route that serves the sealed account export.
 
-use std::sync::Once;
+use std::sync::{Arc, Once};
 
 use axum::Extension;
 use axum::body::{Body, Bytes};
@@ -10,6 +10,7 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use sqlx::pool::PoolConnection;
 use sqlx::{PgConnection, Postgres};
+use tokio::sync::mpsc::Receiver;
 use tokio::time::Instant;
 use tracing::{debug, warn};
 use utoipa::ToSchema;
@@ -19,10 +20,11 @@ use ws_core::{
 };
 use ws_crypto::EncapsulationKey;
 use ws_protocol::identity::{
-    EXPORT_KEM_ALGORITHM, ExportHeader, ExportSealer, RequestSignature, request_id,
+    Audience, EXPORT_KEM_ALGORITHM, ExportHeader, ExportSealer, RequestSignature, request_id,
 };
 use ws_protocol::{AccountId, UnixTime};
 
+use crate::clock::SystemClock;
 use crate::directory::IdentityDirectory;
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
@@ -235,7 +237,7 @@ pub(crate) async fn export(
     // errors mean the same.
     let prepared = tokio::time::timeout_at(
         deadline,
-        prepare(&state, signer, &account, &shared.env, deadline),
+        prepare(&state, Some(signer), &account, &shared.env, deadline),
     )
     .await
     .unwrap_or_else(|_| Err(busy()))
@@ -298,23 +300,9 @@ pub(crate) async fn export(
         }
     }
 
-    let bundle_header = BundleHeader {
-        account: text::hex(account.as_bytes()),
-        hub: text::hex(verifier.audience().as_bytes()),
-        exported_at: exported_at.as_secs(),
-    };
-    let limits = shared.env.export;
-    let (sink, chunks) = ExportSink::channel(limits.channel_chunks, limits.chunk_len);
-    let writer = Writer {
-        conn,
-        env: shared.env.clone(),
-        account,
-        header: bundle_header,
-        state,
-        sink,
-        deadline,
-    };
-    tokio::spawn(writer.run());
+    let prepared = Prepared { conn, exported_at };
+    let audience = verifier.audience();
+    let chunks = write(state, &shared.env, &audience, account, prepared, deadline);
 
     let body = Body::from_stream(sealed_stream(opening, sealer, chunks));
     Response::builder()
@@ -327,6 +315,56 @@ pub(crate) async fn export(
         )
         .body(body)
         .map_err(|_| Failure::Internal("the export response could not be built").into())
+}
+
+/// Starts the task that writes the bundle of `account`, and returns its
+/// chunks.
+fn write(
+    state: AppState,
+    env: &Env,
+    audience: &Audience,
+    account: AccountId,
+    prepared: Prepared,
+    deadline: Instant,
+) -> Receiver<ExportChunk> {
+    let header = BundleHeader {
+        account: text::hex(account.as_bytes()),
+        hub: text::hex(audience.as_bytes()),
+        exported_at: prepared.exported_at.as_secs(),
+    };
+    let (sink, chunks) = ExportSink::channel(env.export.channel_chunks, env.export.chunk_len);
+    let writer = Writer {
+        conn: prepared.conn,
+        env: env.clone(),
+        account,
+        header,
+        state,
+        sink,
+        deadline,
+    };
+    tokio::spawn(writer.run());
+    chunks
+}
+
+/// The bundle of `account` in the clear, for the operator: by the code of
+/// the account's own export, under the same slots, locks and deadline.
+/// `state` needs the export sections, the block check and the pool. A
+/// channel that closes without a chunk marked last holds an incomplete
+/// bundle.
+///
+/// # Errors
+///
+/// The problems of the export route that do not come from its request.
+pub async fn export_unsealed(
+    state: AppState,
+    audience: &Audience,
+    account: AccountId,
+) -> Result<Receiver<ExportChunk>, Problem> {
+    let env = Env::new(Arc::new(SystemClock));
+    let deadline = Instant::now() + env.export.deadline;
+    let mut prepared = prepare(&state, None, &account, &env, deadline).await?;
+    store::release_export_fence(&mut prepared.conn).await?;
+    Ok(write(state, &env, audience, account, prepared, deadline))
 }
 
 fn unavailable() -> Failure {
@@ -406,7 +444,7 @@ struct Prepared {
 /// time of the export. The export uses no other connection of the pool.
 async fn prepare(
     state: &AppState,
-    signer: &dyn ExportHeaderSigner,
+    signer: Option<&dyn ExportHeaderSigner>,
     account: &AccountId,
     env: &Env,
     deadline: Instant,
@@ -452,7 +490,7 @@ async fn prepare(
 /// connection.
 async fn lock(
     conn: &mut PgConnection,
-    signer: &dyn ExportHeaderSigner,
+    signer: Option<&dyn ExportHeaderSigner>,
     account: &AccountId,
     env: &Env,
     deadline: Instant,
@@ -499,7 +537,7 @@ async fn lock(
 fn sealed_stream(
     opening: Vec<u8>,
     sealer: ExportSealer,
-    chunks: tokio::sync::mpsc::Receiver<ExportChunk>,
+    chunks: Receiver<ExportChunk>,
 ) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Send {
     enum Step {
         Opening(Vec<u8>),

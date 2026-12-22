@@ -422,6 +422,51 @@ async fn load_shown(
     row.map(profile_from_row).transpose()
 }
 
+/// What identifies the holder of a profile to the operator on the hub's
+/// server, also while a decision withholds the profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Holder {
+    /// The account.
+    pub account: AccountId,
+    /// Its handle.
+    pub handle: String,
+    /// Its display name.
+    pub display_name: String,
+    /// Since when the account holds the handle, in seconds since the Unix
+    /// epoch. Another account may have held it before.
+    pub since: i64,
+}
+
+/// The holder of the profile with the handle or of the account `named`, or
+/// `None`. A held handle finds nothing.
+///
+/// # Errors
+///
+/// The database error.
+pub async fn holder(
+    pool: &PgPool,
+    named: Result<&AccountId, &Handle>,
+) -> Result<Option<Holder>, sqlx::Error> {
+    let row: Option<(Vec<u8>, String, String, i64)> = sqlx::query_as(
+        "SELECT account, handle, display_name,
+                greatest(profiles.created_at, accounts.handle_changed_at)
+         FROM profiles.profiles JOIN profiles.accounts USING (account)
+         WHERE account = $1 OR handle = $2",
+    )
+    .bind(named.ok().map(|account| &account.as_bytes()[..]))
+    .bind(named.err().map(Handle::as_str))
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.and_then(|(account, handle, display_name, since)| {
+        Some(Holder {
+            account: AccountId::from_bytes(account.try_into().ok()?),
+            handle,
+            display_name,
+            since,
+        })
+    }))
+}
+
 /// The profile of `account` with what only the account sees, or `None`.
 pub(crate) async fn own(
     pool: &PgPool,
