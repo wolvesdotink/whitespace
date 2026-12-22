@@ -3,7 +3,7 @@
 // gives them to the fake hub, as is or changed, to play a hub that tells
 // the truth or one that lies.
 
-import { fromHex, toBase64Url } from "@whitespace/crypto";
+import { fromHex, toBase64Url, unixSeconds, type WhitespaceCrypto } from "@whitespace/crypto";
 import fixture from "@whitespace/crypto/test-viewer-fixture";
 
 const b64 = (hex: string) => toBase64Url(fromHex(hex));
@@ -23,6 +23,21 @@ export const PROVIDER_ENTRY = b64(fixture.provider.entry);
 export const PROVIDER_ADDRESSES: readonly string[] = fixture.provider.addresses;
 /** The hub's statement of the author's root key, as the directory serves it. */
 export const ROOT_KEY_STATEMENT = b64(fixture.root_key_statement);
+/** The hub's statement once another root key has taken the author's account over. */
+export const SUCCESSOR_STATEMENT = b64(fixture.successor_statement);
+/** The change to that root key, which keeps the device that signed the active post. */
+export function rootKeyChange(crypto: WhitespaceCrypto): string {
+  const change = crypto.restoreRootKey(fromHex(fixture.stored_root_key)).change({
+    account: fromHex(AUTHOR),
+    hubRootKey: HUB_ROOT_KEY,
+    newRootKey: crypto.restoreRootKey(fromHex(fixture.successor_root_key)),
+    previous: null,
+    keep: [fromHex(fixture.active.device_key_id)],
+    end: [],
+    signedAt: unixSeconds(SIGNED_AT),
+  });
+  return toBase64Url(change);
+}
 /** The id of the fixture's post signed by a revoked device key. */
 export const REVOKED_POST_ID = fixture.revoked.post_id;
 /** The text of the fixture's post. */

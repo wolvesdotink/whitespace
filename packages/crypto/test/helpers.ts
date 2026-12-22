@@ -27,6 +27,9 @@ interface FixtureJson {
   account: string;
   account_root_key: string;
   root_key_statement: string;
+  stored_root_key: string;
+  successor_root_key: string;
+  successor_statement: string;
   active: PublishedJson;
   revoked: PublishedJson;
   image: PublishedJson;
@@ -89,6 +92,11 @@ export interface Fixture {
   account: Uint8Array;
   accountRootKey: Uint8Array;
   rootKeyStatement: Uint8Array;
+  /** The stored forms of the account's root key and of the one after it. */
+  storedRootKey: Uint8Array;
+  successorRootKey: Uint8Array;
+  /** The hub's statement once the root key after it has taken over. */
+  successorStatement: Uint8Array;
   active: Published;
   revoked: Published;
   /** A post with text and one image, with its manifest. */
@@ -127,6 +135,9 @@ export function loadFixture(): Fixture {
     account: fromHex(json.account),
     accountRootKey: fromHex(json.account_root_key),
     rootKeyStatement: fromHex(json.root_key_statement),
+    storedRootKey: fromHex(json.stored_root_key),
+    successorRootKey: fromHex(json.successor_root_key),
+    successorStatement: fromHex(json.successor_statement),
     active: published(json.active),
     revoked: published(json.revoked),
     image: published(json.image),

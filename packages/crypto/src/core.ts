@@ -655,6 +655,24 @@ function verifiedPost(module: Module, made: wasm.VerifiedPost): VerifiedPost {
   }
 }
 
+/** What `RootKey.change` signs. */
+export interface RootKeyChange {
+  readonly account: Uint8Array;
+  readonly hubRootKey: Uint8Array;
+  /** The root key that takes over. It signs the change too. */
+  readonly newRootKey: RootKey;
+  /** The envelope of the account's change before this one, or `null`. */
+  readonly previous: Uint8Array | null;
+  /** The key ids of the devices that go on, at least one. */
+  readonly keep: readonly Uint8Array[];
+  /**
+   * The key ids of the devices that end but whose earlier posts stay valid.
+   * Nothing that a device in neither list signed verifies any more.
+   */
+  readonly end: readonly Uint8Array[];
+  readonly signedAt: UnixSeconds;
+}
+
 /**
  * An account root key. It reserves the account, certifies device keys and
  * revokes them. Its secret stays in WebAssembly memory: the only ways out are
@@ -726,6 +744,25 @@ export class RootKey {
     const time = unixSeconds(signedAt);
     const made = call(() => this.#key.revokeDevice(account, deviceKeyId, time));
     return statement<NewRevocationBody>(made, ["revocation"]);
+  }
+
+  /**
+   * Signs, with this root key and `newRootKey`, that `newRootKey` takes over
+   * `account` (identity protocol section 9.6). Returns the envelope.
+   */
+  change(input: RootKeyChange): Uint8Array {
+    const time = unixSeconds(input.signedAt);
+    return call(() =>
+      this.#key.change(
+        input.account,
+        input.hubRootKey,
+        input.newRootKey.#key,
+        input.previous ?? undefined,
+        [...input.keep],
+        [...input.end],
+        time,
+      ),
+    );
   }
 
   /**
@@ -1182,10 +1219,15 @@ export class ViewerState {
     call(() => this.#state.addHubKeyCertificate(envelope, now));
   }
 
-  /** Pins the root key of `account` from a root key statement. */
-  pinRootKey(account: Uint8Array, envelope: Uint8Array): void {
+  /**
+   * Pins the root key of `account` from a root key statement, or follows
+   * `changes`, the root key changes the hub served with it, from the pin
+   * (directory protocol section 8.6). Without them, a statement that names
+   * another root key than the pinned one fails with `root_key_changed`.
+   */
+  pinRootKey(account: Uint8Array, envelope: Uint8Array, changes: readonly Uint8Array[]): void {
     const now = this.#now();
-    call(() => this.#state.pinRootKey(account, envelope, now));
+    call(() => this.#state.pinRootKey(account, envelope, [...changes], now));
   }
 
   /** Pins the viewer's own root key, which it knows first hand. */

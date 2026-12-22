@@ -69,6 +69,7 @@ export {
   type PostToVerify,
   type ReservationBody,
   RootKey,
+  type RootKeyChange,
   Session,
   type SignedComment,
   type SignedManifest,
@@ -91,6 +92,7 @@ export {
   ViewerState,
   WhitespaceCrypto,
 } from "./core.ts";
+export { pinServedRootKey } from "./directory.ts";
 export {
   type DownloadAttempt,
   type DownloadOptions,
@@ -144,6 +146,7 @@ export {
   type StaffRole,
 } from "./staff.ts";
 export {
+  deleteViewerState,
   loadViewerState,
   MemorySecretStore,
   type SecretStore,

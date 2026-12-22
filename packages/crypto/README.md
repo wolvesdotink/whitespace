@@ -164,6 +164,7 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `reservationBody()` | The body of `POST /identity/reservations`. |
 | `certifyDevice(account, deviceKey, issuedAt)` | A device certificate for a session's `deviceKey`. |
 | `revokeDevice(account, deviceKeyId, signedAt)` | The envelope and the body of `POST /identity/accounts/{account}/revocations`. |
+| `change({ account, hubRootKey, newRootKey, previous, keep, end, signedAt })` | The envelope of a root key change (identity protocol section 9.6), signed by this root key and by `newRootKey`. It checks no device: the caller fills `keep` and `end` as that section says. No route takes it yet. |
 | `deleteAccount(account, hubRootKey, signedAt)` | The envelope and the body of `POST /identity/accounts/{account}/deletion`: the deletion of identity protocol section 9.5, which names the hub. The hub takes it within 300 seconds of `signedAt`, so a retry signs again. |
 | `exportForDeviceStorage()` | The secret key in its stored form. |
 | `phrase()` | The recovery phrase, 24 words (identity protocol section 6.1). |
@@ -191,7 +192,7 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 
 Every string that is signed (the text, the language, the method, path and query of a request) must be well-formed UTF-16. A lone surrogate fails with `invalid_input` before the module sees the string, because encoding it would replace it with U+FFFD and sign another text.
 
-`ViewerState` adds hub key certificates, pins root keys, checks key standing answers and verifies posts (posts protocol section 11). `verifyPost` returns a frozen `VerifiedPost` with the author, the times and the blocks. An image block carries what the verified manifest says of its original: `imageSize`, `imageMediaType` and `imageLocations`, the provider ids to fetch it from. `verifyComment` checks a published comment by comments protocol section 9 and returns a frozen `VerifiedComment`. `verifyStory` checks one story of an account's list by stories protocol section 9, including that it has not ended by the viewer's floor, and returns a frozen `VerifiedStory` whose `content` is a `VerifiedTextContent` or a `VerifiedImageContent`. An image story's content carries the same fields as a post's image block: `imageOriginal`, `imageSize`, `imageMediaType` and `imageLocations`. `verifyProviderEntry(provider, envelope)` checks a provider entry from `GET /directory/providers/{provider_id}` with the hub directory key and returns the provider's base URLs.
+`ViewerState` adds hub key certificates, pins root keys, checks key standing answers and verifies posts (posts protocol section 11). A pin follows the root key changes that the hub serves with a statement (directory protocol section 8.6): `pinServedRootKey` passes both on. `pinRootKey` takes the changes as an argument of its own, so that no caller leaves them out by accident; `signInWithPhrase` passes none on purpose, because a replaced phrase signs nobody in. `verifyPost` returns a frozen `VerifiedPost` with the author, the times and the blocks. An image block carries what the verified manifest says of its original: `imageSize`, `imageMediaType` and `imageLocations`, the provider ids to fetch it from. `verifyComment` checks a published comment by comments protocol section 9 and returns a frozen `VerifiedComment`. `verifyStory` checks one story of an account's list by stories protocol section 9, including that it has not ended by the viewer's floor, and returns a frozen `VerifiedStory` whose `content` is a `VerifiedTextContent` or a `VerifiedImageContent`. An image story's content carries the same fields as a post's image block: `imageOriginal`, `imageSize`, `imageMediaType` and `imageLocations`. `verifyProviderEntry(provider, envelope)` checks a provider entry from `GET /directory/providers/{provider_id}` with the hub directory key and returns the provider's base URLs.
 
 The account helpers:
 
@@ -230,12 +231,14 @@ Times that come out are checked against the same range before they get the brand
 
 ### Storage
 
-`SecretStore` is the interface for storing the account record and the viewer state on the device, under the names `account` and `viewer-state`: `get`, `set` and `delete` of bytes, and `replace(name, expected, next)`, which writes `next` only if the current value is byte for byte `expected` (`null` for no value) and resolves whether it did. The account helpers use only `get` and `replace`. An implementation must guarantee:
+`SecretStore` is the interface for storing the account record and the viewer state on the device, under the names `account` and `viewer-state-2`: `get`, `set` and `delete` of bytes, and `replace(name, expected, next)`, which writes `next` only if the current value is byte for byte `expected` (`null` for no value) and resolves whether it did. The account helpers use only `get` and `replace`. An implementation must guarantee:
 
 - Atomicity: each call acts on one name in one step, also across tabs or processes that share the storage. Each `replace` compares against the value present at its own atomic write point.
 - Durability: a persistent implementation must retain a completed change across restart and return it on a later read unless another operation has changed the value.
 - Failure: a call that rejects changed nothing or made its whole change, never part of one. Callers read again before they rely on either.
 - Copies: `get` returns a new array. The store must finish using caller-owned buffers before the operation settles, including on rejection.
+
+`viewer-state` is the name of the form before root key changes. `loadViewerState` reads it while there is no newer one, `saveViewerState` removes it after it stored the new one, and `deleteViewerState` removes both. A new version of the form gets a new name, because a tab that still runs the code from before an update takes a state it cannot read for damaged and writes an empty one in its place. Rejected: one name and only the version inside the bytes, which loses the pins, the clock floor and the known revocations to such a tab; and a new version of the browser's database, which that tab would block or fail on for the account record too.
 
 The account helpers and viewer-state storage helpers wipe their temporary storage buffers when they finish using them. The caller retains responsibility for wiping its damaged-record snapshot.
 

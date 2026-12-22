@@ -10,9 +10,13 @@ import type { Clock, ViewerState, WhitespaceCrypto } from "./core.ts";
  *   body too until account creation has been finalized locally, and it is
  *   gone once the record has been discarded. Only the account helpers
  *   write it (see `createAccount`).
- * - `viewer-state` holds the stored `ViewerState`.
+ * - `viewer-state-2` holds the stored `ViewerState`, whose form has the
+ *   version 2.
+ * - `viewer-state` holds one of version 1, until the first save after an
+ *   update. A page of the app from before the update replaces a state it
+ *   cannot read, so a new version of the form gets a new name.
  */
-export type StoreName = "account" | "viewer-state";
+export type StoreName = "account" | "viewer-state" | "viewer-state-2";
 
 /**
  * Storage for secret bytes on this device. The app implements it over the
@@ -142,21 +146,29 @@ export async function take<T>(
   }
 }
 
-export function saveViewerState(store: SecretStore, state: ViewerState): Promise<void> {
-  return put(store, "viewer-state", state.exportForDeviceStorage());
+/** Stores the viewer state and removes one that an earlier version stored. */
+export async function saveViewerState(store: SecretStore, state: ViewerState): Promise<void> {
+  await put(store, "viewer-state-2", state.exportForDeviceStorage());
+  await store.delete("viewer-state");
+}
+
+/** Removes the viewer state, also one that an earlier version stored. */
+export async function deleteViewerState(store: SecretStore): Promise<void> {
+  await store.delete("viewer-state");
+  await store.delete("viewer-state-2");
 }
 
 /**
- * Loads the viewer state. `clock` defaults to `systemClock`, and restore
+ * Loads the viewer state, or the one that an earlier version stored if this
+ * version has not saved one yet. `clock` defaults to `systemClock`, and restore
  * reads it once to load the stored state.
  */
-export function loadViewerState(
+export async function loadViewerState(
   crypto: WhitespaceCrypto,
   store: SecretStore,
   hubRootKey: Uint8Array,
   clock?: Clock,
 ): Promise<ViewerState | null> {
-  return take(store, "viewer-state", (bytes) =>
-    crypto.restoreViewerState(hubRootKey, bytes, clock),
-  );
+  const load = (bytes: Uint8Array) => crypto.restoreViewerState(hubRootKey, bytes, clock);
+  return (await take(store, "viewer-state-2", load)) ?? (await take(store, "viewer-state", load));
 }

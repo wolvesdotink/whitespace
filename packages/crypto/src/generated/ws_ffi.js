@@ -601,6 +601,48 @@ export class RootKey {
         return v4;
     }
     /**
+     * Signs a root key change to `new_root_key`.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} hub_root_key
+     * @param {RootKey} new_root_key
+     * @param {Uint8Array | number[] | null | undefined} previous_change
+     * @param {Uint8Array[]} keep
+     * @param {Uint8Array[]} end
+     * @param {number} signed_at
+     * @returns {Uint8Array}
+     */
+    change(account, hub_root_key, new_root_key, previous_change, keep, end, signed_at) {
+        _assertClass(new_root_key, RootKey);
+        const val6 = +signed_at;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(hub_root_key, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = isLikeNone(previous_change) ? 0 : passArray8ToWasm0(previous_change, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = passArrayJsValueToWasm0(keep, wasm.__wbindgen_malloc);
+            len3 = WASM_VECTOR_LEN;
+            ptr4 = passArrayJsValueToWasm0(end, wasm.__wbindgen_malloc);
+            len4 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr4) { wasm.__externref_drop_slice(ptr4, len4); wasm.__wbindgen_free(ptr4, len4 * 4, 4); }
+            if (ptr3) { wasm.__externref_drop_slice(ptr3, len3); wasm.__wbindgen_free(ptr3, len3 * 4, 4); }
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.rootkey_change(this.__wbg_ptr, ptr0, len0, ptr1, len1, new_root_key.__wbg_ptr, ptr2, len2, ptr3, len3, ptr4, len4, val6);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v7 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v7;
+    }
+    /**
      * Signs an account deletion.
      * @param {Uint8Array | number[]} account
      * @param {Uint8Array | number[]} hub_root_key
@@ -2319,25 +2361,30 @@ export class ViewerState {
         }
     }
     /**
-     * Pins a root key from a root key statement.
+     * Pins a root key from a root key statement and the root key changes
+     * served with it.
      * @param {Uint8Array | number[]} account
      * @param {Uint8Array | number[]} envelope
+     * @param {Uint8Array[]} changes
      * @param {number} system_time
      */
-    pinRootKey(account, envelope, system_time) {
-        const val3 = +system_time;
-        let ptr0, len0, ptr1, len1;
+    pinRootKey(account, envelope, changes, system_time) {
+        const val4 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
         try {
             ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
             len0 = WASM_VECTOR_LEN;
             ptr1 = passArray8ToWasm0(envelope, wasm.__wbindgen_malloc);
             len1 = WASM_VECTOR_LEN;
+            ptr2 = passArrayJsValueToWasm0(changes, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
         } catch (e) {
+            if (ptr2) { wasm.__externref_drop_slice(ptr2, len2); wasm.__wbindgen_free(ptr2, len2 * 4, 4); }
             if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
             if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
             throw e;
         }
-        const ret = wasm.viewerstate_pinRootKey(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3);
+        const ret = wasm.viewerstate_pinRootKey(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
