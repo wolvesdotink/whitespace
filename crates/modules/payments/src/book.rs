@@ -203,7 +203,8 @@ impl Book {
             self.settle(listed);
             return None;
         }
-        if age >= SAME_KEY || stopped {
+        // A list from before this attempt says nothing about it.
+        if !(0..SAME_KEY).contains(&age) || stopped {
             return None;
         }
         self.order(id, to?)
@@ -774,6 +775,48 @@ mod tests {
             let rate = BasisPoints::new(rate).unwrap();
             let label = format!("{gross} less {fee} at {rate}");
             assert_eq!(commission(gross, fee, rate), expected, "{label}");
+        }
+    }
+
+    #[test]
+    fn a_sent_intent_is_called_again_only_while_its_attempt_is_young_and_nobody_was_paid() {
+        let intent = |state, transfer_id: Option<&str>| Intent {
+            id: Uuid::now_v7(),
+            amount: 900,
+            state,
+            attempt: 1,
+            sent_at: 1000,
+            due_at: 0,
+            transfer_id: transfer_id.map(str::to_owned),
+            reverse_from: None,
+        };
+        let payee = ConnectedAccountId::new("acct_1".to_owned());
+        for (label, listed, paid, again) in [
+            ("at once", 1000, None, true),
+            ("a list from before the attempt", 999, None, false),
+            ("the key is too old", 1000 + SAME_KEY, None, false),
+            (
+                "the payee has it from another transfer",
+                1000,
+                Some("tr_1"),
+                false,
+            ),
+        ] {
+            let sent = intent(State::Sent, None);
+            let id = sent.id;
+            let mut book = Book {
+                id: Uuid::now_v7(),
+                payee: Some(Uuid::now_v7()),
+                amount: 1000,
+                currency: "EUR".to_owned(),
+                charge_id: Some("ch_1".to_owned()),
+                entries: Vec::new(),
+                claims: BTreeMap::new(),
+                intents: vec![intent(State::Confirmed, paid), sent],
+                staff: None,
+            };
+            let order = book.not_listed(id, Some(&payee), listed);
+            assert_eq!(order.is_some(), again, "{label}");
         }
     }
 }
