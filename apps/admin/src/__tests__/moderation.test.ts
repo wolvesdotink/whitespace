@@ -3,9 +3,13 @@ import type { PostBlock, PostRead, VerifiedPost } from "@whitespace/crypto";
 import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
 import {
+  appealCommentNotice,
+  appealCommentNoticeValues,
   type CaseSummary,
+  type CommentShown,
   type ContentRef,
   caseRow,
+  commentShown,
   type Decision,
   plain,
   postNotice,
@@ -14,12 +18,17 @@ import {
 
 const intl = createIntl({ locale: "en", timeZone: "UTC", messages: ADMIN_MESSAGES.en });
 
-function summary(report_count: number, illegal: boolean, kind = "post"): CaseSummary {
+function summary(
+  report_count: number,
+  illegal: boolean,
+  kind = "post",
+  started_by = "report",
+): CaseSummary {
   const comment_id = kind === "comment" ? "02".repeat(33) : null;
   return {
     case_id: "9a3e8d7b41c2a6e0f1d2c3b4a5965f0c",
     content: { author: "5f".repeat(16), post_id: "01".repeat(33), comment_id, kind } as ContentRef,
-    started_by: "report",
+    started_by: started_by as CaseSummary["started_by"],
     opened_at: 1767225600,
     report_count,
     illegal,
@@ -56,6 +65,21 @@ test.each([
     "a report of a kind this version does not know",
     summary(1, false, "profile"),
     "Of a kind this version cannot show. Opened Jan 1, 2026, 12:00 AM. 1 report.",
+  ],
+  [
+    "an appeal of a comment",
+    summary(0, false, "comment", "appeal"),
+    "Appeal: the comment's writer asks for a second look. Opened Jan 1, 2026, 12:00 AM.",
+  ],
+  [
+    "an appeal of something that is not a comment",
+    summary(0, false, "post", "appeal"),
+    "Of a kind this version does not know. Opened Jan 1, 2026, 12:00 AM.",
+  ],
+  [
+    "a start this version does not know",
+    summary(1, false, "comment", "later"),
+    "Of a kind this version does not know. Opened Jan 1, 2026, 12:00 AM.",
   ],
 ])("the queue's row of a case with %s says what the queue knows", (_, row, expected) => {
   expect(caseRow(intl, row)).toBe(expected);
@@ -127,6 +151,44 @@ test.each([
   ["a joiner inside an emoji, which stays", "\u{1F469}\u200D\u{1F4BB}", "\u{1F469}\u200D\u{1F4BB}"],
 ])("text with %s shows as %j", (_, text, expected) => {
   expect(plain(text)).toBe(expected);
+});
+
+const textShown = (state: string, reason: string | null = null) =>
+  ({
+    kind: "text",
+    comment: { comment: { text: "A reply." }, publishedAt: 1767225600 },
+    state,
+    reason,
+  }) as CommentShown;
+
+test.each<[string, CommentShown | null, string | null]>([
+  ["held, the state the writer appeals", textShown("held", "mockery"), null],
+  ["rephrase, the state the writer appeals", textShown("rephrase", "personal_attack"), null],
+  [
+    "published, already published",
+    textShown("published"),
+    "The comment is already published. Reject the appeal to close the case.",
+  ],
+  [
+    "hidden by the post's author",
+    textShown("hidden"),
+    "The post's author hid the comment after it was published: the appeal can no longer publish it. Reject the appeal to close the case.",
+  ],
+  [
+    "withheld by a removal",
+    textShown("withheld"),
+    "A removal withheld the comment: the appeal can no longer publish it. Reject the appeal to close the case.",
+  ],
+  [
+    "gone, as commentShown returns it",
+    commentShown({ ok: true, state: "gone", comment: null, reason: null }),
+    "The comment was deleted, replaced, or its post or account went: the appeal can no longer publish it. Reject the appeal to close the case.",
+  ],
+  ["the read still running", null, null],
+])("the appeal comment notice for %s", (_, shown, expected) => {
+  const id = appealCommentNotice(shown);
+  const values = appealCommentNoticeValues(shown);
+  expect(id === null ? null : intl.formatMessage({ id }, values)).toBe(expected);
 });
 
 test("every block of a post is a text shown, an image counted or a part named as not shown", () => {

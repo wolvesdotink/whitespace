@@ -22,6 +22,12 @@ declare module "react-native" {
 
   interface ViewProps {
     /**
+     * The ids of the elements that describe this one, such as the sentence
+     * under a button. react-native-web passes it on to the DOM; native
+     * platforms ignore it.
+     */
+    "aria-describedby"?: string;
+    /**
      * The ids of elements this one owns for assistive technology, though
      * they sit elsewhere in the DOM. Native platforms ignore it.
      */
