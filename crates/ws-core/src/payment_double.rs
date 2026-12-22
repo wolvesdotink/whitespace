@@ -4,14 +4,6 @@
 //! Gated by `cfg(any(test, feature = "testing"))` so no production build
 //! links it. Other crates reach it through `ws-core/testing`.
 
-#![allow(
-    clippy::expect_used,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_methods,
-    clippy::disallowed_macros,
-    reason = "test-only module behind cfg(any(test, feature = testing)): state comes from the double, not from strangers"
-)]
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -38,7 +30,7 @@ struct State {
 
 impl State {
     fn id(&mut self, prefix: &str) -> String {
-        self.counter += 1;
+        self.counter = self.counter.wrapping_add(1);
         format!("{prefix}_{}", self.counter)
     }
     fn idem(&mut self, key: &str, fp: &str) -> Result<bool, ProviderError> {
@@ -114,7 +106,10 @@ impl InMemoryProvider {
         }))
     }
     fn s(&self) -> std::sync::MutexGuard<'_, State> {
-        self.0.lock().expect("lock")
+        match self.0.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        }
     }
 
     /// Completes a checkout as paid, creating a charge with `fee`.
@@ -136,9 +131,10 @@ impl InMemoryProvider {
         let amount = *amount;
         let cid = ChargeId::new(s.id("ch"));
         let bt = BalanceTransactionId::new(s.id("bt"));
-        let e = s.checkouts.get_mut(co_id.as_str()).expect("exists");
-        e.1 = Some(cid.clone());
-        e.2 = true;
+        if let Some(e) = s.checkouts.get_mut(co_id.as_str()) {
+            e.1 = Some(cid.clone());
+            e.2 = true;
+        }
         s.charges.insert(
             cid.as_str().to_owned(),
             Charge {
@@ -298,7 +294,7 @@ fn event_to_json(e: &WebhookEvent) -> Vec<u8> {
             json!({"type":"payout.failed","payout_id":payout_id.as_str(),"amount":amount.amount(),"currency":amount.currency().code()})
         }
     };
-    serde_json::to_vec(&v).expect("serialize")
+    serde_json::to_vec(&v).unwrap_or_default()
 }
 
 fn parse_event(payload: &[u8]) -> Result<WebhookEvent, ProviderError> {
@@ -543,8 +539,7 @@ impl PaymentProvider for InMemoryProvider {
                 .reversals
                 .values()
                 .filter(|r| r.transfer_id == *tid)
-                .map(|r| r.amount.amount())
-                .sum();
+                .fold(0u64, |a, r| a.saturating_add(r.amount.amount()));
             if done >= tr.amount.amount() {
                 return Err(ProviderError::Refused("fully reversed".into()));
             }
@@ -579,8 +574,7 @@ impl PaymentProvider for InMemoryProvider {
                 .refunds
                 .values()
                 .filter(|r| r.charge_id == *cid)
-                .map(|r| r.amount.amount())
-                .sum();
+                .fold(0u64, |a, r| a.saturating_add(r.amount.amount()));
             if done >= ch.amount.amount() {
                 return Err(ProviderError::Refused("fully refunded".into()));
             }

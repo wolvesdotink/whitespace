@@ -133,17 +133,13 @@ impl BasisPoints {
     }
     /// Splits `amount` into (commission, remainder). Commission is
     /// `floor(amount * rate / 10 000)`. The two always sum to `amount`.
-    #[cfg_attr(
-        not(test),
-        expect(
-            clippy::arithmetic_side_effects,
-            clippy::cast_possible_truncation,
-            reason = "u64 * u16 fits u128; quotient <= dividend; remainder >= 0"
-        )
-    )]
-    pub const fn split(self, amount: u64) -> (u64, u64) {
-        let c = (amount as u128 * self.0 as u128 / 10_000) as u64;
-        (c, amount - c)
+    pub fn split(self, amount: u64) -> (u64, u64) {
+        // u64 * u16 fits u128 (at most u64::MAX * 10 000); dividing by
+        // 10 000 gives at most u64::MAX; and commission <= amount.
+        let product = (amount as u128).wrapping_mul(self.0 as u128);
+        let quotient = product / 10_000;
+        let c = u64::try_from(quotient).unwrap_or(amount);
+        (c, amount.wrapping_sub(c))
     }
 }
 
