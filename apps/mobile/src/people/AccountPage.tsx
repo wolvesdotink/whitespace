@@ -24,6 +24,7 @@ import { PageHeader } from "../page/PageHeader";
 import { Timeline, type TimelineProps } from "../page/Timeline";
 import { ReportLink } from "../report/ReportLink";
 import type { AccountApi, Post, PublicProfile, ReaderApi, VisitorApi } from "../session/controller";
+import { ShareButton } from "../share/ShareButton";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import type { ImageStore } from "../state/images";
 import { PagedList } from "../state/pagedList";
@@ -99,7 +100,7 @@ export function AccountPage({
     case "error":
       if (api.account === null && state.problem.kind === "sign_in_required") {
         body = <Text>{intl.formatMessage({ id: "visitor.signedInOnly" })}</Text>;
-        other = <VisitorLine />;
+        other = <VisitorLine page={pageHref(handle)} />;
         break;
       }
       body = (
@@ -217,7 +218,13 @@ function VisitorPage({ api, profile }: { api: VisitorApi; profile: PublicProfile
     [posts, intl],
   );
   return (
-    <PostsPage profile={profile} list={list} items={items} images={store} links={<VisitorLine />} />
+    <PostsPage
+      profile={profile}
+      list={list}
+      items={items}
+      images={store}
+      links={<VisitorLine page={pageHref(profile.handle)} />}
+    />
   );
 }
 
@@ -265,6 +272,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
                 postId={post.id}
                 {...(post.kind !== "unverified" && { author: post.author })}
               />
+              {post.kind === "text" && <ShareButton post={post.id} />}
               {!own && <ReportLink postId={post.id} author={author} />}
             </>
           ),
@@ -331,6 +339,7 @@ function PostsPage({
             actions={
               <>
                 {links}
+                <ShareButton handle={profile.handle} />
                 <View style={{ marginStart: "auto" }}>
                   <IconButton
                     icon="refresh"

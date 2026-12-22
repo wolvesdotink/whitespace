@@ -5,6 +5,7 @@ import { postItem } from "../page/lists";
 import { SinglePost } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
+import { ShareButton } from "../share/ShareButton";
 import type { FeedEntry } from "../state/accountStores";
 import type { ImageStore } from "../state/images";
 
@@ -18,7 +19,7 @@ export function PostAbove({ above, images }: { above: FeedEntry; images: ImageSt
   const byline = bylineOf(named, intl, (handle) =>
     linkTo(pageHref(handle, post.kind === "text" ? post.author : undefined)),
   );
-  const item = postItem(post, intl, { byline });
+  const item = postItem(post, intl, { byline, menu: <ShareButton post={post.id} /> });
   return item.kind === "text" || item.kind === "post" ? (
     <SinglePost item={item} images={images} />
   ) : (
