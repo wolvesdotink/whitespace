@@ -42,10 +42,7 @@ export class CleanFile {
      */
     get durationMillis() {
         const ret = wasm.cleanfile_durationMillis(this.__wbg_ptr);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
-        }
-        return ret[0];
+        return ret;
     }
     /**
      * Its size in bytes.

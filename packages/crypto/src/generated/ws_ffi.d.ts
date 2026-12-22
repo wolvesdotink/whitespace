@@ -812,7 +812,7 @@ export interface InitOutput {
     readonly cleanSound: (a: any) => [number, number, number];
     readonly cleanVideo: (a: any, b: number) => [number, number, number];
     readonly cleanfile_contentIdText: (a: number) => [number, number];
-    readonly cleanfile_durationMillis: (a: number) => [number, number, number];
+    readonly cleanfile_durationMillis: (a: number) => number;
     readonly cleanfile_size: (a: number) => number;
     readonly cleanvideo_file: (a: number) => number;
     readonly cleanvideo_hasSound: (a: number) => number;
