@@ -612,7 +612,7 @@ The crate refuses the unsafe-by-accident cases itself:
 
 `crates/ws-native` is the library the phone app loads. It carries the interface that [UniFFI](https://mozilla.github.io/uniffi-rs/) makes of `ws-ffi` under the feature `uniffi`, and the storage below. `src/generated/native` is the TypeScript that `uniffi-bindgen-react-native` generates from the built library, and `src/nativeModule.ts` gives it the shape of the WebAssembly module. `@ubjs/react-native`, which the app must list itself, opens the library on a phone. The bindings compare a checksum of each function with the library when they load, and throw if the two do not fit.
 
-Metro takes `src/load.native.ts` for `src/load.ts` on iOS and Android, by the field `react-native` of `package.json`, so a phone's bundle has no WebAssembly in it. The phone builds have no staff key, no account export and no clean copy yet: those calls fail with `unexpected`, and a clean copy with `not_written`.
+Metro takes `src/load.native.ts` for `src/load.ts` on iOS and Android, by the field `react-native` of `package.json`, so a phone's bundle has no WebAssembly in it. The phone builds have no staff key and no clean copy of a video yet: a staff call fails with `unexpected`, and a clean copy with `not_written`.
 
 `apps/mobile/scripts/build-native.sh ios` or `android` builds the library, before `pod install` or Gradle. `pnpm --filter @whitespace/crypto test:native` builds it for this machine and runs the unit tests against it, with the bindings of the phone app over `@ubjs/node`.
 
