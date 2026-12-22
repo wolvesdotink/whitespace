@@ -230,7 +230,7 @@ Times that come out are checked against the same range before they get the brand
 
 ### Storage
 
-`SecretStore` is the interface for storing the account record and the viewer state on the device, under the names `account` and `viewer-state`: `get`, `set` and `delete` of bytes, and `replace(name, expected, next)`, which writes `next` only if the current value is byte for byte `expected` (`null` for no value) and resolves whether it did. The account helpers use only `get` and `replace`. An implementation must guarantee:
+`SecretStore` is the interface for storing the account record and the viewer state on the device, under the names `account` and `viewer-state`: `get`, `set` and `delete` of bytes, and `replace(name, expected, next)`, which writes `next` only if the current value is byte for byte `expected` (`null` for no value) and resolves whether it did. The account helpers use only `get` and `replace`, and `forgetRootKey` where a store has it (see "Storage on a phone"). An implementation must guarantee:
 
 - Atomicity: each call acts on one name in one step, also across tabs or processes that share the storage. Each `replace` compares against the value present at its own atomic write point.
 - Durability: a persistent implementation must retain a completed change across restart and return it on a later read unless another operation has changed the value.
@@ -685,19 +685,19 @@ uniffi-bindgen-react-native generate jsi2 bindings --library --lib-name ws_nativ
 
 Two storage keys live in the Keychain, or in the app's folder wrapped by the Android Keystore. One seals the root key, the other the device key and the files. The app's module `modules/vault` reads them and hands them to the library, and no JavaScript function returns them. The files are in a folder that no backup takes.
 
-- `vault.forgetRootKey()` deletes the storage key of the root key and makes a new one. After it no copy of the sealed root key opens, also none that the flash still holds, and the device key works on. The caller first writes the account record without its root key.
+- `forgetRootKey` of the account helpers also ends the storage key of the root key: once the record is written without the root key, it calls `forgetRootKey` of the store, which has `vault.forgetRootKey()` delete that storage key and make a new one. After it no copy of the sealed root key opens, also none that the flash still holds, and the device key works on. If the app ends between the two, `readAccountRecord`, which a start calls first, has the store do it then. A small file marks that it is due, so a start with nothing to do makes no key. The store acts only if the record is still the one that was read, so it never ends the root key of an account made meanwhile. A store on the web has no such call.
 - The iOS Keychain keeps items after the app is deleted. The files go with the app, so what stays are two random keys that open nothing, and the next installation replaces them. The next person on that phone finds no account.
 - A locked phone makes the store reject. Nothing is then taken for missing or damaged.
 
 ### What a script in the app reaches
 
-A script that runs in the app, such as a hostile npm package, can sign and seal with a handle while the app runs, and can open the sealed forms again as handles. It gets no secret bytes from any function of this package. But `@ubjs/react-native` gives JavaScript a way to call any C symbol of the library with arguments it chooses, and so to read the memory of the process, where a live key is. So against a script written for this app the seal is a hurdle and not a wall, as on the web.
+A script that runs in the app, such as a hostile npm package, can sign and seal with a handle while the app runs, and can open the sealed forms again as handles. Of the secret keys it gets the bytes only of a root key that the device still holds or that the person just typed, as the words of `RootKey.phrase()`. But `@ubjs/react-native` gives JavaScript a way to call any C symbol of the library with arguments it chooses, and so to read the memory of the process, where a live key is. So against a script written for this app the seal is a hurdle and not a wall, as on the web.
 
 ### Decisions
 
 - UniFFI with the player `@ubjs/react-native`, which works with React Native 0.88 and Expo SDK 58 on both platforms. Rejected: the C++ that the same generator writes for each library, which would close the way to the memory above, for over ten thousand generated lines to build in both apps; an Expo module over a C interface of our own, which would repeat the interface by hand.
 - The attributes of UniFFI are in `ws-ffi`, behind the feature. What its macros expand to is unsafe code, to which rustc does not apply `unsafe_code = "forbid"`, so the rule stays as it is. The one hand-written unsafe entry is in `ws-native`, which cannot inherit the workspace's lints and denies unsafe code outside it. Rejected: wrappers for each type in `ws-native`, which would repeat the interface.
-- `exportForDeviceStorage` returns sealed bytes on a phone, so the account record and `SecretStore` stay as they are. Rejected: a store that keeps the keys apart from the record in native code, which would split one atomic write in two.
+- `exportForDeviceStorage` returns sealed bytes on a phone, so the account record is the same on the web and on a phone. Rejected: a store that keeps the keys apart from the record in native code, which would split one atomic write in two.
 - One storage key for the root key and one for the rest, so the root key can go alone. Rejected: one key for all, under which a deleted root key could be restored from an old copy of the file.
 - Files under a key of the Keychain. Rejected: the record itself in the Keychain, which outlives the app and would give the next person on the phone the last one's account.
 

@@ -307,6 +307,11 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_native_fn_func_read_phrase": {
+      args: [FfiType.RustBuffer],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_native_fn_func_seal_root_key": {
       args: [FfiType.Handle],
       ret: FfiType.RustBuffer,
@@ -325,6 +330,11 @@ const DEFINITIONS = {
     "uniffi_ws_native_fn_func_write_file": {
       args: [FfiType.RustBuffer, FfiType.RustBuffer],
       ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_func_write_phrase": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
     "uniffi_ws_native_fn_method_failure_uniffi_trait_display": {
@@ -372,6 +382,11 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_native_checksum_func_read_phrase": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_native_checksum_func_seal_root_key": {
       args: [],
       ret: FfiType.UInt16,
@@ -388,6 +403,11 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_native_checksum_func_write_file": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_native_checksum_func_write_phrase": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -475,10 +495,12 @@ interface NativeModuleInterface {
     uniffi_ws_native_fn_func_open_session(sealed: Uint8Array, hubRootKey: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_native_fn_func_random_bytes(uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_read_file(name: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_native_fn_func_read_phrase(phrase: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_seal_root_key(key: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_seal_session(session: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_sign_post(session: bigint, draft: Uint8Array, manifest: Uint8Array, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_write_file(name: Uint8Array, content: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_native_fn_func_write_phrase(key: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_method_failure_uniffi_trait_display(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     ffi_ws_native_uniffi_contract_version(): number;
     uniffi_ws_native_checksum_func_error_codes(): number;
@@ -488,10 +510,12 @@ interface NativeModuleInterface {
     uniffi_ws_native_checksum_func_open_session(): number;
     uniffi_ws_native_checksum_func_random_bytes(): number;
     uniffi_ws_native_checksum_func_read_file(): number;
+    uniffi_ws_native_checksum_func_read_phrase(): number;
     uniffi_ws_native_checksum_func_seal_root_key(): number;
     uniffi_ws_native_checksum_func_seal_session(): number;
     uniffi_ws_native_checksum_func_sign_post(): number;
     uniffi_ws_native_checksum_func_write_file(): number;
+    uniffi_ws_native_checksum_func_write_phrase(): number;
     // Codegen call sites use these via `nativeModule().rustbuffer_alloc(...)`
     // and `nativeModule().rustbuffer_free(...)`. The runtime's registered
     // module exposes them as method properties.

@@ -54,7 +54,11 @@ export type Module = Calls<
     | "errorCodes"
   >
 > & {
-  readonly RootKey: Calls<Pick<typeof wasm.RootKey, "generate" | "restore">>;
+  readonly RootKey: Calls<Pick<typeof wasm.RootKey, "generate" | "restore" | "fromPhrase">>;
+  /** What `RootKey.fromPhrase` throws. */
+  readonly PhraseFault: Pick<typeof wasm.PhraseFault, "prototype"> & {
+    [Symbol.hasInstance](value: unknown): boolean;
+  };
   readonly Session: Calls<Pick<typeof wasm.Session, "generate" | "restore">>;
   readonly StaffKey: Calls<Pick<typeof wasm.StaffKey, "generate" | "restore">>;
   readonly ExportRequest: Calls<Pick<typeof wasm.ExportRequest, "generate">>;
@@ -1433,6 +1437,10 @@ export class ExportRequest {
   }
 }
 
+function isPhraseFault(module: Module, thrown: unknown): thrown is wasm.PhraseFault {
+  return thrown instanceof module.PhraseFault;
+}
+
 /** The loaded client core. Get it from `loadCrypto()`. */
 export class WhitespaceCrypto {
   #module: Module;
@@ -1474,7 +1482,7 @@ export class WhitespaceCrypto {
       const key = this.#module.RootKey.fromPhrase(phrase);
       return { ok: true, rootKey: new RootKey(token, key) };
     } catch (thrown: unknown) {
-      if (!(thrown instanceof this.#module.PhraseFault)) throw new CryptoError("unexpected");
+      if (!isPhraseFault(this.#module, thrown)) throw new CryptoError("unexpected");
       const { kind, position } = thrown;
       thrown.free();
       if (position !== undefined) return { ok: false, fault: { kind: "wrong_word", position } };

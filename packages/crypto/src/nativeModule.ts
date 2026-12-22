@@ -52,6 +52,7 @@ function rootKey(key: native.RootKey): wasm.RootKey {
       verifyingKey: () => key.verifyingKey(),
       keyId: () => key.keyId(),
       reservationBody: () => key.reservationBody(),
+      phrase: () => native.writePhrase(key),
       exportForDeviceStorage: () => run(() => native.sealRootKey(key)),
       certifyDevice: (account: Uint8Array, device: Uint8Array, at: number) =>
         run(() => key.certifyDevice(account, device, BigInt(at))),
@@ -70,6 +71,30 @@ class Owned {
   [Symbol.dispose](): void {
     this.free();
   }
+}
+
+class PhraseFault extends Owned implements wasm.PhraseFault {
+  readonly kind: string;
+  readonly position: number | undefined;
+
+  constructor(fault: native.PhraseFault) {
+    super();
+    const kinds = {
+      [native.PhraseFault_Tags.WrongWord]: "wrong_word",
+      [native.PhraseFault_Tags.WrongCount]: "wrong_count",
+      [native.PhraseFault_Tags.WrongChecksum]: "wrong_checksum",
+    };
+    this.kind = kinds[fault.tag];
+    this.position =
+      fault.tag === native.PhraseFault_Tags.WrongWord ? fault.inner.position : undefined;
+  }
+}
+
+function fromPhrase(phrase: string): wasm.RootKey {
+  const { key, fault } = native.readPhrase(phrase);
+  if (fault !== undefined) throw new PhraseFault(fault);
+  if (key === undefined) throw new Error("unexpected");
+  return rootKey(key);
 }
 
 class PostDraft extends Owned implements wasm.PostDraft {
@@ -333,7 +358,9 @@ export const nativeModule: Module = {
   RootKey: {
     generate: () => rootKey(run(() => native.RootKey.generate())),
     restore: (sealed) => rootKey(run(() => native.openRootKey(sealed))),
+    fromPhrase,
   },
+  PhraseFault,
   Session: {
     generate: (account, hub) => session(run(() => native.Session.generate(account, hub))),
     restore: (hub, sealed) => session(run(() => native.openSession(sealed, hub))),

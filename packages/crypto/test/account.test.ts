@@ -732,6 +732,33 @@ describe("forgetting the root key", () => {
     expect(await store.get("account")).toBeNull();
   });
 
+  test("has the store forget after the record, and again at a start that finds it undone", async () => {
+    const inner = new MemorySecretStore();
+    const asked: (string | undefined)[] = [];
+    let crash = true;
+    const store: SecretStore = {
+      get: (name) => inner.get(name),
+      set: (name, value) => inner.set(name, value),
+      delete: (name) => inner.delete(name),
+      replace: (name, expected, next) => inner.replace(name, expected, next),
+      forgetRootKey: async (expected) => {
+        // What the slot holds now, read past this store.
+        expect(expected).toEqual(await inner.get("account"));
+        asked.push((await readAccountRecord(inner))?.rootKey);
+        if (crash) throw new Error("the app ended");
+      },
+    };
+    const { record } = acknowledged(
+      await createAccount(crypto, options(store, fakeHub(["ack"]).fetch)),
+    );
+    await readAccountRecord(store);
+    expect(asked).toEqual([]);
+    await expect(forgetRootKey(crypto, store, record)).rejects.toThrow("the app ended");
+    crash = false;
+    expect(await readAccountRecord(store)).toMatchObject({ rootKey: "phrase_only" });
+    expect(asked).toEqual(["phrase_only", "phrase_only"]);
+  });
+
   test("does nothing to a creation the hub has not acknowledged", async () => {
     const { store, bytes } = await lostRecord();
     const record = await readAccountRecord(store);

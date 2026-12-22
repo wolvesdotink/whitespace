@@ -6,12 +6,12 @@
 import nativeModule from "./ws_native-ffi";
 import { type UniffiRustFutureContinuationCallback, type UniffiForeignFutureDroppedCallback, type UniffiForeignFutureDroppedCallbackStruct, uniffiFinalizationRegistry,
 } from "./ws_native-ffi";
-import { type PostDraft, type RootKeyLike, type SessionLike, type SignedPost,
+import { type PostDraft, type RootKeyLike, type SessionLike, type SignedPost, PhraseFault,
 } from "./ws_ffi";
-import { type FfiConverter, type UniffiByteArray, type UniffiGcObject, type UniffiHandle, type UniffiObjectFactory, FfiConverterArray, FfiConverterObject, FfiConverterObjectAsError, FfiConverterOptional, FfiConverterUInt16, FfiConverterUInt64, FfiConverterUint8Array, RustBuffer, UniffiAbstractObject, UniffiInternalError, UniffiRustCaller, UniffiThrownObject, destructorGuardSymbol, pointerLiteralSymbol, uniffiCreateFfiConverterString, uniffiTypeNameSymbol,
+import { type Cursor as UniffiCursor, type FfiConverter, type UniffiByteArray, type UniffiGcObject, type UniffiHandle, type UniffiObjectFactory, AbstractFfiConverterByteArray, FfiConverterArray, FfiConverterObject, FfiConverterObjectAsError, FfiConverterOptional, FfiConverterUInt16, FfiConverterUInt64, FfiConverterUint8Array, RustBuffer, UniffiAbstractObject, UniffiInternalError, UniffiRustCaller, UniffiThrownObject, destructorGuardSymbol, pointerLiteralSymbol, uniffiCreateFfiConverterString, uniffiCreateRecord, uniffiTypeNameSymbol,
 } from "@ubjs/core";
 import uniffiWsFfiModule from "./ws_ffi";
-const { FfiConverterTypePostDraft, FfiConverterTypeRootKey, FfiConverterTypeSession, FfiConverterTypeSignedPost } = uniffiWsFfiModule.converters;
+const { FfiConverterTypePhraseFault, FfiConverterTypePostDraft, FfiConverterTypeRootKey, FfiConverterTypeSession, FfiConverterTypeSignedPost } = uniffiWsFfiModule.converters;
 const uniffiCaller = new UniffiRustCaller(() => ({ code: 0 }));
 
 const uniffiIsDebug =
@@ -144,6 +144,25 @@ export function readFile(name: string): Uint8Array | undefined /*throws*/ {
     }
 
 /**
+ * [`RootKey::from_phrase`]. The buffer that held the phrase is wiped.
+ */
+export function readPhrase(phrase: string): PhraseReading {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_func_read_phrase(
+        FfiConverterString.lower(phrase, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypePhraseReading.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
  * The stored form of a root key, sealed for this device.
  */
 export function sealRootKey(key: RootKeyLike): Uint8Array /*throws*/ {
@@ -221,6 +240,79 @@ export function writeFile(name: string, content: Uint8Array | undefined): void /
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
     );
     }
+
+/**
+ * [`RootKey::phrase`] in ASCII. Bytes, so that JavaScript can wipe its copy;
+ * UniFFI frees the buffer they cross in without a wipe.
+ */
+export function writePhrase(key: RootKeyLike): Uint8Array {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_func_write_phrase(
+        FfiConverterTypeRootKey.lower(key, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
+ * What a text is as a recovery phrase: exactly one of the two is set. Not a
+ * `Result`, for the reason [`Failure`] gives.
+ */
+export type PhraseReading = {
+    /**
+     * The root key of the phrase.
+     */
+    key?: RootKeyLike,
+    /**
+     * Why the text is no phrase.
+     */
+    fault?: PhraseFault
+}
+
+/**
+ * Generated factory for {@link PhraseReading} record objects.
+ */
+export const PhraseReading = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<PhraseReading, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<PhraseReading>,
+    });
+})();
+
+const FfiConverterTypePhraseReading = (() => {
+    type TypeName = PhraseReading;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                key: FfiConverterOptionalTypeRootKey.readFromCursor(c), 
+                fault: FfiConverterOptionalTypePhraseFault.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterOptionalTypeRootKey.writeIntoCursor(value.key, c);
+            FfiConverterOptionalTypePhraseFault.writeIntoCursor(value.fault, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterOptionalTypeRootKey.allocationSize(value.key) +
+             FfiConverterOptionalTypePhraseFault.allocationSize(value.fault);
+            
+        }
+    };
+    return new FFIConverter();
+})();
 
 export type FailureLike = Failure;
 
@@ -402,6 +494,12 @@ const stringConverter = (() => {
 })();
 const FfiConverterString = uniffiCreateFfiConverterString(stringConverter);
 
+// FfiConverter for RootKeyLike | undefined
+const FfiConverterOptionalTypeRootKey = new FfiConverterOptional(FfiConverterTypeRootKey);
+
+// FfiConverter for PhraseFault | undefined
+const FfiConverterOptionalTypePhraseFault = new FfiConverterOptional(FfiConverterTypePhraseFault);
+
 // FfiConverter for Array<string>
 const FfiConverterSequenceString = new FfiConverterArray(FfiConverterString);
 
@@ -451,6 +549,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_native_checksum_func_read_file() !== 4930) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_read_file");
     }
+    if (nativeModule().uniffi_ws_native_checksum_func_read_phrase() !== 31106) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_read_phrase");
+    }
     if (nativeModule().uniffi_ws_native_checksum_func_seal_root_key() !== 29839) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_seal_root_key");
     }
@@ -463,6 +564,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_native_checksum_func_write_file() !== 5775) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_write_file");
     }
+    if (nativeModule().uniffi_ws_native_checksum_func_write_phrase() !== 21936) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_write_phrase");
+    }
 
     }
 
@@ -471,5 +575,6 @@ export default Object.freeze({
   converters: {
     FfiConverterTypeFailure,
     FfiConverterTypeFailure__as_error,
+    FfiConverterTypePhraseReading,
   }
 });
