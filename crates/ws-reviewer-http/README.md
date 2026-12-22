@@ -24,9 +24,10 @@ German and English come first. French, Italian, Spanish and Polish are, after Ge
 
 ### A real run
 
-Start a server that has the model, then:
+Start a server that has the model, on the hardware it would run on and with nothing else running there, or the times say nothing. Then:
 
 ```sh
+mkdir -p crates/ws-reviewer-http/results
 WS_REVIEWER_URL=http://127.0.0.1:8000 WS_REVIEWER_MODEL=name cargo run -p ws-reviewer-http --example benchmark -- all crates/ws-reviewer-http/results/name.json "file, its sha256, licence, server version, hardware"
 ```
 

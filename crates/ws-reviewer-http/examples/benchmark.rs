@@ -8,6 +8,7 @@
     reason = "a command that prints its result to the terminal"
 )]
 
+use std::io::Write as _;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -375,6 +376,8 @@ async fn main() -> Result<ExitCode, Error> {
     let reviewer = HttpReviewer::new(&setting("WS_REVIEWER_URL")?, &model, token.as_deref())?;
 
     let entries = corpus()?;
+    // Opened first, so that a path that cannot be written costs no run.
+    let mut out = std::fs::File::create(out)?;
     let mut answers = Vec::new();
     for entry in &entries {
         if held_back.is_none_or(|held_back| held_back == entry.held_back()) {
@@ -401,7 +404,7 @@ async fn main() -> Result<ExitCode, Error> {
         "model": model, "note": note, "part": part,
         "outside_limits": over, "groups": groups, "answers": answers,
     });
-    std::fs::write(out, format!("{result}\n"))?;
+    writeln!(out, "{result}")?;
     Ok(ExitCode::from(u8::from(!over.is_empty())))
 }
 
