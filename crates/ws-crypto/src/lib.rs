@@ -148,6 +148,7 @@ mod error;
 mod hash;
 mod kdf;
 mod kem;
+mod mac;
 mod rng;
 mod sign;
 
@@ -162,6 +163,7 @@ pub use kem::{
     DecapsulationKey, EncapsulationKey, KEM_SEED_LEN, KemAlgorithm, KemCiphertext,
     SHARED_SECRET_LEN, SharedSecret,
 };
+pub use mac::keyed_hash_matches;
 pub use rng::random_bytes;
 pub use sign::{
     MAX_CONTEXT_LEN, SIGNING_SEED_LEN, Signature, SignatureAlgorithm, SigningContext, SigningKey,

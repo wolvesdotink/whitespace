@@ -241,6 +241,7 @@ async fn an_export_of_a_process_whose_configuration_is_not_active_is_refused(poo
         pool.clone(),
         earlier.audience,
         media_key,
+        hub::franking_keys(),
         directory,
     );
     let app = ws_api::app(&registry, state, ws_api::config::Limits::default())

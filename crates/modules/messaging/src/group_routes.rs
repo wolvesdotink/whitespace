@@ -168,6 +168,12 @@ pub struct QueueEntry {
     /// Who sent it, for a `message` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sender: Option<MessageSender>,
+    /// The hub's tag, 64 hex digits, for a `message` only. It covers
+    /// `sender`, `group_id` and `received_at` as they stand here, and the
+    /// epoch and the commitment in `data` (messaging section 12.2). The
+    /// device keeps all of them to be able to report the message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
     /// The MLS message in base64url without padding. For `device_revoked` the
     /// 32 bytes of the id of the device key, and for `account_deleted` the 16
     /// bytes of the account id, in the same encoding.
@@ -399,6 +405,7 @@ async fn read_queue(
             account: hex(&account),
             device_key_id: hex(&device),
         }),
+        tag: entry.tag.as_deref().map(hex),
         data: URL_SAFE_NO_PAD.encode(&entry.data),
     });
     Ok(Json(QueuePage {

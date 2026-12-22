@@ -1,5 +1,5 @@
 {
-  "about": "Test vectors of the Whitespace messaging protocol, version 1: the MLS key certificate (docs/protocol/messaging.md, section 5.2), and the application data of a message with its franking commitment (sections 9 and 12.2).",
+  "about": "Test vectors of the Whitespace messaging protocol, version 1: the MLS key certificate (docs/protocol/messaging.md, section 5.2), the application data of a message with its franking commitment (sections 9 and 12.2), and the hub's tag on a message, with the check of a report (sections 12.2 and 12.4).",
   "accounts": {
     "account": "acacacacacacacacacacacacacacacac",
     "other-account": "bdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbd"
@@ -413,5 +413,137 @@
       "name": "other-opening-key"
     }
   ],
-  "regenerate": "WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test messaging_vectors"
+  "regenerate": "WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test messaging_vectors",
+  "tags": [
+    {
+      "epoch": 1108152157446,
+      "franking_key": "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+      "group_id": "6767676767676767676767676767676767676767676767676767676767676767",
+      "matches": true,
+      "name": "tag",
+      "opening_key": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "plaintext": "6120706c61696e74657874206f662073656374696f6e20392e31",
+      "received_at": 1800000000,
+      "sender_account": "acacacacacacacacacacacacacacacac",
+      "sender_device_key_id": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+      "tag": "ca916b3a4738b4a14244935b03047a4eaf63e5b755fe4ed99be112982c1d0376"
+    },
+    {
+      "epoch": 1108152157446,
+      "franking_key": "f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5",
+      "group_id": "6767676767676767676767676767676767676767676767676767676767676767",
+      "matches": false,
+      "name": "other-franking_key",
+      "opening_key": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "plaintext": "6120706c61696e74657874206f662073656374696f6e20392e31",
+      "received_at": 1800000000,
+      "sender_account": "acacacacacacacacacacacacacacacac",
+      "sender_device_key_id": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+      "tag": "ca916b3a4738b4a14244935b03047a4eaf63e5b755fe4ed99be112982c1d0376"
+    },
+    {
+      "epoch": 1108152157446,
+      "franking_key": "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+      "group_id": "6767676767676767676767676767676767676767676767676767676767676767",
+      "matches": false,
+      "name": "other-sender_account",
+      "opening_key": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "plaintext": "6120706c61696e74657874206f662073656374696f6e20392e31",
+      "received_at": 1800000000,
+      "sender_account": "bdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbd",
+      "sender_device_key_id": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+      "tag": "ca916b3a4738b4a14244935b03047a4eaf63e5b755fe4ed99be112982c1d0376"
+    },
+    {
+      "epoch": 1108152157446,
+      "franking_key": "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+      "group_id": "6767676767676767676767676767676767676767676767676767676767676767",
+      "matches": false,
+      "name": "other-sender_device_key_id",
+      "opening_key": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "plaintext": "6120706c61696e74657874206f662073656374696f6e20392e31",
+      "received_at": 1800000000,
+      "sender_account": "acacacacacacacacacacacacacacacac",
+      "sender_device_key_id": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
+      "tag": "ca916b3a4738b4a14244935b03047a4eaf63e5b755fe4ed99be112982c1d0376"
+    },
+    {
+      "epoch": 1108152157446,
+      "franking_key": "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+      "group_id": "6868686868686868686868686868686868686868686868686868686868686868",
+      "matches": false,
+      "name": "other-group_id",
+      "opening_key": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "plaintext": "6120706c61696e74657874206f662073656374696f6e20392e31",
+      "received_at": 1800000000,
+      "sender_account": "acacacacacacacacacacacacacacacac",
+      "sender_device_key_id": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+      "tag": "ca916b3a4738b4a14244935b03047a4eaf63e5b755fe4ed99be112982c1d0376"
+    },
+    {
+      "epoch": 1108152157447,
+      "franking_key": "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+      "group_id": "6767676767676767676767676767676767676767676767676767676767676767",
+      "matches": false,
+      "name": "other-epoch",
+      "opening_key": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "plaintext": "6120706c61696e74657874206f662073656374696f6e20392e31",
+      "received_at": 1800000000,
+      "sender_account": "acacacacacacacacacacacacacacacac",
+      "sender_device_key_id": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+      "tag": "ca916b3a4738b4a14244935b03047a4eaf63e5b755fe4ed99be112982c1d0376"
+    },
+    {
+      "epoch": 1108152157446,
+      "franking_key": "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+      "group_id": "6767676767676767676767676767676767676767676767676767676767676767",
+      "matches": false,
+      "name": "other-received_at",
+      "opening_key": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "plaintext": "6120706c61696e74657874206f662073656374696f6e20392e31",
+      "received_at": 1800000001,
+      "sender_account": "acacacacacacacacacacacacacacacac",
+      "sender_device_key_id": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+      "tag": "ca916b3a4738b4a14244935b03047a4eaf63e5b755fe4ed99be112982c1d0376"
+    },
+    {
+      "epoch": 1108152157446,
+      "franking_key": "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+      "group_id": "6767676767676767676767676767676767676767676767676767676767676767",
+      "matches": false,
+      "name": "other-opening_key",
+      "opening_key": "6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c",
+      "plaintext": "6120706c61696e74657874206f662073656374696f6e20392e31",
+      "received_at": 1800000000,
+      "sender_account": "acacacacacacacacacacacacacacacac",
+      "sender_device_key_id": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+      "tag": "ca916b3a4738b4a14244935b03047a4eaf63e5b755fe4ed99be112982c1d0376"
+    },
+    {
+      "epoch": 1108152157446,
+      "franking_key": "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+      "group_id": "6767676767676767676767676767676767676767676767676767676767676767",
+      "matches": false,
+      "name": "other-plaintext",
+      "opening_key": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "plaintext": "616e6f7468657220706c61696e74657874",
+      "received_at": 1800000000,
+      "sender_account": "acacacacacacacacacacacacacacacac",
+      "sender_device_key_id": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+      "tag": "ca916b3a4738b4a14244935b03047a4eaf63e5b755fe4ed99be112982c1d0376"
+    },
+    {
+      "epoch": 1108152157446,
+      "franking_key": "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+      "group_id": "6767676767676767676767676767676767676767676767676767676767676767",
+      "matches": false,
+      "name": "other-tag",
+      "opening_key": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "plaintext": "6120706c61696e74657874206f662073656374696f6e20392e31",
+      "received_at": 1800000000,
+      "sender_account": "acacacacacacacacacacacacacacacac",
+      "sender_device_key_id": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+      "tag": "946d5f6543cc5e20ee1f89360e378ef4e43aeb6f68cb5e489bd99f36397471fc"
+    }
+  ]
 }

@@ -440,6 +440,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
             pool.clone(),
             audience,
             started.media_key,
+            ws_api::FrankingKeys::new(ws_crypto::SymmetricKey::generate()?, Vec::new()),
             started.directory,
         ),
         stored.media.clone(),

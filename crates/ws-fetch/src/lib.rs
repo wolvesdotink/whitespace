@@ -1,8 +1,9 @@
-//! HTTPS between a hub and its storage nodes: the guarded fetcher for a
-//! node's address, and [`HubClient`], the way back from a node to the hub
+//! HTTPS for a hub and its storage nodes: the guarded fetcher for an address
+//! a stranger named, and [`HubClient`], the way back from a node to the hub
 //! its operator named.
 //!
-//! The hub fetches from an address a stranger chose. [`Fetcher::fetch`]
+//! The hub fetches from a storage node or an organisation's website, whose
+//! address a stranger chose. [`Fetcher::fetch`]
 //! makes one `GET` or `POST` under the rules of
 //! `docs/decisions/0005-connect-a-node.md`, "Fetcher rules for the hub":
 //! [`check_address`] takes only `https`, a DNS name and port 443, every
@@ -10,6 +11,7 @@
 //! goes to a checked address, TLS verifies the name, no redirect is
 //! followed, and size, time and [`Slots`] are bounded.
 //!
+//! The organisations module checks a website with the fetcher.
 //! [`check_node`] runs the hub's check of a node through it at connect
 //! time, and [`confirm_provider`] the daily one after. The media module
 //! calls both. It will also fetch objects from a connected node and deliver

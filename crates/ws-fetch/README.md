@@ -1,8 +1,8 @@
 # ws-fetch
 
-HTTPS between a hub and its storage nodes: the guarded fetcher for a node's address, the check of a node before the hub connects it, and `HubClient`, a node's client for its hub.
+HTTPS for a hub and its storage nodes: the guarded fetcher for an address a stranger named, the check of a node before the hub connects it, and `HubClient`, a node's client for its hub.
 
-The hub fetches from an address a stranger chose; this crate makes one request under the rules of [decision 0005](../../docs/decisions/0005-connect-a-node.md), "Fetcher rules for the hub", and gives the caller the status, the media type and a body no longer than the caller allowed, or a refusal. The media module checks nodes with it, and will fetch objects from a connected node and deliver leases with it.
+The hub fetches from an address a stranger chose; this crate makes one request under the rules of [decision 0005](../../docs/decisions/0005-connect-a-node.md), "Fetcher rules for the hub", and gives the caller the status, the media type and a body no longer than the caller allowed, or a refusal. The organisations module checks an organisation's website with it. The media module checks nodes with it, and will fetch objects from a connected node and deliver leases with it.
 
 ## Use
 
@@ -20,7 +20,7 @@ The hub fetches from an address a stranger chose; this crate makes one request u
 2. **Range** (`src/ranges.rs`). Every address the name resolves to must be global unicast, and there are at most 32. For IPv6 everything outside `2000::/3` is refused, which covers the forms that embed an IPv4 address. The name is resolved as an absolute one, so the hub's own search domains do not apply.
 3. **Connection** (`src/request.rs`). A new one per request, to an address that was checked, on port 443, with TLS 1.3 against the system's roots. The addresses are tried in order; each gets an equal share of the connect time that is left, so one that never answers does not keep the next from being tried.
 4. **Request**. `GET` without a body, or `POST` with at most a lease batch. Of the caller's headers only `Content-Type` and `Whitespace-Grant` are taken. The path follows the syntax of a base URL's path.
-5. **Answer**. A redirect is returned, not followed. An answer with a content or transfer coding other than `identity` and `chunked` is refused, and so is one over the caller's cap, before its body if it declares its length. The head is at most 16 KiB and 64 headers.
+5. **Answer**. A redirect is returned, not followed. An answer with a content or transfer coding other than `identity` and `chunked` is refused, and so is one over the caller's cap, before its body if it declares its length; that refusal carries the status, because an error page is often larger than the file asked for. The head is at most 16 KiB and 64 headers.
 6. **Times**. 10 seconds to resolve, connect and shake hands; 10 for the head, after the time the request body takes at 1 Mbit/s; 30 without a received byte; and the caller's total deadline over all of it.
 7. **Slots** (`src/slots.rs`). A bound in total and one per DNS name. A request waits up to 5 seconds for a slot. The bound per account is the caller's.
 

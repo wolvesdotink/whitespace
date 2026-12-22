@@ -731,6 +731,19 @@ export const organisationProblemCodes = [
   "invitation_not_found",
   "invalid_role",
   "last_owner",
+  "invalid_legal_entity",
+  "invalid_legal_address",
+  "invalid_legal_contact",
+  "invalid_website",
+  "legal_notice_missing",
+  "website_missing",
+  "website_changed",
+  "website_unreachable",
+  "website_redirects",
+  "website_file_missing",
+  "website_file_too_large",
+  "website_file_wrong",
+  "website_check_busy",
 ] as const;
 
 /** A `code` of the organisations module, for `/organisations/...`. */
