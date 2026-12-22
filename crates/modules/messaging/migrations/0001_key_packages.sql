@@ -21,18 +21,16 @@ CREATE TABLE messaging.key_packages (
     CONSTRAINT key_packages_device_key_id_len CHECK (length(device_key_id) = 32)
 );
 
--- Fetching: find unconsumed, unexpired packages of a target account,
--- grouped by device, preferring regular over last-resort.
-CREATE INDEX key_packages_fetch
-    ON messaging.key_packages (account, device_key_id, last_resort)
+-- The rows of an account: its devices, the owner's count, the limits, the
+-- cleanup of a publish and the erasure.
+CREATE INDEX key_packages_account ON messaging.key_packages (account);
+
+-- The next package of a device to hand out, the oldest first.
+CREATE INDEX key_packages_next
+    ON messaging.key_packages (device_key_id, published_at, id)
     WHERE NOT consumed;
 
 -- One unconsumed last-resort per device: a new one replaces the old.
 CREATE UNIQUE INDEX key_packages_one_last_resort
     ON messaging.key_packages (device_key_id)
     WHERE last_resort AND NOT consumed;
-
--- Counting unconsumed regular packages per device.
-CREATE INDEX key_packages_device_count
-    ON messaging.key_packages (device_key_id)
-    WHERE NOT consumed AND NOT last_resort;

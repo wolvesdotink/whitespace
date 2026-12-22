@@ -1,372 +1,391 @@
-//! Key package storage.
+//! The module's records: the key packages of each device.
+//!
+//! Each route is one call into this store, and each call is one
+//! transaction at `READ COMMITTED`.
 //!
 //! # Lock order
 //!
-//! 1. Account standings (shared, through `AccountStanding::lock_standing`).
-//! 2. Key package rows, through the unique constraint on insert and
-//!    `FOR UPDATE SKIP LOCKED` on fetch.
-//!
-//! The erasure handler deletes by account; two concurrent erasures of
-//! different accounts never contend.
+//! 1. Account standing, shared, through `AccountStanding::lock_standing`:
+//!    the caller's, and on a fetch the target's in the same call.
+//! 2. The caller's device key, shared, through
+//!    `KeyDirectory::lock_device_key`: publish.
+//! 3. The account's advisory lock, see [`lock_account`]: publish, delete.
+//! 4. Rows. Publish and delete wait for a row only while a fetch holds it.
+//!    A fetch skips locked rows, so it never waits here.
 
-use sqlx::{PgPool, Postgres, Transaction};
-use ws_core::AccountStanding;
-use ws_protocol::{AccountId, KeyId};
+use sqlx::{PgConnection, Postgres, Transaction};
+use ws_core::{AppState, KeyDirectory, Standing};
+use ws_protocol::{AccountId, KeyId, UnixTime, post::KeyStatus};
 
 use crate::error::{Code, Failure};
 
-/// Regular key package lifetime: 7 days (messaging section 6.5).
-pub const REGULAR_LIFETIME_SECS: i64 = 7 * 24 * 3600;
-
-/// Last-resort key package lifetime: 1 year (messaging section 6.5).
-pub const LAST_RESORT_LIFETIME_SECS: i64 = 365 * 24 * 3600;
-
-/// Most regular key packages one device may store: 100.
-pub const MAX_PACKAGES_PER_DEVICE: i64 = 100;
-
-/// Most key packages in one publish request: 20.
+/// How long the hub hands out a regular key package: 7 days (messaging
+/// section 6.5).
+const REGULAR_LIFETIME_SECS: i64 = 7 * 24 * 3600;
+/// How long the hub hands out a last-resort key package: 1 year (messaging
+/// section 6.5).
+const LAST_RESORT_LIFETIME_SECS: i64 = 365 * 24 * 3600;
+/// Most regular key packages one device may store.
+pub const MAX_PACKAGES_PER_DEVICE: usize = 100;
+/// Most key packages in one publish request.
 pub const MAX_PACKAGES_PER_REQUEST: usize = 20;
-
-/// Largest key package the hub accepts: 25 KiB (measured at about 21 KB).
+/// Largest key package the hub accepts: 25 KiB, above the 21 KB measured.
 pub const MAX_KEY_PACKAGE_SIZE: usize = 25 * 1024;
+/// Most devices with key packages per account (messaging section 13.4).
+pub const MAX_DEVICES_PER_ACCOUNT: usize = 10;
 
-/// Most devices with key packages per account: 10 (messaging section 13.4).
-pub const MAX_DEVICES_PER_ACCOUNT: i64 = 10;
+/// The first key of every advisory lock of this module, "msgs" in ASCII.
+const LOCK_CLASS: i32 = 0x6d73_6773;
 
-fn id(account: &AccountId) -> &[u8] {
-    &account.as_bytes()[..]
+/// The condition for a key package the hub may hand out or count: of
+/// account `$1`, not consumed, not expired at `$2`, and of a device in
+/// `$3`, the answer of [`active_devices`].
+macro_rules! usable {
+    () => {
+        "account = $1 AND NOT consumed AND expires_at > $2 AND device_key_id = ANY($3)"
+    };
 }
 
-fn key_id_bytes(key_id: &KeyId) -> &[u8] {
-    &key_id.as_bytes()[..]
-}
+type Tx = Transaction<'static, Postgres>;
 
-fn deleted() -> Failure {
-    Failure::refuse(Code::AccountDeleted, "The hub deleted this account.")
-}
+/// The hub's id of a key package: the first 16 bytes of its BLAKE3 hash.
+pub type PackageId = [u8; 16];
 
-fn lookup_failure(error: ws_core::LookupError) -> Failure {
-    match error {
-        ws_core::LookupError::Database(err) => Failure::Database(err),
-        ws_core::LookupError::Internal(what) => Failure::Internal(what),
-        ws_core::LookupError::HubKeyUnusable(_) => {
-            Failure::Internal("a lookup of another module found a hub key unusable")
-        }
-        ws_core::LookupError::Busy => Failure::Internal("a lookup of another module was busy"),
-    }
-}
-
-/// Begins a writing transaction at `READ COMMITTED`.
-async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = pool.begin().await?;
+/// Begins a transaction and locks the standing of `accounts`, the caller
+/// first. Refuses a deleted caller. Returns the standings.
+async fn begin(state: &AppState, accounts: &[AccountId]) -> Result<(Tx, Vec<Standing>), Failure> {
+    let standing = state
+        .account_standing()
+        .ok_or(Failure::Internal("the app has no account standing"))?;
+    let mut tx = state.pool().begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         .execute(&mut *tx)
         .await?;
-    Ok(tx)
+    let standings = standing.lock_standing(&mut tx, accounts).await?;
+    if standings.first() == Some(&Standing::Deleted) {
+        return Err(Failure::refuse(
+            Code::AccountDeleted,
+            "The hub deleted this account.",
+        ));
+    }
+    Ok((tx, standings))
 }
 
-/// One key package published by a device.
-pub struct PublishEntry {
-    /// The first 16 bytes of BLAKE3(key_package_bytes).
-    pub pkg_id: [u8; 16],
-    /// The serialized MLS key package.
-    pub key_package: Vec<u8>,
-    /// Whether this is the last-resort package.
-    pub last_resort: bool,
-    /// Seconds since the Unix epoch when this expires.
-    pub expires_at: i64,
+fn directory(state: &AppState) -> Result<&dyn KeyDirectory, Failure> {
+    state
+        .key_directory()
+        .ok_or(Failure::Internal("the app has no key directory"))
 }
 
-/// Publishes a batch of key packages for one device.
-///
-/// If a package's id already exists, the insert is a no-op
-/// (convergence). If a last-resort package is published, the existing
-/// unconsumed last-resort for this device is marked consumed first.
-///
-/// Returns how many packages were inserted.
-pub async fn publish(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
+/// Makes the publishes and deletes of one account go one after the other
+/// until the transaction ends. Two accounts whose keys collide only wait
+/// for each other.
+async fn lock_account(conn: &mut PgConnection, account: &AccountId) -> Result<(), sqlx::Error> {
+    let [a, b, c, d, ..] = *account.as_bytes();
+    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(LOCK_CLASS)
+        .bind(i32::from_be_bytes([a, b, c, d]))
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// The devices of `account` with rows here whose key the directory knows
+/// and has not revoked.
+async fn active_devices(
+    conn: &mut PgConnection,
+    directory: &dyn KeyDirectory,
     account: &AccountId,
-    device_key_id: &KeyId,
-    packages: &[PublishEntry],
-    now_secs: i64,
-) -> Result<u64, Failure> {
-    let mut tx = begin(pool).await?;
-    let standings = standing
-        .lock_standing(&mut tx, std::slice::from_ref(account))
-        .await
-        .map_err(lookup_failure)?;
-    if standings.first().copied() != Some(ws_core::Standing::Active) {
-        return Err(deleted());
+) -> Result<Vec<Vec<u8>>, Failure> {
+    let stored: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT DISTINCT device_key_id FROM messaging.key_packages WHERE account = $1",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_all(&mut *conn)
+    .await?;
+    let ids: Vec<KeyId> = stored
+        .into_iter()
+        .filter_map(|id| <[u8; 32]>::try_from(id).ok().map(KeyId::from_bytes))
+        .collect();
+    let records = directory.device_keys(conn, &ids).await?;
+    Ok(records
+        .into_iter()
+        .filter(|(_, record)| record.revoked_at.is_none())
+        .map(|(id, _)| id.as_bytes().to_vec())
+        .collect())
+}
+
+/// A key package a device asks the hub to store.
+pub struct Entry {
+    /// The serialized MLS key package.
+    pub bytes: Vec<u8>,
+    /// Whether it is the device's last-resort package.
+    pub last_resort: bool,
+}
+
+/// Checks and stores a batch for the caller's device, all or nothing.
+/// Returns the id of each entry and whether the hub holds it as
+/// last-resort.
+///
+/// An id the hub holds keeps its row as it is, used and expired ones too,
+/// and counts against no limit. The other rows of the account that are not
+/// usable go.
+pub async fn publish(
+    state: &AppState,
+    account: AccountId,
+    device: KeyId,
+    entries: &[Entry],
+    now: i64,
+) -> Result<Vec<(PackageId, bool)>, Failure> {
+    let directory = directory(state)?;
+    let (mut tx, _) = begin(state, &[account]).await?;
+    let record = directory
+        .lock_device_key(&mut tx, &device)
+        .await?
+        .filter(|record| record.revoked_at.is_none())
+        .ok_or_else(|| {
+            Failure::refuse(
+                Code::InvalidKeyPackage,
+                "The device key is unknown or revoked.",
+            )
+        })?;
+    let checked = check(entries, &record, now)?;
+    lock_account(&mut tx, &account).await?;
+
+    let account = &account.as_bytes()[..];
+    let device = &device.as_bytes()[..];
+    let ids: Vec<&[u8]> = checked.iter().map(|(id, _)| &id[..]).collect();
+    let active = active_devices(&mut tx, directory, &record.account).await?;
+    sqlx::query(concat!(
+        "DELETE FROM messaging.key_packages WHERE account = $1 AND id <> ALL($4) AND NOT (",
+        usable!(),
+        ")"
+    ))
+    .bind(account)
+    .bind(now)
+    .bind(&active)
+    .bind(&ids)
+    .execute(&mut *tx)
+    .await?;
+
+    let mut held: Vec<(Vec<u8>, bool)> =
+        sqlx::query_as("SELECT id, last_resort FROM messaging.key_packages WHERE id = ANY($1)")
+            .bind(&ids)
+            .fetch_all(&mut *tx)
+            .await?;
+    let mut published = Vec::with_capacity(entries.len());
+    let mut fresh = Vec::new();
+    for (entry, (id, expires_at)) in entries.iter().zip(&checked) {
+        let known = held.iter().find(|(held, _)| held == id).map(|(_, l)| *l);
+        if known.is_none() {
+            held.push((id.to_vec(), entry.last_resort));
+            fresh.push((id, entry, expires_at));
+        }
+        published.push((*id, known.unwrap_or(entry.last_resort)));
     }
 
-    // Count how many devices this account uses for messaging.
-    let device_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(DISTINCT device_key_id) FROM messaging.key_packages \
-         WHERE account = $1 AND device_key_id != $2 AND NOT consumed",
-    )
-    .bind(id(account))
-    .bind(key_id_bytes(device_key_id))
+    let (devices, regular): (i64, i64) = sqlx::query_as(concat!(
+        "SELECT count(DISTINCT device_key_id) FILTER (WHERE device_key_id <> $4), \
+         count(*) FILTER (WHERE device_key_id = $4 AND NOT last_resort) \
+         FROM messaging.key_packages WHERE ",
+        usable!()
+    ))
+    .bind(account)
+    .bind(now)
+    .bind(&active)
+    .bind(device)
     .fetch_one(&mut *tx)
     .await?;
-
-    // The count is of other devices; if this device has no packages yet
-    // it would be a new device.
-    let device_has_packages: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM messaging.key_packages \
-         WHERE device_key_id = $1 AND NOT consumed)",
-    )
-    .bind(key_id_bytes(device_key_id))
-    .fetch_one(&mut *tx)
-    .await?;
-
-    if !device_has_packages && device_count >= MAX_DEVICES_PER_ACCOUNT {
+    let stored = |count: i64| usize::try_from(count).unwrap_or(usize::MAX);
+    if !fresh.is_empty() && stored(devices) >= MAX_DEVICES_PER_ACCOUNT {
         return Err(Failure::refuse(
             Code::TooManyDevices,
-            "An account may have at most 10 devices with key packages.",
+            format!("At most {MAX_DEVICES_PER_ACCOUNT} devices of an account hold key packages."),
         ));
     }
-
-    // Count unconsumed regular packages for this device.
-    let current_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM messaging.key_packages \
-         WHERE device_key_id = $1 AND NOT consumed AND NOT last_resort",
-    )
-    .bind(key_id_bytes(device_key_id))
-    .fetch_one(&mut *tx)
-    .await?;
-
-    let new_regular =
-        i64::try_from(packages.iter().filter(|p| !p.last_resort).count()).unwrap_or(i64::MAX);
-    if current_count.saturating_add(new_regular) > MAX_PACKAGES_PER_DEVICE {
+    let added = fresh.iter().filter(|(_, e, _)| !e.last_resort).count();
+    if stored(regular).saturating_add(added) > MAX_PACKAGES_PER_DEVICE {
         return Err(Failure::refuse(
             Code::DevicePackageLimitReached,
-            "A device may store at most 100 regular key packages.",
+            format!("A device stores at most {MAX_PACKAGES_PER_DEVICE} regular key packages."),
         ));
     }
 
-    let mut inserted = 0u64;
-    for entry in packages {
+    for (id, entry, expires_at) in fresh {
         if entry.last_resort {
-            // Replace existing unconsumed last-resort for this device.
             sqlx::query(
                 "UPDATE messaging.key_packages SET consumed = TRUE \
                  WHERE device_key_id = $1 AND last_resort AND NOT consumed",
             )
-            .bind(key_id_bytes(device_key_id))
+            .bind(device)
             .execute(&mut *tx)
             .await?;
         }
-
-        let result = sqlx::query(
+        sqlx::query(
             "INSERT INTO messaging.key_packages \
              (id, account, device_key_id, key_package, last_resort, published_at, expires_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7) \
-             ON CONFLICT (id) DO NOTHING",
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
-        .bind(&entry.pkg_id[..])
-        .bind(id(account))
-        .bind(key_id_bytes(device_key_id))
-        .bind(&entry.key_package)
+        .bind(&id[..])
+        .bind(account)
+        .bind(device)
+        .bind(&entry.bytes)
         .bind(entry.last_resort)
-        .bind(now_secs)
-        .bind(entry.expires_at)
+        .bind(now)
+        .bind(expires_at)
         .execute(&mut *tx)
         .await?;
-
-        inserted = inserted.saturating_add(result.rows_affected());
     }
-
     tx.commit().await?;
-    Ok(inserted)
+    Ok(published)
 }
 
-/// One key package handed out by a fetch.
-pub struct FetchedPackage {
-    /// The serialized MLS key package.
-    pub key_package: Vec<u8>,
-    /// The device key id of the device that published it.
-    pub device_key_id: [u8; 32],
-}
-
-/// Fetches one key package per device of `target`, consuming each in the
-/// same transaction. Expired packages are skipped. Returns an empty list
-/// for an account with no packages.
-///
-/// For each device, picks one unconsumed regular package (preferring the
-/// oldest). If none remains, hands out the last-resort without consuming
-/// it.
-pub async fn fetch(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    caller: &AccountId,
-    target: &AccountId,
-    now_secs: i64,
-) -> Result<Vec<FetchedPackage>, Failure> {
-    let mut tx = begin(pool).await?;
-    let standings = standing
-        .lock_standing(&mut tx, std::slice::from_ref(caller))
-        .await
-        .map_err(lookup_failure)?;
-    if standings.first().copied() != Some(ws_core::Standing::Active) {
-        return Err(deleted());
+/// Verifies each entry as a key package of the device in `record`. Returns
+/// its id and until when the hub hands it out: the hub's window, or the
+/// leaf's own lifetime if that ends first.
+fn check(
+    entries: &[Entry],
+    record: &ws_core::DeviceKeyRecord,
+    now: i64,
+) -> Result<Vec<(PackageId, i64)>, Failure> {
+    let provider = ws_mls::provider()
+        .map_err(|_| Failure::Internal("the OpenMLS provider could not start"))?;
+    let key = ws_crypto::VerifyingKey::from_bytes(&record.key)
+        .map_err(|_| Failure::Internal("the directory holds an unusable device key"))?;
+    let device = ws_mls::DeviceKeyAnswer {
+        key: &key,
+        account: record.account,
+        status: KeyStatus::Active,
+    };
+    let time = UnixTime::from_secs(u64::try_from(now).unwrap_or(0));
+    let mut checked = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.iter().enumerate() {
+        let not_after = ws_mls::verify_key_package(&provider, &entry.bytes, &device, time)
+            .map_err(|error| Failure::Entry(index, error.to_string()))?;
+        let mut id = PackageId::default();
+        let hash = ws_crypto::ContentHash::of(&entry.bytes);
+        id.iter_mut()
+            .zip(hash.as_bytes())
+            .for_each(|(to, from)| *to = *from);
+        let window = if entry.last_resort {
+            LAST_RESORT_LIFETIME_SECS
+        } else {
+            REGULAR_LIFETIME_SECS
+        };
+        let not_after = i64::try_from(not_after.as_secs()).unwrap_or(i64::MAX);
+        checked.push((id, now.saturating_add(window).min(not_after)));
     }
+    Ok(checked)
+}
 
-    // Find the distinct devices of the target that have unconsumed packages.
-    let devices: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT DISTINCT device_key_id FROM messaging.key_packages \
-         WHERE account = $1 AND NOT consumed AND expires_at > $2",
-    )
-    .bind(id(target))
-    .bind(now_secs)
+/// Hands out one key package per active device of `target`, as the device
+/// key id and the package: a regular one, which is consumed, or else the
+/// last-resort one, which stays.
+///
+/// A block, a target that is not active and a target without packages take
+/// the same statements to the same empty answer.
+pub async fn fetch(
+    state: &AppState,
+    caller: AccountId,
+    target: AccountId,
+    now: i64,
+) -> Result<Vec<(Vec<u8>, Vec<u8>)>, Failure> {
+    let blocks = state
+        .block_check()
+        .ok_or(Failure::Internal("the app has no block check"))?;
+    let (mut tx, standings) = begin(state, &[caller, target]).await?;
+    let blocked = blocks.blocked_between(&mut tx, &caller, &target).await?;
+    let mut devices = active_devices(&mut tx, directory(state)?, &target).await?;
+    if blocked || standings.last() != Some(&Standing::Active) {
+        devices.clear();
+    }
+    let mut packages: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(concat!(
+        "WITH next AS MATERIALIZED (
+             SELECT p.id FROM unnest($3::bytea[]) AS d (device) CROSS JOIN LATERAL (
+                 SELECT id FROM messaging.key_packages
+                 WHERE device_key_id = d.device AND NOT last_resort AND ",
+        usable!(),
+        "    ORDER BY published_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+             ) p
+         )
+         UPDATE messaging.key_packages k SET consumed = TRUE FROM next WHERE k.id = next.id
+         RETURNING k.device_key_id, k.key_package"
+    ))
+    .bind(&target.as_bytes()[..])
+    .bind(now)
+    .bind(&devices)
     .fetch_all(&mut *tx)
     .await?;
-
-    let mut result = Vec::with_capacity(devices.len());
-
-    for device_key_id in &devices {
-        // Try to get a regular (non-last-resort) package, oldest first.
-        // FOR UPDATE SKIP LOCKED so two concurrent fetches never get the
-        // same one-time package.
-        let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
-            "SELECT id, key_package FROM messaging.key_packages \
-             WHERE device_key_id = $1 AND NOT consumed AND NOT last_resort \
-             AND expires_at > $2 \
-             ORDER BY published_at ASC \
-             LIMIT 1 \
-             FOR UPDATE SKIP LOCKED",
-        )
-        .bind(device_key_id)
-        .bind(now_secs)
-        .fetch_optional(&mut *tx)
-        .await?;
-
-        if let Some((pkg_id, key_package)) = row {
-            // Consume it.
-            sqlx::query("UPDATE messaging.key_packages SET consumed = TRUE WHERE id = $1")
-                .bind(&pkg_id)
-                .execute(&mut *tx)
-                .await?;
-            if let Ok(dk) = <[u8; 32]>::try_from(device_key_id.as_slice()) {
-                result.push(FetchedPackage {
-                    key_package,
-                    device_key_id: dk,
-                });
-            }
-        } else {
-            // No regular package left: use the last-resort (not consumed).
-            let row: Option<(Vec<u8>,)> = sqlx::query_as(
-                "SELECT key_package FROM messaging.key_packages \
-                 WHERE device_key_id = $1 AND NOT consumed AND last_resort \
-                 AND expires_at > $2 \
-                 LIMIT 1",
-            )
-            .bind(device_key_id)
-            .bind(now_secs)
-            .fetch_optional(&mut *tx)
-            .await?;
-
-            if let Some((key_package,)) = row
-                && let Ok(dk) = <[u8; 32]>::try_from(device_key_id.as_slice())
-            {
-                result.push(FetchedPackage {
-                    key_package,
-                    device_key_id: dk,
-                });
-            }
-        }
-    }
-
-    tx.commit().await?;
-    Ok(result)
-}
-
-/// One device's count of unused key packages.
-pub struct DeviceCount {
-    /// The device key id, 32 bytes.
-    pub device_key_id: Vec<u8>,
-    /// How many unconsumed regular packages remain.
-    pub regular: i64,
-    /// Whether the device has an unconsumed last-resort package.
-    pub last_resort: bool,
-}
-
-/// Returns the count of unused key packages for each device of `account`.
-pub async fn count(pool: &PgPool, account: &AccountId) -> Result<Vec<DeviceCount>, Failure> {
-    let rows: Vec<(Vec<u8>, i64, bool)> = sqlx::query_as(
-        "SELECT device_key_id, \
-         COUNT(*) FILTER (WHERE NOT last_resort) AS regular, \
-         bool_or(last_resort) AS has_last_resort \
-         FROM messaging.key_packages \
-         WHERE account = $1 AND NOT consumed \
-         GROUP BY device_key_id",
-    )
-    .bind(id(account))
-    .fetch_all(pool)
+    devices.retain(|device| !packages.iter().any(|(served, _)| served == device));
+    let last_resort: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(concat!(
+        "SELECT device_key_id, key_package FROM messaging.key_packages WHERE last_resort AND ",
+        usable!()
+    ))
+    .bind(&target.as_bytes()[..])
+    .bind(now)
+    .bind(&devices)
+    .fetch_all(&mut *tx)
     .await?;
-
-    Ok(rows
-        .into_iter()
-        .map(|(device_key_id, regular, last_resort)| DeviceCount {
-            device_key_id,
-            regular,
-            last_resort,
-        })
-        .collect())
-}
-
-/// Deletes specific key packages that belong to the caller's device.
-/// Returns how many were deleted.
-pub async fn delete_by_ids(
-    pool: &PgPool,
-    device_key_id: &KeyId,
-    ids: &[[u8; 16]],
-) -> Result<u64, Failure> {
-    let mut deleted = 0u64;
-    let mut tx = begin(pool).await?;
-    for pkg_id in ids {
-        let result = sqlx::query(
-            "DELETE FROM messaging.key_packages \
-             WHERE id = $1 AND device_key_id = $2",
-        )
-        .bind(&pkg_id[..])
-        .bind(key_id_bytes(device_key_id))
-        .execute(&mut *tx)
-        .await?;
-        deleted = deleted.saturating_add(result.rows_affected());
-    }
     tx.commit().await?;
-    Ok(deleted)
+    packages.extend(last_resort);
+    Ok(packages)
 }
 
-/// Deletes all key packages of one device.
-pub async fn delete_all_for_device(pool: &PgPool, device_key_id: &KeyId) -> Result<u64, Failure> {
-    let result = sqlx::query("DELETE FROM messaging.key_packages WHERE device_key_id = $1")
-        .bind(key_id_bytes(device_key_id))
-        .execute(pool)
-        .await?;
-    Ok(result.rows_affected())
+/// The usable key packages of each active device of `account`: the device
+/// key id, how many regular ones, and whether a last-resort one is there.
+pub async fn count(
+    state: &AppState,
+    account: AccountId,
+    now: i64,
+) -> Result<Vec<(Vec<u8>, i64, bool)>, Failure> {
+    let (mut tx, _) = begin(state, &[account]).await?;
+    let devices = active_devices(&mut tx, directory(state)?, &account).await?;
+    let counts = sqlx::query_as(concat!(
+        "SELECT device_key_id, count(*) FILTER (WHERE NOT last_resort), bool_or(last_resort) \
+         FROM messaging.key_packages WHERE ",
+        usable!(),
+        " GROUP BY device_key_id ORDER BY device_key_id"
+    ))
+    .bind(&account.as_bytes()[..])
+    .bind(now)
+    .bind(&devices)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(counts)
 }
 
-/// Removes all key packages of an account (account deletion).
+/// Deletes the key packages of the caller's device: those in `ids`, or all
+/// of them for `None`.
+pub async fn delete(
+    state: &AppState,
+    account: AccountId,
+    device: KeyId,
+    ids: Option<&[PackageId]>,
+) -> Result<(), Failure> {
+    let (mut tx, _) = begin(state, &[account]).await?;
+    lock_account(&mut tx, &account).await?;
+    let ids: Option<Vec<&[u8]>> = ids.map(|ids| ids.iter().map(|id| &id[..]).collect());
+    sqlx::query(
+        "DELETE FROM messaging.key_packages \
+         WHERE device_key_id = $1 AND ($2::bytea[] IS NULL OR id = ANY($2))",
+    )
+    .bind(&device.as_bytes()[..])
+    .bind(ids)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Removes every key package of a deleted account.
 pub async fn erase_account(
-    conn: &mut sqlx::PgConnection,
+    conn: &mut PgConnection,
     account: &AccountId,
-) -> Result<u64, sqlx::Error> {
-    let result = sqlx::query("DELETE FROM messaging.key_packages WHERE account = $1")
-        .bind(id(account))
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM messaging.key_packages WHERE account = $1")
+        .bind(&account.as_bytes()[..])
         .execute(conn)
         .await?;
-    Ok(result.rows_affected())
-}
-
-/// Removes expired key packages. The fetch skips them in its query;
-/// this removes the rows so they stop taking space.
-pub async fn remove_expired(pool: &PgPool, now_secs: i64) -> Result<u64, Failure> {
-    let result = sqlx::query("DELETE FROM messaging.key_packages WHERE expires_at <= $1")
-        .bind(now_secs)
-        .execute(pool)
-        .await?;
-    Ok(result.rows_affected())
+    Ok(())
 }

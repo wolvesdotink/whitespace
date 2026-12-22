@@ -1,30 +1,10 @@
 //! The messaging module: MLS key packages on the hub.
 //!
-//! The hub stores MLS key packages a device publishes, hands one per
-//! device of a target account to a fetcher, and deletes them when the
-//! device or its account asks. This is build step 3 of the messaging
-//! protocol (section 19 of `docs/protocol/messaging.md`).
-//!
-//! The module depends on [`ws_mls`] for key package verification. It
-//! depends on no other module crate and reads no other module's tables.
-//! It asks whether an account was deleted through [`AccountStanding`] of
-//! ws-core, whether a block stands through [`BlockCheck`], and reads the
-//! device key record through [`KeyDirectory`].
-//!
-//! [`AccountStanding`]: ws_core::AccountStanding
-//! [`BlockCheck`]: ws_core::BlockCheck
-//! [`KeyDirectory`]: ws_core::KeyDirectory
-//!
-//! # Routes
-//!
-//! Every route is signed. Every answer carries `Cache-Control: no-store`.
-//!
-//! | Route | What it does |
-//! |---|---|
-//! | `POST /messaging/key-packages` | Publish a batch of key packages for the calling device |
-//! | `GET /messaging/key-packages/{account}` | Fetch one key package per device of the target |
-//! | `GET /messaging/key-packages` | The caller's stock: how many packages each device has |
-//! | `DELETE /messaging/key-packages` | Delete the calling device's packages |
+//! A device publishes key packages, the hub hands one per device of an
+//! account to a fetcher, and deletes them when the device or its account
+//! asks. This is build step 3 of the messaging protocol (section 19 of
+//! `docs/protocol/messaging.md`). The README lists the routes, the codes,
+//! the lock order and the decisions.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -50,8 +30,7 @@
 
 mod error;
 mod routes;
-/// Key package storage. Public for integration tests.
-pub mod store;
+mod store;
 
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountDeleted, AppState, Delivery, Migration, Module, Subscription};
@@ -59,7 +38,7 @@ use ws_core::{AccountDeleted, AppState, Delivery, Migration, Module, Subscriptio
 pub use error::Code;
 pub use store::{
     MAX_DEVICES_PER_ACCOUNT, MAX_KEY_PACKAGE_SIZE, MAX_PACKAGES_PER_DEVICE,
-    MAX_PACKAGES_PER_REQUEST, remove_expired,
+    MAX_PACKAGES_PER_REQUEST,
 };
 
 /// The messaging module.

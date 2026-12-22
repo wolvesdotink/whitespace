@@ -11,19 +11,15 @@ pub enum Code {
     Malformed,
     /// The caller's account was deleted.
     AccountDeleted,
-    /// A key package failed one of the seven checks of section 6.1.
+    /// A key package failed a check of messaging section 6.1.
     InvalidKeyPackage,
     /// The batch exceeds the per-request limit.
     BatchTooLarge,
-    /// The device already has the most key packages the hub stores.
+    /// The batch would take the device above the most regular key packages
+    /// the hub stores for it.
     DevicePackageLimitReached,
     /// An 11th device tried to publish key packages.
     TooManyDevices,
-    /// The target is unreachable: a block, a missing or deleted account,
-    /// or no key packages.
-    NotReachable,
-    /// A referenced key package does not exist or is not the caller's.
-    PackageNotFound,
 }
 
 impl Code {
@@ -36,8 +32,6 @@ impl Code {
             Self::BatchTooLarge => "batch_too_large",
             Self::DevicePackageLimitReached => "device_package_limit_reached",
             Self::TooManyDevices => "too_many_devices",
-            Self::NotReachable => "not_reachable",
-            Self::PackageNotFound => "package_not_found",
         }
     }
 
@@ -48,8 +42,6 @@ impl Code {
             Self::AccountDeleted => StatusCode::GONE,
             Self::InvalidKeyPackage => StatusCode::UNPROCESSABLE_ENTITY,
             Self::DevicePackageLimitReached | Self::TooManyDevices => StatusCode::CONFLICT,
-            Self::NotReachable => StatusCode::OK,
-            Self::PackageNotFound => StatusCode::NOT_FOUND,
         }
     }
 }
@@ -58,7 +50,9 @@ impl Code {
 #[derive(Debug)]
 pub enum Failure {
     /// A refusal with a code and a human sentence.
-    Refuse(Code, &'static str),
+    Refuse(Code, String),
+    /// The key package at this index of the batch was refused, and why.
+    Entry(usize, String),
     /// A database error.
     Database(sqlx::Error),
     /// An internal error that should not happen.
@@ -67,8 +61,8 @@ pub enum Failure {
 
 impl Failure {
     /// A refusal.
-    pub fn refuse(code: Code, detail: &'static str) -> Self {
-        Self::Refuse(code, detail)
+    pub fn refuse(code: Code, detail: impl Into<String>) -> Self {
+        Self::Refuse(code, detail.into())
     }
 }
 
@@ -78,12 +72,30 @@ impl From<sqlx::Error> for Failure {
     }
 }
 
+impl From<ws_core::LookupError> for Failure {
+    fn from(error: ws_core::LookupError) -> Self {
+        match error {
+            ws_core::LookupError::Database(err) => Self::Database(err),
+            ws_core::LookupError::Internal(what) => Self::Internal(what),
+            ws_core::LookupError::HubKeyUnusable(_) => {
+                Self::Internal("a lookup of another module found a hub key unusable")
+            }
+            ws_core::LookupError::Busy => Self::Internal("a lookup of another module was busy"),
+        }
+    }
+}
+
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         match self {
             Self::Refuse(code, detail) => Problem::new(code.status())
                 .with_code(code.as_str())
                 .with_detail(detail)
+                .into_response(),
+            Self::Entry(index, why) => Problem::new(Code::InvalidKeyPackage.status())
+                .with_code(Code::InvalidKeyPackage.as_str())
+                .with_detail(format!("Key package {index} was refused: {why}."))
+                .with_pointer(format!("/key_packages/{index}"))
                 .into_response(),
             Self::Database(err) => {
                 tracing::error!(error = %err, "database error in messaging");

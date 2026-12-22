@@ -715,8 +715,6 @@ export const messagingProblemCodes = [
   "batch_too_large",
   "device_package_limit_reached",
   "too_many_devices",
-  "not_reachable",
-  "package_not_found",
 ] as const;
 
 /** A `code` of the messaging module, for `/messaging/...`. */

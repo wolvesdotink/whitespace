@@ -3431,7 +3431,7 @@
           "messaging"
         ],
         "summary": "Publish key packages.",
-        "description": "A device publishes a batch of key packages. The hub verifies each\nagainst the seven checks of messaging section 6.1. One bad package\nrefuses the whole batch.",
+        "description": "A device publishes a batch of key packages. The hub verifies each\nagainst the seven checks of messaging section 6.1. One bad package\nrefuses the whole batch: the detail says which and why, and the pointer\nnames the entry. Publishing a batch again changes nothing and answers\nas the first time.",
         "operationId": "publish_key_packages",
         "requestBody": {
           "content": {
@@ -3505,7 +3505,7 @@
             }
           },
           "422": {
-            "description": "`invalid_key_package` naming which and why.",
+            "description": "`invalid_key_package` naming which entry and why.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3537,17 +3537,23 @@
           "messaging"
         ],
         "summary": "Delete key packages.",
-        "description": "A device deletes its own packages: by id, or all when `ids` is\nempty.",
+        "description": "A device deletes its own packages: those in `ids`, or all of them when\n`ids` or the body is empty. An id the device does not hold is ignored.",
         "operationId": "delete_key_packages",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DeleteInput"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DeleteInput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "204": {
@@ -3618,7 +3624,7 @@
           "messaging"
         ],
         "summary": "Fetch key packages.",
-        "description": "Returns one key package per device of the target account, each\nconsumed atomically. A block in either direction, a missing or\ndeleted account, and an account with no packages all answer the\nsame empty list with 200.",
+        "description": "Returns one key package per device of the target account that is not\nrevoked. A regular package is handed out once; the last-resort package\nonly when no regular one is left. A block in either direction, a\nmissing or deleted account, and an account with no packages all answer\nthe same empty list with 200.",
         "operationId": "fetch_key_packages",
         "parameters": [
           {
@@ -11307,7 +11313,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The ids to delete, 32 hex digits each. If empty, deletes all\npackages of the calling device."
+            "description": "The ids to delete, at most 100, 32 lowercase hex digits each. If\nempty, every package of the calling device."
           }
         }
       },
@@ -11351,12 +11357,12 @@
           },
           "last_resort": {
             "type": "boolean",
-            "description": "Whether the device has an unconsumed last-resort package."
+            "description": "Whether the hub can hand out a last-resort package."
           },
           "regular": {
             "type": "integer",
             "format": "int64",
-            "description": "How many unconsumed regular packages remain."
+            "description": "How many regular packages the hub can still hand out."
           }
         }
       },
@@ -13725,7 +13731,7 @@
             "items": {
               "$ref": "#/components/schemas/PublishedKeyPackage"
             },
-            "description": "The packages that were stored."
+            "description": "The packages of the batch, in its order."
           }
         }
       },
@@ -13773,7 +13779,7 @@
           },
           "last_resort": {
             "type": "boolean",
-            "description": "Whether this is the last-resort package."
+            "description": "Whether the hub holds it as the last-resort package."
           }
         }
       },

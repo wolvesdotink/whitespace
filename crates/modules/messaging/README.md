@@ -1,8 +1,8 @@
 # ws-messaging
 
-The messaging module: MLS key packages on the hub. Build step 3 of the messaging protocol (section 19 of `docs/protocol/messaging.md`). A device publishes key packages, another device fetches them to start a conversation, and the hub verifies, stores, hands out and deletes them. No message delivery, no client code, no app changes.
+The messaging module: MLS key packages on the hub, in the Postgres schema `messaging`. It is build step 3 of the messaging protocol (section 19 of `docs/protocol/messaging.md`). A device publishes key packages, another account's device fetches them to start a conversation, and the hub checks, stores, hands out and deletes them.
 
-The module depends on `ws-mls` for key package verification. It depends on no other module crate and reads no other module's tables. It asks whether an account was deleted through `AccountStanding` of ws-core, whether a block stands through `BlockCheck`, and reads the device key record through `KeyDirectory`.
+The module uses `ws-mls` to check key packages. It depends on no other module crate and reads no other module's tables. It asks for the standing of an account through `AccountStanding` of ws-core, for a block through `BlockCheck`, and for device keys through `KeyDirectory`.
 
 ## Routes
 
@@ -10,66 +10,70 @@ Every route is signed. Every answer carries `Cache-Control: no-store`.
 
 | Route | Does | Answers |
 |---|---|---|
-| `POST /messaging/key-packages` | The device publishes a batch of key packages. The hub runs the seven checks of section 6.1 on each; one bad package refuses the whole batch | 200, 400, 401, 409, 410, 413, 422, 429 |
-| `GET /messaging/key-packages/{account}` | Fetch one key package per device of the target. Each is consumed in the same transaction. A block in either direction answers as nothing there | 200, 400, 401, 410, 413, 429 |
-| `GET /messaging/key-packages` | The caller's stock: how many unused packages each of its devices has | 200, 400, 401, 410, 413, 429 |
-| `DELETE /messaging/key-packages` | Delete the calling device's packages, all or by id | 204, 400, 401, 410, 413, 429 |
+| `POST /messaging/key-packages` | Publishes a batch for the calling device, all or nothing. Publishing a batch again changes nothing and answers as the first time | 200, 400, 401, 409, 410, 413, 422, 429 |
+| `GET /messaging/key-packages/{account}` | Hands out one key package per device of the account | 200, 400, 401, 410, 413, 429 |
+| `GET /messaging/key-packages` | The caller's stock: how many regular packages each of its devices has, and whether a last-resort one is there | 200, 400, 401, 410, 413, 429 |
+| `DELETE /messaging/key-packages` | Deletes the calling device's packages: the ids in the body, at most 100, or all of them without a body | 204, 400, 401, 410, 413, 429 |
 
-Rate limit classes: `POST` and `DELETE` are `key_package_publish` (100 per account per hour). `GET .../{account}` is `key_package_fetch` (50 per account per hour). `GET .../key-packages` (count) is `account_read`.
+`POST` and `DELETE` have the rate limit class `key_package_publish`, the fetch has `key_package_fetch`, and the count has `account_read`.
 
-## The seven checks (section 6.1)
+## Problem codes
 
-Each key package in a publish batch is verified:
+| Code | Status | When |
+|---|---|---|
+| `malformed` | 400 | The body, an id or the path does not parse, the batch is empty, a query is there, or a delete names more than 100 ids |
+| `batch_too_large` | 400 | More than 20 key packages in one request |
+| `device_package_limit_reached` | 409 | The device would hold more than 100 regular packages |
+| `too_many_devices` | 409 | Ten other devices of the account hold packages |
+| `account_deleted` | 410 | The hub deleted the caller's account |
+| `invalid_key_package` | 422 | A package failed a check. The detail says which package and why, and `pointer` names the entry, such as `/key_packages/3`. Also when the device key was revoked while the request ran; then there is no `pointer` |
 
-1. Well-formed MLS for the suite (`0x0022`).
-2. The credential is basic and holds the publishing account's id.
-3. The capabilities match `ws_mls::capabilities` exactly.
-4. The MLS signing key in the leaf matches the certificate's MLS key.
-5. The certificate's signer is the device that signed the request.
-6. The certificate verifies with the device key the directory lists.
-7. The device key is not revoked.
+## Which packages count
 
-Checks 2, 4, 5, 6 and 7 go through `ws_mls::verify_leaf`. Checks 1 and 3 are in `ws_mls::verify_key_package`.
+A package is usable when it is not consumed, not expired, and of a device whose key the directory knows and has not revoked. Only usable packages are handed out, counted and held against a limit. The condition stands once in `store.rs`, in `usable!`.
+
+A publish deletes the account's rows that are not usable, except those of the packages it repeats. Rows of an account that never publishes again stay until they are deleted with the account; a periodic job that removes them is not built.
+
+A package expires 7 days after its publication, a last-resort package one year after, or when its own leaf's lifetime ends if that is sooner.
 
 ## The last-resort package
 
-A device marks one key package as last-resort in the publish request. The hub stores at most one unconsumed last-resort per device (a new one replaces the old). The last-resort is handed out only when no regular package remains for the device, and it is not consumed on use. Regular packages have a lifetime of 7 days; the last-resort has a lifetime of one year.
+The publish request marks it. A device has at most one, and a new one replaces the old. The hub hands it out when no regular package of the device is left, and does not consume it.
 
-## Who sees what
+## Lock order
 
-A fetch answers with one key package per device of the target, or an empty list. A block in either direction, a deleted account, a missing account and an account with no packages all answer the same empty 200. A caller cannot tell the cases apart.
+Each route is one transaction. It takes its locks in this order:
 
-The hub does not link who fetched whose packages beyond what consuming needs. No log of fetches is stored. The in-memory rate limiter keeps per-account state for the `key_package_fetch` class.
+1. Account standing, shared, through `AccountStanding::lock_standing`: the caller's, and on a fetch the target's in the same call.
+2. Publish: the caller's device key, shared, through `KeyDirectory::lock_device_key`. A revocation waits until the publish commits.
+3. Publish and delete: an advisory transaction lock keyed by the account, so these run one after the other for one account.
+4. Key package rows. A fetch skips rows that another transaction holds, so it waits for no row.
 
-## Limits
+The count takes only the first. The erasure takes only rows, after the deletion of the account committed.
 
-| Limit | Number | Source |
-|---|---|---|
-| Key packages per publish request | 20 | chosen |
-| Key package size | 25 KiB | chosen, above the measured 21 KB |
-| Regular packages per device | 100 | chosen |
-| Last-resort packages per device | 1 | protocol section 6.3 |
-| Devices per account | 10 | protocol section 13.4 |
-| Publish rate | 100 per account per hour | protocol section 13.1 |
-| Fetch rate | 50 per account per hour | protocol section 13.1 |
-| Regular lifetime | 7 days | protocol section 6.5 |
-| Last-resort lifetime | 1 year | protocol section 6.5 |
+## Who learns what
 
-## Deleted accounts
+A fetch answers the same status, body and headers when either side blocks the other, when the account is deleted or never existed, and when it has no packages. All of these run the same statements, but the time of an answer can still show that an account behind a block has rows here, because the hub reads its devices either way.
 
-When an account is deleted, the handler removes all its key packages. Revoking a device removes its packages through the same mechanism: a device whose key is revoked cannot publish, and the deletion handler removes all packages of the account.
+The hub stores that a package was consumed, not who fetched it.
 
-## Export
+## Revocation and deletion
 
-A key package is public key material the device made and published for anyone to fetch. It holds nothing about the account beyond the account id in the credential. The export does not list key packages: they are ephemeral transport keys, not records about the person.
+Revoking a device deletes nothing here. From then on its packages are not handed out or counted, and the account's next publish deletes them. A fetch that is running when the revocation commits can still hand one out. When an account is deleted, the handler of the deletion event removes all its rows.
+
+The account export leaves key packages out: they are public keys for others to fetch and say nothing about the person beyond the account id.
 
 ## Decisions
 
-- **One answer for every kind of "nothing there".** A block in either direction, a deleted account, a missing account and an account with no packages all answer the same empty 200 with the same body and headers. This matches the social module's neutral code for a blocked follow and stops a caller from distinguishing a block from an account that does not exist. Rejected: a 404 for missing accounts, which tells the caller whether an account exists.
-- **Per-pair fetch limit not built.** The protocol asks for at most 2 fetches per source per target device per day (section 6.4). This needs an in-memory per-pair tracker that the existing GCRA system does not support. The 50/hour per-account limit bounds the total and is built. Rejected: a database table that links who fetched whose packages.
-- **Expired packages are skipped in the fetch query and removed by cleanup.** The fetch query includes `expires_at > now`, so expired packages are never handed out. A separate `remove_expired` function deletes the rows. Rejected: removing in the fetch's transaction, which locks more rows and can delay the fetch.
-- **The id is the first 16 bytes of the BLAKE3 hash of the key package bytes.** Publishing the same bytes twice is a no-op (ON CONFLICT DO NOTHING), so the operation converges. Rejected: a random id, which would need a separate dedup check.
+- **The publish limit is 100 requests an hour per account.** Section 13.1 of the protocol says per device. The hub's limiter counts by account, and one budget for at most ten devices is the stricter reading. Rejected: a second limiter keyed by device.
+- **Capabilities must equal those of `ws_mls::capabilities`.** Rejected: accepting a superset, which lets a package advertise extensions and proposals the rule exists to keep out.
+- **One answer for every kind of "nothing there".** Rejected: 404 for a missing account, which tells the caller whether an account exists.
+- **A publish cleans up, not a fetch.** Rejected: deleting in the fetch, which makes a stranger's request wait for the owner's rows.
+- **Used rows go at the next publish.** A batch repeated right away brings no used package back, but one repeated after another publish is stored as new. Rejected: keeping the ids of used packages until they expire, which keeps a trace of use for a case only a client that reorders its requests reaches.
+- **The id is the first 16 bytes of the BLAKE3 hash of the package.** The same bytes have the same id, so a repeat finds its row. Rejected: a random id, which needs a second key to find a repeat.
 
 ## Not here yet
 
-The per-pair fetch limit (2 per source per target device per day, protocol section 6.4). Message delivery, welcomes, the ratchet tree, anything in `ws-ffi`, `packages/crypto` or the apps. The message request setting (section 7.2). Revoking a device's packages on the `identity.key_revoked` event (the deletion handler removes the whole account; a per-device revocation event is not published yet).
+- The limit of 2 fetches per source account per target device per day (section 6.4). It needs a design that works across hub processes and does not record who asks for whom. Until then one account can fetch 50 times at once and then once every 72 seconds, and each fetch takes one regular package of every device of the target. It empties a device with 10 packages in 10 requests and one with 100 in about an hour. Every add after that uses the last-resort package, whose key does not change between uses, until the device publishes again.
+- The setting of who may start a conversation (section 7.2).
+- Welcomes, message delivery and the ratchet tree.

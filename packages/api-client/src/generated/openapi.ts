@@ -927,13 +927,15 @@ export interface paths {
          * Publish key packages.
          * @description A device publishes a batch of key packages. The hub verifies each
          *     against the seven checks of messaging section 6.1. One bad package
-         *     refuses the whole batch.
+         *     refuses the whole batch: the detail says which and why, and the pointer
+         *     names the entry. Publishing a batch again changes nothing and answers
+         *     as the first time.
          */
         post: operations["publish_key_packages"];
         /**
          * Delete key packages.
-         * @description A device deletes its own packages: by id, or all when `ids` is
-         *     empty.
+         * @description A device deletes its own packages: those in `ids`, or all of them when
+         *     `ids` or the body is empty. An id the device does not hold is ignored.
          */
         delete: operations["delete_key_packages"];
         options?: never;
@@ -950,10 +952,11 @@ export interface paths {
         };
         /**
          * Fetch key packages.
-         * @description Returns one key package per device of the target account, each
-         *     consumed atomically. A block in either direction, a missing or
-         *     deleted account, and an account with no packages all answer the
-         *     same empty list with 200.
+         * @description Returns one key package per device of the target account that is not
+         *     revoked. A regular package is handed out once; the last-resort package
+         *     only when no regular one is left. A block in either direction, a
+         *     missing or deleted account, and an account with no packages all answer
+         *     the same empty list with 200.
          */
         get: operations["fetch_key_packages"];
         put?: never;
@@ -3074,8 +3077,8 @@ export interface components {
         /** @description The body of `DELETE /messaging/key-packages`. */
         DeleteInput: {
             /**
-             * @description The ids to delete, 32 hex digits each. If empty, deletes all
-             *     packages of the calling device.
+             * @description The ids to delete, at most 100, 32 lowercase hex digits each. If
+             *     empty, every package of the calling device.
              */
             ids?: string[];
         };
@@ -3118,11 +3121,11 @@ export interface components {
         DeviceStockEntry: {
             /** @description The device key id, 64 hex digits. */
             device_key_id: string;
-            /** @description Whether the device has an unconsumed last-resort package. */
+            /** @description Whether the hub can hand out a last-resort package. */
             last_resort: boolean;
             /**
              * Format: int64
-             * @description How many unconsumed regular packages remain.
+             * @description How many regular packages the hub can still hand out.
              */
             regular: number;
         };
@@ -4482,7 +4485,7 @@ export interface components {
         };
         /** @description The response of `POST /messaging/key-packages`. */
         PublishResponse: {
-            /** @description The packages that were stored. */
+            /** @description The packages of the batch, in its order. */
             published: components["schemas"]["PublishedKeyPackage"][];
         };
         /**
@@ -4507,7 +4510,7 @@ export interface components {
         PublishedKeyPackage: {
             /** @description The hub's id for this package, 32 hex digits. */
             id: string;
-            /** @description Whether this is the last-resort package. */
+            /** @description Whether the hub holds it as the last-resort package. */
             last_resort: boolean;
         };
         /** @description A published post's id and its publication record. */
@@ -7671,7 +7674,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_key_package` naming which and why. */
+            /** @description `invalid_key_package` naming which entry and why. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -7698,9 +7701,9 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
-                "application/json": components["schemas"]["DeleteInput"];
+                "application/json": components["schemas"]["DeleteInput"] | null;
             };
         };
         responses: {
