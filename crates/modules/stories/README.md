@@ -87,7 +87,7 @@ The hub clock never goes back, so P never decreases. A revocation of the signing
 
 ## Expiry of the media
 
-The story's expiry (E, P plus 86400 seconds) and the manifest's expiry are two times. The manifest outlives the story when its expiry time is its created at plus 86400 seconds, because the hub publishes the story only with a manifest whose created at lies after P minus 300 seconds (section 7.3 of the stories protocol). After the manifest's expiry time, the media module stops renewing its lease and the hosted provider deletes the objects once every lease and upload hold that keeps them ends, including clock skew and cleanup. A story deleted early does not shorten the manifest's lease: the media module owns the manifest, and the manifest lives until its own expiry. The stories protocol does not ask for more.
+The story's expiry (E, P plus 86400 seconds) and the manifest's expiry are two times. The manifest outlives the story when its expiry time is its created at plus 86400 seconds, because the hub publishes the story only with a manifest whose created at lies after P minus 300 seconds (section 7.3 of the stories protocol). The media module signs one lease up to the manifest's expiry time and never renews it. The hosted provider deletes the objects once every lease and upload hold that keeps them has ended, plus clock skew and cleanup. A story deleted early does not shorten the manifest's lease: the media module owns the manifest, and the manifest lives until its own expiry. The stories protocol does not ask for more.
 
 A story holds its manifest only while it is live by the hub clock: the stories module registers as a `ManifestUsers` through `ChainedManifestUsers`, which reads the hub clock with `peek_hub_clock` and counts a story only while its publication time is after the latest ended-by time. The publication takes the manifest's lock shared, so the deletion, which takes it exclusively, waits for the commit, and from then on the row names the manifest. After the story ends, `names_manifest` no longer counts it and the manifest deletion succeeds. A viewer verifies every story from the answer alone: the read serves the manifest's envelope, its signing key's standing and its receipt time with the story.
 
@@ -158,8 +158,7 @@ These are the choices of the first version. The project owner may change any of 
 ## Not here yet
 
 - Publishing the manifest and the story in one request: the app sends `PUT /media/manifests/{id}` first. The hub verifies the manifest against the signed request and runs the publish gate, then accepts the story.
-- Uploading the image, registering its manifest and publishing an image story from `packages/crypto`: the app sends `PUT /media/manifests/{id}` first.
-- The app's camera, photo picker and viewer for image stories (`apps/mobile/README.md`).
+- The app's camera, photo picker, composer and viewer for image stories (`apps/mobile/README.md`). `publishImageStory` of `packages/crypto` uploads the image, registers its manifest and publishes the story; no app calls it yet.
 - Video stories: the video block (type 3) in a later version of the protocol.
 - The seen state on the phone and the ring of the app's story row (`apps/mobile/README.md`); likes of a story, the view count, the archive, highlights and collaboration records with the paid-partnership check (section 10 step 5).
 - Stories of organisations and projects. The app writes, shows and deletes text stories (`apps/mobile/README.md`).
