@@ -124,6 +124,7 @@ fn statement_view(statement: store::Statement) -> Statement {
         case_id: hex(&statement.case_id),
         content: content_ref(&statement.content),
         profile: statement.content.words().cloned().map(words_view),
+        withheld_fields: decided.withheld.fields,
         outcome,
         reach: decided.reach,
         ends_at: decided.ends_at,
@@ -135,7 +136,7 @@ fn statement_view(statement: store::Statement) -> Statement {
         law: law.map(str::to_owned),
         rule,
         explanation: decided.decision.explanation,
-        media_delisted: decided.withheld && decided.decision.ruling.delists_media(),
+        media_delisted: decided.withheld.any && decided.decision.ruling.delists_media(),
         complaint: statement.complaint,
         reversed_at: statement.reversed_at,
     }
@@ -144,11 +145,11 @@ fn statement_view(statement: store::Statement) -> Statement {
 /// The statements of reasons about the caller's own content.
 ///
 /// Each decision of a moderator that restricts content the caller wrote,
-/// newest first: today a removal that withheld a post, a comment, a story or
-/// the caller's profile, or that suspended the caller until
+/// newest first: today a removal that withheld a post, a comment or a story,
+/// one from the caller's profile, or one that suspended the caller until
 /// `suspended_until`, the statements about each kind but posts in a list of
-/// their own. A statement about a profile gives the words it removed. A
-/// statement says which content, what was decided, how far it reaches
+/// their own. A statement about a profile gives the words the case is about,
+/// and which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches
 /// and until when, when, what started the case and that a person decided, the
 /// ground with the law or the guideline rule, the moderator's explanation,
 /// whether the media of the post or the story was delisted, and whether the
@@ -318,8 +319,8 @@ pub(super) fn report_list(page: Vec<store::OwnReport>) -> OwnReportList {
 
 /// Complain about a decision.
 ///
-/// The author of content a decision withheld contests it by the `case_id`
-/// of its statement of reasons; a reporter contests the decision of their
+/// The author of a decision's content contests it by the `case_id` of its
+/// statement of reasons; a reporter contests the decision of their
 /// report's case by the `report_id`. The hub takes a complaint at any
 /// time after the decision. The answer is the complainant's confirmation.
 /// Complaining again about the same decision answers the first complaint

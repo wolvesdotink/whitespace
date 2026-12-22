@@ -513,6 +513,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/identity/account-lookups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find the account of a root key.
+         * @description For a device that signs in with the recovery phrase, which gives the
+         *     root key and nothing else (section 6.3 of the identity protocol). A
+         *     root key has at most one account.
+         *
+         *     Not signed: the device has no key yet, and a root key is public. A root
+         *     key that no account has and that of a deleted account get the same
+         *     answer.
+         */
+        post: operations["find_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/identity/accounts": {
         parameters: {
             query?: never;
@@ -1393,8 +1419,7 @@ export interface paths {
          * @description Each report shows its category, ground, explanation and the time the
          *     hub received it, and for an `illegal` report the name and email address
          *     the reporter gave. No report names the reporter's account. The case
-         *     names the content; read the post through the routes that serve it to
-         *     everyone. Every read writes an entry `case_read` to the staff log.
+         *     names the content; the routes below this one read it. Every read writes an entry `case_read` to the staff log.
          */
         get: operations["get_case"];
         put?: never;
@@ -1455,11 +1480,13 @@ export interface paths {
          *     it serves their manifest, and its provider stops serving them shortly
          *     after, also when the author's account is deleted in between. A comment and a
          *     profile have no media, and `delist_media` on their cases is refused. A
-         *     removed profile is shown to its owner alone, who shows another by saving
-         *     one with another handle. A removal of content its author or the account
-         *     deletion removed before, of a story that ended, or of a profile that says
-         *     other words than the case is about still decides the case, and answers
-         *     `withheld` false: nothing is withheld or delisted.
+         *     removal of a profile names in `fields` what is at fault. A removed display
+         *     name or bio is shown to its owner alone, with the handle in place of the
+         *     name, and with a removed handle the whole profile is, until its owner saves
+         *     another value. A removal of content its author or the account deletion
+         *     removed before, of a story that ended, or of fields that say other words
+         *     than the case is about still decides the case, and answers `withheld`
+         *     false: nothing is withheld or delisted.
          *
          *     A removal of illegal content with `suspend_until` also suspends the
          *     content's author until then: the hub refuses what would publish, follow or
@@ -1467,10 +1494,36 @@ export interface paths {
          *     What the author published stays. The suspension ends by itself, or at once
          *     when their complaint reverses the decision. Each decision writes an entry
          *     `case_decide` to the staff log, one that delists the media of content it
-         *     withheld also `media_delist`, and one that suspends `account_suspend`. The same moderator sending the same decision again
+         *     withheld also `media_delist`, one that suspends `account_suspend`, and one
+         *     of a profile `handle_remove`, `display_name_remove` or `bio_remove` for each
+         *     field it withheld. The same moderator sending the same decision again
          *     gets the first, unchanged; any other decision of a closed case is refused.
          */
         post: operations["decide_case"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/cases/{case_id}/post": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The post a case is about. Requires `moderate`.
+         * @description The post as the hub holds it now, also while a removal withholds it, with
+         *     its signed bytes and the directory answers to verify them as for `GET
+         *     /posts/{post_id}`, or `gone` with nothing. `state` says what moderation
+         *     decisions left of it. Every read writes an entry `case_read` to the staff
+         *     log before it answers.
+         */
+        get: operations["get_case_post"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1544,8 +1597,8 @@ export interface paths {
         put?: never;
         /**
          * Complain about a decision.
-         * @description The author of content a decision withheld contests it by the `case_id`
-         *     of its statement of reasons; a reporter contests the decision of their
+         * @description The author of a decision's content contests it by the `case_id` of its
+         *     statement of reasons; a reporter contests the decision of their
          *     report's case by the `report_id`. The hub takes a complaint at any
          *     time after the decision. The answer is the complainant's confirmation.
          *     Complaining again about the same decision answers the first complaint
@@ -1703,11 +1756,11 @@ export interface paths {
         /**
          * The statements of reasons about the caller's own content.
          * @description Each decision of a moderator that restricts content the caller wrote,
-         *     newest first: today a removal that withheld a post, a comment, a story or
-         *     the caller's profile, or that suspended the caller until
+         *     newest first: today a removal that withheld a post, a comment or a story,
+         *     one from the caller's profile, or one that suspended the caller until
          *     `suspended_until`, the statements about each kind but posts in a list of
-         *     their own. A statement about a profile gives the words it removed. A
-         *     statement says which content, what was decided, how far it reaches
+         *     their own. A statement about a profile gives the words the case is about,
+         *     and which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches
          *     and until when, when, what started the case and that a person decided, the
          *     ground with the law or the guideline rule, the moderator's explanation,
          *     whether the media of the post or the story was delisted, and whether the
@@ -2425,24 +2478,25 @@ export interface paths {
          * Read your profile.
          * @description The profile with what only its account sees: when it last changed,
          *     when the handle can change again, the handles held for the account, and
-         *     the case whose decision removed the profile, if one did.
+         *     the fields a moderation decision removed, each with its case.
          */
         get: operations["get_own"];
         /**
-         * Create or replace your profile.
+         * Create or change your profile.
          * @description The account is the one that signed the request, never one named in the
          *     body or the path. The first call creates the profile and answers 201,
-         *     later calls replace it and answer 200. A call that changes nothing
-         *     answers 200 and records nothing.
+         *     later calls change the members they hold and answer 200. A call that
+         *     changes nothing answers 200 and records nothing.
          *
          *     A handle other than the current one is a handle change. The old handle
          *     is then held for this account for 30 days: nobody else can take it, and
          *     this account can take it back. After a change, the next one is possible
          *     after 14 days. The first handle of an account is not a change.
          *
-         *     While a moderation decision removes the profile, only a profile with
-         *     another handle is accepted, however recent the last change is, and it is
-         *     shown at once.
+         *     A value that a moderation decision removed is refused when a call holds
+         *     it, also while the profile still has it, and any other is shown at once.
+         *     Leave the member out to change another one. A removed handle can change
+         *     however recent the last change is.
          */
         put: operations["put_own"];
         post?: never;
@@ -2502,30 +2556,6 @@ export interface paths {
          *     handle was used, or which handle an account had before.
          */
         get: operations["by_handle"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/profiles/{handle}/account": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Read which account has a handle.
-         * @description Public, no signature. A device that signs in with a recovery phrase
-         *     finds its account here before it has a key to sign with, so the route
-         *     also answers for an account that shows its profile only to people who
-         *     are signed in. It returns nothing of the profile, and answers 404 as
-         *     `GET /profiles/{handle}` does.
-         */
-        get: operations["account_of"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3458,6 +3488,14 @@ export interface components {
              */
             root_key_recorded_at: number;
         };
+        /** @description The root key to find the account of. */
+        AccountLookup: {
+            /**
+             * @description The root key's encoded ML-DSA-87 verifying key, tag byte `0x41`
+             *     included, in base64url without padding.
+             */
+            root_key: string;
+        };
         /** @description One page of a list of accounts. */
         AccountPage: {
             /** @description The accounts of this page, newest first. */
@@ -3541,8 +3579,9 @@ export interface components {
          */
         CaseCommentState: "published" | "hidden" | "withheld" | "held" | "rephrase" | "gone";
         /**
-         * @description The key directory's answers a moderator needs to verify the comment or
-         *     the story a case names, as the public reads serve them (section 9 of
+         * @description The key directory's answers a moderator needs to verify the post, the
+         *     comment or the story a case names, as the public reads serve them
+         *     (section 11 of docs/protocol/posts.md, section 9 of
          *     docs/protocol/comments.md and of docs/protocol/stories.md).
          */
         CaseDirectory: {
@@ -3572,6 +3611,40 @@ export interface components {
             next_cursor?: string | null;
         };
         /**
+         * @description The post a case is about, as the hub holds it now. The hub does not vouch
+         *     for it: a client verifies the signatures as for `GET /posts/{post_id}`.
+         */
+        CasePost: {
+            /**
+             * @description The post's author, the `author` of the case, 32 lowercase hex
+             *     digits, or null once the hub deleted that account.
+             */
+            author?: string | null;
+            /**
+             * @description The content ids of the manifest's objects the hub delisted, whose
+             *     bytes its provider no longer serves.
+             */
+            delisted: string[];
+            /** @description The directory answers to verify the post, empty when gone. */
+            directory: components["schemas"]["CaseDirectory"];
+            /**
+             * @description The manifest envelope of a post with images in base64url without
+             *     padding, null for one without and when gone.
+             */
+            manifest?: string | null;
+            /** @description The post envelope in base64url without padding, null when gone. */
+            post?: string | null;
+            /** @description The publication record in base64url without padding, null when gone. */
+            record?: string | null;
+            /** @description What moderation decisions left of the post. */
+            state: components["schemas"]["CasePostState"];
+        };
+        /**
+         * @description What moderation decisions left of the post a case names.
+         * @enum {string}
+         */
+        CasePostState: "published" | "withheld" | "withheld_deleted" | "gone";
+        /**
          * @description The profile a case names: the words the case is about, beside what the
          *     profile says now. A profile is not signed, so the hub vouches for both.
          */
@@ -3585,6 +3658,11 @@ export interface components {
             reported?: components["schemas"]["CaseProfileWords"] | null;
             /** @description Whether the hub shows the profile now. */
             state: components["schemas"]["CaseProfileState"];
+            /**
+             * @description The fields of `now` that a removal withholds, so that only the owner
+             *     reads them.
+             */
+            withheld_fields: components["schemas"]["ProfileField"][];
         };
         /**
          * @description Whether the hub shows the profile a case names now.
@@ -3959,8 +4037,10 @@ export interface components {
             kind: components["schemas"]["ContentKind"];
             /**
              * @description The post id, 66 lowercase hex digits: the post, or the post the
-             *     comment stands under. Read the post through `GET /posts/{post_id}`
-             *     and the comment through `GET /moderation/cases/{case_id}/comment`.
+             *     comment stands under. Read a reported post through
+             *     `GET /moderation/cases/{case_id}/post`, a comment through
+             *     `GET /moderation/cases/{case_id}/comment` and the post above it
+             *     through `GET /posts/{post_id}`.
              *     Absent for a story and a profile, whose words a moderator reads
              *     through `GET /moderation/cases/{case_id}/profile`.
              */
@@ -4216,6 +4296,11 @@ export interface components {
             ends_at?: number | null;
             /** @description The moderator's explanation. */
             explanation: string;
+            /**
+             * @description For the removal of a profile only: the fields it names, in the order
+             *     `handle`, `display_name`, `bio`. Absent for every other decision.
+             */
+            fields?: components["schemas"]["ProfileField"][];
             ground?: components["schemas"]["Ground"] | null;
             /** @description For the ground `illegal`, the law; otherwise null. */
             law?: string | null;
@@ -4239,11 +4324,16 @@ export interface components {
              * @description Whether the decision withheld the content: true for a removal of
              *     content the hub still held, false for no action, for a removal of
              *     content its author or the account deletion had removed before, for
-             *     one of a story that had ended, and for one of a profile that said
-             *     other words by then. A removal that withheld nothing delisted
-             *     nothing either.
+             *     one of a story that had ended, and for one of a profile whose named
+             *     fields all said other words by then. A removal that withheld nothing
+             *     delisted nothing either.
              */
             withheld: boolean;
+            /**
+             * @description Those of `fields` it withheld: the ones the profile still had the
+             *     words of. Absent when it withheld none.
+             */
+            withheld_fields?: components["schemas"]["ProfileField"][];
         };
         /** @description The body of `DELETE /messaging/key-packages`. */
         DeleteInput: {
@@ -4510,6 +4600,15 @@ export interface components {
              */
             newest_story_id: string;
         };
+        /** @description The account of a root key. */
+        FoundAccount: {
+            /**
+             * @description The account id, 32 lowercase hex digits. The hub's word alone: a
+             *     device checks it with the account's root key statement, from
+             *     `GET /directory/accounts/{account}/root-key`.
+             */
+            account: string;
+        };
         /** @description What an upload grant is for. */
         GrantBody: {
             /** @description The content id of the bytes to upload, 66 lowercase hex digits. */
@@ -4572,11 +4671,6 @@ export interface components {
             epoch: number;
             /** @description The group id, 64 hex digits. */
             group_id: string;
-        };
-        /** @description The account that has a handle. */
-        HandleAccount: {
-            /** @description The account id, 32 lowercase hex digits. */
-            account: string;
         };
         /** @description The body of a successful health check. */
         Health: {
@@ -5085,6 +5179,13 @@ export interface components {
              *     feed and tab.
              */
             explanation: string;
+            /**
+             * @description For the removal of a profile only, and then required: the fields at
+             *     fault. The hub withholds each that still says what the case is about,
+             *     and with the handle the whole profile. A profile without a bio has
+             *     none to name.
+             */
+            fields?: components["schemas"]["ProfileField"][];
             ground?: components["schemas"]["Ground"] | null;
             /**
              * @description For the ground `illegal` only, and then required: the law the
@@ -5219,6 +5320,11 @@ export interface components {
              *     characters but line feed and tab.
              */
             explanation: string;
+            /**
+             * @description For a profile only, and then required: the fields at fault, as a
+             *     case's removal names them.
+             */
+            fields?: components["schemas"]["ProfileField"][];
             ground?: components["schemas"]["Ground"] | null;
             /**
              * @description For the ground `illegal` only, and then required: the law the
@@ -5622,11 +5728,12 @@ export interface components {
              */
             next_handle_change_at?: number | null;
             /**
-             * @description The case whose decision removed this profile, 32 lowercase hex
-             *     digits, or null. While it is set, only this account reads the
-             *     profile. A profile saved with another handle is shown at once.
+             * @description The fields whose value a moderation decision removed, in the order
+             *     `handle`, `display_name`, `bio`. Only this account reads such a value,
+             *     and with a removed handle the whole profile. Another value saved in
+             *     its place is shown at once.
              */
-            removed_by_case?: string | null;
+            removed_fields: components["schemas"]["RemovedFieldView"][];
             /**
              * Format: int64
              * @description When the profile last changed, in seconds since the Unix epoch.
@@ -5866,10 +5973,17 @@ export interface components {
             until?: number | null;
         };
         /**
+         * @description A field of a profile: what an event says changed, and what a removal
+         *     takes away. The order is the one in which lists of fields name them.
+         * @enum {string}
+         */
+        ProfileField: "handle" | "display_name" | "bio";
+        /**
          * @description A profile, as the caller wants it to be.
          *
-         *     `PUT /profiles/me` replaces the whole profile, so a missing or null
-         *     `bio` removes the bio. Members other than these three are refused.
+         *     `PUT /profiles/me` changes the members it holds and keeps the others as
+         *     they are. A first profile needs a handle and a display name. Members
+         *     other than these three are refused.
          */
         ProfileInput: {
             /**
@@ -5878,7 +5992,8 @@ export interface components {
              *     most 4,800 code points as sent, where a CR LF pair counts as one.
              *     CR LF and CR become LF. The characters follow the rules of
              *     the display name, except that line breaks are allowed and no letter
-             *     is needed. Empty, or spaces and line breaks alone, means no bio.
+             *     is needed. Null, empty, or spaces and line breaks alone, means no
+             *     bio.
              */
             bio?: string | null;
             /**
@@ -5890,14 +6005,14 @@ export interface components {
              *     variation sequences and the joiners some scripts need.
              * @example Quill Fern
              */
-            display_name: string;
+            display_name?: string;
             /**
              * @description The handle, in any case. ASCII letters, digits, `_` and `.`, 3 to 30
              *     characters, starting and ending with a letter or digit, and no two
              *     full stops in a row. Stored in lowercase.
              * @example quill.fern
              */
-            handle: string;
+            handle?: string;
         };
         /**
          * @description A profile as anyone sees it.
@@ -5926,7 +6041,8 @@ export interface components {
              */
             created_at: number;
             /**
-             * @description The display name, in NFC. It may be in a right-to-left script and
+             * @description The display name, in NFC, or the handle once a moderation decision
+             *     removed the display name. It may be in a right-to-left script and
              *     holds no bidirectional control characters. Isolate it when you
              *     show it inside other text, for example with `<bdi>` in HTML or
              *     with U+2068 before it and U+2069 after it in plain text.
@@ -6294,6 +6410,13 @@ export interface components {
              */
             received_at: number;
         };
+        /** @description A field of the caller's profile that a moderation decision removed. */
+        RemovedFieldView: {
+            /** @description The case of the decision, 32 lowercase hex digits. */
+            case_id: string;
+            /** @description The field. */
+            field: components["schemas"]["ProfileField"];
+        };
         /** @description The removal that holds in place of a reversed decision of no action. */
         ReplacingRemoval: {
             /**
@@ -6506,7 +6629,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "complaint_decide" | "server_reboot" | "costs_enter";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter";
         /**
          * @description What started a case.
          * @enum {string}
@@ -6530,7 +6653,7 @@ export interface components {
             case_id: string;
             /** @description Whether the platform takes a complaint about the decision. */
             complaint: components["schemas"]["Complaint"];
-            /** @description The content the decision restricts. */
+            /** @description The content the decision is about. */
             content: components["schemas"]["ContentRef"];
             /**
              * Format: int64
@@ -6588,6 +6711,12 @@ export interface components {
              *     Once a complaint reversed the decision, the suspension is over.
              */
             suspended_until?: number | null;
+            /**
+             * @description For a profile only: the fields whose words the decision removed.
+             *     Absent when it removed none, because the profile said other words in
+             *     each of them by then.
+             */
+            withheld_fields?: components["schemas"]["ProfileField"][];
         };
         /** @description What a person states before they can receive money. */
         StatementInput: {
@@ -8400,6 +8529,57 @@ export interface operations {
             };
         };
     };
+    find_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountLookup"];
+            };
+        };
+        responses: {
+            /** @description The account of the root key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundAccount"];
+                };
+            };
+            /** @description `malformed`: the body or key does not parse. `unsupported_algorithm`: the key is not ML-DSA-87. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unknown_account`: no account has this root key. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     create_account: {
         parameters: {
             query?: never;
@@ -8467,7 +8647,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate. */
+            /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11359,6 +11539,83 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_case_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case id, 32 lowercase hex digits. */
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The post. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CasePost"];
+                };
+            };
+            /** @description `malformed`: the case id does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_not_found`: no case has this id. `post_not_found`: the case is about no post, also when it is about a comment under one. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14862,7 +15119,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The profile was replaced. */
+            /** @description The profile was changed. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -14882,7 +15139,7 @@ export interface operations {
                     "application/json": components["schemas"]["OwnProfileView"];
                 };
             };
-            /** @description `malformed`: the body is not JSON with exactly the members of ProfileInput. Or the signature header does not parse. */
+            /** @description `malformed`: the body is not JSON with the members of ProfileInput alone, or a first profile lacks its handle or display name. Or the signature header does not parse. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -14900,7 +15157,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. `handle_removed`: a moderation decision removed the caller's profile with this handle. The `pointer` member is `/handle`. */
+            /** @description `handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. `handle_removed`: a moderation decision removed the caller's profile with this handle. `value_removed`: a moderation decision removed this display name or bio from the caller's profile. The `pointer` member names the field: `/handle`, `/display_name` or `/bio`. */
             409: {
                 headers: {
                     /** @description With `handle_change_too_soon` only: the time the handle can change again, as an HTTP-date. */
@@ -15117,47 +15374,6 @@ export interface operations {
                     "Cache-Control"?: string;
                     /** @description `whitespace-reading-pass` */
                     Vary?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    account_of: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The handle, in any case. */
-                handle: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The account. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HandleAccount"];
-                };
-            };
-            /** @description `profile_not_found`: no profile has this handle. */
-            404: {
-                headers: {
                     [name: string]: unknown;
                 };
                 content: {

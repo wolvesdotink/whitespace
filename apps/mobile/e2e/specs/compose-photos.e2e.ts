@@ -382,7 +382,7 @@ test("a sign-out while a photo is still uploading gives the post up first, and r
     await page.getByRole("button", { name: text("account.signOut") }).click();
     await expect(page.getByText(text("account.confirmUnsent"))).toBeVisible();
     await shoot(page, "sign-out question with a post on its way");
-    await (await signOutConfirm(page)).click();
+    await signOutConfirm(page).click();
     await expect(page.getByTestId("welcome-ended")).toBeVisible({ timeout: 20_000 });
     await shoot(page, "signed out after giving the post up");
 
