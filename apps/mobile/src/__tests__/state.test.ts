@@ -40,7 +40,7 @@ function scripted(
   return { list, cursors };
 }
 
-const ids = (list: PagedList<Item>) => list.getSnapshot().items.map((item) => item.id);
+const ids = <M>(list: PagedList<Item, M>) => list.getSnapshot().items.map((item) => item.id);
 
 describe("PagedList", () => {
   it("reads nothing until asked, then the first page once", async () => {
