@@ -1602,6 +1602,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/payments/webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take an event of the payment provider
+         * @description Only the payment provider calls this route. The hub verifies the
+         *     signature in the header `Stripe-Signature` over the raw body, reads the
+         *     object the event names from the provider and brings its records to that
+         *     state, so an event that comes twice, late or in another order does no
+         *     harm.
+         */
+        post: operations["receive_event"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/posts/by-account/{account}": {
         parameters: {
             query?: never;
@@ -3516,6 +3540,34 @@ export interface components {
              */
             deleted_at: number;
         };
+        /** @description What the hub derived from an original of a manifest. */
+        DerivationView: {
+            /**
+             * @description The content ids of the derived objects the hub delisted, which are
+             *     all of them once it delisted the original. A viewer does not show
+             *     them and deletes its cached copies.
+             */
+            delisted: string[];
+            /**
+             * @description The derivation envelope the hub media key signed, structure type 3
+             *     of docs/protocol/storage.md, in base64url without padding. It lists
+             *     the derived objects.
+             */
+            derivation: string;
+            /**
+             * @description Where to fetch the derived objects, apart from the lost and the
+             *     delisted ones. Empty once the hub clock reaches the deadline that
+             *     makes the manifest's own objects `unconfirmed`.
+             */
+            locations: components["schemas"]["LocationView"][];
+            /**
+             * @description The content ids of the derived objects that the latest recorded
+             *     acknowledgement reported absent.
+             */
+            lost: string[];
+            /** @description The content id of the original, 66 lowercase hex digits. */
+            source: string;
+        };
         /** @description One device's stock in the count response. */
         DeviceStockEntry: {
             /** @description The device key id, 64 hex digits. */
@@ -3975,6 +4027,11 @@ export interface components {
         ManifestView: {
             /** @description The account the manifest names, 32 lowercase hex digits. */
             account: string;
+            /**
+             * @description What the hub derived from the originals of the manifest, in the
+             *     order of the originals. The member is absent if it derived nothing.
+             */
+            derivations?: components["schemas"]["DerivationView"][];
             /**
              * Format: int64
              * @description The story's expiry time by the creator's clock, or null.
@@ -10731,6 +10788,65 @@ export interface operations {
                 };
             };
             /** @description `website_check_busy`: the hub checks too many websites. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    receive_event: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The event as the provider signed it, at most 256 KiB. */
+        requestBody: {
+            content: {
+                "application/json": string;
+            };
+        };
+        responses: {
+            /** @description The hub's records hold what the event is about, or the hub needs nothing of it. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `bad_webhook_signature`: the signature does not verify. Nothing was stored. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than 256 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `payment_webhook`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `send_again`: the hub cannot act on the event yet, or the provider or the database did not answer. `payments_off`: the hub has no payment provider. */
             503: {
                 headers: {
                     [name: string]: unknown;

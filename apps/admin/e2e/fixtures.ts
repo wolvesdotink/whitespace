@@ -12,23 +12,26 @@ import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import type { ApiClient } from "@whitespace/api-client";
 import {
   createAccount,
   fromHex,
   loadCrypto,
   MemorySecretStore,
+  publishImageStory,
   StaffClient,
   sendComment,
   systemClock,
   type WhitespaceCrypto,
 } from "@whitespace/crypto";
-import { imageAuthor, type Picture } from "@whitespace/crypto/test-author";
+import { imageAuthor, type Picture, ratioCode } from "@whitespace/crypto/test-author";
 import { startHub } from "@whitespace/crypto/test-hub";
 import { test as base, guardFor } from "../../mobile/e2e/fixtures";
 import { openGate } from "../../mobile/e2e/harness/gate";
 import { serveApp } from "../../mobile/e2e/harness/server";
 import type { Stack } from "../../mobile/e2e/harness/stack";
 import { writePolicy } from "../scripts/policy";
+import type { ContentRef } from "../src/moderation/words";
 
 const appDir = join(__dirname, "..");
 
@@ -74,6 +77,17 @@ export interface Admin {
     readonly postId: string;
     readonly author: string;
     readonly writer: string;
+    complain(explanation: string): Promise<string>;
+  }>;
+  /**
+   * A new account publishes a story of `picture`, and another reports it
+   * against the guideline. Answers the case it opened, the author, and how
+   * the author complains once the case is decided, which answers the
+   * complaint's id.
+   */
+  reportStory(picture: Picture): Promise<{
+    readonly caseId: string;
+    readonly author: string;
     complain(explanation: string): Promise<string>;
   }>;
 }
@@ -215,6 +229,26 @@ export const test = base.extend<object, { admin: Admin }>({
             coreChunk: "",
             stop: async () => {},
           };
+          /** The id of the open case about the content that `named` accepts. */
+          const caseAbout = async (named: (content: ContentRef) => boolean) => {
+            const queue = await owner.cases();
+            if (!queue.ok) throw new Error(queue.error.message);
+            const opened = queue.data.cases.find(({ content }) => named(content));
+            if (opened === undefined) throw new Error("The report opened no case.");
+            return opened.case_id;
+          };
+          /** Lodges a complaint through `client`, and answers its id. */
+          const lodge = async (
+            client: ApiClient,
+            body: { case_id: string } | { report_id: string },
+            explanation: string,
+          ) => {
+            const lodged = await client.post("/moderation/complaints", {
+              body: { ...body, explanation },
+            });
+            if (!lodged.ok) throw new Error(lodged.error.message);
+            return lodged.data.complaint_id;
+          };
           const report: Admin["report"] = async (text, notice, pictures = []) => {
             const handle = `author${randomBytes(4).toString("hex")}`;
             const author = await imageAuthor(crypto, hub, { handle, name: "Case author" });
@@ -232,24 +266,7 @@ export const test = base.extend<object, { admin: Admin }>({
               },
             });
             if (!sent.ok) throw new Error(sent.error.message);
-            const queue = await owner.cases();
-            if (!queue.ok) throw new Error(queue.error.message);
-            const opened = queue.data.cases.find(
-              (entry) => entry.content.post_id === post.postIdText,
-            );
-            if (opened === undefined) throw new Error("The report opened no case.");
-            const caseId = opened.case_id;
-            const lodge = async (
-              by: typeof reporter.client,
-              body: { case_id: string } | { report_id: string },
-              explanation: string,
-            ) => {
-              const lodged = await by.post("/moderation/complaints", {
-                body: { ...body, explanation },
-              });
-              if (!lodged.ok) throw new Error(lodged.error.message);
-              return lodged.data.complaint_id;
-            };
+            const caseId = await caseAbout((content) => content.post_id === post.postIdText);
             const reportId = sent.data.report_id;
             return {
               caseId,
@@ -290,27 +307,54 @@ export const test = base.extend<object, { admin: Admin }>({
               if (tries > 100) throw new Error(reported.error.message);
               await new Promise((resolve) => setTimeout(resolve, 100));
             }
-            const queue = await owner.cases();
-            if (!queue.ok) throw new Error(queue.error.message);
-            const opened = queue.data.cases.find(
-              (entry) => entry.content.comment_id === comment.commentIdText,
+            const caseId = await caseAbout(
+              (content) => content.comment_id === comment.commentIdText,
             );
-            if (opened === undefined) throw new Error("The report opened no case.");
             return {
-              caseId: opened.case_id,
+              caseId,
               postId,
               author: author.account,
               writer: writer.session.accountText,
-              complain: async (explanation) => {
-                const lodged = await writer.client.post("/moderation/complaints", {
-                  body: { case_id: opened.case_id, explanation },
-                });
-                if (!lodged.ok) throw new Error(lodged.error.message);
-                return lodged.data.complaint_id;
-              },
+              complain: (explanation) => lodge(writer.client, { case_id: caseId }, explanation),
             };
           };
-          await use({ owner, ownerId, opsUrl: ops.url, stack, report, reportComment });
+          const reportStory: Admin["reportStory"] = async (picture) => {
+            const author = await account(crypto, hub);
+            const { bytes, ...shape } = picture;
+            const published = await publishImageStory({
+              crypto,
+              session: author.session,
+              client: author.client,
+              clock: systemClock,
+              image: {
+                ...shape,
+                contentId: crypto.contentId(bytes),
+                size: bytes.length,
+                mediaType: "image/png",
+                aspectRatio: ratioCode(shape.width, shape.height),
+              },
+              bytes: async () => bytes,
+            });
+            if (published.kind !== "published") throw new Error(`publish: ${published.kind}`);
+            const { storyId } = published;
+            const reporter = await account(crypto, hub);
+            const sent = await reporter.client.post("/moderation/reports", {
+              body: {
+                story_id: storyId,
+                category: "harassment",
+                ground: "guideline",
+                explanation: "The story mocks a person.",
+              },
+            });
+            if (!sent.ok) throw new Error(sent.error.message);
+            const caseId = await caseAbout((content) => content.story_id === storyId);
+            return {
+              caseId,
+              author: author.session.accountText,
+              complain: (explanation) => lodge(author.client, { case_id: caseId }, explanation),
+            };
+          };
+          await use({ owner, ownerId, opsUrl: ops.url, stack, report, reportComment, reportStory });
         } finally {
           await ops.stop();
           await server.close();

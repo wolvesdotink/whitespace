@@ -1,7 +1,7 @@
 // A moderator's decision of a case, as pure functions: the body the form
 // sends for what the moderator chose, what the question before it says,
 // what the hub's refusal means for the form, and what the moderator was
-// not shown of the post. The rules are those of section 4 of
+// not shown of the content. The rules are those of section 4 of
 // docs/protocol/moderation.md.
 
 import {
@@ -11,10 +11,9 @@ import {
   knownCode,
   moderationProblemCodes,
 } from "@whitespace/api-client";
-import type { PostRead } from "@whitespace/crypto";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { refusalOf } from "../staff/refusal";
-import { type CommentShown, type Kind, postParts } from "./words";
+import { type Kind, postParts, type Shown } from "./words";
 
 export type NewDecision = components["schemas"]["NewDecision"];
 export type NewRemoval = components["schemas"]["NewRemoval"];
@@ -106,23 +105,51 @@ export function caseOutcomesFor(startedBy: string, kind: string | null = null): 
   return [];
 }
 
-/** The hint that says what an appeal outcome does, as a message id, or `null` for a report outcome. */
-export function outcomeHintOf(outcome: Outcome): AdminMessageId | null {
-  return outcome === "appeal_upheld" || outcome === "appeal_rejected"
-    ? `decide.outcome_${outcome}_hint`
-    : null;
+/**
+ * What an outcome does, where its name does not say it: for an appeal's
+ * outcomes, and for the removal of a story, which takes nothing down once
+ * the story ended.
+ */
+export function outcomeHintOf(t: Format, outcome: Outcome, content: Shown): string | null {
+  if (outcome === "appeal_upheld" || outcome === "appeal_rejected") {
+    return t(`decide.outcome_${outcome}_hint`);
+  }
+  if (outcome !== "removed" || content.kind !== "story") return null;
+  const { shown } = content;
+  const state = shown === null ? "loading" : "state" in shown ? shown.state : shown.kind;
+  return t("decide.outcome_removed_story_hint", { state });
 }
 
 /**
- * The body for `draft` on content of `kind`, holding only the members its
- * outcome and ground take, since the hub refuses a member that does not
- * belong: a comment has no media, so its removal never holds
- * `delist_media`. An appeal outcome takes only an explanation. Or the
- * fields that break a rule of section 4.
+ * Whether the form offers to delist the media of `content`. Not for a
+ * comment, which has none, nor for a story the page knows to hold no
+ * picture, or to have ended or gone: the hub then delists nothing.
+ */
+export function offersDelisting(content: Shown): boolean {
+  switch (content.kind) {
+    case "post":
+      return true;
+    case "comment":
+      return false;
+    case "story": {
+      const { shown } = content;
+      if (shown === null || shown.kind === "gone") return false;
+      if ("state" in shown && shown.state === "ended") return false;
+      return shown.kind !== "story" || shown.story.content.kind === "image";
+    }
+  }
+}
+
+/**
+ * The body for `draft` on `content`, holding only the members its outcome
+ * and ground take, since the hub refuses a member that does not belong,
+ * and `delist_media` only where the form offers it now: a box ticked
+ * before a later read of the content counts for nothing. An appeal outcome
+ * takes only an explanation. Or the fields that break a rule of section 4.
  */
 export function bodyOf(
   draft: Draft,
-  kind: Kind,
+  content: Shown,
 ):
   | { readonly ok: true; readonly body: NewDecision }
   | { readonly ok: false; readonly fields: Field[] } {
@@ -137,25 +164,25 @@ export function bodyOf(
   if (fields.length > 0 || outcome === null) return { ok: false, fields };
   if (outcome !== "removed") return { ok: true, body: { outcome, explanation } };
   if (ground === "illegal") {
-    const delist = kind === "post" ? { delist_media: draft.delist } : {};
+    const delist = offersDelisting(content) ? { delist_media: draft.delist } : {};
     return { ok: true, body: { outcome, ground, law, ...delist, explanation } };
   }
   return { ok: true, body: { outcome, ground, rule, explanation } };
 }
 
 /**
- * The members of a removal for `draft` on content of `kind`, whatever
+ * The members of a removal for `draft` on `content`, whatever
  * outcome it holds, as a reversal of a reporter's complaint sends them
  * (section 8.4), checked by the rules of a case's removal; or the fields
  * that break one.
  */
 export function removalOf(
   draft: Draft,
-  kind: Kind,
+  content: Shown,
 ):
   | { readonly ok: true; readonly removal: NewRemoval }
   | { readonly ok: false; readonly fields: Field[] } {
-  const checked = bodyOf({ ...draft, outcome: "removed" }, kind);
+  const checked = bodyOf({ ...draft, outcome: "removed" }, content);
   if (!checked.ok) return checked;
   const { outcome: _removed, ...removal } = checked.body;
   return { ok: true, removal };
@@ -238,28 +265,46 @@ export function sentOf(error: ApiError): Sent<Field> {
   });
 }
 
-/**
- * What the moderator decides without having seen here, as one message
- * with its values, or `null` when the post verified and every part of it
- * showed. `seen` counts the images that showed in this visit of the case;
- * one that failed to show counts as not seen.
- */
-export function unseenOf(t: Format, post: PostRead, seen: number): string | null {
-  if (post.kind !== "verified") return t("decide.unseen_post");
-  const { images, unsupported } = postParts(post.post.blocks);
-  const unseen = Math.max(images - seen, 0);
-  if (unseen === 0 && unsupported === 0) return null;
-  return t("decide.unseen_parts", { images: unseen, parts: unsupported });
+/** How many images of `content` this page could show and did not, in this visit of the case. */
+export function unseenImagesOf(content: Shown): number {
+  switch (content.kind) {
+    case "post": {
+      const { read, seen } = content;
+      return read?.kind === "verified" ? Math.max(postParts(read.post.blocks).images - seen, 0) : 0;
+    }
+    case "comment":
+      return 0;
+    case "story": {
+      const { shown, seen } = content;
+      return shown?.kind === "story" && shown.story.content.kind === "image" && seen === 0 ? 1 : 0;
+    }
+  }
 }
 
 /**
- * What the moderator decides without having read here on a comment's
- * case, and why, or `null` when the comment shows, and while the read
- * runs. A removal may still be sent, as for a post the page could not
- * show: the reports may suffice.
+ * What the moderator decides without having seen here, as one message, or
+ * `null` when the content verified and every part of it showed, and while
+ * its read runs. An image that failed to show counts as not seen. The
+ * removal may still be sent: the reports may suffice.
  */
-export function commentUnseenOf(t: Format, shown: CommentShown | null): string | null {
-  return shown === null || shown.kind === "text"
-    ? null
-    : t("decide.unseen_comment", { reason: shown.kind });
+export function unseenOf(t: Format, content: Shown): string | null {
+  const { kind } = content;
+  let parts = 0;
+  switch (kind) {
+    case "post":
+      if (content.read === null) return null;
+      if (content.read.kind !== "verified") return t("decide.unseen_post", { kind });
+      parts = postParts(content.read.post.blocks).unsupported;
+      break;
+    case "comment":
+      return content.shown === null || content.shown.kind === "text"
+        ? null
+        : t("decide.unseen_comment", { reason: content.shown.kind });
+    case "story":
+      if (content.shown === null) return null;
+      if (content.shown.kind !== "story") return t("decide.unseen_post", { kind });
+      break;
+  }
+  const images = unseenImagesOf(content);
+  return images === 0 && parts === 0 ? null : t("decide.unseen_parts", { kind, images, parts });
 }

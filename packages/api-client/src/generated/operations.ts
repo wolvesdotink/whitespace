@@ -521,6 +521,14 @@ export const operationTable = {
       }
     }
   },
+  "/payments/webhook": {
+    "post": {
+      "signed": false,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/posts/by-account/{account}": {
     "get": {
       "signed": false,

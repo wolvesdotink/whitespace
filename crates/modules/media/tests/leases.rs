@@ -9,6 +9,7 @@ use ws_media::{
     RENEW_INTERVAL_SECS, RENEW_MARGIN_SECS, RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport,
 };
 use ws_protocol::ContentId;
+use ws_protocol::limits::MAX_DERIVED_OBJECTS;
 
 use common::*;
 
@@ -571,4 +572,61 @@ async fn a_clock_set_back_never_restores_an_unconfirmed_location(pool: PgPool) {
     let object = &view.assert_status(StatusCode::OK)["objects"][0];
     assert_eq!(object["unconfirmed"], true);
     assert_eq!(object["locations"], serde_json::json!([]));
+}
+
+/// The hub renews the most derived objects a derivation names together
+/// with the original, which is more than one lease may list. The read
+/// names those the provider lost, and no location once the lease ended.
+#[sqlx::test(migrations = false)]
+async fn a_manifest_with_more_objects_than_one_lease_lists_is_renewed_whole(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let bytes = object(1, 10);
+    site.storage.put(&bytes);
+    let envelope = quill.manifest(&[&bytes]);
+    let id = manifest_id(&envelope);
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let segments: Vec<Item> = (0..MAX_DERIVED_OBJECTS)
+        .map(|n| Item::segment(format!("segment {n}").as_bytes()))
+        .collect();
+    for n in 0..MAX_DERIVED_OBJECTS {
+        site.storage.put(format!("segment {n}").as_bytes());
+    }
+    // What `store_derived` records: the stand-in for the provider takes no
+    // upload.
+    let ids: Vec<Vec<u8>> = segments.iter().map(|s| s.id.to_bytes().to_vec()).collect();
+    sqlx::query("INSERT INTO media.derived_objects SELECT $1, unnest($2::bytea[])")
+        .bind(&ContentId::of(&bytes).to_bytes()[..])
+        .bind(ids)
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    ws_media::attach_derivation(
+        &site.state,
+        &ContentId::of(&envelope),
+        &ContentId::of(&bytes),
+        segments.iter().map(Item::entry).collect(),
+    )
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+
+    let last = segments.last().unwrap_or_else(|| panic!("none")).id;
+    site.storage.lose(last);
+    let now = START + TERM / 2;
+    site.set_clock(now).await;
+    assert_eq!(site.renew().await.incomplete, 1);
+    for kept in [Item::of(&bytes)].iter().chain(&segments) {
+        assert_eq!(site.storage.retain_until(kept.id), Some(now + TERM));
+    }
+    let read = site.read(&id).await;
+    let derivation = &read.assert_status(StatusCode::OK)["derivations"][0];
+    assert_eq!(derivation["lost"], serde_json::json!([last.to_text()]));
+    assert_eq!(derivation["locations"][0]["base_url"], BASE_URL);
+
+    site.set_clock(now + TERM).await;
+    let read = site.read(&id).await;
+    let derivation = &read.assert_status(StatusCode::OK)["derivations"][0];
+    assert_eq!(derivation["locations"], serde_json::json!([]));
 }

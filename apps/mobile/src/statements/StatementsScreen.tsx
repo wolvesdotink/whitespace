@@ -25,7 +25,7 @@ const WORDS: DecisionsWords = {
   loadingMore: "statements.loadingMore",
 };
 
-/** The statements of reasons about the account's posts and comments, each with its content and the redress. */
+/** The statements of reasons about the account's content, each with the content it can show and the redress. */
 export function StatementsScreen({ api }: { api: AccountApi }) {
   const list = storesFor(api).statements;
   return (

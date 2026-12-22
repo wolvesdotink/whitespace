@@ -1,8 +1,8 @@
-// What a case names, on the case screen: the reads of its post and its
-// comment, each verified, and the panels that show them. Their strings are
+// What a case names, on the case screen: the reads of its post, its
+// comment and its story, each verified, and the panels that show them. Their strings are
 // other people's words, shown as plain text and kept in state only.
 
-import { createApiClient, type FetchFunction } from "@whitespace/api-client";
+import { type ApiClient, createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
   directoryAddresses,
   downloadImage,
@@ -11,6 +11,7 @@ import {
   type PostRead,
   readPost,
   type StaffClient,
+  storyImageOf,
   type ViewerState,
 } from "@whitespace/crypto";
 import { webDecoder } from "@whitespace/crypto/web-decoder";
@@ -21,7 +22,7 @@ import { View } from "react-native";
 import type { Hub } from "../device/hub";
 import { useText } from "../i18n";
 import { openImage } from "./images";
-import { type ImageFrames, type Open, PostImages } from "./PostImages";
+import { AltText, type ImageFrames, type Open, PostImages } from "./PostImages";
 import {
   appealCommentNotice,
   authorOf,
@@ -34,6 +35,9 @@ import {
   postNotice,
   postParts,
   reversedOf,
+  type StoryShown,
+  storySentence,
+  storyShown,
   when,
   word,
 } from "./words";
@@ -62,6 +66,51 @@ type PostState = { readonly read: PostRead | null; readonly open: Open | null };
 /** A fetch that bypasses the browser's HTTP cache, for every read of a case's content. */
 const noStore: FetchFunction = (input, init) => fetch(input, { ...init, cache: "no-store" });
 
+/** What a read of a case's content works with. */
+interface Tools {
+  /** Checks what the read verifies and the provider entries its images are fetched by. */
+  readonly viewer: ViewerState;
+  /** Reads the hub unsigned, past the browser's HTTP cache. */
+  readonly client: ApiClient;
+  readonly open: Open;
+  readonly signal: AbortSignal;
+}
+
+/**
+ * Runs `read` with a viewer state of its own and hands `land` its answer,
+ * unless it was stopped before. Answers how to stop it, which also drops
+ * the viewer state, so `open` works until then.
+ */
+function readContent<T>(
+  hub: Hub,
+  read: (tools: Tools) => Promise<T>,
+  land: (answer: T, open: Open) => void,
+): () => void {
+  const abort = new AbortController();
+  let viewer: ViewerState | null = null;
+  const run = async () => {
+    const crypto = await loadCrypto();
+    viewer = crypto.createViewerState(hub.rootKey);
+    const client = createApiClient({ baseUrl: hub.baseUrl, fetch: noStore });
+    const deps = {
+      download: (image, addresses, signal) =>
+        downloadImage({ crypto, image, addresses, signal, fetch: noStore }),
+      addresses: directoryAddresses(client, viewer),
+      origin: new URL(hub.baseUrl).origin,
+      decode: webDecoder,
+      types: crypto.hubImageTypes(),
+    } satisfies Parameters<typeof openImage>[0];
+    const open: Open = (image, signal) => openImage(deps, image, signal);
+    const answer = await read({ viewer, client, open, signal: abort.signal });
+    if (!abort.signal.aborted) land(answer, open);
+  };
+  void run();
+  return () => {
+    abort.abort();
+    viewer?.dispose();
+  };
+}
+
 /**
  * The post `postId` the case names, or the post its comment stands under,
  * read through the public route, unsigned, and verified as the post of
@@ -83,30 +132,11 @@ export function usePost(
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reversed` starts a new read.
   useEffect(() => {
     if (postId === null) return;
-    const abort = new AbortController();
-    let viewer: ViewerState | null = null;
-    const run = async (): Promise<PostState> => {
-      const crypto = await loadCrypto();
-      viewer = crypto.createViewerState(hub.rootKey);
-      const client = createApiClient({ baseUrl: hub.baseUrl, fetch: noStore });
-      const read = await readPost({ client, viewer, postId, author, signal: abort.signal });
-      const deps = {
-        download: (image, addresses, signal) =>
-          downloadImage({ crypto, image, addresses, signal, fetch: noStore }),
-        addresses: directoryAddresses(client, viewer),
-        origin: new URL(hub.baseUrl).origin,
-        decode: webDecoder,
-        types: crypto.hubImageTypes(),
-      } satisfies Parameters<typeof openImage>[0];
-      return { read, open: (image, signal) => openImage(deps, image, signal) };
-    };
-    void run().then((next) => {
-      if (!abort.signal.aborted) setState(next);
-    });
-    return () => {
-      abort.abort();
-      viewer?.dispose();
-    };
+    return readContent(
+      hub,
+      ({ client, viewer, signal }) => readPost({ client, viewer, postId, author, signal }),
+      (read, open) => setState({ read, open }),
+    );
   }, [hub, postId, author, reversed]);
   return state;
 }
@@ -171,64 +201,86 @@ export function ReportedPost({
   );
 }
 
-/** What shows of a comment case's comment, and how to read it again after a failed read. */
-interface CommentRead {
-  /** `null` while the read runs. */
-  readonly shown: CommentShown | null;
+/** What shows of what a comment's or a story's case names, and how to read it again after a failed read. */
+interface CaseRead<S> {
+  /** `null` while the read runs, as is `open`. */
+  readonly shown: S | null;
+  readonly open: Open | null;
   readonly retry: () => void;
 }
 
 /**
- * The reported comment of `view`, a comment case, through the hub's staff
- * read, signed, and verified as the case's comment with a viewer state of
- * its own; nothing is read for a `view` of `null`. It is read when the
- * case opens, again after a complaint's reversal (`reversed`), which
- * serves the comment again or removes it, and on "Try again" after a
- * failed read. The hub writes each read to the staff log as `case_read`.
+ * What the case `view` names, through a staff read of the hub, signed, and
+ * verified as the case's; nothing is read for a `view` of `null`. It is
+ * read when the case opens, again after a complaint's reversal
+ * (`reversed`), which serves the content again or removes it, and on "Try
+ * again" after a failed read. The hub writes each read to the staff log as
+ * `case_read`.
  */
-export function useComment(
-  client: StaffClient,
+function useCaseRead<S>(
   hub: Hub,
   view: CaseView | null,
   reversed: boolean,
-): CommentRead {
+  read: (view: CaseView, tools: Tools) => Promise<S>,
+): CaseRead<S> {
   const caseId = view?.case_id ?? null;
-  const postId = view?.content.post_id ?? null;
-  const commentId = view?.content.comment_id ?? null;
-  const writer = view?.content.author ?? null;
-  const [shown, setShown] = useState<CommentShown | null>(null);
+  const author = view?.content.author ?? null;
+  const [state, setState] = useState<Pick<CaseRead<S>, "shown" | "open">>(UNREAD);
   const [attempt, setAttempt] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `reversed` and `attempt` start a new read.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a case names one content, whose author alone can go; `reversed` and `attempt` start a new read.
   useEffect(() => {
-    if (caseId === null || postId === null || commentId == null) return;
-    const abort = new AbortController();
-    let viewer: ViewerState | null = null;
-    setShown(null);
-    const run = async () => {
-      const crypto = await loadCrypto();
-      const state = crypto.createViewerState(hub.rootKey);
-      viewer = state;
-      const directory = createApiClient({ baseUrl: hub.baseUrl, fetch: noStore });
-      const { signal } = abort;
-      return client.caseComment({
-        caseId,
-        postId,
-        commentId,
-        writer,
-        viewer: state,
-        directory,
-        signal,
-      });
-    };
-    void run().then((read) => {
-      if (!abort.signal.aborted) setShown(commentShown(read));
-    });
-    return () => {
-      abort.abort();
-      viewer?.dispose();
-    };
-  }, [client, hub, caseId, postId, commentId, writer, reversed, attempt]);
-  return { shown, retry: () => setAttempt((n) => n + 1) };
+    if (view === null) return;
+    setState(UNREAD);
+    return readContent(
+      hub,
+      (tools) => read(view, tools),
+      (shown, open) => setState({ shown, open }),
+    );
+  }, [hub, caseId, author, reversed, attempt]);
+  return { ...state, retry: () => setAttempt((n) => n + 1) };
+}
+
+const UNREAD = { shown: null, open: null } as const;
+
+/** The reported comment of `view`, a comment case, as `useCaseRead` reads it. */
+export function useComment(
+  staff: StaffClient,
+  hub: Hub,
+  view: CaseView | null,
+  reversed: boolean,
+): CaseRead<CommentShown> {
+  return useCaseRead(hub, view, reversed, async ({ case_id, content }, { client, ...tools }) =>
+    commentShown(
+      await staff.caseComment({
+        ...tools,
+        caseId: case_id,
+        postId: content.post_id ?? "",
+        commentId: content.comment_id ?? "",
+        writer: content.author ?? null,
+        directory: client,
+      }),
+    ),
+  );
+}
+
+/** The reported story of `view`, a story case, as `useCaseRead` reads it. */
+export function useStory(
+  staff: StaffClient,
+  hub: Hub,
+  view: CaseView | null,
+  reversed: boolean,
+): CaseRead<StoryShown> {
+  return useCaseRead(hub, view, reversed, async ({ case_id, content }, { client, ...tools }) =>
+    storyShown(
+      await staff.caseStory({
+        ...tools,
+        caseId: case_id,
+        storyId: content.story_id ?? "",
+        author: content.author ?? null,
+        directory: client,
+      }),
+    ),
+  );
 }
 
 /**
@@ -241,7 +293,7 @@ export function ReportedComment({
   appeal,
 }: {
   view: CaseView;
-  comment: CommentRead;
+  comment: CaseRead<CommentShown>;
   appeal: boolean;
 }) {
   const t = useText();
@@ -281,6 +333,70 @@ export function ReportedComment({
           />
         )}
         {cannotPublish !== null && <Notice text={t(...cannotPublish)} />}
+      </Panel>
+    </>
+  );
+}
+
+/**
+ * The reported story as the hub's staff read gave it: when it was
+ * published and ends, its state, and its text or its picture, covered as a
+ * post's are; or why it shows none. An ended story's picture is not kept,
+ * so its place says so.
+ */
+export function ReportedStory({
+  view,
+  story,
+  frames,
+}: {
+  view: CaseView;
+  story: CaseRead<StoryShown>;
+  frames: ImageFrames;
+}) {
+  const t = useText();
+  const intl = useIntl();
+  const { shown } = story;
+  const image = shown?.kind === "story" ? storyImageOf(shown.story) : null;
+  return (
+    <>
+      <Text variant="title" level={2}>
+        {t("case.story")}
+      </Text>
+      <Panel>
+        <Text>{t("case.author", { author: authorOf(view.content) })}</Text>
+        {shown === null && <Text>{t("loading")}</Text>}
+        {shown?.kind === "story" && (
+          <>
+            <Text>
+              {t("case.story_times", {
+                state: shown.state,
+                published: when(intl, shown.story.publishedAt),
+                ends: when(intl, shown.story.expiresAt),
+              })}
+            </Text>
+            <Text>{t(...storySentence(shown))}</Text>
+            {shown.story.content.kind === "text" && (
+              <Quoted label={t("case.story_text")} text={shown.story.content.text} />
+            )}
+            {image !== null && shown.state !== "ended" && (
+              <PostImages images={[image]} frames={frames} />
+            )}
+            {image !== null && shown.state === "ended" && (
+              <>
+                <Text>{t("case.story_picture_gone")}</Text>
+                <AltText text={image.altText} />
+              </>
+            )}
+          </>
+        )}
+        {shown !== null && shown.kind !== "story" && (
+          <Notice
+            text={t(...storySentence(shown))}
+            {...(shown.kind === "failed" && {
+              action: { label: t("moderation.retry"), onPress: story.retry },
+            })}
+          />
+        )}
       </Panel>
     </>
   );

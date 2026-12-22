@@ -21,14 +21,14 @@ A module that needs another module's records takes a trait from this crate, impl
 | `PublishedComments` | The comments module |
 | `HubDirectory` | The directory module |
 | `CommentReviewer` | The reviewer binary or service |
-| `HubRecordSigner` | The hub binary (holds the media key) |
+| `HubRecordSigner`, `DerivationSigner` | The hub binary (holds the media key) |
 | `PaymentProvider` | No provider yet: only the test double |
 | `CommissionRate` | `FixedRate`, until the costs module computes the rate |
 | `PaymentCosts` | The payments module, once it exists |
 
 ## Payment traits
 
-Three traits for money, from steps 1 to 3 of `docs/decisions/0006-money.md`. The payments module uses `CommissionRate` and the objects of `PaymentProvider`; nothing calls a provider yet.
+Three traits for money, from steps 1 to 3 of `docs/decisions/0006-money.md`. The payments module uses `CommissionRate` and `PaymentProvider`, which no hub has yet.
 
 ### PaymentProvider
 
@@ -48,7 +48,7 @@ An object carries its state, and one read answers it:
 
 A connected account and the platform each have a balance, and `BalanceOwner` says whose a call reads or pays out. The provider pays nothing out of a connected account by itself. `list_balance_transactions` answers every movement of the platform's balance, so the reconciliation finds what no webhook named.
 
-`verify_webhook` answers a `VerifiedWebhook`: the event, from a closed enum, and the provider's id of it, which is the same in every delivery, so the handler can drop a repeat. An event only names the object that changed, and the handler reads it.
+`verify_webhook` answers a `VerifiedWebhook`: the event, from a closed enum whose `Other` stands for all the hub does not need, and the provider's id of it, which is the same in every delivery, so the handler can drop a repeat. An event only names the object that changed, and the handler reads it.
 
 What the trait says about Stripe follows these pages of docs.stripe.com, read on 2026-12-22: `api/idempotent_requests`, `api/checkout/sessions/object`, `api/checkout/sessions/create`, `api/refunds/object`, `refunds`, `api/disputes/object`, `disputes/how-disputes-work`, `disputes/arbitration`, `api/payouts/object`, `api/balance_transactions/object`, `reports/balance-transaction-types`, `connect/separate-charges-and-transfers`, `connect/account-balances` and `connect/manual-payouts`.
 

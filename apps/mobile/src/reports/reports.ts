@@ -2,6 +2,7 @@
 // section 7), in the sentences article 16(5) and (6) of the Digital
 // Services Act ask the platform to tell a reporter, with the redress.
 
+import type { Subject } from "../report/report";
 import type { AccountApi, Outcome, OwnReport } from "../session/controller";
 import { newestFirst, type Page } from "../state/pagedList";
 import {
@@ -19,13 +20,17 @@ export type ReportEntry = {
   readonly report: OwnReport;
 };
 
-/** The comment `report` names, or null for a report of a post. */
-export function commentOf(report: OwnReport): string | null {
-  return report.comment_id ?? null;
+/** What `report` names. */
+export function subjectOf(report: OwnReport): Subject {
+  if ("story_id" in report) return { kind: "story", story: report.story_id };
+  const comment = report.comment_id ?? null;
+  return comment === null
+    ? { kind: "post", post: report.post_id }
+    : { kind: "comment", post: report.post_id, comment };
 }
 
 /**
- * Reads one page of the account's reports of posts and of comments, as one
+ * Reads one page of the account's reports of posts, comments and stories, as one
  * list in the hub's order, newest first and by report id within a second.
  */
 export async function readReportsPage(
@@ -34,9 +39,9 @@ export async function readReportsPage(
 ): Promise<Outcome<Page<ReportEntry>>> {
   const answer = await api.readReports(cursor);
   if (!answer.ok) return answer;
-  const { reports, commentReports, nextCursor } = answer.value;
+  const { reports, commentReports, storyReports, nextCursor } = answer.value;
   const items = newestFirst(
-    [reports, commentReports],
+    [reports, commentReports, storyReports],
     (report) => report.received_at,
     (report) => report.report_id,
   ).map((report) => ({ id: report.report_id, report }));
@@ -83,7 +88,7 @@ function sayGround(
   lines: Line[],
   ground: string | null,
   replacing: boolean,
-  content: "post" | "comment",
+  content: Subject["kind"],
 ): boolean {
   if (ground === "illegal") {
     lines.push({
@@ -100,10 +105,8 @@ function sayGround(
 }
 
 /**
- * The sentences of `report`, of a post or of a comment. This version has
- * no words for a removal in place of a reversed decision on a comment,
- * which is a value without words. A value without words leaves its sentence out
- * and marks the text incomplete; it never stands for another value. The
+ * The sentences of `report`, whose values name what it reported as
+ * `content`. A value without words leaves its sentence out and marks the text incomplete; it never stands for another value. The
  * hub sends no reasons to a reporter, so no sentence says why. A reversed
  * decision says first that it was reversed and no longer applies, and
  * nothing of who complained or why (section 7); then the removal that
@@ -114,8 +117,7 @@ function sayGround(
  */
 export function reportText(report: OwnReport): ReportText {
   const decision = report.decision ?? null;
-  const ofComment = commentOf(report) !== null;
-  const content = ofComment ? "comment" : "post";
+  const content = subjectOf(report).kind;
   if (decision === null) {
     return { status: [{ id: "reports.open" }], complaint: null, redress: [], complete: true };
   }
@@ -130,13 +132,14 @@ export function reportText(report: OwnReport): ReportText {
     status.push({ id: "reports.reversed", values: { date: dateOf(reversedAt) } });
   }
   const replacing = decision.replaced_by ?? null;
-  if (replacing !== null && ofComment) {
-    known.push(false);
-  } else if (replacing !== null) {
+  if (replacing !== null) {
     known.push(onlyKnownMembers(replacing, REPLACING_MEMBERS));
     const replacingOutcome: string = replacing.outcome;
     if (replacingOutcome === "removed") {
-      status.push({ id: "reports.replaced", values: { date: dateOf(replacing.decided_at) } });
+      status.push({
+        id: "reports.replaced",
+        values: { date: dateOf(replacing.decided_at), content },
+      });
       known.push(sayGround(status, replacing.ground ?? null, true, content));
       const replacingReversedAt = replacing.reversed_at ?? null;
       if (replacingReversedAt !== null) {
@@ -150,10 +153,7 @@ export function reportText(report: OwnReport): ReportText {
     }
   }
   if (outcome === "no_action") {
-    status.push({
-      id: ofComment ? "reports.commentNoAction" : "reports.noAction",
-      values: { date },
-    });
+    status.push({ id: "reports.noAction", values: { date, content } });
   } else if (outcome === "removed") {
     status.push({ id: "reports.removed", values: { date, content } });
     known.push(sayGround(status, ground, false, content));
