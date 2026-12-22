@@ -378,7 +378,7 @@ const LARGEST: u64 = i64::MAX.unsigned_abs();
 /// A cursor or a mark: the kind and a sequence number as 8 bytes in
 /// big-endian order, as 18 lowercase hex digits. Each value has one
 /// encoding. An explore cursor has the same 9 bytes: kind 0x04, the
-/// period number as 4 bytes and the offset as 4 bytes.
+/// period number as 4 bytes and the position to read on from as 4 bytes.
 const CURSOR_BYTES: usize = 1 + 8;
 
 fn invalid_cursor() -> Failure {
@@ -413,26 +413,18 @@ fn decode(kind: Kind, value: Option<&[u8]>) -> Result<Option<u64>, Failure> {
         .transpose()
 }
 
-/// An explore cursor: the period and the offset after the last post
-/// served, packed into 8 bytes of a kind-0x04 cursor.
-fn encode_explore(period: u64, offset: u32) -> String {
-    let packed = (period << 32) | u64::from(offset);
-    encode(Kind::Explore, packed)
+/// An explore cursor: the period and the position to read on from, packed
+/// into the 8 bytes of a kind 0x04 cursor.
+fn encode_explore(period: u64, from: u32) -> String {
+    encode(Kind::Explore, (period << 32) | u64::from(from))
 }
 
-/// The period and offset from an explore cursor.
-struct ExploreCursor {
-    period: u64,
-    offset: u32,
-}
-
-fn decode_explore(value: Option<&[u8]>) -> Result<Option<ExploreCursor>, Failure> {
-    let Some(packed) = decode(Kind::Explore, value)? else {
-        return Ok(None);
-    };
-    let period = packed >> 32;
-    let offset = u32::try_from(packed & 0xFFFF_FFFF).unwrap_or(u32::MAX);
-    Ok(Some(ExploreCursor { period, offset }))
+/// The period and the position of an explore cursor.
+fn decode_explore(value: Option<&[u8]>) -> Result<Option<(u64, u32)>, Failure> {
+    Ok(decode(Kind::Explore, value)?.map(|packed| {
+        let from = u32::try_from(packed & 0xFFFF_FFFF).unwrap_or(u32::MAX);
+        (packed >> 32, from)
+    }))
 }
 
 /// What a feed page says about new posts, given the caller's `since`.
@@ -1234,54 +1226,50 @@ async fn list_account_posts(
 )]
 async fn get_explore(
     State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
     query: RawQuery,
 ) -> Result<Json<PostPage>, Failure> {
     let query = unsigned_query(&query)?;
     let [cursor, limit] = pick(query.pairs(), [b"cursor", b"limit"])?;
-    let explore_cursor = decode_explore(cursor)?;
+    let cursor = decode_explore(cursor)?;
     let limit = page_limit(limit)?;
-
-    // Draw the sample for the current period if it has not been drawn
-    // yet, and get the period number.
-    let period = store::draw_explore(state.pool(), directory(&state)?, standing(&state)?).await?;
-
-    let offset = match &explore_cursor {
-        Some(ec) if ec.period == period => ec.offset,
+    let period = store::draw_explore(
+        state.pool(),
+        directory(&state)?,
+        standing(&state)?,
+        &shared.env,
+    )
+    .await?;
+    let from = match cursor {
+        Some((of, from)) if of == period => from,
         _ => 0,
     };
 
     let mut found = None;
     for _ in 0..READ_ATTEMPTS {
-        let ep = store::explore_page(
+        let (page, last) = store::explore_page(
             state.pool(),
             directory(&state)?,
             hub(&state)?,
             records(&state)?,
             standing(&state)?,
             period,
-            offset,
+            from,
             limit,
         )
         .await?;
-
-        let answers =
-            directory_answers(&state, &ep.page.served, ep.page.following_post.as_ref()).await?;
+        let answers = directory_answers(&state, &page.served, page.following_post.as_ref()).await?;
         if let Some(answers) = answers {
-            found = Some((ep, answers));
+            found = Some((page, last, answers));
             break;
         }
     }
-    let (ep, directory) = found.ok_or(Failure::Busy)?;
-
-    let next_cursor = ep.last_position.map(|pos| {
-        let next_offset = u32::try_from(pos).unwrap_or(u32::MAX).saturating_add(1);
-        encode_explore(period, next_offset)
-    });
+    let (page, last, directory) = found.ok_or(Failure::Busy)?;
 
     Ok(Json(PostPage {
-        posts: post_views(&ep.page.served),
+        posts: post_views(&page.served),
         directory,
-        next_cursor,
+        next_cursor: last.map(|last| encode_explore(period, last.saturating_add(1))),
         rule: Rule::ExploreSample,
     }))
 }

@@ -243,17 +243,32 @@ pub trait AccountStanding: Any + Send + Sync + 'static {
 /// refuse an action when either side blocks the other, as the
 /// organisations module does before an invitation.
 ///
-/// The social module implements it. The method runs on the caller's
-/// connection, inside the caller's transaction, and locks nothing.
+/// The social module implements it. The methods run on the caller's
+/// connection, inside the caller's transaction, and lock nothing: a block
+/// can commit between the check and the caller's own write.
 pub trait BlockCheck: Any + Send + Sync + 'static {
-    /// Whether a block stands between `a` and `b` in either direction:
-    /// `a` blocks `b`, or `b` blocks `a`, or both. Locks nothing.
+    /// The accounts of `others` that `account` blocks or that block
+    /// `account`, in no particular order. A page of rows asks once for all
+    /// of them.
+    fn blocked_among<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        others: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>>;
+
+    /// Whether `a` blocks `b`, or `b` blocks `a`, or both.
     fn blocked_between<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         a: &'a AccountId,
         b: &'a AccountId,
-    ) -> LookupFuture<'a, bool>;
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let blocked = self.blocked_among(conn, a, std::slice::from_ref(b)).await?;
+            Ok(!blocked.is_empty())
+        })
+    }
 }
 
 /// What the hub recorded when it accepted a media manifest (section 8 of
