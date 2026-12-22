@@ -142,9 +142,13 @@ pnpm --filter @whitespace/mobile web
 On iOS and Android the app runs as an Expo development build, not in Expo Go, because it will load native Rust bindings. Build and start it from `apps/mobile`:
 
 ```sh
-npx expo run:ios      # needs macOS and Xcode
-npx expo run:android  # needs the Android SDK
+scripts/build-native.sh ios      # the client core, after each change of its Rust code
+npx expo run:ios                 # needs macOS and Xcode
+scripts/build-native.sh android  # needs ANDROID_NDK_HOME
+npx expo run:android             # needs the Android SDK
 ```
+
+`build-native.sh` needs the Rust targets of the platform: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android`.
 
 These commands generate `ios/` and `android/` in `apps/mobile`. Both folders are ignored by git, because `expo prebuild` recreates them from `app.json`.
 
@@ -158,7 +162,7 @@ To see the exported web build in a real browser against a real hub, run the brow
 
 ### Run the app against a hub on your machine
 
-Accounts work in the web build only for now. The app needs the hub's address and its root key, both read when Metro bundles. Start the hub as in "Run the API and the worker" below. The dev server forwards the hub's routes to it, so the page calls its own origin. From the repository root:
+The app needs the hub's address and its root key, both read when Metro bundles. Start the hub as in "Run the API and the worker" below. For the web, the dev server forwards the hub's routes to it, so the page calls its own origin. From the repository root:
 
 ```sh
 export WS_HUB_PROXY=http://127.0.0.1:8080
@@ -167,9 +171,11 @@ export EXPO_PUBLIC_HUB_ROOT_KEY=$(openssl base64 -A -in .hub/root/root.public)
 pnpm --filter @whitespace/mobile web
 ```
 
-`EXPO_PUBLIC_HUB_URL=/` means the page's own origin, and `WS_HUB_PROXY` names the hub the dev server forwards to. The dev server forwards every route of `api/openapi.json`, and only requests from this machine that name `localhost`, `127.0.0.1` or `[::1]` in their `Host` header: a request from the network gets 403, so `expo start` on the network does not open the local hub to it, and neither does a page of another site whose name resolves to this machine. A hub over `http:` is accepted only on `localhost`, `127.0.0.1` or `[::1]`, so a phone on the network cannot use a local hub this way. If `EXPO_PUBLIC_HUB_URL` names a path, such as `https://example.org/hub`, every request is signed with that path, and the hub must see the same path: a reverse proxy in front of it must not strip or add a prefix. Restart Metro with `--clear` after you change an `EXPO_PUBLIC_` variable, since Metro caches the bundle. Without these variables the home, explore, create and profile tabs say that the build is not connected to Whitespace, and on iOS and Android that accounts are not in this build yet. To try following, open the app in a second browser profile or a private window: each profile holds its own account. The app README, [apps/mobile/README.md](apps/mobile/README.md), says where the web build keeps the keys and what protects them.
+`EXPO_PUBLIC_HUB_URL=/` means the page's own origin, and `WS_HUB_PROXY` names the hub the dev server forwards to. The dev server forwards every route of `api/openapi.json`, and only requests from this machine that name `localhost`, `127.0.0.1` or `[::1]` in their `Host` header: a request from the network gets 403, so `expo start` on the network does not open the local hub to it, and neither does a page of another site whose name resolves to this machine. A hub over `http:` is accepted only on `localhost`, `127.0.0.1` or `[::1]`, so a phone on the network cannot use a local hub this way. If `EXPO_PUBLIC_HUB_URL` names a path, such as `https://example.org/hub`, every request is signed with that path, and the hub must see the same path: a reverse proxy in front of it must not strip or add a prefix. Restart Metro with `--clear` after you change an `EXPO_PUBLIC_` variable, since Metro caches the bundle. Without these variables the home, explore, create and profile tabs say that the build is not connected to Whitespace. To try following, open the app in a second browser profile or a private window: each profile holds its own account. The app README, [apps/mobile/README.md](apps/mobile/README.md), says where the web build keeps the keys and what protects them.
 
 A web build can also call a hub on another origin, such as the app at `http://localhost:8081` and a hub at `http://127.0.0.1:8080`: the hub answers every origin with `Access-Control-Allow-Origin: *` and answers preflights, as "Cross-origin requests" below describes. Set `EXPO_PUBLIC_HUB_URL` to the hub's address and leave `WS_HUB_PROXY` unset. Nothing has to be configured on the hub for it. The browser suite runs the exported app this way in `apps/mobile/e2e/specs/cross-origin.e2e.ts`.
+
+On iOS and Android set `EXPO_PUBLIC_HUB_URL=http://localhost:8080` and leave `WS_HUB_PROXY` unset. The iOS simulator shares the network of the Mac. For the Android emulator or a phone on a cable, `adb reverse tcp:8080 tcp:8080` forwards the port, so the hub is on `localhost` there too. The app accepts `http:` on no other host, and Android refuses it in a release build.
 
 ## Design system
 
