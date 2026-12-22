@@ -7717,6 +7717,16 @@
               }
             }
           },
+          "404": {
+            "description": "`not_found`: the creation key was used before, and the caller is no longer a member of that project.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "409": {
             "description": "`project_limit_reached`: the caller already owns 25 or more projects.",
             "content": {
@@ -7966,6 +7976,108 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/projects/{id}/archive": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Archive a project.",
+        "description": "The owner archives the project for good. Whoever could read it still\ncan. It takes no invitation and no change of its members, except that\nthey may leave, and its open invitations go. A repeat answers 204.",
+        "operationId": "archive_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The project is archived."
+          },
+          "400": {
+            "description": "`malformed`: the id does not parse, or the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller is not the owner.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: the project does not exist, or the caller is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `project_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "project_write"
+      }
+    },
     "/projects/{id}/invitations": {
       "get": {
         "tags": [
@@ -8193,7 +8305,7 @@
             }
           },
           "409": {
-            "description": "`already_a_member`, or `invitation_limit_reached`: the project has 100 open invitations.",
+            "description": "`already_a_member`, `invitation_limit_reached`: the project has 100 open invitations, or `project_archived`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8460,6 +8572,98 @@
         "x-whitespace-limit-class": "invitation_write"
       }
     },
+    "/projects/{id}/leave": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Leave a project.",
+        "description": "A member ends their own membership. The owner hands the project over or\narchives it first. A caller who is not a member gets 204.",
+        "operationId": "leave_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The caller is not a member any more."
+          },
+          "400": {
+            "description": "`malformed`: the id does not parse, or the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_owner`: the caller is the owner of a project that is not archived.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
     "/projects/{id}/members": {
       "get": {
         "tags": [
@@ -8578,6 +8782,263 @@
           }
         ],
         "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/projects/{id}/members/{account}": {
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Set a member's role, or hand the project over.",
+        "description": "The owner or an admin makes a member who is not the owner `contributor`\nor `admin`, and any member but the owner may lower their own role. The\nowner hands the project over by making another member `owner`, and\nbecomes an admin. The role a member already has changes nothing.",
+        "operationId": "set_project_member_role",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The member, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectSetRoleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The membership after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectMemberEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: an id or the body does not parse, or the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller's role does not allow this change.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: the project does not exist, or the caller or the account is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_owner`: the owner hands the project over before they step down. `project_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_role`: the role does not exist, or only the owner may give it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      },
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Remove a member from a project.",
+        "description": "The owner or an admin removes a member who is not the owner. A caller\nwho is not a member gets 204 whatever exists, and so does a repeat.",
+        "operationId": "remove_project_member",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The member, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The account is not a member any more."
+          },
+          "400": {
+            "description": "`malformed`: an id does not parse, or the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller is a contributor, or the account is the owner.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_owner`: the owner tries to remove themselves. `project_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
       }
     },
     "/readyz": {
@@ -14923,6 +15384,19 @@
           }
         }
       },
+      "ProjectSetRoleInput": {
+        "type": "object",
+        "description": "The body of `PUT /projects/{id}/members/{account}`.",
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "The new role: `contributor`, `admin` or `owner`."
+          }
+        }
+      },
       "ProjectViewResponse": {
         "type": "object",
         "description": "One project as a member sees it.",
@@ -14935,6 +15409,14 @@
           "role"
         ],
         "properties": {
+          "archived_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the project was archived, in seconds since the Unix epoch, or\nnull."
+          },
           "created_at": {
             "type": "integer",
             "format": "int64",

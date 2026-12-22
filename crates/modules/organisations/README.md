@@ -67,7 +67,7 @@ When an account is deleted, its memberships go. When the last owner goes, the lo
 
 ## Export
 
-The `organisations` section of the account export lists the account's memberships (organisation id, name and role) and open invitations the account received (invitation id, organisation id and name, role, who invited or null, when).
+The `organisations` section of the account export lists the account's memberships (organisation id, name and role) and open invitations the account received (invitation id, organisation id and name, role, who invited or null, when). It leaves out the invitations that the account's own list leaves out.
 
 ## Decisions
 
@@ -85,7 +85,7 @@ The `organisations` section of the account export lists the account's membership
 - **A member below admin gets 403 on the admin reads.** The module's existing reads already show a member that the organisation exists, so 404 would be a lie they see through. Rejected: 404, which is inconsistent with the 200 on `GET /organisations/{id}`.
 - **Accept converges.** A repeat of an accept that already held answers 200 with the membership: the caller is a member, and the response says so. Rejected: a column on `members` that remembers the invitation, which is a second copy of what the membership already says.
 - **The caller's invitation list leaves out blocked invitations.** An invitation whose inviter blocks the caller or vice versa does not show on the caller's list and cannot be accepted. The row stays and counts against the limit, and the organisation's own list shows it. Rejected: deleting on the block event, which is another coupling, and the organisation would learn of the block from the vanished invitation at once.
-- **The export includes open invitations the account received.** The hub holds them about the account, so the export's rule (what the hub holds about the account) includes them. Rejected: leaving them out, which would miss data the account can see through the API.
+- **The export includes open invitations the account received.** The hub holds them about the account, so the export's rule (what the hub holds about the account) includes them. An invitation with a block between the account and its inviter is not among them, because beside the account's own list it would tell of the block. Rejected: leaving all of them out, which would miss data the account can see through the API; marking the hidden ones, which tells of the block outright.
 - **A caller may step down but not promote themselves.** A self-change to a lower role is allowed, an equal role returns unchanged, a higher role is refused. An owner may step down only when another owner remains. Rejected: allowing self-promotion, which lets any admin become owner.
 - **Removing a non-member, and leaving without being a member, answer 204.** A repeat converges, and a stranger gets 204 for every id. Rejected: 404, which tells whether the organisation or the target exists.
 - **One index on the members holds the role.** `members (organisation, joined_at DESC, account DESC) INCLUDE (role)` serves the list and the look for owners. Rejected: a second index on the owners alone, 1 ms faster at 10,000 members and written on every role change.
@@ -93,4 +93,4 @@ The `organisations` section of the account export lists the account's membership
 
 ## Not here yet
 
-A member's title; hiding a membership; editing the name and description; a picture, links, a handle or any public page; verification by website; posts and stories in the organisation's voice and its signing key; attaching posts; following; projects; money; invitations by link or by email; a notification of an invitation or of removal; the phone app.
+A member's title; hiding a membership; editing the name and description; a picture, links, a handle or any public page; verification by website; posts and stories in the organisation's voice and its signing key; attaching posts; following; projects; money; invitations by link or by email; a notification of an invitation or of removal.

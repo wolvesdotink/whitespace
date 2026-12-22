@@ -24,24 +24,32 @@ pub fn account(n: u8) -> AccountId {
 
 /// A certified MLS client: a device key (ML-DSA-65) certifies the
 /// MLS key, and the leaf carries the certificate in extension 0xF001.
-pub struct CertifiedClient {
+pub struct CertifiedClient<P = Provider> {
     pub account: AccountId,
     pub device_key: SigningKey,
     pub identity: ws_mls::MlsIdentity,
-    pub provider: Provider,
+    pub provider: P,
     pub group: Option<MlsGroup>,
 }
 
 impl CertifiedClient {
     /// A new certified device for `account`.
     pub fn new(account: AccountId) -> Self {
+        Self::with_provider(account, ws_mls::provider().expect("provider"))
+    }
+}
+
+impl<P: OpenMlsProvider> CertifiedClient<P> {
+    /// A new certified device for `account` that keeps its state in
+    /// `provider`.
+    pub fn with_provider(account: AccountId, provider: P) -> Self {
         let device_key = SigningKey::generate(SignatureAlgorithm::MlDsa65).expect("random source");
         let identity = ws_mls::new_mls_identity(&device_key, account, NOW).expect("mls identity");
         Self {
             account,
             device_key,
             identity,
-            provider: ws_mls::provider().expect("provider"),
+            provider,
             group: None,
         }
     }
