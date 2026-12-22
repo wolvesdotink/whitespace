@@ -20,10 +20,7 @@ use crate::error::{Code, Failure};
 use crate::store;
 use crate::text;
 
-/// The largest body the create route reads: a JSON object with a name
-/// (up to 60 * 16 * 4 bytes), a description (up to 300 * 16 * 4 bytes)
-/// and a creation key (32 hex digits). With the keys and punctuation,
-/// 24,000 bytes is well above any valid request.
+/// The largest body the create route reads.
 pub const CREATE_BODY_LIMIT: usize = 24_000;
 
 /// `Cache-Control` of every answer of the module.
@@ -35,8 +32,7 @@ pub const DEFAULT_PAGE_LIMIT: u32 = 50;
 /// How many entries a page holds at most.
 pub const MAX_PAGE_LIMIT: u32 = 100;
 
-/// The largest body the read routes accept: none. A body of one byte
-/// or more gets 413 before the signature is checked.
+/// The largest body the read routes accept: none.
 pub const READ_BODY_LIMIT: usize = 0;
 
 /// The routes.
@@ -44,21 +40,17 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
     let writes = OpenApiRouter::default()
         .routes(limited(LimitClass::OrganisationWrite, routes!(create)))
         .layer(DefaultBodyLimit::max(CREATE_BODY_LIMIT));
-    let org_writes = OpenApiRouter::default()
-        .routes(limited(LimitClass::OrganisationWrite, routes!(invite)))
-        .routes(limited(
-            LimitClass::OrganisationWrite,
-            routes!(withdraw_invitation),
-        ))
+    let inv_writes = OpenApiRouter::default()
+        .routes(limited(LimitClass::InvitationWrite, routes!(invite)))
         .layer(DefaultBodyLimit::max(CREATE_BODY_LIMIT));
-    let my_writes = OpenApiRouter::default()
+    let inv_actions = OpenApiRouter::default()
         .routes(limited(
-            LimitClass::OrganisationWrite,
+            LimitClass::InvitationWrite,
             routes!(accept_invitation),
         ))
         .routes(limited(
-            LimitClass::OrganisationWrite,
-            routes!(decline_invitation),
+            LimitClass::InvitationWrite,
+            routes!(remove_invitation),
         ))
         .layer(DefaultBodyLimit::max(READ_BODY_LIMIT));
     let reads = OpenApiRouter::default()
@@ -78,20 +70,18 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         ))
         .layer(DefaultBodyLimit::max(READ_BODY_LIMIT));
     writes
-        .merge(org_writes)
-        .merge(my_writes)
+        .merge(inv_writes)
+        .merge(inv_actions)
         .merge(reads)
         .layer(map_response(no_store))
 }
 
-/// The account standing of the app.
 fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
     state
         .account_standing()
         .ok_or(Failure::Internal("the app has no account standing"))
 }
 
-/// The block check of the app.
 fn block_check(state: &AppState) -> Result<&dyn BlockCheck, Failure> {
     state
         .block_check()
@@ -105,7 +95,7 @@ async fn no_store(mut response: Response) -> Response {
     response
 }
 
-// Request and response bodies.
+// --- Bodies ---
 
 /// The body of `POST /organisations`.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -117,8 +107,7 @@ pub struct CreateInput {
     /// breaks, same character rules as a bio.
     #[serde(default)]
     pub description: String,
-    /// 32 lowercase hex digits the client drew at random. A retry with
-    /// the same key returns the existing organisation.
+    /// 32 lowercase hex digits the client drew at random.
     pub creation_key: String,
 }
 
@@ -181,8 +170,9 @@ pub struct InvitationView {
     pub name: String,
     /// The offered role.
     pub role: String,
-    /// Who invited, 32 lowercase hex digits.
-    pub invited_by: String,
+    /// Who invited, 32 lowercase hex digits, or null when the inviter's
+    /// account was deleted.
+    pub invited_by: Option<String>,
     /// Seconds since the Unix epoch.
     pub invited_at: i64,
 }
@@ -238,8 +228,8 @@ pub struct OrgInvitationEntry {
     pub account: String,
     /// The offered role.
     pub role: String,
-    /// Who invited, 32 lowercase hex digits.
-    pub invited_by: String,
+    /// Who invited, or null when the inviter's account was deleted.
+    pub invited_by: Option<String>,
     /// Seconds since the Unix epoch.
     pub invited_at: i64,
 }
@@ -253,16 +243,15 @@ pub struct OrgInvitationPage {
     pub next_cursor: Option<String>,
 }
 
-// Parsing.
+// --- Parsing ---
 
 fn malformed(detail: &'static str) -> Failure {
     Failure::refuse(Code::Malformed, detail)
 }
 
-/// The organisation id parameter of a path.
 type OrgPath = Result<Path<String>, PathRejection>;
+type TwoPath = Result<Path<(String, String)>, PathRejection>;
 
-/// The organisation id of a path: exactly 32 lowercase hex digits.
 fn path_org_id(path: OrgPath) -> Result<[u8; 16], Failure> {
     let refused = || malformed("An organisation id is 32 lowercase hex digits.");
     let Ok(Path(id_text)) = path else {
@@ -271,7 +260,16 @@ fn path_org_id(path: OrgPath) -> Result<[u8; 16], Failure> {
     text::parse_hex::<16>(id_text.as_bytes()).ok_or_else(refused)
 }
 
-/// The query of a request, checked to have no name but `allowed`.
+fn path_two_ids(path: TwoPath) -> Result<([u8; 16], [u8; 16]), Failure> {
+    let refused = || malformed("An id is 32 lowercase hex digits.");
+    let Ok(Path((a, b))) = path else {
+        return Err(refused());
+    };
+    let a = text::parse_hex::<16>(a.as_bytes()).ok_or_else(refused)?;
+    let b = text::parse_hex::<16>(b.as_bytes()).ok_or_else(refused)?;
+    Ok((a, b))
+}
+
 fn query<'a, const N: usize>(
     signed: &'a SignedRequest,
     allowed: [&'static [u8]; N],
@@ -299,7 +297,6 @@ fn query<'a, const N: usize>(
     Ok(values)
 }
 
-/// A page limit: a whole number from 1 to 100 in decimal digits.
 fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
     let Some(value) = value else {
         return Ok(DEFAULT_PAGE_LIMIT);
@@ -320,119 +317,59 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
     }
 }
 
-/// An opaque cursor from the previous page.
 fn decode_cursor(
+    prefix: u8,
     value: Option<&[u8]>,
 ) -> Result<Option<(time::OffsetDateTime, [u8; 16])>, Failure> {
     let Some(value) = value else {
         return Ok(None);
     };
-    store::decode_cursor(value)
+    store::decode_cursor(prefix, value)
         .map(Some)
         .ok_or_else(|| Failure::refuse(Code::InvalidCursor, "cursor is malformed."))
 }
 
-/// An invitation cursor.
-fn decode_inv_cursor(
-    value: Option<&[u8]>,
-) -> Result<Option<(time::OffsetDateTime, [u8; 16])>, Failure> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    store::decode_inv_cursor(value)
-        .map(Some)
-        .ok_or_else(|| Failure::refuse(Code::InvalidCursor, "cursor is malformed."))
-}
-
-/// A member cursor.
-fn decode_member_cursor(
-    value: Option<&[u8]>,
-) -> Result<Option<(time::OffsetDateTime, [u8; 16])>, Failure> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    store::decode_member_cursor(value)
-        .map(Some)
-        .ok_or_else(|| Failure::refuse(Code::InvalidCursor, "cursor is malformed."))
-}
-
-/// An invitation id from a path.
-fn path_inv_id(path: OrgPath) -> Result<[u8; 16], Failure> {
-    let refused = || malformed("An invitation id is 32 lowercase hex digits.");
-    let Ok(Path(id_text)) = path else {
-        return Err(refused());
-    };
-    text::parse_hex::<16>(id_text.as_bytes()).ok_or_else(refused)
-}
-
-/// A request that takes no query.
 fn no_query(signed: &SignedRequest) -> Result<(), Failure> {
     query(signed, []).map(|[]| ())
 }
 
-// Handlers.
+fn inv_view(v: &store::InvitationView) -> InvitationView {
+    InvitationView {
+        id: text::hex(&v.id),
+        organisation: text::hex(&v.org_id),
+        name: v.org_name.clone(),
+        role: store::role_name(v.role).to_owned(),
+        invited_by: v.invited_by.as_ref().map(|b| text::hex(b)),
+        invited_at: v.created_at,
+    }
+}
+
+// --- Handlers ---
 
 /// Create an organisation.
 ///
 /// The caller creates an organisation with a name and a description, and
 /// becomes its owner. A retry with the same `creation_key` returns the
-/// existing organisation and compares nothing of the body: the answer
-/// shows the stored name, so it claims nothing false. An account creates
-/// no organisation while it owns 10 or more.
+/// existing organisation.
 #[utoipa::path(
-    post,
-    path = "",
-    tag = "organisations",
+    post, path = "", tag = "organisations",
     request_body = CreateInput,
     security(("whitespace_signature" = [])),
     responses(
-        (
-            status = 201,
-            description = "The organisation was created. The caller is its owner.",
-            body = OrganisationView,
-            headers(("Location" = String, description = "The path of this organisation.")),
-        ),
-        (
-            status = 200,
-            description = "The creation key was used before. The existing organisation.",
-            body = OrganisationView,
-        ),
-        (
-            status = 400,
-            description = "`malformed`: the body does not parse, the creation key is \
-                           not 32 lowercase hex digits, or the request has a query. \
-                           `name_too_short`, `name_too_long`, `name_bad_characters`: \
-                           the name is invalid. \
-                           `description_too_long`, `description_bad_characters`, \
-                           `too_many_line_breaks`: the description is invalid.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-        (
-            status = 401,
-            description = "The request is not signed, or the signature was refused.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-        (
-            status = 409,
-            description = "`organisation_limit_reached`: the caller already owns 10 or \
-                           more organisations.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-        (
-            status = 410,
-            description = "`account_deleted`: the hub deleted this account.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-        (
-            status = 413,
-            description = "The body is too large.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
+        (status = 201, description = "The organisation was created.", body = OrganisationView,
+         headers(("Location" = String, description = "The path."))),
+        (status = 200, description = "The creation key was used before.", body = OrganisationView),
+        (status = 400, description = "`malformed`, `name_too_short`, `name_too_long`, \
+            `name_bad_characters`, `description_too_long`, `description_bad_characters`, \
+            `too_many_line_breaks`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`organisation_limit_reached`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large.",
+            body = Problem, content_type = "application/problem+json"),
     ),
 )]
 async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<Response, Failure> {
@@ -447,7 +384,6 @@ async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<
             malformed("creation_key is 32 lowercase hex digits the client drew at random.")
         })?;
     let caller = signed.caller().account();
-
     let created = store::create(
         state.pool(),
         standing(&state)?,
@@ -458,95 +394,57 @@ async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<
     )
     .await?;
 
-    match created {
+    let (status, id, name, description, created_at) = match created {
         store::Created::New {
             id,
             name,
             description,
             created_at,
-        } => {
-            let view = OrganisationView {
-                id: text::hex(&id),
-                name,
-                description,
-                created_at,
-                verified: false,
-                role: store::role_name(store::ROLE_OWNER).to_owned(),
-            };
-            let location = HeaderValue::from_str(&format!("/organisations/{}", view.id))
-                .map_err(|_| Failure::Internal("an org id is not a header value"))?;
-            Ok((
-                StatusCode::CREATED,
-                [(header::LOCATION, location)],
-                Json(view),
-            )
-                .into_response())
-        }
+        } => (StatusCode::CREATED, id, name, description, created_at),
         store::Created::Existing {
             id,
             name,
             description,
             created_at,
-        } => {
-            let view = OrganisationView {
-                id: text::hex(&id),
-                name,
-                description,
-                created_at,
-                verified: false,
-                role: store::role_name(store::ROLE_OWNER).to_owned(),
-            };
-            Ok((StatusCode::OK, Json(view)).into_response())
-        }
+        } => (StatusCode::OK, id, name, description, created_at),
+    };
+    let view = OrganisationView {
+        id: text::hex(&id),
+        name,
+        description,
+        created_at,
+        verified: false,
+        role: store::role_name(store::ROLE_OWNER).to_owned(),
+    };
+    if status == StatusCode::CREATED {
+        let location = HeaderValue::from_str(&format!("/organisations/{}", view.id))
+            .map_err(|_| Failure::Internal("an org id is not a header value"))?;
+        Ok((status, [(header::LOCATION, location)], Json(view)).into_response())
+    } else {
+        Ok((status, Json(view)).into_response())
     }
 }
 
 /// Read one organisation.
 ///
 /// Returns the organisation if the caller is a member. For anyone else,
-/// and for an id that does not exist, the same 404 with the same body
-/// and headers, so the route tells nobody whether an organisation
-/// exists.
+/// and for an id that does not exist, the same 404.
 #[utoipa::path(
-    get,
-    path = "/{id}",
-    tag = "organisations",
-    params(("id" = String, Path, description = "The organisation, 32 lowercase hex digits.")),
+    get, path = "/{id}", tag = "organisations",
+    params(("id" = String, Path, description = "The organisation, 32 hex digits.")),
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "The organisation, as the caller's membership sees it.", body = OrganisationView),
-        (
-            status = 400,
-            description = "`malformed`: the id is not 32 lowercase hex digits, \
-                           or the request has a query.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-        (
-            status = 401,
-            description = "The request is not signed, or the signature was refused.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-        (
-            status = 404,
-            description = "`not_found`: the organisation does not exist, or the caller \
-                           is not a member.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-        (
-            status = 410,
-            description = "`account_deleted`: the hub deleted this account.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-        (
-            status = 413,
-            description = "The request has a body.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
+        (status = 200, description = "The organisation.", body = OrganisationView),
+        (status = 400, description = "`malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
     ),
 )]
 async fn get_one(
@@ -579,42 +477,22 @@ async fn get_one(
 /// The organisations the caller is a member of, newest membership first,
 /// in pages.
 #[utoipa::path(
-    get,
-    path = "",
-    tag = "organisations",
+    get, path = "", tag = "organisations",
     params(
-        ("cursor" = Option<String>, Query, description = "A position, as the `next_cursor` of the page before gives it. Without it, the first page."),
-        ("limit" = Option<u32>, Query, description = "How many entries a page holds at most: 1 to 100, by default 50.", minimum = 1, maximum = 100),
+        ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before."),
+        ("limit" = Option<u32>, Query, description = "1 to 100, by default 50.", minimum = 1, maximum = 100),
     ),
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "One page of the caller's organisations, newest membership first.", body = OrganisationPage),
-        (
-            status = 400,
-            description = "`invalid_cursor`: the cursor is malformed. \
-                           `invalid_limit`: the limit is not a whole number from 1 to 100. \
-                           `malformed`: the query has another parameter, or one twice.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-        (
-            status = 401,
-            description = "The request is not signed, or the signature was refused.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-        (
-            status = 410,
-            description = "`account_deleted`: the hub deleted this account.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-        (
-            status = 413,
-            description = "The request has a body.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
+        (status = 200, description = "One page.", body = OrganisationPage),
+        (status = 400, description = "`invalid_cursor`, `invalid_limit` or `malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
     ),
 )]
 async fn list_my_organisations(
@@ -623,7 +501,7 @@ async fn list_my_organisations(
 ) -> Result<Json<OrganisationPage>, Failure> {
     let [cursor, limit] = query(&signed, [b"cursor", b"limit"])?;
     let limit = page_limit(limit)?;
-    let before = decode_cursor(cursor)?;
+    let before = decode_cursor(store::CURSOR_ORG, cursor)?;
     let caller = signed.caller().account();
     let page = store::list(state.pool(), standing(&state)?, &caller, before, limit).await?;
     Ok(Json(OrganisationPage {
@@ -640,41 +518,36 @@ async fn list_my_organisations(
     }))
 }
 
-fn inv_view(v: &store::InvitationView) -> InvitationView {
-    InvitationView {
-        id: text::hex(&v.id),
-        organisation: text::hex(&v.org_id),
-        name: v.org_name.clone(),
-        role: store::role_name(v.role).to_owned(),
-        invited_by: text::hex(&v.invited_by),
-        invited_at: v.created_at,
-    }
-}
-
 /// Invite an account to the organisation.
 ///
-/// An admin or owner invites an account with a role. Only an owner may
-/// invite an owner. If an open invitation for this account already
-/// exists, the existing invitation is returned unchanged.
+/// An admin or owner invites an account with a role up to their own. If
+/// an open invitation for this account already exists, the existing
+/// invitation is returned unchanged.
 #[utoipa::path(
-    post,
-    path = "/{id}/invitations",
-    tag = "organisations",
-    params(("id" = String, Path, description = "The organisation, 32 lowercase hex digits.")),
+    post, path = "/{id}/invitations", tag = "organisations",
+    params(("id" = String, Path, description = "The organisation, 32 hex digits.")),
     request_body = InviteInput,
     security(("whitespace_signature" = [])),
     responses(
-        (status = 201, description = "The invitation was created.", body = InvitationView,
-         headers(("Location" = String, description = "The path of this invitation."))),
-        (status = 200, description = "An open invitation for this account already exists.", body = InvitationView),
-        (status = 400, body = Problem, content_type = "application/problem+json"),
-        (status = 401, body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`: the caller is not an admin or owner.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: the organisation does not exist for this caller.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`already_a_member` or `invitation_limit_reached`.", body = Problem, content_type = "application/problem+json"),
-        (status = 410, body = Problem, content_type = "application/problem+json"),
-        (status = 413, body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`cannot_invite_account` or `invalid_role`.", body = Problem, content_type = "application/problem+json"),
+        (status = 201, description = "Created.", body = InvitationView,
+         headers(("Location" = String, description = "The path."))),
+        (status = 200, description = "An open invitation already exists.", body = InvitationView),
+        (status = 400, description = "`malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`already_a_member` or `invitation_limit_reached`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`cannot_invite_account` or `invalid_role`.",
+            body = Problem, content_type = "application/problem+json"),
     ),
 )]
 async fn invite(
@@ -693,7 +566,6 @@ async fn invite(
         Failure::refuse(Code::InvalidRole, "role is member, editor, admin or owner.")
     })?;
     let caller = signed.caller().account();
-
     let result = store::invite(
         state.pool(),
         standing(&state)?,
@@ -728,21 +600,25 @@ async fn invite(
 /// Your open invitations.
 ///
 /// The caller's own open invitations, newest first, in pages.
+/// Invitations whose inviter blocks the caller or vice versa are left
+/// out.
 #[utoipa::path(
-    get,
-    path = "/invitations",
-    tag = "organisations",
+    get, path = "/invitations", tag = "organisations",
     params(
         ("cursor" = Option<String>, Query, description = "A cursor from the previous page."),
         ("limit" = Option<u32>, Query, description = "1 to 100, by default 50.", minimum = 1, maximum = 100),
     ),
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "One page of the caller's open invitations.", body = InvitationPage),
-        (status = 400, body = Problem, content_type = "application/problem+json"),
-        (status = 401, body = Problem, content_type = "application/problem+json"),
-        (status = 410, body = Problem, content_type = "application/problem+json"),
-        (status = 413, body = Problem, content_type = "application/problem+json"),
+        (status = 200, description = "One page.", body = InvitationPage),
+        (status = 400, description = "`invalid_cursor`, `invalid_limit` or `malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
     ),
 )]
 async fn list_my_invitations(
@@ -751,10 +627,17 @@ async fn list_my_invitations(
 ) -> Result<Json<InvitationPage>, Failure> {
     let [cursor, limit] = query(&signed, [b"cursor", b"limit"])?;
     let limit = page_limit(limit)?;
-    let before = decode_inv_cursor(cursor)?;
+    let before = decode_cursor(store::CURSOR_MY_INV, cursor)?;
     let caller = signed.caller().account();
-    let page =
-        store::my_invitations(state.pool(), standing(&state)?, &caller, before, limit).await?;
+    let page = store::my_invitations(
+        state.pool(),
+        standing(&state)?,
+        block_check(&state)?,
+        &caller,
+        before,
+        limit,
+    )
+    .await?;
     Ok(Json(InvitationPage {
         invitations: page.items.iter().map(inv_view).collect(),
         next_cursor: page.next,
@@ -764,31 +647,46 @@ async fn list_my_invitations(
 /// Accept an invitation.
 ///
 /// The caller becomes a member of the organisation with the offered role.
-/// The invitation is removed.
+/// A repeat of an accept that already held answers 200 with the
+/// membership.
 #[utoipa::path(
-    post,
-    path = "/invitations/{id}/accept",
-    tag = "organisations",
-    params(("id" = String, Path, description = "The invitation, 32 lowercase hex digits.")),
+    post, path = "/{id}/invitations/{invitation_id}/accept", tag = "organisations",
+    params(
+        ("id" = String, Path, description = "The organisation, 32 hex digits."),
+        ("invitation_id" = String, Path, description = "The invitation, 32 hex digits."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The caller is now a member.", body = AcceptView),
-        (status = 400, body = Problem, content_type = "application/problem+json"),
-        (status = 401, body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`invitation_not_found`.", body = Problem, content_type = "application/problem+json"),
-        (status = 410, body = Problem, content_type = "application/problem+json"),
-        (status = 413, body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "`malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`invitation_not_found`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
     ),
 )]
 async fn accept_invitation(
     State(state): State<AppState>,
-    inv_id: OrgPath,
+    path: TwoPath,
     signed: SignedRequest,
 ) -> Result<Json<AcceptView>, Failure> {
-    let inv_id = path_inv_id(inv_id)?;
+    let (org_id, inv_id) = path_two_ids(path)?;
     no_query(&signed)?;
     let caller = signed.caller().account();
-    let result = store::accept(state.pool(), standing(&state)?, &caller, &inv_id).await?;
+    let result = store::accept(
+        state.pool(),
+        standing(&state)?,
+        block_check(&state)?,
+        &caller,
+        &org_id,
+        &inv_id,
+    )
+    .await?;
     Ok(Json(AcceptView {
         organisation: text::hex(&result.org_id),
         name: result.name,
@@ -797,57 +695,75 @@ async fn accept_invitation(
     }))
 }
 
-/// Decline an invitation.
+/// Remove an invitation.
 ///
-/// The invitation is removed. The organisation learns nothing more than
-/// that it is gone.
+/// The invited person declines, or an admin or owner withdraws. A
+/// repeated removal answers 204.
 #[utoipa::path(
-    post,
-    path = "/invitations/{id}/decline",
-    tag = "organisations",
-    params(("id" = String, Path, description = "The invitation, 32 lowercase hex digits.")),
+    delete, path = "/{id}/invitations/{invitation_id}", tag = "organisations",
+    params(
+        ("id" = String, Path, description = "The organisation, 32 hex digits."),
+        ("invitation_id" = String, Path, description = "The invitation, 32 hex digits."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
-        (status = 204, description = "The invitation was declined."),
-        (status = 400, body = Problem, content_type = "application/problem+json"),
-        (status = 401, body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`invitation_not_found`.", body = Problem, content_type = "application/problem+json"),
-        (status = 410, body = Problem, content_type = "application/problem+json"),
-        (status = 413, body = Problem, content_type = "application/problem+json"),
+        (status = 204, description = "The invitation was removed."),
+        (status = 400, description = "`malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found` or `invitation_not_found`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
     ),
 )]
-async fn decline_invitation(
+async fn remove_invitation(
     State(state): State<AppState>,
-    inv_id: OrgPath,
+    path: TwoPath,
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
-    let inv_id = path_inv_id(inv_id)?;
+    let (org_id, inv_id) = path_two_ids(path)?;
     no_query(&signed)?;
     let caller = signed.caller().account();
-    store::decline(state.pool(), standing(&state)?, &caller, &inv_id).await?;
-    Ok(StatusCode::NO_CONTENT)
+    match store::remove_invitation(state.pool(), standing(&state)?, &caller, &org_id, &inv_id)
+        .await?
+    {
+        store::Removed::Done | store::Removed::AlreadyGone => Ok(StatusCode::NO_CONTENT),
+        store::Removed::Forbidden => Err(Failure::refuse(
+            Code::Forbidden,
+            "Only an admin or an owner may withdraw an invitation.",
+        )),
+    }
 }
 
 /// The members of an organisation.
 ///
 /// Any member reads the members in pages, newest first.
 #[utoipa::path(
-    get,
-    path = "/{id}/members",
-    tag = "organisations",
+    get, path = "/{id}/members", tag = "organisations",
     params(
-        ("id" = String, Path, description = "The organisation, 32 lowercase hex digits."),
+        ("id" = String, Path, description = "The organisation, 32 hex digits."),
         ("cursor" = Option<String>, Query, description = "A cursor from the previous page."),
         ("limit" = Option<u32>, Query, description = "1 to 100, by default 50.", minimum = 1, maximum = 100),
     ),
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "One page of the organisation's members.", body = MemberPage),
-        (status = 400, body = Problem, content_type = "application/problem+json"),
-        (status = 401, body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
-        (status = 410, body = Problem, content_type = "application/problem+json"),
-        (status = 413, body = Problem, content_type = "application/problem+json"),
+        (status = 200, description = "One page.", body = MemberPage),
+        (status = 400, description = "`invalid_cursor`, `invalid_limit` or `malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
     ),
 )]
 async fn list_members(
@@ -858,7 +774,7 @@ async fn list_members(
     let org_id = path_org_id(org_id)?;
     let [cursor, limit] = query(&signed, [b"cursor", b"limit"])?;
     let limit = page_limit(limit)?;
-    let before = decode_member_cursor(cursor)?;
+    let before = decode_cursor(store::CURSOR_MEMBER, cursor)?;
     let caller = signed.caller().account();
     let page = store::list_members(
         state.pool(),
@@ -887,23 +803,27 @@ async fn list_members(
 ///
 /// Admins and owners read the open invitations in pages, newest first.
 #[utoipa::path(
-    get,
-    path = "/{id}/invitations",
-    tag = "organisations",
+    get, path = "/{id}/invitations", tag = "organisations",
     params(
-        ("id" = String, Path, description = "The organisation, 32 lowercase hex digits."),
+        ("id" = String, Path, description = "The organisation, 32 hex digits."),
         ("cursor" = Option<String>, Query, description = "A cursor from the previous page."),
         ("limit" = Option<u32>, Query, description = "1 to 100, by default 50.", minimum = 1, maximum = 100),
     ),
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "One page of the organisation's open invitations.", body = OrgInvitationPage),
-        (status = 400, body = Problem, content_type = "application/problem+json"),
-        (status = 401, body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`: the caller is not an admin or owner.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
-        (status = 410, body = Problem, content_type = "application/problem+json"),
-        (status = 413, body = Problem, content_type = "application/problem+json"),
+        (status = 200, description = "One page.", body = OrgInvitationPage),
+        (status = 400, description = "`invalid_cursor`, `invalid_limit` or `malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
     ),
 )]
 async fn list_org_invitations(
@@ -914,7 +834,7 @@ async fn list_org_invitations(
     let org_id = path_org_id(org_id)?;
     let [cursor, limit] = query(&signed, [b"cursor", b"limit"])?;
     let limit = page_limit(limit)?;
-    let before = decode_inv_cursor(cursor)?;
+    let before = decode_cursor(store::CURSOR_ORG_INV, cursor)?;
     let caller = signed.caller().account();
     let page = store::list_org_invitations(
         state.pool(),
@@ -933,47 +853,10 @@ async fn list_org_invitations(
                 id: text::hex(&v.id),
                 account: text::hex(&v.account),
                 role: store::role_name(v.role).to_owned(),
-                invited_by: text::hex(&v.invited_by),
+                invited_by: v.invited_by.as_ref().map(|b| text::hex(b)),
                 invited_at: v.created_at,
             })
             .collect(),
         next_cursor: page.next,
     }))
-}
-
-/// Withdraw an invitation.
-///
-/// An admin or owner withdraws an open invitation.
-#[utoipa::path(
-    delete,
-    path = "/{id}/invitations/{invitation_id}",
-    tag = "organisations",
-    params(
-        ("id" = String, Path, description = "The organisation, 32 lowercase hex digits."),
-        ("invitation_id" = String, Path, description = "The invitation, 32 lowercase hex digits."),
-    ),
-    security(("whitespace_signature" = [])),
-    responses(
-        (status = 204, description = "The invitation was withdrawn."),
-        (status = 400, body = Problem, content_type = "application/problem+json"),
-        (status = 401, body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found` or `invitation_not_found`.", body = Problem, content_type = "application/problem+json"),
-        (status = 410, body = Problem, content_type = "application/problem+json"),
-        (status = 413, body = Problem, content_type = "application/problem+json"),
-    ),
-)]
-async fn withdraw_invitation(
-    State(state): State<AppState>,
-    Path((org_id_str, inv_id_str)): Path<(String, String)>,
-    signed: SignedRequest,
-) -> Result<StatusCode, Failure> {
-    let org_id = text::parse_hex::<16>(org_id_str.as_bytes())
-        .ok_or_else(|| malformed("An organisation id is 32 lowercase hex digits."))?;
-    let inv_id = text::parse_hex::<16>(inv_id_str.as_bytes())
-        .ok_or_else(|| malformed("An invitation id is 32 lowercase hex digits."))?;
-    no_query(&signed)?;
-    let caller = signed.caller().account();
-    store::withdraw(state.pool(), standing(&state)?, &caller, &org_id, &inv_id).await?;
-    Ok(StatusCode::NO_CONTENT)
 }

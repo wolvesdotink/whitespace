@@ -375,22 +375,6 @@ export const operationTable = {
       }
     }
   },
-  "/organisations/invitations/{id}/accept": {
-    "post": {
-      "signed": true,
-      "success": {
-        "200": "json"
-      }
-    }
-  },
-  "/organisations/invitations/{id}/decline": {
-    "post": {
-      "signed": true,
-      "success": {
-        "204": "none"
-      }
-    }
-  },
   "/organisations/{id}": {
     "get": {
       "signed": true,
@@ -419,6 +403,14 @@ export const operationTable = {
       "signed": true,
       "success": {
         "204": "none"
+      }
+    }
+  },
+  "/organisations/{id}/invitations/{invitation_id}/accept": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
       }
     }
   },

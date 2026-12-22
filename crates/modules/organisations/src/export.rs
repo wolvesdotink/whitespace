@@ -70,7 +70,7 @@ async fn write(
                 "organisation": text::hex(&row.org_id),
                 "name": row.org_name,
                 "role": store::role_name(row.role),
-                "invited_by": text::hex(&row.invited_by),
+                "invited_by": row.invited_by.as_ref().map(|b| text::hex(b)),
                 "invited_at": row.created_at,
             });
             sink.record("invitation", &data).await?;

@@ -2,7 +2,10 @@
 //! from `sqlx::test`, a stand-in verifier of signed requests, and
 //! requests to the routes.
 
-#![allow(dead_code, reason = "shared test helpers used by different test targets")]
+#![allow(
+    dead_code,
+    reason = "shared test helpers used by different test targets"
+)]
 
 use std::sync::Arc;
 
@@ -500,22 +503,23 @@ impl Site {
         self.call("GET", &path, Some(caller), Body::empty()).await
     }
 
-    /// `POST /organisations/invitations/{id}/accept` as `caller`.
-    pub async fn accept(&self, caller: AccountId, inv_id: &str) -> Reply {
+    /// `POST /organisations/{org_id}/invitations/{inv_id}/accept`.
+    pub async fn accept(&self, caller: AccountId, org_id: &str, inv_id: &str) -> Reply {
         self.call(
             "POST",
-            &format!("/organisations/invitations/{inv_id}/accept"),
+            &format!("/organisations/{org_id}/invitations/{inv_id}/accept"),
             Some(caller),
             Body::empty(),
         )
         .await
     }
 
-    /// `POST /organisations/invitations/{id}/decline` as `caller`.
-    pub async fn decline(&self, caller: AccountId, inv_id: &str) -> Reply {
+    /// `DELETE /organisations/{org_id}/invitations/{inv_id}` (decline or
+    /// withdraw).
+    pub async fn remove_invitation(&self, caller: AccountId, org_id: &str, inv_id: &str) -> Reply {
         self.call(
-            "POST",
-            &format!("/organisations/invitations/{inv_id}/decline"),
+            "DELETE",
+            &format!("/organisations/{org_id}/invitations/{inv_id}"),
             Some(caller),
             Body::empty(),
         )
@@ -545,17 +549,6 @@ impl Site {
             format!("/organisations/{org_id}/invitations?{query}")
         };
         self.call("GET", &path, Some(caller), Body::empty()).await
-    }
-
-    /// `DELETE /organisations/{org_id}/invitations/{inv_id}` as `caller`.
-    pub async fn withdraw(&self, caller: AccountId, org_id: &str, inv_id: &str) -> Reply {
-        self.call(
-            "DELETE",
-            &format!("/organisations/{org_id}/invitations/{inv_id}"),
-            Some(caller),
-            Body::empty(),
-        )
-        .await
     }
 
     /// The number of open invitations in the database.

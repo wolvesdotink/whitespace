@@ -7,7 +7,7 @@ CREATE TABLE invitations (
     organisation bytea NOT NULL REFERENCES organisations (id) ON DELETE CASCADE,
     account bytea NOT NULL CHECK (octet_length(account) = 16),
     role smallint NOT NULL CHECK (role >= 0 AND role <= 3),
-    invited_by bytea NOT NULL CHECK (octet_length(invited_by) = 16),
+    invited_by bytea DEFAULT NULL CHECK (invited_by IS NULL OR octet_length(invited_by) = 16),
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (organisation, account)
 );

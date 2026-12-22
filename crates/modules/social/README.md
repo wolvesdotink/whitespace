@@ -216,7 +216,6 @@ The likes an account's posts received are in its export. The author can read the
 - Refusing or holding a blocked account's comments under the blocker's posts.
 - Taking a blocked account's likes away.
 - Leaving the blocker's posts out of what the blocked account's feed, explore and profile reads serve, and the reverse.
-- A trait in ws-core through which other modules ask about a block (added with its first caller, not before).
 - The phone app's block control and list.
 - Blocking by a moderator.
 - Muting.

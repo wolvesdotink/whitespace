@@ -1211,9 +1211,7 @@ export interface paths {
          * Create an organisation.
          * @description The caller creates an organisation with a name and a description, and
          *     becomes its owner. A retry with the same `creation_key` returns the
-         *     existing organisation and compares nothing of the body: the answer
-         *     shows the stored name, so it claims nothing false. An account creates
-         *     no organisation while it owns 10 or more.
+         *     existing organisation.
          */
         post: operations["create"];
         delete?: never;
@@ -1232,52 +1230,12 @@ export interface paths {
         /**
          * Your open invitations.
          * @description The caller's own open invitations, newest first, in pages.
+         *     Invitations whose inviter blocks the caller or vice versa are left
+         *     out.
          */
         get: operations["list_my_invitations"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/organisations/invitations/{id}/accept": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Accept an invitation.
-         * @description The caller becomes a member of the organisation with the offered role.
-         *     The invitation is removed.
-         */
-        post: operations["accept_invitation"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/organisations/invitations/{id}/decline": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Decline an invitation.
-         * @description The invitation is removed. The organisation learns nothing more than
-         *     that it is gone.
-         */
-        post: operations["decline_invitation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1294,9 +1252,7 @@ export interface paths {
         /**
          * Read one organisation.
          * @description Returns the organisation if the caller is a member. For anyone else,
-         *     and for an id that does not exist, the same 404 with the same body
-         *     and headers, so the route tells nobody whether an organisation
-         *     exists.
+         *     and for an id that does not exist, the same 404.
          */
         get: operations["get_one"];
         put?: never;
@@ -1322,9 +1278,9 @@ export interface paths {
         put?: never;
         /**
          * Invite an account to the organisation.
-         * @description An admin or owner invites an account with a role. Only an owner may
-         *     invite an owner. If an open invitation for this account already
-         *     exists, the existing invitation is returned unchanged.
+         * @description An admin or owner invites an account with a role up to their own. If
+         *     an open invitation for this account already exists, the existing
+         *     invitation is returned unchanged.
          */
         post: operations["invite"];
         delete?: never;
@@ -1344,10 +1300,33 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Withdraw an invitation.
-         * @description An admin or owner withdraws an open invitation.
+         * Remove an invitation.
+         * @description The invited person declines, or an admin or owner withdraws. A
+         *     repeated removal answers 204.
          */
-        delete: operations["withdraw_invitation"];
+        delete: operations["remove_invitation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organisations/{id}/invitations/{invitation_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept an invitation.
+         * @description The caller becomes a member of the organisation with the offered role.
+         *     A repeat of an accept that already held answers 200 with the
+         *     membership.
+         */
+        post: operations["accept_invitation"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2856,10 +2835,7 @@ export interface components {
         };
         /** @description The body of `POST /organisations`. */
         CreateInput: {
-            /**
-             * @description 32 lowercase hex digits the client drew at random. A retry with
-             *     the same key returns the existing organisation.
-             */
+            /** @description 32 lowercase hex digits the client drew at random. */
             creation_key: string;
             /**
              * @description The description: 0 to 300 grapheme clusters, at most 5 line
@@ -3214,8 +3190,11 @@ export interface components {
              * @description Seconds since the Unix epoch.
              */
             invited_at: number;
-            /** @description Who invited, 32 lowercase hex digits. */
-            invited_by: string;
+            /**
+             * @description Who invited, 32 lowercase hex digits, or null when the inviter's
+             *     account was deleted.
+             */
+            invited_by?: string | null;
             /** @description The organisation's name. */
             name: string;
             /** @description The organisation's id. */
@@ -3807,8 +3786,8 @@ export interface components {
              * @description Seconds since the Unix epoch.
              */
             invited_at: number;
-            /** @description Who invited, 32 lowercase hex digits. */
-            invited_by: string;
+            /** @description Who invited, or null when the inviter's account was deleted. */
+            invited_by?: string | null;
             /** @description The offered role. */
             role: string;
         };
@@ -8052,9 +8031,9 @@ export interface operations {
     list_my_organisations: {
         parameters: {
             query?: {
-                /** @description A position, as the `next_cursor` of the page before gives it. Without it, the first page. */
+                /** @description The `next_cursor` of the page before. */
                 cursor?: string;
-                /** @description How many entries a page holds at most: 1 to 100, by default 50. */
+                /** @description 1 to 100, by default 50. */
                 limit?: number;
             };
             header?: never;
@@ -8063,7 +8042,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description One page of the caller's organisations, newest membership first. */
+            /** @description One page. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8072,7 +8051,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrganisationPage"];
                 };
             };
-            /** @description `invalid_cursor`: the cursor is malformed. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. */
+            /** @description `invalid_cursor`, `invalid_limit` or `malformed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8081,7 +8060,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request is not signed, or the signature was refused. */
+            /** @description The signature is missing or was refused. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -8090,7 +8069,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `account_deleted`: the hub deleted this account. */
+            /** @description `account_deleted`. */
             410: {
                 headers: {
                     [name: string]: unknown;
@@ -8132,7 +8111,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The creation key was used before. The existing organisation. */
+            /** @description The creation key was used before. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8141,10 +8120,10 @@ export interface operations {
                     "application/json": components["schemas"]["OrganisationView"];
                 };
             };
-            /** @description The organisation was created. The caller is its owner. */
+            /** @description The organisation was created. */
             201: {
                 headers: {
-                    /** @description The path of this organisation. */
+                    /** @description The path. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -8152,7 +8131,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrganisationView"];
                 };
             };
-            /** @description `malformed`: the body does not parse, the creation key is not 32 lowercase hex digits, or the request has a query. `name_too_short`, `name_too_long`, `name_bad_characters`: the name is invalid. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the description is invalid. */
+            /** @description `malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8161,7 +8140,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request is not signed, or the signature was refused. */
+            /** @description The signature is missing or was refused. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -8170,7 +8149,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `organisation_limit_reached`: the caller already owns 10 or more organisations. */
+            /** @description `organisation_limit_reached`. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8179,7 +8158,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `account_deleted`: the hub deleted this account. */
+            /** @description `account_deleted`. */
             410: {
                 headers: {
                     [name: string]: unknown;
@@ -8222,7 +8201,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description One page of the caller's open invitations. */
+            /** @description One page. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8231,6 +8210,7 @@ export interface operations {
                     "application/json": components["schemas"]["InvitationPage"];
                 };
             };
+            /** @description `invalid_cursor`, `invalid_limit` or `malformed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8239,6 +8219,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The signature is missing or was refused. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -8247,6 +8228,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`. */
             410: {
                 headers: {
                     [name: string]: unknown;
@@ -8255,6 +8237,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The request has a body. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -8274,163 +8257,19 @@ export interface operations {
             };
         };
     };
-    accept_invitation: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The invitation, 32 lowercase hex digits. */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The caller is now a member. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AcceptView"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `invitation_not_found`. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    decline_invitation: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The invitation, 32 lowercase hex digits. */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The invitation was declined. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `invitation_not_found`. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     get_one: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description The organisation, 32 lowercase hex digits. */
+                /** @description The organisation, 32 hex digits. */
                 id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description The organisation, as the caller's membership sees it. */
+            /** @description The organisation. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8439,7 +8278,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrganisationView"];
                 };
             };
-            /** @description `malformed`: the id is not 32 lowercase hex digits, or the request has a query. */
+            /** @description `malformed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8448,7 +8287,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request is not signed, or the signature was refused. */
+            /** @description The signature is missing or was refused. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -8457,7 +8296,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_found`: the organisation does not exist, or the caller is not a member. */
+            /** @description `not_found`. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -8466,7 +8305,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `account_deleted`: the hub deleted this account. */
+            /** @description `account_deleted`. */
             410: {
                 headers: {
                     [name: string]: unknown;
@@ -8505,14 +8344,14 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The organisation, 32 lowercase hex digits. */
+                /** @description The organisation, 32 hex digits. */
                 id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description One page of the organisation's open invitations. */
+            /** @description One page. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8521,6 +8360,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrgInvitationPage"];
                 };
             };
+            /** @description `invalid_cursor`, `invalid_limit` or `malformed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8529,6 +8369,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The signature is missing or was refused. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -8537,7 +8378,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `forbidden`: the caller is not an admin or owner. */
+            /** @description `forbidden`. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8555,6 +8396,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`. */
             410: {
                 headers: {
                     [name: string]: unknown;
@@ -8563,6 +8405,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The request has a body. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -8587,7 +8430,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The organisation, 32 lowercase hex digits. */
+                /** @description The organisation, 32 hex digits. */
                 id: string;
             };
             cookie?: never;
@@ -8598,7 +8441,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description An open invitation for this account already exists. */
+            /** @description An open invitation already exists. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8607,10 +8450,10 @@ export interface operations {
                     "application/json": components["schemas"]["InvitationView"];
                 };
             };
-            /** @description The invitation was created. */
+            /** @description Created. */
             201: {
                 headers: {
-                    /** @description The path of this invitation. */
+                    /** @description The path. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -8618,6 +8461,7 @@ export interface operations {
                     "application/json": components["schemas"]["InvitationView"];
                 };
             };
+            /** @description `malformed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8626,6 +8470,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The signature is missing or was refused. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -8634,7 +8479,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `forbidden`: the caller is not an admin or owner. */
+            /** @description `forbidden`. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8643,7 +8488,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_found`: the organisation does not exist for this caller. */
+            /** @description `not_found`. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -8661,6 +8506,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`. */
             410: {
                 headers: {
                     [name: string]: unknown;
@@ -8669,6 +8515,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The body is too large. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -8686,7 +8533,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -8697,27 +8544,28 @@ export interface operations {
             };
         };
     };
-    withdraw_invitation: {
+    remove_invitation: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description The organisation, 32 lowercase hex digits. */
+                /** @description The organisation, 32 hex digits. */
                 id: string;
-                /** @description The invitation, 32 lowercase hex digits. */
+                /** @description The invitation, 32 hex digits. */
                 invitation_id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description The invitation was withdrawn. */
+            /** @description The invitation was removed. */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
+            /** @description `malformed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8726,6 +8574,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The signature is missing or was refused. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -8752,6 +8601,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`. */
             410: {
                 headers: {
                     [name: string]: unknown;
@@ -8760,6 +8610,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The request has a body. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -8768,7 +8619,86 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    accept_invitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+                /** @description The invitation, 32 hex digits. */
+                invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller is now a member. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invitation_not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -8789,14 +8719,14 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The organisation, 32 lowercase hex digits. */
+                /** @description The organisation, 32 hex digits. */
                 id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description One page of the organisation's members. */
+            /** @description One page. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8805,6 +8735,7 @@ export interface operations {
                     "application/json": components["schemas"]["MemberPage"];
                 };
             };
+            /** @description `invalid_cursor`, `invalid_limit` or `malformed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8813,6 +8744,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The signature is missing or was refused. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -8830,6 +8762,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`. */
             410: {
                 headers: {
                     [name: string]: unknown;
@@ -8838,6 +8771,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The request has a body. */
             413: {
                 headers: {
                     [name: string]: unknown;

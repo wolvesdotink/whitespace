@@ -293,6 +293,7 @@ pub fn class_var(class: LimitClass) -> &'static str {
         LimitClass::Report => "WS_API_RATE_LIMIT_REPORT",
         LimitClass::ProfileSearch => "WS_API_RATE_LIMIT_PROFILE_SEARCH",
         LimitClass::OrganisationWrite => "WS_API_RATE_LIMIT_ORGANISATION_WRITE",
+        LimitClass::InvitationWrite => "WS_API_RATE_LIMIT_INVITATION_WRITE",
     }
 }
 
@@ -328,6 +329,7 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
         LimitClass::Report => (SIGNED, Some(Quota::of(10, 3600))),
         LimitClass::ProfileSearch => (Some(Quota::of(600, 60)), None),
         LimitClass::OrganisationWrite => (SIGNED, Some(Quota::of(10, 600))),
+        LimitClass::InvitationWrite => (SIGNED, Some(Quota::of(60, 600))),
     };
     ClassLimits { client, account }
 }
