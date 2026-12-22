@@ -165,7 +165,7 @@ Rules:
 - The hub MUST record a certificate only from a request signed by the device key it certifies (section 10.8). So no one can make the hub record a key they do not hold, and the one account a key id names is the account its holder enrolled it in.
 - The key id of a key is computed by storage section 6.4. Because the tag byte is part of the hash, a root key and a device key never share a key id.
 
-Room for more key kinds. Messaging will need a separate ML-DSA-87 key per device, certified by that device's key. It will get its own certificate structure with its own type code and context, defined in a later revision. Type code 19 and the context `whitespace/identity/v1/messaging-key-certificate` are reserved for it. This version defines nothing else about it.
+Room for more key kinds. Each device generates a separate ML-DSA-87 key for MLS messaging, certified by the device key. The MLS key certificate is structure type 19 under the context `whitespace/identity/v1/messaging-key-certificate`, defined in `docs/protocol/messaging.md` section 5.2.
 
 ## 7. Encoding and signatures
 
@@ -201,10 +201,12 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 16 | device certificate | root key | ML-DSA-87 | `whitespace/identity/v1/device-certificate` |
 | 17 | device revocation | root key | ML-DSA-87 | `whitespace/identity/v1/device-revocation` |
 | 18 | sign-out | device key | ML-DSA-65 | `whitespace/identity/v1/sign-out` |
+| 19 | MLS key certificate | device key | ML-DSA-65 | `whitespace/identity/v1/messaging-key-certificate` |
 | 21 | account deletion | root key | ML-DSA-87 | `whitespace/identity/v1/account-deletion` |
 | 22 | export header | hub directory key | ML-DSA-65 | `whitespace/identity/v1/export-header` |
 | 32 | post | device key | ML-DSA-65 | `whitespace/posts/v1/post` |
 | 33 | publication record | hub media key | ML-DSA-65 | `whitespace/posts/v1/publication` |
+| 34 | story | device key | ML-DSA-65 | `whitespace/posts/v1/story` |
 | 48 | hub key certificate | hub root key | ML-DSA-87 | `whitespace/directory/v1/hub-key-certificate` |
 | 49 | key standing | hub directory key | ML-DSA-65 | `whitespace/directory/v1/key-standing` |
 | 50 | root key statement | hub directory key | ML-DSA-65 | `whitespace/directory/v1/root-key` |
@@ -213,9 +215,9 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 65 | comment record | hub media key | ML-DSA-65 | `whitespace/comments/v1/record` |
 | none | signed request | device key | ML-DSA-65 | `whitespace/identity/v1/api-request` |
 
-Codes 1 to 5 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 64 and 65 are defined in the comments protocol, `docs/protocol/comments.md`, which reserves codes up to 79 (its section 6.2). Codes 16 to 31 are for identity structures. 19 is reserved as section 6 says, and 20 is left free for root key rotation (section 18, question 2). 22 is the export header of section 10.9, the one identity structure a hub key signs; codes 23 to 31 are not assigned. No other protocol may use a context string that starts with `whitespace/identity/`.
+Codes 1 to 5 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 64 and 65 are defined in the comments protocol, `docs/protocol/comments.md`, which reserves codes up to 79 (its section 6.2). Codes 16 to 31 are for identity structures. 19 is the MLS key certificate, defined in `docs/protocol/messaging.md` section 5.2. 20 is left free for root key rotation (section 18, question 2). 22 is the export header of section 10.9, the one identity structure a hub key signs; codes 23 to 31 are not assigned. No other protocol may use a context string that starts with `whitespace/identity/`.
 
-A device key signs five kinds of message: manifests, posts, comments, sign-outs and requests; messaging key certificates will be a sixth. The hub media key signs three: derivations (storage section 9, which the reference hub does not sign yet), publication records and comment records (comments section 7). Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
+Every purpose outside MLS uses a nonempty FIPS 204 context string, so a signature for MLS cannot verify for another purpose and the reverse (see `ws_crypto::SigningContext`). A device key signs seven kinds of message: manifests, posts, stories, comments, sign-outs, requests and MLS key certificates. The hub media key signs three: derivations (storage section 9, which the reference hub does not sign yet), publication records and comment records (comments section 7). Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 
 A staff key, which acts for a staff member and not for an account, signs requests in the canonical form of section 10.3 under the context `whitespace/staff/v1/api-request`, see [staff requests](staff.md).
 

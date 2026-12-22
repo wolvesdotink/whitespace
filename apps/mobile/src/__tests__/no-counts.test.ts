@@ -175,6 +175,7 @@ const OWNER_SLOTS = new Set([
   "readOwnNumbers",
   "useOwnProfile",
   "readPeople",
+  "readBlocks",
   "removeFollower",
   "readLikers",
   "readUsage",
@@ -340,6 +341,16 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     file: "apps/mobile/src/people/PeopleList.tsx",
     name: "readLikers",
     reason: "The author's list of who likes one of its posts, which only the own profile opens.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "readBlocks",
+    reason: "Signs GET /social/blocks, which answers only the signer's own blocks.",
+  },
+  {
+    file: "apps/mobile/src/people/BlockedList.tsx",
+    name: "readBlocks",
+    reason: "The owner's blocked accounts list, which only the own profile opens.",
   },
   {
     file: "apps/mobile/src/people/PeopleList.tsx",

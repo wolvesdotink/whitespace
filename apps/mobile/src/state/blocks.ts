@@ -1,0 +1,132 @@
+// Whether this account blocks the accounts whose pages are open. Pages
+// read it and ask it to change; nothing else calls the hub for it.
+
+import type { AccountApi } from "../session/controller";
+import type { Problem } from "../session/problems";
+
+export type BlockState =
+  | { readonly kind: "loading" }
+  | { readonly kind: "error"; readonly problem: Problem }
+  | {
+      readonly kind: "ready";
+      readonly on: boolean;
+      readonly busy: boolean;
+      readonly problem: Problem | null;
+    };
+
+const LOADING: BlockState = { kind: "loading" };
+
+/**
+ * Whether this account blocks the accounts whose pages are open, by
+ * account id. An entry lives only while a page watches it: the store
+ * keeps no list of the pages a person opened.
+ *
+ * `onChange` tells of each change the hub took, so the follow store and
+ * the account page can follow it.
+ */
+export class BlockStore {
+  readonly #api: AccountApi;
+  readonly #entries = new Map<string, BlockState>();
+  readonly #watchers = new Map<string, number>();
+  readonly #listeners = new Set<() => void>();
+  readonly #changes = new Set<(account: string, on: boolean) => void>();
+  /** The accounts whose change is out, watched or not. */
+  readonly #busy = new Set<string>();
+  /** Per account, how many changes the hub took: a read that began before one must not undo it. */
+  readonly #taken = new Map<string, number>();
+
+  constructor(api: AccountApi) {
+    this.#api = api;
+  }
+
+  onChange = (listener: (account: string, on: boolean) => void): (() => void) => {
+    this.#changes.add(listener);
+    return () => this.#changes.delete(listener);
+  };
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  get(account: string): BlockState {
+    return this.#entries.get(account) ?? LOADING;
+  }
+
+  #set(account: string, state: BlockState): void {
+    this.#entries.set(account, state);
+    for (const listener of this.#listeners) listener();
+  }
+
+  watch(account: string): () => void {
+    this.#watchers.set(account, (this.#watchers.get(account) ?? 0) + 1);
+    if (!this.#entries.has(account)) void this.#read(account);
+    return () => {
+      const left = (this.#watchers.get(account) ?? 1) - 1;
+      if (left > 0) {
+        this.#watchers.set(account, left);
+        return;
+      }
+      this.#watchers.delete(account);
+      this.#forget(account);
+    };
+  }
+
+  retry(account: string): Promise<void> {
+    return this.#read(account);
+  }
+
+  async #read(account: string): Promise<void> {
+    const taken = this.#taken.get(account) ?? 0;
+    this.#set(account, LOADING);
+    const answer = await this.#api.readBlock(account);
+    // A change the hub took meanwhile set the entry: this answer may be older.
+    if ((this.#taken.get(account) ?? 0) !== taken) return;
+    if (!this.#watchers.has(account)) return this.#forget(account);
+    this.#set(
+      account,
+      answer.ok
+        ? { kind: "ready", on: answer.value, busy: this.#busy.has(account), problem: null }
+        : { kind: "error", problem: answer.problem },
+    );
+  }
+
+  /**
+   * Blocks `account` or lifts the block, for a watched account or one no
+   * page watches, whatever its read says so far. While a change of the
+   * same account runs it sends nothing and answers with no problem: the
+   * hub refused nothing.
+   */
+  async change(
+    account: string,
+    on: boolean,
+  ): Promise<{ ok: true } | { ok: false; problem: Problem | null }> {
+    if (this.#busy.has(account)) return { ok: false, problem: null };
+    this.#busy.add(account);
+    const before = this.#entries.get(account);
+    if (before?.kind === "ready") this.#set(account, { ...before, busy: true, problem: null });
+    const answer = await this.#api.setBlock(account, on);
+    this.#busy.delete(account);
+    if (answer.ok) {
+      this.#taken.set(account, (this.#taken.get(account) ?? 0) + 1);
+      // The page may have opened or closed while the change was out.
+      if (this.#watchers.has(account)) {
+        this.#set(account, { kind: "ready", on, busy: false, problem: null });
+      } else {
+        this.#forget(account);
+      }
+      for (const listener of this.#changes) listener(account, on);
+      return { ok: true };
+    }
+    const now = this.#entries.get(account);
+    if (now?.kind === "ready") this.#set(account, { ...now, busy: false, problem: answer.problem });
+    if (!this.#watchers.has(account)) this.#forget(account);
+    return { ok: false, problem: answer.problem };
+  }
+
+  #forget(account: string): void {
+    if (this.#entries.delete(account)) {
+      for (const listener of this.#listeners) listener();
+    }
+  }
+}

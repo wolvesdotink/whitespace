@@ -298,6 +298,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "people.followingTitle" }) }}
         />
         <Stack.Screen
+          name="blocked-accounts"
+          options={{ title: intl.formatMessage({ id: "block.listTitle" }) }}
+        />
+        <Stack.Screen
           name="likes/[post]"
           options={{ title: intl.formatMessage({ id: "likers.title" }) }}
         />

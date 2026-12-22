@@ -4337,6 +4337,7 @@ dependencies = [
  "ws-posts",
  "ws-process",
  "ws-profiles",
+ "ws-projects",
  "ws-reviewer-http",
  "ws-social",
  "ws-staff",
@@ -4384,6 +4385,7 @@ name = "ws-core"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "icu_properties",
  "serde",
  "serde_json",
  "sha2",
@@ -4394,6 +4396,8 @@ dependencies = [
  "tokio-util",
  "tower",
  "tracing",
+ "unicode-normalization",
+ "unicode-segmentation",
  "utoipa",
  "utoipa-axum",
  "uuid",
@@ -4645,7 +4649,6 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "getrandom 0.4.4",
- "icu_properties",
  "serde",
  "serde_json",
  "sqlx",
@@ -4653,8 +4656,6 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
- "unicode-normalization",
- "unicode-segmentation",
  "utoipa",
  "utoipa-axum",
  "ws-core",
@@ -4708,6 +4709,25 @@ dependencies = [
  "tracing",
  "unicode-normalization",
  "unicode-segmentation",
+ "utoipa",
+ "utoipa-axum",
+ "ws-core",
+ "ws-protocol",
+]
+
+[[package]]
+name = "ws-projects"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "getrandom 0.4.4",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "time",
+ "tokio",
+ "tower",
+ "tracing",
  "utoipa",
  "utoipa-axum",
  "ws-core",

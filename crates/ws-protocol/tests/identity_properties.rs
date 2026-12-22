@@ -14,8 +14,9 @@ use ws_protocol::{
     identity::{
         AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
         HttpRequest, RequestNonce, RequestSignature, SignOut, SignedAccountDeletion,
-        SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut,
+        SignedDeviceCertificate, SignedDeviceRevocation, SignedMlsKeyCertificate, SignedSignOut,
     },
+    post::KeyStatus,
 };
 
 // Signing is the slow part, ML-DSA-87 most of all, so properties that sign
@@ -115,12 +116,14 @@ fn opens_as_anything(bytes: &[u8], account: &AccountId) -> bool {
     let device = cached("device").verifying_key();
     let cert =
         SignedDeviceCertificate::from_bytes(bytes).and_then(|s| s.verify(root, account, now()));
+    let mls_cert = SignedMlsKeyCertificate::from_bytes(bytes)
+        .and_then(|s| s.verify(device, account, KeyStatus::Active, now()));
     let rev =
         SignedDeviceRevocation::from_bytes(bytes).and_then(|s| s.verify(root, account, now()));
     let out = SignedSignOut::from_bytes(bytes).and_then(|s| s.verify(device, account, now()));
     let deletion = SignedAccountDeletion::from_bytes(bytes)
         .and_then(|s| s.verify(root, account, &audience(), now()));
-    cert.is_ok() || rev.is_ok() || out.is_ok() || deletion.is_ok()
+    cert.is_ok() || mls_cert.is_ok() || rev.is_ok() || out.is_ok() || deletion.is_ok()
 }
 
 /// A query string built from characters that need every decoding rule.
@@ -233,15 +236,19 @@ proptest! {
 
     #[test]
     fn signed_payloads_of_random_bytes_never_panic(
-        payload in prop::collection::vec(any::<u8>(), 1..2100),
+        payload in prop::collection::vec(any::<u8>(), 1..2700),
         structure in prop::sample::select(vec![
             StructureType::DeviceCertificate,
             StructureType::DeviceRevocation,
             StructureType::SignOut,
             StructureType::AccountDeletion,
+            StructureType::MlsKeyCertificate,
         ]),
     ) {
-        let key = if structure == StructureType::SignOut { cached("device") } else { cached("root") };
+        let key = match structure {
+            StructureType::SignOut | StructureType::MlsKeyCertificate => cached("device"),
+            _ => cached("root"),
+        };
         let bytes = EnvelopeSpec::new(structure, payload.clone(), key).build();
         let account = AccountId::from_bytes([0; 16]);
         // Anything that verifies encodes back to the same payload.
@@ -263,6 +270,13 @@ proptest! {
             StructureType::AccountDeletion => {
                 if let Ok(v) = SignedAccountDeletion::from_bytes(&bytes)
                     .and_then(|s| s.verify(key.verifying_key(), &account, &audience(), now()))
+                {
+                    prop_assert_eq!(v.contents().to_payload_bytes().unwrap(), payload);
+                }
+            }
+            StructureType::MlsKeyCertificate => {
+                if let Ok(v) = SignedMlsKeyCertificate::from_bytes(&bytes)
+                    .and_then(|s| s.verify(key.verifying_key(), &account, KeyStatus::Active, now()))
                 {
                     prop_assert_eq!(v.contents().to_payload_bytes().unwrap(), payload);
                 }

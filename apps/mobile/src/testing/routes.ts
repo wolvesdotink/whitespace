@@ -10,6 +10,7 @@ import MessagesScreen from "../app/(tabs)/messages";
 import ProfileScreen from "../app/(tabs)/profile";
 import AccountScreen from "../app/account";
 import StoriesScreen from "../app/account-stories/[account]";
+import BlockedAccountsScreen from "../app/blocked-accounts";
 import DecisionsScreen from "../app/decisions";
 import DeleteAccountScreen from "../app/delete-account";
 import EditProfileScreen from "../app/edit-profile";
@@ -38,6 +39,7 @@ export const ROUTES = {
   "edit-profile": EditProfileScreen,
   followers: FollowersScreen,
   following: FollowingScreen,
+  "blocked-accounts": BlockedAccountsScreen,
   "u/[handle]": AccountPageScreen,
   "likes/[post]": LikersScreen,
   "post-comments/[post]": CommentsScreen,

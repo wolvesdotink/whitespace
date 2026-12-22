@@ -72,8 +72,9 @@ test("following an account found on the Explore tab brings its posts into the fe
       `GET /directory/accounts/${account}/root-key unsigned`,
       // Whether the header offers the account's stories.
       `GET /stories/by-account/${account} unsigned`,
-      // Whether this account follows that one is the viewer's own state.
+      // Whether this account follows or blocks that one is the viewer's own state.
       `GET /social/following/${account} signed`,
+      `GET /social/blocks/${account} signed`,
       // So is whether it likes each post the page shows.
       `GET /social/post-likes?post_ids=${postIds.join(",")} signed`,
     ].sort(),
@@ -159,6 +160,52 @@ test("following an account found on the Explore tab brings its posts into the fe
   await expect(
     page.getByRole("button", { name: text("follow.follow"), exact: true }),
   ).toBeEnabled();
+
+  // Block the author: the confirmation opens, the follow control hides,
+  // the blocked accounts list holds the account, and unblock brings it back.
+  await page.getByRole("button", { name: text("block.block"), exact: true }).click();
+  const confirm = page.getByTestId("confirm");
+  await expect(confirm).toBeVisible();
+  await expect(confirm.getByText(new RegExp(`@.*${author.profile.handle}`))).toBeVisible();
+  await confirm.getByRole("button", { name: text("block.block") }).click();
+  await expect(
+    page.getByRole("button", { name: text("block.unblock"), exact: true }),
+  ).toBeEnabled();
+  // The follow control is gone while the block stands.
+  await expect(page.getByTestId("follow-control")).toHaveCount(0);
+  await shoot(page, "account page blocked");
+
+  // The blocked accounts list shows the account.
+  await page
+    .getByTestId("account-actions")
+    .getByRole("button", { name: text("common.back") })
+    .click();
+  await openTab(page, "tabs.profile");
+  await page.getByRole("link", { name: text("block.listLink") }).click();
+  const blockedList = page.getByTestId("blocked-list");
+  await expect(page.getByRole("heading", { name: text("block.listTitle") })).toBeVisible();
+  await expect(blockedList.getByText(author.profile.name)).toBeVisible();
+  await walkScreen(page, "blocked list");
+  await expectNoDigits(blockedList, "the blocked list", [
+    author.profile.handle,
+    author.profile.name,
+  ]);
+
+  // Unblock from the list: the row leaves.
+  await blockedList.getByRole("button", { name: text("block.unblock") }).click();
+  await expect(blockedList.getByText(author.profile.name)).toHaveCount(0);
+  await expect(page.getByText(text("block.emptyTitle"))).toBeVisible();
+  await shoot(page, "blocked list empty");
+
+  // Back on the author's page: the follow control is back. The step back
+  // ends before the address changes, or it would undo the new page load.
+  await page.getByRole("button", { name: text("common.back") }).click();
+  await expect(page.getByRole("link", { name: text("block.listLink") })).toBeVisible();
+  await openAccountPage(page, author.profile.handle);
+  await expect(
+    page.getByRole("button", { name: text("follow.follow"), exact: true }),
+  ).toBeEnabled();
+  await expect(page.getByRole("button", { name: text("block.block"), exact: true })).toBeEnabled();
 });
 
 test("a page opened by its address shows the account, an unknown handle says so, and the own handle opens the profile tab", async ({

@@ -42,6 +42,12 @@ describe("following", () => {
   it("says that the account no longer exists", async () => {
     expect(await refusal(410, "account_deleted", "signed")).toEqual({ kind: "account_deleted" });
   });
+
+  it("says that the block limit is reached", async () => {
+    const found = await refusal(409, "block_limit_reached", "signed");
+    expect(found).toEqual({ kind: "block_limit" });
+    expect(sentence(found)).toBe(MESSAGES.en["problem.blockLimit"]);
+  });
 });
 
 describe("posting", () => {
