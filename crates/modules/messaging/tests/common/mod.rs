@@ -144,11 +144,11 @@ impl BlockCheck for Others {
 
     fn lock_blocked_between<'a>(
         &'a self,
-        conn: &'a mut PgConnection,
-        a: &'a AccountId,
-        b: &'a AccountId,
-    ) -> LookupFuture<'a, bool> {
-        self.blocked_between(conn, a, b)
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+        _: &'a AccountId,
+    ) -> LookupFuture<'a, [bool; 2]> {
+        not_asked()
     }
 }
 

@@ -82,7 +82,7 @@ impl BlockCheck for SocialBlockCheck {
         conn: &'a mut PgConnection,
         a: &'a AccountId,
         b: &'a AccountId,
-    ) -> LookupFuture<'a, bool> {
+    ) -> LookupFuture<'a, [bool; 2]> {
         Box::pin(async move {
             store::lock_blocked_between(conn, a, b)
                 .await

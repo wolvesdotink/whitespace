@@ -69,7 +69,7 @@ The module stores nothing about who looks at what. A read is a query and nothing
 
 Only the blocker reads its blocks. No route tells anyone else that a block exists, how many an account made or how many name it. The blocked account sees that its follow and its likes ended, and a new one is refused with a code that names no reason (`follow_not_allowed`, `like_not_allowed`). No route shows the blocker's own number of blocks.
 
-Other modules ask through `ws_core::BlockCheck`, which this module implements: which of up to a page of accounts block the caller or are blocked by it, in one query. It does not say who blocked whom. The organisations module uses it for invitations. The comments module and the decision of an appeal ask with `lock_blocked_between`, which holds the answer until their transaction ends.
+Other modules ask through `ws_core::BlockCheck`, which this module implements: which of up to a page of accounts block the caller or are blocked by it, in one query. The organisations module uses it for invitations. The comments module and the decision of an appeal ask with `lock_blocked_between`, which says who blocks whom and holds the answer until their transaction ends; no answer of a route passes on which of the two it is.
 
 ### Likes
 

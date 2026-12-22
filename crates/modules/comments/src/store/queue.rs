@@ -158,9 +158,9 @@ pub(crate) const CLAIM: &str = "WITH due AS (
 /// Takes the post id and the standing of the writer and of the post's
 /// account first, so a deletion of either commits before, and the comment
 /// is deferred, or after, and its handler sees the verdict. The same holds
-/// for a block between the two. A pass takes
-/// the post's row of `commented_posts`, gives the next position, and
-/// stamps the publication time from the hub clock.
+/// for a block between the two. A pass takes the post's row of
+/// `commented_posts`, gives the next position, and stamps the publication
+/// time from the hub clock.
 pub(crate) async fn apply(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -181,6 +181,7 @@ pub(crate) async fn apply(
                 || blocks
                     .lock_blocked_between(&mut tx, &due.account, &author)
                     .await?
+                    .contains(&true)
         }
     };
     lock_switch_shared(&mut tx, &due.post_id).await?;
@@ -353,8 +354,7 @@ pub(crate) async fn defer(pool: &PgPool, due: &Due, until: UnixTime) -> Result<(
 /// Whether the hub may still publish a comment of `writer` on `post_id`:
 /// the post is published, neither the writer nor the post's account is
 /// deleted, no block stands between them, and comments are not closed for
-/// the post. Locks nothing;
-/// [`apply`] decides again under its locks.
+/// the post. Locks nothing; [`apply`] decides again under its locks.
 pub(crate) async fn may_publish(
     pool: &PgPool,
     posts: &dyn PublishedPosts,

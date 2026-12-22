@@ -51,10 +51,12 @@ use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
 
+use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
-use crate::AppState;
+use crate::usage::parse_account;
+use crate::{AppState, Event};
 
 /// Why a call into another module's records failed.
 #[derive(Debug, thiserror::Error)]
@@ -323,7 +325,7 @@ pub trait BlockCheck: Any + Send + Sync + 'static {
         })
     }
 
-    /// As [`blocked_between`](Self::blocked_between), and the answer holds
+    /// Whether `a` blocks `b`, and whether `b` blocks `a`. The answer holds
     /// until the caller's transaction ends: it waits for a block or a lift
     /// in progress between the two, and a later one waits for the caller.
     ///
@@ -335,7 +337,32 @@ pub trait BlockCheck: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         a: &'a AccountId,
         b: &'a AccountId,
-    ) -> LookupFuture<'a, bool>;
+    ) -> LookupFuture<'a, [bool; 2]>;
+}
+
+/// `social.blocked`: `blocker` blocked `blocked`. The block may be lifted
+/// when a handler runs: ask [`BlockCheck`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountBlocked {
+    /// The account that blocked, as 32 lowercase hex digits.
+    pub blocker: String,
+    /// The account that was blocked, as 32 lowercase hex digits.
+    pub blocked: String,
+}
+
+impl AccountBlocked {
+    /// The two accounts, or `None` if the payload does not hold their ids.
+    pub fn both(&self) -> Option<(AccountId, AccountId)> {
+        Some((parse_account(&self.blocker)?, parse_account(&self.blocked)?))
+    }
+}
+
+impl Event for AccountBlocked {
+    const TOPIC: &'static str = "social.blocked";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        self.both().map(|(a, b)| vec![a, b]).unwrap_or_default()
+    }
 }
 
 /// `rows` without those whose `other` account blocks `account` or is

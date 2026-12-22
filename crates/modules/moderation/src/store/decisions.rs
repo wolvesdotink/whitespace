@@ -407,8 +407,7 @@ async fn lock_case(
 /// Publishes the comment of an upheld appeal, or refuses with
 /// `cannot_publish` when the comment, its post or an account is gone, a
 /// block stands between its writer and the post's author, or comments are
-/// closed for the post. Only the blocker reads a block, so the answer to a
-/// moderator does not name one.
+/// closed for the post. The answer does not name a block.
 async fn publish_appealed(
     conn: &mut PgConnection,
     with: &Restrictions<'_>,
@@ -428,6 +427,7 @@ async fn publish_appealed(
                     .blocks
                     .lock_blocked_between(conn, &writer, &post_author)
                     .await?
+                    .contains(&true)
         }
         (None, _) | (_, None) => false,
     };

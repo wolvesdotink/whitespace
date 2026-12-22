@@ -1,8 +1,8 @@
 //! The module's records: comments in their states and the positions of
 //! the published comments of each post. Every query of the module's
 //! schema lives here. Another module's records are read only through the
-//! [`KeyDirectory`], [`ws_core::PublishedPosts`], [`AccountStanding`] and
-//! [`ws_core::HubDirectory`] of `ws-core`, on the same connection.
+//! [`KeyDirectory`], [`ws_core::PublishedPosts`], [`AccountStanding`],
+//! [`ws_core::BlockCheck`] and [`ws_core::HubDirectory`] of `ws-core`, on the same connection.
 //!
 //! # Isolation
 //!
@@ -25,7 +25,7 @@
 //!    exclusively;
 //!    2b. whether a block stands between the writer and the post's account,
 //!    through [`ws_core::BlockCheck::lock_blocked_between`], which a block
-//!    between them waits for;
+//!    or a lift between them waits for;
 //! 3. the switch lock of the post, an advisory lock of class
 //!    [`SWITCH_LOCK_CLASS`]: exclusive for a close or open, shared for a
 //!    send or a verdict, so that after a close answers 204 no send or
@@ -52,7 +52,7 @@
 //! | [`record_health`] in the review | the row of its minute, by inserting or updating it |
 //! | [`delete`] | 2 the writer; 6 |
 //! | [`set_hidden`] | 2 the post's author; 6 |
-//! | [`hide_blocked`], in the handler of a block | 6 |
+//! | [`hide_blocked`] in the handler of a block, one batch | 2 both accounts; 2b; 6, in the order of their ids |
 //! | [`appealable`], in a writer's appeal | 6, after the appeal took 2 |
 //! | [`publish_appealed`], in the decision of an appeal | 3 shared; 6; 8; 9, after the decision took 1, 2 and 2b |
 //! | [`withhold`], [`lift`] and [`set_appeal`], in a moderation decision | 6 |

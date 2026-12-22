@@ -10,7 +10,7 @@ use ws_protocol::comment::SignedComment;
 
 use super::bodies::{NewComment, OwnComment, own_view};
 use super::parse::{COMMENT_ID, POST_ID, PathParam, malformed, no_body, path_id, pick};
-use super::{blocks, directory, hub, media_key, posts, standing};
+use super::{directory, hub, media_key, posts, standing};
 use crate::error::{Code, Failure};
 use crate::store::{self, Collaborators, Sent};
 use crate::text;
@@ -181,7 +181,9 @@ pub(super) async fn put_comment(
         hub: hub(&state)?,
         posts: posts(&state)?,
         standing: standing(&state)?,
-        blocks: blocks(&state)?,
+        blocks: state
+            .block_check()
+            .ok_or(Failure::Internal("the app has no block check"))?,
         media_key: media_key(&state)?,
     };
     let sent = store::send(

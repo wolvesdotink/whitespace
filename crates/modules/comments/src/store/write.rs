@@ -10,6 +10,7 @@ use ws_protocol::comment::{CommentRecord, SignedComment};
 use ws_protocol::post::{DirectoryAnswers, KeyStatus};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
+use super::accounts::ERASE_BATCH;
 use super::{
     Own, State, account_deleted, begin, comment_not_found, is_closed, lock_standing, lock_switch,
     lock_switch_shared, own_of, post_not_found,
@@ -167,7 +168,8 @@ pub(crate) async fn send(
         let blocked = with
             .blocks
             .lock_blocked_between(&mut tx, account, &author)
-            .await?;
+            .await?
+            .contains(&true);
         lock_switch_shared(&mut tx, &comment.post()).await?;
         post = Some((comment.post(), author, blocked));
     }
@@ -469,32 +471,50 @@ pub(crate) async fn set_hidden(
     Ok(())
 }
 
-/// Hides every published comment of `writer` under the posts of `author`,
-/// who blocked `writer`, as [`set_hidden`] does one. A withheld one is
-/// hidden once its withholding is lifted. Changes nothing if the block was
-/// lifted since. No comment of `writer` is published there while the block
-/// stands, so none is left out.
+/// Hides every published comment of `writer` under the posts of `author`
+/// while `author` blocks `writer`, as [`set_hidden`] does one. A withheld
+/// one is hidden once its withholding is lifted. Each batch asks for the
+/// block again, under the lock that a lift waits for.
 pub(crate) async fn hide_blocked(
     pool: &PgPool,
+    standing: &dyn AccountStanding,
     blocks: &dyn BlockCheck,
     author: &AccountId,
     writer: &AccountId,
 ) -> Result<(), Failure> {
-    let mut conn = pool.acquire().await?;
-    if !blocks.blocked_between(&mut conn, author, writer).await? {
-        return Ok(());
+    loop {
+        let mut tx = begin(pool).await?;
+        let standings = standing.lock_standing(&mut tx, &[*author, *writer]).await?;
+        // The erasure removes the comments of a deleted account.
+        if standings.contains(&Standing::Deleted) {
+            return Ok(());
+        }
+        let [blocks_writer, _] = blocks.lock_blocked_between(&mut tx, author, writer).await?;
+        if !blocks_writer {
+            return Ok(());
+        }
+        let hidden = sqlx::query(
+            "WITH batch AS (
+                 SELECT comment_id FROM comments.comments
+                 WHERE post_account = $1 AND account = $2
+                   AND (state = 'published' OR state = 'withheld' AND NOT withheld_hidden)
+                 ORDER BY comment_id LIMIT $3 FOR UPDATE)
+             UPDATE comments.comments
+             SET state = CASE state WHEN 'published' THEN 'hidden' ELSE state END,
+                 withheld_hidden = CASE state WHEN 'withheld' THEN true END
+             WHERE comment_id IN (SELECT comment_id FROM batch)",
+        )
+        .bind(&author.as_bytes()[..])
+        .bind(&writer.as_bytes()[..])
+        .bind(ERASE_BATCH)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        if hidden == 0 {
+            return Ok(());
+        }
     }
-    sqlx::query(
-        "UPDATE comments.comments
-         SET state = CASE state WHEN 'published' THEN 'hidden' ELSE state END,
-             withheld_hidden = CASE state WHEN 'withheld' THEN true END
-         WHERE post_account = $1 AND account = $2 AND state IN ('published', 'withheld')",
-    )
-    .bind(&author.as_bytes()[..])
-    .bind(&writer.as_bytes()[..])
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
 }
 
 /// Locks `post_id` and the standing of `author`, in that order, for a

@@ -1125,7 +1125,7 @@ async fn a_block_refuses_comments_both_ways_also_one_that_waited_for_it(pool: sq
     let (sender, writer) = (site.clone(), ben.account);
     let envelope = ben.comment(adas, "In the moment of the block.");
     let sent = tokio::spawn(async move { sender.comment(writer, &envelope).await });
-    site.wait_for_lock_waiter().await;
+    site::lock_waiters(&site.pool, 1).await;
     block.commit().await.unwrap();
     sent.await
         .unwrap()
@@ -1169,16 +1169,38 @@ async fn a_block_hides_what_the_blocked_account_wrote_under_the_blocker_s_posts(
         let mut tx = site.pool.begin().await.unwrap();
         ws_core::publish(&mut tx, &event).await.unwrap();
         tx.commit().await.unwrap();
-        site.run_outbox().await;
     };
 
-    // An event that arrives after the block was lifted changes nothing.
-    publish().await;
-    assert_eq!(site.state_of(ben.account, &shown).await, "published");
-
+    // An event whose block ada is lifting changes nothing, also when ben
+    // blocks ada by then.
     TestBlockCheck::block(&site.pool, ada.account, ben.account).await;
     publish().await;
-    site.unblock().await;
+    let mut lift = site.pool.begin().await.unwrap();
+    TestBlockCheck::unblock(&mut *lift).await;
+    TestBlockCheck::block(&mut *lift, ben.account, ada.account).await;
+    let worker = site.clone();
+    let handled = tokio::spawn(async move { worker.run_outbox().await });
+    site::lock_waiters(&site.pool, 1).await;
+    lift.commit().await.unwrap();
+    handled.await.unwrap();
+    assert_eq!(site.state_of(ben.account, &shown).await, "published");
+
+    // More of them than one transaction hides.
+    sqlx::query(
+        "INSERT INTO comments.comments
+         SELECT (jsonb_populate_record(c, jsonb_build_object(
+             'comment_id', substring(comment_id FOR 29) || int4send(i), 'position', 1000 + i))).*
+         FROM comments.comments c, generate_series(1, 100) i
+         WHERE comment_id = decode($1, 'hex')",
+    )
+    .bind(comment_id(&shown))
+    .execute(&site.pool)
+    .await
+    .unwrap();
+    TestBlockCheck::block(&site.pool, ada.account, ben.account).await;
+    publish().await;
+    site.run_outbox().await;
+    TestBlockCheck::unblock(&site.pool).await;
     site.lift(&comment_id(&withheld), case).await;
     assert_eq!(site.all_published(adas, 50).await, [comment_id(&own)]);
     assert_eq!(site.all_published(bens, 50).await, [comment_id(&other)]);

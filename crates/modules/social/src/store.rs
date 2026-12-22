@@ -319,18 +319,30 @@ struct LockedCounts {
     blocks: u32,
 }
 
-/// Locks the rows of `first_account` and `second_account`, the smaller id
-/// first, see the module docs. With `insert`, inserts a missing row just
-/// before it locks it. Returns the counts of `first_account`, or `None`
-/// if a row is missing, which without `insert` means that no edge between
-/// the two exists. Then it may hold the lock of the first row.
+/// How [`lock_accounts`] locks the two rows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lock {
+    /// Exclusively, to take away what stands between two rows that exist.
+    Existing,
+    /// Exclusively, after inserting a missing row.
+    Insert,
+    /// Shared, after inserting a missing row: only to read what stands
+    /// between the two.
+    Shared,
+}
+
+/// Locks the rows of `first_account` and `second_account` as `lock` says,
+/// the smaller id first, see the module docs. A missing row is inserted
+/// just before it is locked, except with [`Lock::Existing`]: that answers
+/// `None`, which means that no edge between the two exists, and may hold the
+/// lock of the first row. Returns the counts of `first_account`.
 ///
-/// Each `SELECT ... FOR UPDATE` reads only the row it locks.
+/// Each `SELECT` reads only the row it locks.
 async fn lock_accounts(
     conn: &mut PgConnection,
     first_account: &AccountId,
     second_account: &AccountId,
-    insert: bool,
+    lock: Lock,
     env: &Env,
 ) -> Result<Option<LockedCounts>, Failure> {
     let (first, second) = if id(first_account) < id(second_account) {
@@ -338,20 +350,26 @@ async fn lock_accounts(
     } else {
         (second_account, first_account)
     };
+    let select = match lock {
+        Lock::Existing | Lock::Insert => {
+            "SELECT following_count, block_count FROM social.accounts WHERE account = $1 FOR UPDATE"
+        }
+        Lock::Shared => {
+            "SELECT following_count, block_count FROM social.accounts WHERE account = $1 FOR SHARE"
+        }
+    };
     let mut counts = None;
     for (index, account) in [first, second].into_iter().enumerate() {
-        if insert {
+        if lock != Lock::Existing {
             sqlx::query("INSERT INTO social.accounts (account) VALUES ($1) ON CONFLICT DO NOTHING")
                 .bind(id(account))
                 .execute(&mut *conn)
                 .await?;
         }
-        let row: Option<(i32, i32)> = sqlx::query_as(
-            "SELECT following_count, block_count FROM social.accounts WHERE account = $1 FOR UPDATE",
-        )
-        .bind(id(account))
-        .fetch_optional(&mut *conn)
-        .await?;
+        let row: Option<(i32, i32)> = sqlx::query_as(select)
+            .bind(id(account))
+            .fetch_optional(&mut *conn)
+            .await?;
         let Some((following, blocks)) = row else {
             return Ok(None);
         };
@@ -490,7 +508,7 @@ pub(crate) async fn follow(
     if lock_standing(&mut tx, standing, follower, followee, env).await? {
         return Err(deleted());
     }
-    let counts = lock_accounts(&mut tx, follower, followee, true, env)
+    let counts = lock_accounts(&mut tx, follower, followee, Lock::Insert, env)
         .await?
         .ok_or(Failure::Internal(
             "an account row vanished after its insert",
@@ -549,7 +567,7 @@ pub(crate) async fn unfollow(
         tx.rollback().await?;
         return Ok(false);
     }
-    if lock_accounts(&mut tx, follower, followee, false, env)
+    if lock_accounts(&mut tx, follower, followee, Lock::Existing, env)
         .await?
         .is_none()
         || !delete_edge(&mut tx, follower, followee).await?
@@ -588,7 +606,7 @@ pub(crate) async fn remove_follower(
         tx.rollback().await?;
         return Ok(false);
     }
-    if lock_accounts(&mut tx, follower, account, false, env)
+    if lock_accounts(&mut tx, follower, account, Lock::Existing, env)
         .await?
         .is_none()
         || !delete_edge(&mut tx, follower, account).await?
@@ -873,7 +891,10 @@ pub(crate) async fn like(
         tx.rollback().await?;
         return Err(post_not_found());
     }
-    if lock_blocked_between(&mut tx, liker, &author).await? {
+    if lock_blocked_between(&mut tx, liker, &author)
+        .await?
+        .contains(&true)
+    {
         tx.rollback().await?;
         return Err(Failure::refuse(
             Code::LikeNotAllowed,

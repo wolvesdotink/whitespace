@@ -28,9 +28,7 @@
 #![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 #[path = "../../../../ws-core/tests/support/site.rs"]
-mod site;
-
-use std::time::{Duration, Instant};
+pub mod site;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -873,26 +871,6 @@ pub fn delisting() -> Value {
     let mut body = removal();
     body["delist_media"] = json!(true);
     body
-}
-
-/// Waits until `n` backends of this test's database wait for a lock.
-pub async fn lock_waiters(pool: &PgPool, n: i64) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(DISTINCT l.pid) FROM pg_locks l
-             JOIN pg_stat_activity a ON a.pid = l.pid
-             WHERE a.datname = current_database() AND NOT l.granted",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-        if waiting >= n {
-            return;
-        }
-        assert!(Instant::now() < deadline, "only {waiting} of {n} waited");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
 }
 
 /// Every entry `by` reads at `/moderation/{list}`, page by page.

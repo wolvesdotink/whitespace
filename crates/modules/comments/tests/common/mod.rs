@@ -34,7 +34,7 @@
 #![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 #[path = "../../../../ws-core/tests/support/site.rs"]
-mod site;
+pub mod site;
 
 pub use site::TestBlockCheck;
 
@@ -1156,32 +1156,6 @@ impl Site {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         ws_core::PublishedComments::lift(&ws_comments::CommentRecords, &mut conn, &id, case_id)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
-    }
-
-    /// Waits until a backend of this test's database waits for a lock.
-    pub async fn wait_for_lock_waiter(&self) {
-        let waits = "SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING (pid)
-             WHERE a.datname = current_database() AND NOT l.granted)";
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        loop {
-            let waiting = sqlx::query_scalar(waits).fetch_one(&self.pool).await;
-            if waiting.unwrap_or_else(|err| panic!("{err}")) {
-                return;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "no backend ever waited for a lock"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-    }
-
-    /// Lifts every block.
-    pub async fn unblock(&self) {
-        sqlx::query("DELETE FROM test_social.blocks")
-            .execute(&self.pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
     }

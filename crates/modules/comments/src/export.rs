@@ -143,8 +143,10 @@ pub(crate) fn hide_on_block() -> Subscription {
                 .event
                 .both()
                 .ok_or("the block event names no two accounts")?;
+            let standing = state.account_standing();
+            let standing = standing.ok_or("the app has no account standing")?;
             let blocks = state.block_check().ok_or("the app has no block check")?;
-            store::hide_blocked(state.pool(), blocks, &blocker, &blocked)
+            store::hide_blocked(state.pool(), standing, blocks, &blocker, &blocked)
                 .await
                 .map_err(handler_error)
         },

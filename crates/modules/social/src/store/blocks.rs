@@ -7,7 +7,7 @@ use ws_core::{AccountBlocked, AccountStanding};
 use ws_protocol::AccountId;
 
 use super::{
-    ERASE_BATCH, begin, begin_read, delete_edge, deleted, deleted_among, id, lock_accounts,
+    ERASE_BATCH, Lock, begin, begin_read, delete_edge, deleted, deleted_among, id, lock_accounts,
     lock_ends, lock_standing, record, refuse_deleted_caller,
 };
 use crate::env::Env;
@@ -63,34 +63,26 @@ pub(crate) async fn blocked_among(
     rows.iter().map(|row| text::account_from_db(row)).collect()
 }
 
-/// Whether a block stands between `a` and `b`, which stays so until the
-/// caller's transaction ends: locks the rows of both in `accounts`, shared,
-/// which a block takes exclusively, in the order of [`lock_accounts`].
+/// Whether `a` blocks `b`, and whether `b` blocks `a`, which stays so until
+/// the caller's transaction ends: a block or a lift takes the two rows that
+/// [`Lock::Shared`] holds.
 pub(crate) async fn lock_blocked_between(
     conn: &mut PgConnection,
     a: &AccountId,
     b: &AccountId,
-) -> Result<bool, Failure> {
+) -> Result<[bool; 2], Failure> {
     if a == b {
-        return Ok(false);
+        return Ok([false; 2]);
     }
-    let mut ends = [id(a), id(b)];
-    ends.sort_unstable();
-    for account in ends {
-        for sql in [
-            "INSERT INTO social.accounts (account) VALUES ($1) ON CONFLICT DO NOTHING",
-            "SELECT 1 FROM social.accounts WHERE account = $1 FOR SHARE",
-        ] {
-            sqlx::query(sql).bind(account).execute(&mut *conn).await?;
-        }
-    }
-    let blocked = blocked_among(conn, a, std::slice::from_ref(b)).await?;
-    Ok(!blocked.is_empty())
+    lock_accounts(conn, a, b, Lock::Shared, &Env::default()).await?;
+    Ok([
+        block_exists(conn, a, b).await?,
+        block_exists(conn, b, a).await?,
+    ])
 }
 
 /// Removes the likes `a` and `b` gave each other's posts. The caller holds
 /// the rows of both in `accounts`, so no like between them is in flight.
-/// Locks the rows of the posts in `liked_posts` in the order of their ids.
 async fn delete_likes_between(
     conn: &mut PgConnection,
     a: &AccountId,
@@ -109,6 +101,9 @@ async fn delete_likes_between(
     .bind(id(b))
     .fetch_all(&mut *conn)
     .await?;
+    if posts.is_empty() {
+        return Ok(());
+    }
     // Each of these posts loses one like: its author's own one stays.
     sqlx::query(
         "WITH gone AS (
@@ -145,7 +140,7 @@ pub(crate) async fn block(
     if lock_standing(&mut tx, standing, blocker, blocked, env).await? {
         return Err(deleted());
     }
-    let counts = lock_accounts(&mut tx, blocker, blocked, true, env)
+    let counts = lock_accounts(&mut tx, blocker, blocked, Lock::Insert, env)
         .await?
         .ok_or(Failure::Internal(
             "an account row vanished after its insert",
@@ -231,7 +226,7 @@ pub(crate) async fn unblock(
         tx.rollback().await?;
         return Ok(false);
     }
-    if lock_accounts(&mut tx, blocker, blocked, false, env)
+    if lock_accounts(&mut tx, blocker, blocked, Lock::Existing, env)
         .await?
         .is_none()
         || !block_exists(&mut tx, blocker, blocked).await?

@@ -141,7 +141,6 @@
 )]
 
 mod auth;
-mod blocks;
 mod commission;
 mod dispatch;
 mod erasure;
@@ -215,13 +214,13 @@ pub use reading::{
 };
 pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{
-    AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY, BlockCheck,
-    CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment,
-    HeldManifest, HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords,
-    LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting,
-    ObjectHints, ProfileWords, PublishedComments, PublishedPosts, PublishedProfiles,
-    PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
-    StoryCases, StoryStanding, without_blocked,
+    AccountBlocked, AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY,
+    BlockCheck, CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE,
+    HeldComment, HeldManifest, HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory,
+    KeyRecords, LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers,
+    MediaDelisting, ObjectHints, ProfileWords, PublishedComments, PublishedPosts,
+    PublishedProfiles, PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey,
+    SignedAnswers, Standing, StoryCases, StoryStanding, without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
@@ -237,7 +236,6 @@ pub use usage::{
     format_day, parse_amount, parse_day,
 };
 
-pub use blocks::AccountBlocked;
 #[cfg(any(test, feature = "testing"))]
 pub use commission::FixedRate;
 pub use commission::{CommissionRate, Earned, PaymentCosts, PaymentTotals};

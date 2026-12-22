@@ -932,7 +932,7 @@ async fn a_comment_that_waits_at_a_block_waits_until_it_is_lifted(pool: sqlx::Pg
     assert_eq!(site.reviewer.calls_about("slow good comment"), 1);
     assert_eq!(site.state_of(ada.account, &envelope).await, "waiting");
 
-    site.unblock().await;
+    TestBlockCheck::unblock(&site.pool).await;
     site.set_time(START + 4 * 3600).await;
     site.review().await;
     assert_eq!(site.all_published(post, 50).await, [comment_id(&envelope)]);
