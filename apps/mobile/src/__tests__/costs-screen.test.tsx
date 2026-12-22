@@ -304,6 +304,7 @@ describe("the payments on the cost page", () => {
 
   it.each([
     ["at the upper limit", 1000, {}, /keep 10% of these payments or more/],
+    ["with no payments counted", 1000, { volume_minor: "0" }, /No payments are counted/],
     ["with nothing to bring in", 0, { needed_minor: "-1" }, /so there is no commission/],
     ["with a reserve above its target", 461, { reserve_top_up_minor: "-1" }, /More in the reserve/],
     ["after which a set one comes", 461, {}, /from May 1, 2027 and is 6\.85%\./],

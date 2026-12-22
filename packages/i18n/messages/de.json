@@ -396,6 +396,7 @@
   "costs.rateVolume": "Zahlungen, für die die Provision gilt",
   "costs.rateShare": "Was sie einbringen muss, geteilt durch diese Zahlungen und abgerundet, ergibt {rate}.",
   "costs.rateCeiling": "Um das einzubringen, müsste Whitespace {ceiling} dieser Zahlungen oder mehr behalten. Es behält nicht mehr als {ceiling}.",
+  "costs.rateNoVolume": "Für diese Monate sind keine Zahlungen gezählt, also könnte kein Anteil davon das einbringen. Der Satz liegt an seiner Obergrenze von {ceiling}.",
   "costs.rateZero": "Es muss nichts eingebracht werden. Darum gibt es keine Provision.",
   "costs.reserveWhat": "Wenn weniger hereinkommt, als die Plattform kostet, zahlt die Rücklage den Rest. Was die Rücklage in diesen Monaten nicht zahlen konnte, haben die Gründer bezahlt.",
   "costs.reserve": "In der Rücklage am Ende dieser Monate",

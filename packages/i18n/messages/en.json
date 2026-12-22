@@ -396,6 +396,7 @@
   "costs.rateVolume": "Payments that carry the commission",
   "costs.rateShare": "What it has to bring in, divided by these payments and rounded down, is {rate}.",
   "costs.rateCeiling": "To bring that in, Whitespace would have to keep {ceiling} of these payments or more. It keeps no more than {ceiling}.",
+  "costs.rateNoVolume": "No payments are counted for these months, so no share of them could bring that in. The rate stands at its upper limit of {ceiling}.",
   "costs.rateZero": "Nothing has to be brought in, so there is no commission.",
   "costs.reserveWhat": "When less comes in than the platform costs, the reserve pays the rest. What the reserve could not pay in these months, the founders paid.",
   "costs.reserve": "In the reserve at the end of these months",

@@ -329,7 +329,12 @@ function parseNext(wire: components["schemas"]["NextRate"]): Commission["next"] 
   const quarter = monthOf(wire.quarter);
   const from = dayOf(wire.from);
   const rate = wire.rate_basis_points ?? null;
-  if (quarter === null || from === null || (rate !== null && !Number.isInteger(rate))) return null;
+  if (
+    quarter === null ||
+    from === null ||
+    (rate !== null && !(Number.isInteger(rate) && rate >= 0))
+  )
+    return null;
   return { quarter, from, rate };
 }
 

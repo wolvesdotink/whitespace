@@ -320,6 +320,7 @@ function CommissionPanel({ commission }: { commission: Commission }) {
 /** How the rate follows from what is needed and the volume. */
 function rateWords({ rate, ceiling, calculation }: Commission): MessageId {
   if (calculation !== null && calculation.needed.minor <= 0n) return "costs.rateZero";
+  if (calculation !== null && calculation.volume.minor <= 0n) return "costs.rateNoVolume";
   return rate === ceiling ? "costs.rateCeiling" : "costs.rateShare";
 }
 
