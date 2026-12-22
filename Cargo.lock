@@ -4358,7 +4358,6 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tokio",
- "tracing",
  "ws-comments",
  "ws-core",
  "ws-costs",
@@ -4779,6 +4778,26 @@ dependencies = [
  "uuid",
  "ws-core",
  "ws-protocol",
+]
+
+[[package]]
+name = "ws-phone-push"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64",
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rustls-pki-types",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "ws-core",
+ "ws-fetch",
+ "zeroize",
 ]
 
 [[package]]
