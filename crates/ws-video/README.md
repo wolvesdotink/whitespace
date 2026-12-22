@@ -13,19 +13,25 @@ Both share one reader. `inspect` is `describe` plus the limit checks.
 
 ## What it checks
 
-The allowlist is the one of decision 0004 "Metadata: an allowlist, and a file written anew". Any box at any level outside the allowlist goes on the non-allowlist list; `inspect` refuses such a file. Exactly one `ftyp`, one `moov`, one `mdat`. Inside `moov`: `mvhd`, tracks. Inside each track: `tkhd`, `edts`/`elst`, `mdia` with `mdhd`, `hdlr`, `minf` with `vmhd` or `smhd`, `dinf`/`dref` (self-contained only), and `stbl` with `stsd` (one entry), `stts`, `ctts`, `stss`, `stsc`, `stsz`, `stco` or `co64`. Inside `avc1`: `avcC`, `colr` (`nclx`/`nclc` only), `pasp`. Inside `mp4a`: `esds` or `wave`/`esds`. `free`, `skip`, `wide`, `udta`, `meta`, `uuid` and every other box go on the list.
+A schema per container, one walker. Each container has a table of which children it may hold, which it must hold, and that each is there at most once (`stco` and `co64` count as one). A child not in the table is noted; `inspect` refuses a file with a noted box. A missing required child, a duplicate, or trailing bytes refuse the file in both entry points. No walker returns early.
 
-The duration limit applies to the largest duration the file declares (the `mdhd` duration of the video track). Durations are compared without division, in `u128`. The average bitrate is the whole file's length times 8 over the video track's duration, in `u128`.
+The allowlist: exactly one `ftyp`, one `moov`, one `mdat`. Inside `moov`: `mvhd` (required), tracks. Inside each track: `tkhd`, `mdia` with `mdhd`, `hdlr`, `minf` with `vmhd` (video) or `smhd` (audio) and not the other, `dinf` with one `dref` of exactly one 12-byte self-contained entry, and `stbl` with `stsd` (one entry), `stts`, `stsc`, `stsz`, `stco` or `co64`, `stss` (required for video) and optionally `ctts`. Inside `avc1`: `avcC`, `colr` (`nclx`/`nclc` only), `pasp`. Inside `mp4a`: `esds` or `wave`/`esds`. Every other box goes on the non-allowlist list. Every leaf consumes its body exactly.
 
-The `stts` sample count must equal the `stsz` count. Every sample's byte range, resolved from `stsc` + `stco`/`co64` + `stsz`, must lie inside `mdat`. The `stss` entries must start at sample 1, be strictly increasing and within the sample count.
+The duration limit applies to every duration the file declares: `mvhd`, each `tkhd`, each `mdhd`, each `stts` delta sum and each edit list's segment duration sum, each in its own timescale. Zero duration is refused for `mdhd` and the `stts` sum. The description's duration is the video track's `stts` sum. Durations are compared without division, in `u128`.
 
-The `tkhd` matrix must have `u == 0`, `v == 0`, `w == 0x40000000`, and `a`, `b`, `c`, `d` must form one of the four right-angle rotations. Box versions above 1 are refused.
+The average bitrate is the whole file's length times 8 over the shorter of the video track's `mdhd` duration and `stts` sum, in `u128`.
 
-Edit lists: no entries, one entry with `media_time >= 0` and `media_rate == 1.0`, or two entries where the first is empty (`media_time == -1`) and the second has `media_time >= 0` and `media_rate == 1.0`.
+One helper for all sample tables checks that `count * entry_size` equals the remaining bytes before anything is allocated. The `stsc` entries must start at chunk 1, increase strictly, have `samples_per_chunk >= 1` and `description_index == 1`. Chunk offsets must increase strictly. One pass over chunks with a cursor into `stsc` gives every chunk's byte range: O(chunks + stsc entries). The total samples must equal the `stsz` count. Chunk ranges within a track do not overlap; the two tracks' ranges merged must not overlap; every range lies inside `mdat`; and the sum of all sample bytes equals `mdat`'s payload length.
+
+The coded dimensions and level come from the SPS (with emulation prevention bytes removed): `pic_width_in_mbs_minus1`, `pic_height_in_map_units_minus1`, cropping offsets and `level_idc`. The cropped SPS dimensions must equal the `avc1` sample entry's width and height. The SPS's profile and level must equal `avcC`'s. Interlaced video (`frame_mbs_only_flag` 0) is refused.
+
+The audio's sample rate and channel count come from the `AudioSpecificConfig`. The config must be exactly: AOT 2, a frequency index from the table (0 to 12), channel configuration 1 or 2, three `GASpecificConfig` bits zero; then either the end, or the one extension ffmpeg writes for plain AAC-LC (`0x2B7`, extension type 5, `sbrPresentFlag` 0) followed by zero padding. The ASC values must match the `mp4a` header fields.
+
+The `tkhd` matrix must have `u == 0`, `v == 0`, `w == 0x40000000`, and the rotation coefficients must form one of the four right-angle rotations. Box versions above 1 are refused. Edit lists: no entries, one entry with `media_time >= 0` and `media_rate == 1.0`, or two entries where the first is empty and the second has `media_time >= 0` and `media_rate == 1.0`.
 
 ## What it accepts
 
-H.264 Baseline, Main or High profile at 8 bits and 4:2:0, with optional AAC-LC audio, in MP4 or QuickTime. One video track and at most one audio track.
+H.264 Baseline, Main or High profile at 8 bits and 4:2:0, progressive only, with optional AAC-LC audio (mono or stereo), in MP4 or QuickTime. One video track and at most one audio track.
 
 ## Refusals
 
@@ -33,7 +39,7 @@ H.264 Baseline, Main or High profile at 8 bits and 4:2:0, with optional AAC-LC a
 |---|---|
 | `io_error` | Could not read the input |
 | `truncated` | The file ends before the box structure does |
-| `malformed` | A structural fault: bad box size, missing required box, bad SPS or ESDS |
+| `malformed` | A structural fault: bad box size, missing required box, duplicate box, trailing bytes, bad SPS or ESDS, dimension mismatch, mdat does not hold exactly the samples |
 | `over_limit` | File size, duration, bitrate, sync gap, dimensions or moov size exceeded |
 | `fragmented` | `moof` at the top level or `mvex` inside `moov` |
 | `no_video_track` | No track with handler type `vide` |
@@ -41,10 +47,10 @@ H.264 Baseline, Main or High profile at 8 bits and 4:2:0, with optional AAC-LC a
 | `multiple_audio_tracks` | More than one audio track (inspect only) |
 | `disallowed_track` | A track that is not video or audio (inspect only) |
 | `unsupported_codec` | The video sample entry is not `avc1` |
-| `unsupported_profile` | Not Baseline, Main or High, or not 8-bit, or not 4:2:0 |
+| `unsupported_profile` | Not Baseline, Main or High, or not 8-bit, or not 4:2:0, or interlaced |
 | `unsupported_rotation` | The `tkhd` matrix is not a right-angle rotation with the required `u`, `v`, `w` |
 | `unsupported_edit_list` | The edit list is outside the accepted pattern or the media rate is not 1 |
-| `unsupported_audio` | The audio is not AAC-LC, or has explicit SBR/PS, or the descriptor structure is wrong |
+| `unsupported_audio` | The audio is not AAC-LC, or has explicit SBR/PS, or the descriptor structure is wrong, or the config does not match the exact accepted shape |
 | `non_allowlist_boxes` | Boxes outside the allowlist are present (inspect only) |
 
 ## Input
@@ -63,7 +69,7 @@ Total about 1.5 MiB. The 4 MiB bound covers it with margin.
 
 ## Fixtures
 
-The test fixtures under `tests/fixtures/` are committed. The script `make_fixtures.sh` beside them states the exact ffmpeg commands and version (`n9.1-7-gb19b76de55-20261203`), including a post-processing step that strips non-allowlist boxes (such as `btrt`, `udta`, `sgpd`) and fixes chunk offsets. Each valid fixture decodes with `ffmpeg -v error -i <f> -f null -`. It is not run in CI. Total fixture size is about 228 KB.
+The test fixtures under `tests/fixtures/` are committed. The script `make_fixtures.sh` beside them states the exact ffmpeg commands and version (`n9.1-7-gb19b76de55-20261203`), including a post-processing step that recursively strips non-allowlist boxes (such as `btrt`, `udta`, `sgpd`, `sbgp`) from every container level including inside sample entries, and fixes chunk offsets. Each valid fixture decodes with `ffmpeg -v error -i <f> -f null -`. It is not run in CI. Total fixture size is about 230 KB.
 
 ## Decisions
 
@@ -77,15 +83,19 @@ The test fixtures under `tests/fixtures/` are committed. The script `make_fixtur
 
 5. **QuickTime `wave` box in `mp4a`.** QuickTime .mov files wrap the ESDS inside a `wave` box in the mp4a sample entry. The parser looks for `esds` both directly and inside `wave`. QuickTime version 1 audio entries have 16 extra bytes before child boxes. Version 2 is refused.
 
-6. **The sync gap includes the last segment.** The gap from the last sync sample to the end of the file counts, not only gaps between consecutive sync samples. A file without `stss` has every sample as a sync sample, so the gap is zero. The first entry of `stss` must be sample 1; a file that does not start at a sync sample is refused.
+6. **The sync gap includes the last segment.** The gap from the last sync sample to the end of the file counts, not only gaps between consecutive sync samples. The first entry of `stss` must be sample 1; a file that does not start at a sync sample is refused. `stss` is required for the video track.
 
-7. **SBR signalling without SBR active is accepted.** ffmpeg and phone encoders write `0x2B7` with `extAOT=5` and `sbrPresentFlag=0` in AAC-LC output. This signals SBR capability without enabling it. Only `sbrPresentFlag == 1` (SBR active) or `extAOT == 22` (PS) is refused. Rejected: refusing any `0x2B7` extension, which would refuse every standard AAC-LC file.
+7. **SBR signalling without SBR active is accepted.** ffmpeg and phone encoders write `0x2B7` with `extAOT=5` and `sbrPresentFlag=0` in AAC-LC output. This signals SBR capability without enabling it. Only `sbrPresentFlag == 1` (SBR active) is refused. After the extension, only zero padding to the byte boundary is accepted. Rejected: refusing any `0x2B7` extension, which would refuse every standard AAC-LC file.
 
-8. **Bitrate is computed from the whole file, not the video samples.** The average bitrate is `file_length * 8 * timescale / duration_ticks`, so audio and container overhead count. Rejected: summing only the video sample sizes, which would undercount.
+8. **Bitrate is computed from the whole file, not the video samples.** The average bitrate is `file_length * 8 * timescale / duration`, where duration is the shorter of `mdhd` and `stts` sum, so audio and container overhead count. Rejected: summing only the video sample sizes, which would undercount.
 
-9. **Every SPS is validated.** Not just the first; `avcC` with zero SPSs is refused. Each SPS must have NAL type 7 and `profile_idc` matching the `avcC`'s. Rejected: checking only the first SPS, which lets a hostile file carry an unchecked second SPS.
+9. **Every SPS is validated.** Not just the first; `avcC` with zero SPSs is refused. Each SPS must have NAL type 7, `profile_idc` and `level_idc` matching the `avcC`'s, and for High profile, 4:2:0 chroma at 8 bits. Dimensions and cropping are read from the SPS. Rejected: checking only the first SPS, which lets a hostile file carry an unchecked second SPS.
 
-10. **ESDS structure is strict.** Only `ES_Descriptor` (tag 3) with no stream dependence, URL or OCR flags, containing `DecoderConfigDescriptor` (tag 4) and `SLConfigDescriptor` (tag 6) with no trailing data. Rejected: ignoring extra descriptors, which could carry data outside the allowlist.
+10. **ESDS structure is strict.** Only `ES_Descriptor` (tag 3) with no stream dependence, URL or OCR flags, containing `DecoderConfigDescriptor` (tag 4) and `SLConfigDescriptor` (tag 6, predefined 0x02) with no trailing data at any level. Rejected: ignoring extra descriptors, which could carry data outside the allowlist.
+
+11. **Interlaced video is refused.** The decision asks for what phones' encoders write, which is progressive. Rejected: accepting interlaced, because no player path was tested.
+
+12. **Audio channel configuration is restricted to mono or stereo.** Channel configurations above 2 are refused. Rejected: accepting multichannel, which the pipeline does not test.
 
 ## Rules taken from memory of a standard
 
@@ -93,18 +103,19 @@ These rules come from memory of ISO/IEC 14496-12, 14496-15, 14496-3 and the H.26
 
 - Box structure: 32-bit and 64-bit sizes, size 0 meaning "to end of file", size 1 meaning extended 64-bit size, minimum size of 8 (or 16 for extended)
 - Full box header: version (1 byte) and flags (3 bytes) after the box type
-- `tkhd` field layout: version 0 (84 bytes of content) and version 1, the matrix at offset 36/48
+- `tkhd` field layout: version 0 and version 1, the duration position, the matrix at offset 36/48 from body after version/flags
 - `mvhd` and `mdhd` field layout: timescale and duration positions for version 0 and 1
-- `avc1` visual sample entry: 78 bytes (8 SampleEntry + 70 VisualSampleEntry) before child boxes
-- `avcC`: configurationVersion, profile_idc, constraint flags, level_idc, numSPS, SPS length and data
-- SPS: NAL type 7, profile_idc at the start, then constraint flags, level_idc; for High profile, chroma_format_idc and bit_depth follow seq_parameter_set_id as exp-golomb coded values
+- `avc1` visual sample entry: 78 bytes (8 SampleEntry + 70 VisualSampleEntry) before child boxes; width at byte 24, height at byte 26
+- `avcC`: configurationVersion, profile_idc, constraint flags, level_idc, numSPS, SPS length and data, numPPS, PPS length and data, trailing High profile fields
+- SPS: NAL type 7, profile_idc, constraint flags, level_idc; for High profile, chroma_format_idc, bit_depth, seq_scaling_matrix; then log2_max_frame_num, pic_order_cnt_type, max_num_ref_frames, pic_width_in_mbs_minus1, pic_height_in_map_units_minus1, frame_mbs_only_flag, cropping offsets
 - Emulation prevention bytes: `0x00 0x00 0x03` in NAL unit data replaced by `0x00 0x00`
 - `mp4a` audio sample entry: 28 bytes fixed data, version field at offset 8; QuickTime version 1 adds 16 bytes, version 2 has 72 bytes
-- ESDS descriptor hierarchy: tags 3 (ES_Descriptor), 4 (DecoderConfigDescriptor), 5 (DecoderSpecificInfo), 6 (SLConfigDescriptor); variable-length size encoding; flags byte in ES_Descriptor
-- AudioSpecificConfig: audioObjectType in the top 5 bits, then freq index, channel config, GASpecificConfig, and optional `0x2B7` SBR/PS extension with sbrPresentFlag
-- `stss`, `stsz`, `stco`, `co64`, `stsc`, `stts` field layouts: full box header, then count, then entries
-- Transformation matrix: 3x3 in 16.16 and 2.30 fixed-point; `u`, `v` at positions 2 and 5, `w` at position 8
-- `dref` structure: full box, entry count, entries with self-contained flag in flags byte
+- ESDS descriptor hierarchy: tags 3, 4, 5, 6; variable-length size encoding; flags byte in ES_Descriptor
+- AudioSpecificConfig: audioObjectType in the top 5 bits, then freq index (4 bits, table of 13 rates), channel config (4 bits), GASpecificConfig (3 bits), optional `0x2B7` SBR extension
+- `stss`, `stsz`, `stco`, `co64`, `stsc`, `stts`, `ctts` field layouts: full box header, then count, then entries
+- Transformation matrix: 3x3 in 16.16 and 2.30 fixed-point
+- `dref` structure: full box, entry count, entries with self-contained flag
+- Scaling list parsing in the SPS: 6 lists of 16 entries, 2 of 64 entries, each preceded by a present flag and containing signed exp-golomb deltas
 
 ## Not here yet
 
@@ -112,7 +123,5 @@ These rules come from memory of ISO/IEC 14496-12, 14496-15, 14496-3 and the H.26
 - The SEI filter (step 3)
 - Repackaging to fragmented MP4 segments (step 7)
 - Audio-only files (step 8)
-- Interlaced H.264: decision 0004 does not mention interlaced; the parser accepts it
 - Real phone recordings: the fixtures are synthetic. Short, impersonal clips from current iOS and Android stock cameras must be tested before this is used in production
 - A fuzz target
-- Whether `mdat` holds exactly the samples the tables name and no other bytes: the parser checks that every sample lies inside `mdat`, but does not check for extra bytes between or after samples
