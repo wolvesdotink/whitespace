@@ -1,19 +1,18 @@
-//! Money types for the payment traits: amounts in minor units with an ISO
-//! 4217 currency, a commission rate in basis points, and opaque provider
-//! object ids.
+//! Money types: amounts in minor units with an ISO 4217 currency,
+//! a commission rate in basis points, and opaque provider object ids.
 
 use std::fmt;
 
-/// An ISO 4217 currency code.
+/// An ISO 4217 currency code. All four have 2 minor digits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Currency {
-    /// Euro, 2 minor digits.
+    /// Euro.
     Eur,
-    /// US dollar, 2 minor digits.
+    /// US dollar.
     Usd,
-    /// British pound, 2 minor digits.
+    /// British pound.
     Gbp,
-    /// Swiss franc, 2 minor digits.
+    /// Swiss franc.
     Chf,
 }
 
@@ -27,12 +26,10 @@ impl Currency {
             Self::Chf => "CHF",
         }
     }
-
-    /// The number of minor digits (cents). All four have 2.
+    /// The number of minor digits. All four have 2.
     pub const fn minor_digits(self) -> u8 {
         2
     }
-
     /// The currency with this ISO 4217 code, or `None`.
     pub fn from_code(code: &str) -> Option<Self> {
         match code {
@@ -52,12 +49,9 @@ impl fmt::Display for Currency {
 }
 
 /// An amount of money in whole minor units (cents) with its currency.
-/// The amount is never negative.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Money {
-    /// The amount in minor units.
     amount: u64,
-    /// The currency.
     currency: Currency,
 }
 
@@ -66,17 +60,14 @@ impl Money {
     pub const fn new(amount: u64, currency: Currency) -> Self {
         Self { amount, currency }
     }
-
     /// The amount in minor units.
     pub const fn amount(self) -> u64 {
         self.amount
     }
-
     /// The currency.
     pub const fn currency(self) -> Currency {
         self.currency
     }
-
     /// Zero in `currency`.
     pub const fn zero(currency: Currency) -> Self {
         Self {
@@ -84,31 +75,27 @@ impl Money {
             currency,
         }
     }
-
-    /// Adds two amounts in the same currency.
-    /// Returns `None` on overflow or currency mismatch.
+    /// Adds two amounts. Returns `None` on overflow or currency mismatch.
     pub const fn checked_add(self, other: Self) -> Option<Self> {
         if self.currency as u8 != other.currency as u8 {
             return None;
         }
         match self.amount.checked_add(other.amount) {
-            Some(sum) => Some(Self {
-                amount: sum,
+            Some(s) => Some(Self {
+                amount: s,
                 currency: self.currency,
             }),
             None => None,
         }
     }
-
-    /// Subtracts `other` from `self`.
-    /// Returns `None` on underflow or currency mismatch.
+    /// Subtracts. Returns `None` on underflow or currency mismatch.
     pub const fn checked_sub(self, other: Self) -> Option<Self> {
         if self.currency as u8 != other.currency as u8 {
             return None;
         }
         match self.amount.checked_sub(other.amount) {
-            Some(diff) => Some(Self {
-                amount: diff,
+            Some(d) => Some(Self {
+                amount: d,
                 currency: self.currency,
             }),
             None => None,
@@ -123,18 +110,15 @@ impl fmt::Display for Money {
 }
 
 /// A commission rate in basis points (hundredths of a percent).
-/// 0 means no commission, 10 000 means 100%. Values above 10 000 are
-/// refused at construction.
+/// 0 = no commission, 10 000 = 100%. Values above 10 000 are refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BasisPoints(u16);
 
 impl BasisPoints {
     /// Zero: no commission.
     pub const ZERO: Self = Self(0);
-
     /// 10 000 basis points: 100%.
     pub const FULL: Self = Self(10_000);
-
     /// Creates a rate. Returns `None` when `value` exceeds 10 000.
     pub const fn new(value: u16) -> Option<Self> {
         if value > 10_000 {
@@ -143,16 +127,12 @@ impl BasisPoints {
             Some(Self(value))
         }
     }
-
     /// The number of basis points.
     pub const fn value(self) -> u16 {
         self.0
     }
-
-    /// Splits `amount` into commission and remainder.
-    ///
-    /// Commission is `floor(amount * rate / 10 000)`. The remainder is
-    /// `amount - commission`. The two always sum to `amount`.
+    /// Splits `amount` into (commission, remainder). Commission is
+    /// `floor(amount * rate / 10 000)`. The two always sum to `amount`.
     #[cfg_attr(
         not(test),
         expect(
@@ -162,8 +142,8 @@ impl BasisPoints {
         )
     )]
     pub const fn split(self, amount: u64) -> (u64, u64) {
-        let commission = (amount as u128 * self.0 as u128 / 10_000) as u64;
-        (commission, amount - commission)
+        let c = (amount as u128 * self.0 as u128 / 10_000) as u64;
+        (c, amount - c)
     }
 }
 
@@ -174,31 +154,19 @@ impl fmt::Display for BasisPoints {
 }
 
 macro_rules! provider_id {
-    ($($(#[$doc:meta])* $name:ident,)*) => {
-        $(
-            $(#[$doc])*
-            #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-            pub struct $name(String);
-
-            impl $name {
-                /// Wraps a provider id.
-                pub fn new(id: String) -> Self {
-                    Self(id)
-                }
-
-                /// The id as a string.
-                pub fn as_str(&self) -> &str {
-                    &self.0
-                }
-            }
-
-            impl fmt::Display for $name {
-                fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                    f.write_str(&self.0)
-                }
-            }
-        )*
-    };
+    ($($(#[$doc:meta])* $name:ident,)*) => { $(
+        $(#[$doc])* #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+        pub struct $name(String);
+        impl $name {
+            /// Wraps a provider id.
+            pub fn new(id: String) -> Self { Self(id) }
+            /// The id as a string.
+            pub fn as_str(&self) -> &str { &self.0 }
+        }
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { self.0.fmt(f) }
+        }
+    )* };
 }
 
 provider_id! {
@@ -225,11 +193,9 @@ provider_id! {
 /// Why a call to the payment provider failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderError {
-    /// A retry may succeed: a network timeout, a rate limit or a
-    /// server error at the provider.
+    /// A retry may succeed.
     Transient(String),
-    /// The provider refused permanently: the account cannot receive,
-    /// the amount exceeds the balance, or the operation is not allowed.
+    /// The provider refused permanently.
     Refused(String),
     /// The idempotency key was used with different parameters.
     IdempotencyConflict,
@@ -240,8 +206,8 @@ pub enum ProviderError {
 impl fmt::Display for ProviderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Transient(msg) => write!(f, "transient: {msg}"),
-            Self::Refused(msg) => write!(f, "refused: {msg}"),
+            Self::Transient(m) => write!(f, "transient: {m}"),
+            Self::Refused(m) => write!(f, "refused: {m}"),
             Self::IdempotencyConflict => f.write_str("idempotency conflict"),
             Self::NotFound => f.write_str("not found"),
         }
@@ -256,8 +222,8 @@ mod tests {
 
     #[test]
     fn currency_round_trips_through_its_code() {
-        for currency in [Currency::Eur, Currency::Usd, Currency::Gbp, Currency::Chf] {
-            assert_eq!(Currency::from_code(currency.code()), Some(currency));
+        for c in [Currency::Eur, Currency::Usd, Currency::Gbp, Currency::Chf] {
+            assert_eq!(Currency::from_code(c.code()), Some(c));
         }
         assert_eq!(Currency::from_code("JPY"), None);
     }
@@ -273,30 +239,25 @@ mod tests {
     #[test]
     fn commission_split_sums_to_the_amount() {
         let cases: &[(u16, u64, u64, u64)] = &[
-            // (rate_bp, amount, expected_commission, expected_remainder)
-            (1000, 1000, 100, 900),  // 10% of 10.00
-            (1000, 1, 0, 1),         // 10% of 0.01: rounds down to 0
-            (1000, 0, 0, 0),         // 10% of 0
-            (1000, 999, 99, 900),    // 10% of 9.99: floor(999*1000/10000) = 99
-            (0, 1000, 0, 1000),      // 0% rate
-            (10_000, 1000, 1000, 0), // 100% rate
-            (10_000, 1, 1, 0),       // 100% of 0.01
+            (1000, 1000, 100, 900),
+            (1000, 1, 0, 1),
+            (1000, 0, 0, 0),
+            (1000, 999, 99, 900),
+            (0, 1000, 0, 1000),
+            (10_000, 1000, 1000, 0),
+            (10_000, 1, 1, 0),
             (1000, u64::MAX, u64::MAX / 10, u64::MAX - u64::MAX / 10),
-            (1, 10_000, 1, 9999), // 0.01% of 100.00
-            (5000, 7, 3, 4),      // 50% of 0.07: floor(3.5) = 3
+            (1, 10_000, 1, 9999),
+            (5000, 7, 3, 4),
         ];
-        for &(rate_bp, amount, expected_comm, expected_rem) in cases {
+        for &(rate_bp, amount, exp_c, exp_r) in cases {
             let rate = BasisPoints::new(rate_bp).unwrap();
-            let (commission, remainder) = rate.split(amount);
+            let (c, r) = rate.split(amount);
+            assert_eq!((c, r), (exp_c, exp_r), "rate={rate_bp} bp, amount={amount}");
             assert_eq!(
-                (commission, remainder),
-                (expected_comm, expected_rem),
-                "rate={rate_bp} bp, amount={amount}"
-            );
-            assert_eq!(
-                commission + remainder,
+                c + r,
                 amount,
-                "parts must sum to amount: rate={rate_bp} bp, amount={amount}"
+                "parts must sum: rate={rate_bp}, amount={amount}"
             );
         }
     }
@@ -306,11 +267,10 @@ mod tests {
         let a = Money::new(100, Currency::Eur);
         let b = Money::new(50, Currency::Eur);
         let c = Money::new(50, Currency::Usd);
-
         assert_eq!(a.checked_add(b), Some(Money::new(150, Currency::Eur)));
         assert_eq!(a.checked_sub(b), Some(Money::new(50, Currency::Eur)));
-        assert_eq!(b.checked_sub(a), None); // underflow
-        assert_eq!(a.checked_add(c), None); // currency mismatch
+        assert_eq!(b.checked_sub(a), None);
+        assert_eq!(a.checked_add(c), None);
         assert_eq!(a.checked_sub(c), None);
     }
 }

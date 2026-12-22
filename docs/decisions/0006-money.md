@@ -345,9 +345,9 @@ The smallest version: one-off support to a person and to the platform, in euros,
 
 | Step | Does | Needs | Waits for |
 |---|---|---|---|
-| 1 | `PaymentProvider` trait in `ws-core` and the test double | Nothing | Nothing |
-| 2 | `CommissionRate` trait in `ws-core` and a fixed-rate implementation at 10% | Nothing | Nothing |
-| 3 | `PaymentCosts` trait in `ws-core` | Nothing | Nothing |
+| 1 | `PaymentProvider` trait in `ws-core` and the test double (built) | Nothing | Nothing |
+| 2 | `CommissionRate` trait in `ws-core` and a fixed-rate implementation at 10% (built) | Nothing | Nothing |
+| 3 | `PaymentCosts` trait in `ws-core` (built) | Nothing | Nothing |
 | 4 | The `payments` module with its schema: the double-entry ledger, transfer intents, their rules and tests | Steps 1, 2 | Nothing |
 | 5 | Connected-account onboarding: create, read status, the age check and legal-notice prompt | Steps 1, 4 | Nothing |
 | 6 | The `PaymentCosts` adapter that feeds commission earned, support to the platform, commissionable volume and platform-borne costs to the costs module | Steps 3, 4 | Nothing |

@@ -1,6 +1,5 @@
 //! The payment provider trait: the interface behind which Stripe Connect
-//! or any other provider stands, so every test runs against a double and a
-//! second provider could follow.
+//! or any other provider stands.
 
 use std::any::Any;
 use std::future::Future;
@@ -62,7 +61,7 @@ pub struct Charge {
     pub id: ChargeId,
     /// The gross amount.
     pub amount: Money,
-    /// The provider's fee, from the balance transaction.
+    /// The provider's fee.
     pub fee: Money,
     /// The balance transaction id.
     pub balance_transaction_id: BalanceTransactionId,
@@ -130,11 +129,11 @@ pub struct Refund {
 /// The status of a dispute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DisputeStatus {
-    /// The dispute is open: the charge amount plus a fee were debited.
+    /// The dispute is open.
     Open,
-    /// The platform won: the charge amount was returned.
+    /// The platform won.
     Won,
-    /// The platform lost: the charge stays debited.
+    /// The platform lost.
     Lost,
 }
 
@@ -145,7 +144,7 @@ pub struct Dispute {
     pub id: DisputeId,
     /// The disputed charge.
     pub charge_id: ChargeId,
-    /// The disputed amount (the charge amount).
+    /// The disputed amount.
     pub amount: Money,
     /// The dispute fee the provider charged.
     pub fee: Money,
@@ -175,8 +174,7 @@ pub struct Payout {
     pub status: PayoutStatus,
 }
 
-/// A webhook event the provider sent, parsed into the closed set of
-/// events the hub handles.
+/// A webhook event from the provider, in the closed set the hub handles.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WebhookEvent {
     /// A Checkout session completed: the charge succeeded.
@@ -247,36 +245,28 @@ pub enum WebhookEvent {
 /// The payment provider behind which Stripe Connect (version 1) or
 /// another provider stands.
 ///
-/// Every call that creates or changes money carries an idempotency key.
-/// The provider returns the same result for the same key and parameters
-/// within its window (24 hours for Stripe). After that window the caller
-/// lists the objects by their group or charge to find the result.
-///
 /// # Idempotent calls
 ///
 /// | Method | Key |
 /// |---|---|
 /// | [`create_transfer`](Self::create_transfer) | `CreateTransfer::idempotency_key` |
-/// | [`reverse_transfer`](Self::reverse_transfer) | The `idempotency_key` parameter |
-/// | [`create_refund`](Self::create_refund) | The `idempotency_key` parameter |
-/// | [`create_platform_payout`](Self::create_platform_payout) | The `idempotency_key` parameter |
+/// | [`reverse_transfer`](Self::reverse_transfer) | `idempotency_key` parameter |
+/// | [`create_refund`](Self::create_refund) | `idempotency_key` parameter |
+/// | [`create_platform_payout`](Self::create_platform_payout) | `idempotency_key` parameter |
 ///
 /// [`create_checkout`](Self::create_checkout) is not idempotent: each
-/// call creates a new session. The hub stores the session id and does not
-/// create a second one for the same payment.
+/// call creates a new session.
 pub trait PaymentProvider: Any + Send + Sync + 'static {
     /// Creates a connected account for `country` (ISO 3166-1 alpha-2).
     fn create_connected_account<'a>(
         &'a self,
         country: &'a str,
     ) -> ProviderFuture<'a, ConnectedAccountId>;
-
     /// Reads the connected account.
     fn read_connected_account<'a>(
         &'a self,
         id: &'a ConnectedAccountId,
     ) -> ProviderFuture<'a, ConnectedAccount>;
-
     /// Creates an onboarding link for a connected account.
     fn create_account_link<'a>(
         &'a self,
@@ -284,67 +274,41 @@ pub trait PaymentProvider: Any + Send + Sync + 'static {
         return_url: &'a str,
         refresh_url: &'a str,
     ) -> ProviderFuture<'a, String>;
-
     /// Creates a hosted Checkout session on the platform's account.
     fn create_checkout<'a>(&'a self, params: &'a CreateCheckout) -> ProviderFuture<'a, Checkout>;
-
     /// Reads a charge with its balance transaction and fee.
     fn read_charge<'a>(&'a self, id: &'a ChargeId) -> ProviderFuture<'a, Charge>;
-
-    /// Lists charges created after `created_after` (Unix seconds), for
-    /// reconciliation.
+    /// Lists charges created after `created_after` (Unix seconds).
     fn list_charges<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Charge>>;
-
-    /// Creates a transfer to a connected account with `source_transaction`
-    /// and a `transfer_group`. Idempotent by
-    /// `params.idempotency_key`.
+    /// Creates a transfer. Idempotent by `params.idempotency_key`.
     fn create_transfer<'a>(&'a self, params: &'a CreateTransfer) -> ProviderFuture<'a, Transfer>;
-
-    /// Lists transfers with the given `transfer_group`, for resolving a
-    /// `sent` intent and for reconciliation.
+    /// Lists transfers with the given `transfer_group`.
     fn list_transfers<'a>(&'a self, transfer_group: &'a str) -> ProviderFuture<'a, Vec<Transfer>>;
-
-    /// Reverses the full amount of a transfer. Idempotent by
-    /// `idempotency_key`.
-    ///
-    /// # Errors
-    ///
-    /// [`ProviderError::Refused`] when the connected account's balance is
-    /// insufficient.
+    /// Reverses the full amount of a transfer. Idempotent by key.
     fn reverse_transfer<'a>(
         &'a self,
         transfer_id: &'a TransferId,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, TransferReversal>;
-
     /// Refunds the full charge. Idempotent by `idempotency_key`.
     fn create_refund<'a>(
         &'a self,
         charge_id: &'a ChargeId,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, Refund>;
-
     /// Reads a dispute.
     fn read_dispute<'a>(&'a self, id: &'a DisputeId) -> ProviderFuture<'a, Dispute>;
-
-    /// Lists disputes created after `created_after` (Unix seconds), for
-    /// reconciliation.
+    /// Lists disputes created after `created_after` (Unix seconds).
     fn list_disputes<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Dispute>>;
-
-    /// Creates a payout of the platform's own balance to its bank.
-    /// Idempotent by `idempotency_key`.
+    /// Creates a payout of the platform's balance. Idempotent by key.
     fn create_platform_payout<'a>(
         &'a self,
         amount: &'a Money,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, Payout>;
-
-    /// Lists the platform's payouts created after `created_after` (Unix
-    /// seconds), for reconciliation.
+    /// Lists the platform's payouts created after `created_after`.
     fn list_platform_payouts<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Payout>>;
-
-    /// Verifies the webhook signature and parses the event into the closed
-    /// set the hub handles.
+    /// Verifies the webhook signature and parses the event.
     fn verify_webhook<'a>(
         &'a self,
         payload: &'a [u8],
