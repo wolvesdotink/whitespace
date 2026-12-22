@@ -8,8 +8,8 @@
 //!   body and signs device certificates, revocations and the deletion of
 //!   the account.
 //! - [`Session`]: one device key, fixed to one account and one hub. Signs
-//!   API requests, media manifests, posts, comments, text stories and its
-//!   own sign-out.
+//!   API requests, media manifests, posts, comments, stories and its own
+//!   sign-out.
 //! - [`StaffKey`]: a staff member's key, bound to no account. Signs staff
 //!   requests and nothing else.
 //! - [`ViewerState`]: what a viewer keeps across restarts to verify what
@@ -142,7 +142,7 @@ pub struct SignedComment {
     pub body: String,
 }
 
-/// A signed text story: the envelope, its story id and the JSON body of
+/// A signed story: the envelope, its story id and the JSON body of
 /// `PUT /stories/{story_id}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedStory {
@@ -156,8 +156,8 @@ pub struct SignedStory {
     pub body: String,
 }
 
-/// A text story that passed every check of stories section 9 at one
-/// reading of the viewer's time floor, with what a viewer shows.
+/// A story that passed every check of stories section 9 at one reading
+/// of the viewer's time floor, with what a viewer shows.
 ///
 /// The story ends at `expires_at`. A viewer stops showing it once the
 /// greater of its clock and its time floor, plus 300 seconds, reaches
@@ -181,8 +181,35 @@ pub struct VerifiedStory {
     pub language: Option<String>,
     /// Whether the story carries the paid-partnership label.
     pub paid_partnership: bool,
-    /// The text of the card.
-    pub text: String,
+    /// What the story shows.
+    pub content: VerifiedStoryContent,
+}
+
+/// What a verified story shows: a text card, or one image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerifiedStoryContent {
+    /// A text card.
+    Text {
+        /// The text of the card.
+        text: String,
+    },
+    /// One image in the 9:16 frame.
+    Image {
+        /// The manifest id, 66 lowercase hex digits.
+        manifest_id_text: String,
+        /// The content id of the original, 66 hex digits.
+        image_original: String,
+        /// The aspect ratio code (4 for 9:16).
+        aspect_ratio: u8,
+        /// The alt text, if the creator set one.
+        alt_text: Option<String>,
+        /// The original's size in bytes, from the verified manifest.
+        image_size: u64,
+        /// The media type code of the original, from the verified manifest.
+        image_media_type: u16,
+        /// The provider ids, 64 hex digits each, that hold the original.
+        image_locations: Vec<String>,
+    },
 }
 
 /// A comment that passed its checks, with what a client shows of it: every

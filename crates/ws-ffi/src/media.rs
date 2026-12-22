@@ -224,7 +224,7 @@ pub(crate) fn build(
                 Block::Text(TextBlock::new(text).map_err(|e| DraftFault::at(i)(e.into()))?)
             }
             DraftBlock::Image { image } => {
-                let (entry, block) = image_block(image).map_err(DraftFault::at(i))?;
+                let (entry, block) = image_entry(image).map_err(DraftFault::at(i))?;
                 // Posts section 7.3: each original shows in one block.
                 if originals.iter().any(|o| o.id() == entry.id()) {
                     return Err(DraftFault::at(i)(ErrorCode::Malformed.into()));
@@ -256,7 +256,8 @@ pub(crate) fn build(
     Ok(Built { originals, post })
 }
 
-fn image_block(image: &DraftImage) -> Result<(ObjectEntry, ImageBlock)> {
+/// One original of `image`: the manifest entry and the block.
+pub(crate) fn image_entry(image: &DraftImage) -> Result<(ObjectEntry, ImageBlock)> {
     let id = ContentId::from_bytes(&image.content_id).map_err(|_| ErrorCode::InvalidInput)?;
     let media_type = MediaType::from_code(image.media_type)?;
     if !media_type.is_known() {
