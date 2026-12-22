@@ -1,8 +1,9 @@
 import { Checkbox, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
+import { Choices } from "../components/Choices";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COMPLAINT_MAX, complaintRoomOf } from "../compose/rules";
@@ -267,33 +268,5 @@ export function ReportScreen({ api, subject }: { api: AccountApi; subject: Subje
         </Text>
       </Panel>
     </ActionScreen>
-  );
-}
-
-/** A set of choices a screen reader announces as one group, with its question. */
-function Choices({
-  question,
-  description = [],
-  children,
-  testID,
-}: {
-  question: string;
-  description?: readonly string[];
-  children: ReactNode;
-  testID: string;
-}) {
-  const theme = useTheme();
-  return (
-    <View role="group" aria-label={question} testID={testID} style={{ gap: theme.space.sm }}>
-      <Text variant="label">{question}</Text>
-      {description.map((sentence) => (
-        <Text key={sentence} tone="muted">
-          {sentence}
-        </Text>
-      ))}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-        {children}
-      </View>
-    </View>
   );
 }
