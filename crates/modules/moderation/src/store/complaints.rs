@@ -84,7 +84,7 @@ pub(crate) async fn complain(
             "SELECT d.case_id
              FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
              WHERE d.case_id = $1 AND c.author = $2
-               AND (d.withheld OR d.suspended_until IS NOT NULL)",
+               AND (d.withheld OR d.suspended_until IS NOT NULL OR d.fields <> '{}')",
         ),
         Contested::Report(report_id) => (
             Party::Reporter,

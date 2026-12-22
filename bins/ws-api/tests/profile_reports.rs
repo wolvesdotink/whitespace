@@ -234,12 +234,18 @@ async fn a_case_is_about_the_words_of_its_first_report(pool: PgPool) {
     let again = site.report(&site.reporter, &id(&site.owner)).await;
     assert_eq!(again.status, StatusCode::OK, "{:?}", again.body);
 
-    // A removal of words the profile no longer has withholds nothing.
+    // A removal of words the profile no longer has withholds nothing. Its
+    // owner reads that, and can complain.
     assert_eq!(site.decide(&changed, removed(&["bio"])).await, Value::Null);
     assert_eq!(site.shown(&first).await, vec![first.clone(); 4]);
     let statements = site.own(&site.owner, "/moderation/statements").await;
-    assert_eq!(statements["profile_statements"], json!([]));
-    // Nor does the export tell the owner of the report.
+    let statement = &statements["profile_statements"][0];
+    assert_eq!(statement["case_id"], json!(changed));
+    assert_eq!(statement["withheld_fields"], Value::Null);
+    site.reverse(&site.owner, json!({"case_id": changed}), None)
+        .await;
+    assert_eq!(site.shown(&first).await, vec![first.clone(); 4]);
+    // The export names what a removal withheld, here nothing.
     assert!(!site.export(&site.owner).await.contains("removed_profile"));
 
     // It withholds what is still said, and each of two removals of one
