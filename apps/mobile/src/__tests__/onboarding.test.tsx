@@ -76,7 +76,7 @@ async function createAccount() {
 
 /** Onboarding ends on the home tab; this opens the profile tab. */
 async function openProfile() {
-  await fireEvent.press(await button("Profile, tab, 5 of 5"));
+  await fireEvent.press(await button("Profile, tab, 4 of 4"));
 }
 
 async function fillProfile(handle: string, name: string) {
