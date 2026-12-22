@@ -199,11 +199,11 @@ export type WithheldPost = {
 
 /**
  * One of this account's comments that a moderation decision withheld,
- * opened with this device's key as the own comments are.
+ * verified as the own comments are.
  */
 export type WithheldComment =
   | { readonly kind: "text"; readonly text: string; readonly language: string | null }
-  /** It did not open with this device's key: another device signed it, or it is not the one asked for. */
+  /** No device of the account signed it, or it is not the one asked for. */
   | { readonly kind: "unverified" };
 
 /** A page of search results, as `GET /profiles/search` answers. */
@@ -607,8 +607,8 @@ export interface AccountApi {
    * The account's own comments under the post `postId` that are not
    * published, newest first. The hub lists them for every post at once,
    * so this reads each page of that list, up to `OWN_COMMENTS_PAGES`, and
-   * keeps the ones under this post. A comment that does not open with this
-   * device's key is left out and sets `failed`.
+   * keeps the ones under this post. A comment that no device of the account
+   * signed is left out and sets `failed`.
    */
   readOwnComments(postId: string, signal: AbortSignal): Promise<Outcome<OwnComments>>;
   /**
@@ -1946,6 +1946,12 @@ export class SessionController {
       }
       return lookup;
     };
+    /** The viewer state that holds this device's root key for the account, for its own comments. */
+    const ownPins = async (): Promise<ViewerState | null> => {
+      if (!live()) return null;
+      if (this.#othersPins !== undefined) return this.#othersPins;
+      return this.#newOthersPins(env, crypto, account, live, stored).catch(() => null);
+    };
     /** Verifies a page of other accounts' posts: the list of one account, or `null` for a mix. */
     const verifyOthers = (page: PostPage, list: string | null) =>
       this.#verifyOthers(env, crypto, hub, page, { own: account, list }, live, stored, lookupOf);
@@ -2098,10 +2104,8 @@ export class SessionController {
       readWithheldComment: async (commentId) => {
         // A comment id has the form of a post id (moderation protocol section 1).
         if (!isPostId(commentId)) return { ok: true, value: null };
-        const session = this.#session;
-        if (!live() || session === undefined || session.accountText !== account) {
-          return { ok: false, problem: { kind: "unexpected" } };
-        }
+        const viewer = await ownPins();
+        if (viewer === null) return { ok: false, problem: { kind: "unexpected" } };
         const answer = await hub.get("/comments/withheld/{comment_id}", {
           path: { comment_id: commentId },
         });
@@ -2113,18 +2117,17 @@ export class SessionController {
             ? { ok: true, value: null }
             : { ok: false, problem: problemOf(error, "signed") };
         }
-        try {
-          const comment = session.openOwnComment(
-            env.core.fromBase64(answer.data.comment),
-            this.#clock(env)(),
-          );
+        const { comments } = env.core.verifyOwnComments({
+          viewer,
+          account,
+          directory: answer.data.directory,
           // Only the comment asked for stands for it.
-          if (comment.commentIdText !== commentId) throw new Error("another comment");
-          const { text, language } = comment;
-          return { ok: true, value: { kind: "text", text, language } };
-        } catch {
-          return { ok: true, value: { kind: "unverified" } };
-        }
+          entries: [{ ...answer.data, comment_id: commentId }],
+        });
+        const [read] = comments;
+        if (read === undefined) return { ok: true, value: { kind: "unverified" } };
+        const { text, language } = read.comment;
+        return { ok: true, value: { kind: "text", text, language } };
       },
       readPostsOf: async (other, cursor) => {
         if (other === account) return api.readPosts(cursor);
@@ -2490,10 +2493,8 @@ export class SessionController {
       },
       readOwnComments: async (postId, signal) => {
         if (!isPostId(postId)) return { ok: true, value: { comments: [], failed: false } };
-        const session = this.#session;
-        if (!live() || session === undefined || session.accountText !== account) {
-          return { ok: false, problem: { kind: "unexpected" } };
-        }
+        const viewer = await ownPins();
+        if (viewer === null) return { ok: false, problem: { kind: "unexpected" } };
         const own: OwnComment[] = [];
         let failed = false;
         let cursor: string | null = null;
@@ -2502,8 +2503,8 @@ export class SessionController {
           if (pages === OWN_COMMENTS_PAGES) return { ok: false, problem: { kind: "server" } };
           const page: CommentPage<CryptoOwnComment> = await env.core.readOwnComments({
             client: hub,
-            session,
-            clock: this.#clock(env),
+            viewer,
+            account,
             limit: OWN_COMMENTS_PAGE,
             signal,
             ...(cursor !== null && { cursor }),
