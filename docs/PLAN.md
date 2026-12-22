@@ -111,7 +111,7 @@ How this plays out:
 
 What stays classical, because we do not control it: public TLS certificates, Stripe, Apple and Google push services, app store signing. Push messages carry a wake-up signal and no content. Code served to a browser, the web build and the admin app included, is only as trustworthy as the TLS that serves it, so a signing key in a browser depends on TLS. See "Staff and roles".
 
-What strict post-quantum rules out: passkeys, Sign in with Apple, Sign in with Google. Login is email plus a device key. Recovery uses a recovery phrase or a second signed-in device.
+What strict post-quantum rules out: passkeys, Sign in with Apple, Sign in with Google. Login is email plus a device key. Recovery uses a recovery phrase, which is the only copy of the account's root key: a signed-in device holds its own key and cannot add or block another device without the phrase.
 
 Library choice is open. aws-lc-rs and libcrux are the candidates. A spike in phase 1 picks one based on clean cross-compilation to iOS, Android and wasm, and on passing the NIST known-answer vectors on each target.
 
@@ -234,7 +234,7 @@ The guideline in short: say what you think of the work, including that you disli
 The first `CommentReviewer` is a language model, because telling blunt criticism from hostility across many languages is beyond keyword filters and small classifiers. We run the model ourselves, on our own servers in the EU. Comment text never goes to a third party.
 
 - The model is an open-weights multilingual model served by a small inference service. `ws-worker` reaches it through the `CommentReviewer` trait over HTTP. The review runs after the hub has received the comment, never inside the request, so a slow or absent reviewer delays a comment and never refuses it.
-- We pick the model by benchmark. Candidates run against the labelled corpus, and the smallest one that meets the accuracy limits wins. The same benchmark tells us whether a CPU server is enough at launch volume or a GPU is needed from the start.
+- We pick the model by benchmark. Candidates run against the labelled corpus, and the smallest one that meets the accuracy limits wins. The same benchmark tells us whether a CPU server answers one comment fast enough. How many it answers at once is measured separately, before we decide on a GPU.
 - The model's licence must allow this use. Weights stay out of the repo, and the repo records which model and version is live.
 - Target: a verdict in under a second for a typical comment.
 - The guideline, the prompt and the test corpus live in the repo. The server cost appears on the cost page as its own line.
@@ -395,7 +395,7 @@ Rules that make it work with real uploads:
 The whole codebase is public from the first commit.
 
 - One licence for everything: AGPL-3.0. Anyone can use, change and self-host Whitespace. Whoever runs a changed version as a service must publish the changes, so nobody can add ads and close the code.
-- One exception: the JPEG decoder of `ws-imaging` follows libjpeg-turbo and carries the IJG licence's conditions, see `crates/ws-imaging/licenses/libjpeg-turbo`.
+- One exception: the JPEG decoder of `ws-imaging` follows libjpeg-turbo and carries the IJG licence's conditions, see `crates/ws-imaging/licenses/libjpeg-turbo`. The word list of the recovery phrase is an unaltered MIT file, see `crates/ws-ffi/third_party/bip39`.
 - The storage protocol is also written up as a plain specification in `docs/`. Someone who wants a storage provider under another licence can implement it from the spec without touching our crates.
 - Apple's store terms conflict with the AGPL for code we do not own. Contributors sign a short agreement that lets us ship their code through the app stores.
 - `cargo deny` checks every dependency's licence in CI.
@@ -489,7 +489,7 @@ Rejected: an admin app that creates and deletes any resource directly. It bypass
 - Integration tests against a real Postgres.
 - `ws-conformance` against `ws-node` and the hosted backend.
 - Architecture tests: module boundaries, the `OrderingInput` rule, and no counts in any response to a non-owner, except raised totals their recipient made public and a project's split and fund record when the split is public.
-- A labelled comment corpus in several languages, with friendly, critical, sarcastic and hostile examples. CI runs the reviewer against it and fails if criticism gets blocked more often than the agreed limit.
+- A labelled comment corpus in several languages, with friendly, critical, sarcastic and hostile examples. A benchmark (`crates/ws-reviewer-http`) runs each candidate model against it and fails if criticism gets blocked more often than the agreed limit. CI has no model, so it checks the labels and the benchmark's arithmetic.
 - App: component tests with React Native Testing Library, Maestro end-to-end flows on an Android emulator and an iOS simulator, visual regression with the worst-case fixtures at phone sizes.
 - CI fails on OpenAPI drift, `cargo deny` findings, clippy warnings, or coverage below the agreed floor on `ws-crypto` and `ws-protocol`.
 - External review of the crypto and messaging design before launch.

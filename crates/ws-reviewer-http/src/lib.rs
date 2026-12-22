@@ -194,39 +194,36 @@ impl HttpReviewer {
     /// The request body for `input`.
     fn body(&self, input: &ReviewInput) -> Vec<u8> {
         let comment = json!({ "text": input.text, "language": input.language });
-        let mut reasons: Vec<Value> = ReviewReason::ALL
-            .iter()
-            .map(|reason| Value::from(reason.code()))
-            .collect();
-        reasons.push(Value::Null);
-        json!({
-            "model": self.model,
-            "messages": [
-                { "role": "system", "content": SYSTEM },
-                { "role": "user", "content": comment.to_string() },
-            ],
-            "temperature": 0,
-            "max_tokens": MAX_TOKENS,
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "review",
-                    "strict": true,
-                    "schema": {
-                        "type": "object",
-                        "properties": {
-                            "verdict": { "enum": ["pass", "rephrase", "hold"] },
-                            "reason": { "enum": reasons },
-                        },
-                        "required": ["verdict", "reason"],
-                        "additionalProperties": false,
-                    },
-                },
-            },
-        })
-        .to_string()
+        let messages = json!([
+            { "role": "system", "content": SYSTEM },
+            { "role": "user", "content": comment.to_string() },
+        ]);
+        let model = Value::from(self.model.as_str());
+        let schema = answer_schema();
+        format!(
+            r#"{{"model":{model},"messages":{messages},"temperature":0,"max_tokens":{MAX_TOKENS},"response_format":{{"type":"json_schema","json_schema":{{"name":"review","strict":true,"schema":{schema}}}}}}}"#
+        )
         .into_bytes()
     }
+}
+
+/// The schema of a valid answer: a pass without a reason, or a rephrase or
+/// a hold with one.
+///
+/// It is text, because a [`Value`] sorts its keys and a server makes the
+/// model write the fields in the order the schema lists them. With `reason`
+/// first, a model has to name a reason before it has judged the comment,
+/// and then finds fault with fair ones.
+fn answer_schema() -> String {
+    let shape = |verdicts: &str, reasons: Value| {
+        format!(
+            r#"{{"type":"object","properties":{{"verdict":{{"enum":{verdicts}}},"reason":{{"enum":{reasons}}}}},"required":["verdict","reason"],"additionalProperties":false}}"#
+        )
+    };
+    let pass = shape(r#"["pass"]"#, json!([null]));
+    let codes = ReviewReason::ALL.map(ReviewReason::code);
+    let stop = shape(r#"["rephrase","hold"]"#, json!(codes));
+    format!(r#"{{"anyOf":[{pass},{stop}]}}"#)
 }
 
 impl CommentReviewer for HttpReviewer {

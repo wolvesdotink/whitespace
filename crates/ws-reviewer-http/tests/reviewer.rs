@@ -2,75 +2,11 @@
 //! which answers give a verdict, and what a request holds.
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 use ws_core::{CommentReviewer, ReviewInput, ReviewReason, Verdict};
 use ws_reviewer_http::{HttpReviewer, MAX_ANSWER_LEN};
 
-/// A server that takes one request, answers `status` with `body`, and
-/// returns the request's head and body.
-async fn stub(status: u16, body: Vec<u8>) -> (String, tokio::task::JoinHandle<(String, String)>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}/base/", listener.local_addr().unwrap());
-    let served = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.unwrap();
-        let mut request = Vec::new();
-        let head_end = loop {
-            if let Some(i) = request.windows(4).position(|w| w == b"\r\n\r\n") {
-                break i + 4;
-            }
-            let mut chunk = [0u8; 4096];
-            let n = socket.read(&mut chunk).await.unwrap();
-            assert!(n > 0, "the reviewer closed before its request ended");
-            request.extend_from_slice(&chunk[..n]);
-        };
-        let head = String::from_utf8(request[..head_end].to_vec()).unwrap();
-        let length: usize = head
-            .lines()
-            .find_map(|line| {
-                line.to_lowercase()
-                    .strip_prefix("content-length: ")
-                    .map(str::to_owned)
-            })
-            .unwrap()
-            .parse()
-            .unwrap();
-        while request.len() < head_end + length {
-            let mut chunk = [0u8; 4096];
-            let n = socket.read(&mut chunk).await.unwrap();
-            assert!(n > 0, "the reviewer closed before its body ended");
-            request.extend_from_slice(&chunk[..n]);
-        }
-        let answer = format!(
-            "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-            body.len()
-        );
-        socket.write_all(answer.as_bytes()).await.unwrap();
-        // The reviewer may stop reading at its bound and close.
-        let _ = socket.write_all(&body).await;
-        let body = String::from_utf8(request[head_end..].to_vec()).unwrap();
-        (head, body)
-    });
-    (base, served)
-}
-
-/// A chat completion whose one choice holds `content` and ended for
-/// `finish`.
-fn completion(content: &str, finish: &str) -> Vec<u8> {
-    json!({
-        "id": "chatcmpl-1",
-        "object": "chat.completion",
-        "model": "m",
-        "choices": [{
-            "index": 0,
-            "message": { "role": "assistant", "content": content },
-            "finish_reason": finish,
-        }],
-        "usage": { "prompt_tokens": 900, "completion_tokens": 12, "total_tokens": 912 },
-    })
-    .to_string()
-    .into_bytes()
-}
+mod support;
+use support::{completion, serve};
 
 /// The status and body a stub answers.
 type Answer = (u16, Vec<u8>);
@@ -180,7 +116,7 @@ async fn only_an_answer_of_the_closed_set_gives_a_verdict() {
         ),
     ];
     for (label, (status, body), expected) in cases {
-        let (base, served) = stub(status, body).await;
+        let (base, served) = serve(status, body).await;
         let reviewer = HttpReviewer::new(&base, "m", None).unwrap();
         let result = reviewer.review(&input()).await;
         served.await.unwrap();
@@ -198,7 +134,7 @@ async fn only_an_answer_of_the_closed_set_gives_a_verdict() {
 #[tokio::test]
 async fn the_comment_goes_only_in_the_user_message_and_the_token_only_in_the_header() {
     let token = "t0ken-of-the-model-server";
-    let (base, served) = stub(
+    let (base, served) = serve(
         200,
         completion(r#"{"verdict":"pass","reason":null}"#, "stop"),
     )
@@ -228,6 +164,14 @@ async fn the_comment_goes_only_in_the_user_message_and_the_token_only_in_the_hea
     assert!(!head.contains("dull"), "{head}");
     assert_eq!(body.matches("dull").count(), 1, "{body}");
 
+    // The model writes the fields in the order of the schema, and must judge
+    // before it names a reason. A parsed body would not show the order.
+    let properties: Vec<&str> = body.split(r#""properties":{"#).skip(1).collect();
+    assert_eq!(properties.len(), 2, "a pass, and a stop");
+    for shape in properties {
+        assert!(shape.starts_with(r#""verdict":"#), "{shape}");
+    }
+
     let body: Value = serde_json::from_str(&body).unwrap();
     let mut keys: Vec<&str> = body
         .as_object()
@@ -254,6 +198,15 @@ async fn the_comment_goes_only_in_the_user_message_and_the_token_only_in_the_hea
             .is_some_and(|n| (30..=100).contains(&n))
     );
     assert_eq!(body["response_format"]["type"], "json_schema");
+    let shapes = &body["response_format"]["json_schema"]["schema"]["anyOf"];
+    let allowed = |shape: usize, field: &str| &shapes[shape]["properties"][field]["enum"];
+    assert_eq!(allowed(0, "verdict"), &json!(["pass"]));
+    assert_eq!(allowed(0, "reason"), &json!([null]));
+    assert_eq!(allowed(1, "verdict"), &json!(["rephrase", "hold"]));
+    assert_eq!(
+        allowed(1, "reason"),
+        &json!(ReviewReason::ALL.map(ReviewReason::code))
+    );
     let messages = body["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[0]["role"], "system");
