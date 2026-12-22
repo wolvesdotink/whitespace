@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use ws_crypto::SymmetricKey;
-use ws_ffi::{ClientError, ErrorCode, PostDraft, RootKey, Session, SignedPost};
+use ws_ffi::{ClientError, ErrorCode, ExportRequest, PostDraft, RootKey, Session, SignedPost};
 use zeroize::Zeroizing;
 
 uniffi::setup_scaffolding!();
@@ -222,4 +222,18 @@ pub fn hub_image_max_bytes() -> u64 {
 #[uniffi::export]
 pub fn random_bytes() -> Result<Vec<u8>> {
     Ok(ws_crypto::random_bytes::<32>()?.to_vec())
+}
+
+/// [`ExportRequest::open`], whose wiped buffer UniFFI cannot return: the
+/// bundle leaves in one that is freed without a wipe.
+#[uniffi::export]
+pub fn open_export(
+    request: &ExportRequest,
+    signature: &str,
+    sealed: Vec<u8>,
+    verification_time: u64,
+) -> Result<Vec<u8>> {
+    let sealed = Zeroizing::new(sealed);
+    let bundle = request.open(signature, &sealed, verification_time)?;
+    Ok(bundle.to_vec())
 }

@@ -36,6 +36,15 @@ test("a key comes out sealed, and opens only as what it was sealed as", async ()
   expect(codeOf(() => crypto.restoreSession(sealedSession, f.hubRootKey))).toBe("state_corrupt");
 });
 
+test("an export request opens one answer, and says why it did not", async () => {
+  const request = (await loadCrypto()).createExportRequest(f.account, f.hubRootKey);
+  expect(request.body().recipient_key.length).toBeGreaterThan(2000);
+  const open = () => codeOf(() => request.open("no header", new Uint8Array(9), f.now));
+  expect(open()).toBe("malformed");
+  // The first answer took the key with it.
+  expect(open()).toBe("invalid_input");
+});
+
 test("the device store keeps a value for the next start and replaces only the one expected", async () => {
   const vault = { unlock: () => {}, forgetRootKey: () => {} };
   const { secrets, values } = deviceStore(vault);

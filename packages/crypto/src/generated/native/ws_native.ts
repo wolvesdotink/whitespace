@@ -6,12 +6,12 @@
 import nativeModule from "./ws_native-ffi";
 import { type UniffiRustFutureContinuationCallback, type UniffiForeignFutureDroppedCallback, type UniffiForeignFutureDroppedCallbackStruct, uniffiFinalizationRegistry,
 } from "./ws_native-ffi";
-import { type PostDraft, type RootKeyLike, type SessionLike, type SignedPost,
+import { type ExportRequestLike, type PostDraft, type RootKeyLike, type SessionLike, type SignedPost,
 } from "./ws_ffi";
 import { type FfiConverter, type UniffiByteArray, type UniffiGcObject, type UniffiHandle, type UniffiObjectFactory, FfiConverterArray, FfiConverterObject, FfiConverterObjectAsError, FfiConverterOptional, FfiConverterUInt16, FfiConverterUInt64, FfiConverterUint8Array, RustBuffer, UniffiAbstractObject, UniffiInternalError, UniffiRustCaller, UniffiThrownObject, destructorGuardSymbol, pointerLiteralSymbol, uniffiCreateFfiConverterString, uniffiTypeNameSymbol,
 } from "@ubjs/core";
 import uniffiWsFfiModule from "./ws_ffi";
-const { FfiConverterTypePostDraft, FfiConverterTypeRootKey, FfiConverterTypeSession, FfiConverterTypeSignedPost } = uniffiWsFfiModule.converters;
+const { FfiConverterTypeExportRequest, FfiConverterTypePostDraft, FfiConverterTypeRootKey, FfiConverterTypeSession, FfiConverterTypeSignedPost } = uniffiWsFfiModule.converters;
 const uniffiCaller = new UniffiRustCaller(() => ({ code: 0 }));
 
 const uniffiIsDebug =
@@ -67,6 +67,30 @@ export function hubImageTypes(): Array<number> {
     );
     try {
         return FfiConverterSequenceUInt16.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
+ * [`ExportRequest::open`], whose wiped buffer UniFFI cannot return: the
+ * bundle leaves in one that is freed without a wipe.
+ */
+export function openExport(request: ExportRequestLike, signature: string, sealed: Uint8Array, verificationTime: bigint): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeFailure__as_error.lift.bind(FfiConverterTypeFailure__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_func_open_export(
+        FfiConverterTypeExportRequest.lower(request, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(signature, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(sealed, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(verificationTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
     } finally {
         nativeModule().rustbuffer_free(__rb);
     }
@@ -438,6 +462,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_native_checksum_func_hub_image_types() !== 26818) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_hub_image_types");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_func_open_export() !== 58390) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_open_export");
     }
     if (nativeModule().uniffi_ws_native_checksum_func_open_root_key() !== 15941) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_open_root_key");
