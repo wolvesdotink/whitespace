@@ -24,6 +24,7 @@ ws-staff.workspace = true
 ws-stories.workspace = true
 ws-moderation.workspace = true
 ws-notifications.workspace = true
+ws-organisations.workspace = true
 ws-reviewer-http.workspace = true
 
 [dev-dependencies]
