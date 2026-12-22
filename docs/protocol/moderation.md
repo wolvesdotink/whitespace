@@ -186,7 +186,7 @@ A removed profile is shown to nobody but its owner, and to staff through its cas
 |---|---|---|
 | `malformed` | 400 | The case id does not parse, or the body is not JSON of this shape, has another member, or names an unknown outcome, ground or rule |
 | `case_not_found` | 404 | No case has this id |
-| `case_closed` | 409 | A moderator decided this case before, and this is not the same decision of the same moderator; a decision that differs only in `delist_media` is another decision |
+| `case_closed` | 409 | A moderator decided this case before, and this is not the same decision of the same moderator; a decision that differs only in `delist_media` or `suspend_until` is another decision |
 | `cannot_publish` | 409 | An `appeal_upheld` decision on a comment that can no longer be published: the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post. The case stays open so the moderator can reject the appeal |
 | `no_prior_warning` | 409 | `suspend_until` for an author without the warning described above. The case stays open, so the moderator can remove the content without a suspension |
 | `invalid_decision` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/ground`, `/law`, `/rule`, `/suspend_until`, also when the author's account is gone, or `/delist_media`, which a case of a comment or a profile refuses as true whatever its state. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report case's outcomes, and the reverse |

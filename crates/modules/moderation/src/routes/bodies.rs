@@ -485,7 +485,7 @@ pub struct NewDecision {
     /// For the ground `illegal` only: also suspend the content's author
     /// until this time, in seconds since the Unix epoch, 1 to 184 days from
     /// now. Only an author with an earlier removal of illegal content that
-    /// stands and was decided before this case opened can be suspended.
+    /// stands and was decided at or before the opening of this case can be suspended.
     /// Absent or null means no suspension.
     #[serde(default)]
     pub suspend_until: Option<i64>,
