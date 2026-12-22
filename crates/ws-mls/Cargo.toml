@@ -12,6 +12,8 @@ publish.workspace = true
 openmls.workspace = true
 openmls_libcrux_crypto.workspace = true
 openmls_traits.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 ws-crypto = { path = "../ws-crypto", default-features = false }
 ws-protocol = { path = "../ws-protocol", default-features = false }
@@ -20,10 +22,6 @@ ws-protocol = { path = "../ws-protocol", default-features = false }
 # wasm32-unknown-unknown both come from the JavaScript host, as in ws-crypto.
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 openmls = { workspace = true, features = ["js"] }
-
-[dev-dependencies]
-serde.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true

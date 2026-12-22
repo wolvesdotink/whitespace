@@ -30,7 +30,8 @@
 //! Nothing in OpenMLS forces a client to call these. A client that skips
 //! them accepts leaves whose certificates may be invalid.
 //!
-//! The hub calls [`verify_key_package`] on each key package it stores.
+//! The hub calls [`verify_key_package`] on each key package it stores, and
+//! keeps a [`HubGroup`] for each group, which decides what it accepts.
 //!
 //! # Algorithms
 //!
@@ -66,11 +67,16 @@ use openmls::prelude::{
 };
 
 mod guard;
+mod hub_group;
+mod hub_state;
 mod identity;
 mod key_package;
 mod verify;
 
 pub use guard::{ensure_post_quantum, is_post_quantum};
+pub use hub_group::{
+    CheckedCommit, CommitChange, GroupDevice, HubError, HubGroup, UncertifiedCommit,
+};
 pub use identity::{DeviceSigner, MlsIdentity, new_mls_identity};
 pub use key_package::{KeyPackageCheckError, verify_key_package};
 pub use verify::{DeviceKeyAnswer, verify_all_leaves, verify_leaf, verify_staged_commit_leaves};
