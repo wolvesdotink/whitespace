@@ -11,7 +11,7 @@ import type { ReportEntry } from "../reports/reports";
 import { isPostId, type NewReport, type Outcome, type ReportReceipt } from "../session/controller";
 import { problemOf } from "../session/problems";
 import { publicHubUrl } from "../session/publicHub";
-import { timedFetch } from "../session/transport";
+import { timedFetch, uncached } from "../session/transport";
 import { webAddress } from "../share/webAddress";
 import type { Subject } from "./report";
 
@@ -28,7 +28,7 @@ function nothing(error: ApiError): Outcome<null> {
 
 function openHub() {
   const baseUrl = publicHubUrl();
-  return baseUrl === null ? null : createApiClient({ baseUrl, fetch: timedFetch() });
+  return baseUrl === null ? null : createApiClient({ baseUrl, fetch: uncached(timedFetch()) });
 }
 
 /**
