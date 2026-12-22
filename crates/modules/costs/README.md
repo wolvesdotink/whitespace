@@ -212,7 +212,7 @@ Entries arrive through the trait `CostSource`: a source reads its entries, each 
 The hub calls `settle_payments` every minute if it takes payments. It does what is due, one step for each call, and a hub that was off catches up in order. All days are UTC days of the database's clock.
 
 1. **From the second day after a month** it stores the month's payments, once: volume, commission, support and what the platform bore. A total the payments module holds back stays empty, and the first later month that can show it holds it with its own.
-2. **From the 15th day after a quarter**, once each of its three months has a cost in the ledger, it stores the rate with every number that produced it. The first quarter is the one of the first month stored.
+2. **From the 15th day after a quarter**, once each of its three months has a cost in the ledger, it stores the rate with every number that produced it. The rate applies from the first day of the next month, so all charges of a month have one rate. The first quarter is the earliest that has such costs and is not over before the first month stored: a hub that starts in the middle of a quarter keeps the ceiling until the next one is over. What its payments left after the costs of the months before that quarter begins the reserve.
 
 The formula, in whole minor units:
 
@@ -220,17 +220,18 @@ The formula, in whole minor units:
 left           = reserve before + commission + support - costs - borne - late costs
 reserve        = left, at least 0
 founders       = what left lacks to 0
-reserve target = (costs + borne) * 6 / 3, rounded down
+reserve target = (costs + borne, at least 0) * 6 / 3, rounded down
 needed         = costs + borne + (reserve target - reserve) - support
 rate           = needed / volume, rounded down to 0.01 percent, from 0 to the ceiling of 10 percent
 ```
 
-`StoredRate` answers the last rate, or the ceiling before the first. It waits for no lock, so a payment during the calculation gets the rate before.
+`StoredRate` answers the last rate set before this month, or the ceiling before the first. It waits for no lock.
 
 - **A late cost**, entered after the rate of its quarter was set, changes no stored rate. The next calculation takes it out of the reserve.
 - **A quarter without volume** gets the ceiling if anything is needed, and zero if not.
 - **A month without a cost** holds the rate back, and the rate before stays. If a month cost nothing, the operator enters a cost and corrects it to zero.
 - **An amount that is held back** does not count until it shows. So the rate gives no hidden amount away, and whoever sees both tables can repeat it.
+- **Volume and commission of two rates in one total** show how much fell under each rate: when a total waited over a change of the rate, or holds a refund of a payment from before it. That can be one person's amount, without a name. Rejected: a total for each rate that waits for ten parts of its own, because a few refunds from earlier rates could hold every total back for good, and without a volume the rate stays at the ceiling.
 
 ## What it stores
 
@@ -369,7 +370,7 @@ The event names its accounts for the outbox's account index, so an erasure waits
 
 The handler removes every row of the account in `account_days` in one statement. It is idempotent. Usage that arrives after the deletion is dropped, so no row comes back. The platform totals stay. From the moment the hub accepts the deletion, the usage route answers 401 to the account's former devices, or 410 `account_deleted` to a request already authenticated.
 
-The ledger holds no account id and nothing about a person: `ledger_currency`, `ledger_entries` and `month_accounts` name no account, and a deletion changes none of them. Neither do `month_payments` and `rates`, which hold only days, sums and rates. A deletion lowers the number of accounts of the next month the hub closes, never that of a closed month. The database search of `bins/ws-api/tests/deletion.rs` covers these tables with rows in them.
+The ledger holds no account id and nothing about a person: `ledger_currency`, `ledger_entries` and `month_accounts` name no account, and a deletion changes none of them. Neither do `month_payments` and `rates`, which hold only days, sums and rates. A deletion lowers the number of accounts of the next month the hub closes, never that of a closed month. The database search of `bins/ws-api/tests/deletion.rs` covers the first three with rows in them.
 
 ## Account export
 

@@ -18,8 +18,8 @@ CREATE TABLE month_payments (
 -- The checks are the sums that a reader can repeat. Rates are basis points.
 CREATE TABLE rates (
     -- The first day of the finished quarter the numbers are of.
-    quarter date PRIMARY KEY CHECK (extract(day FROM quarter) = 1),
-    -- The day since when the rate applies.
+    quarter date PRIMARY KEY CHECK (quarter = date_trunc('quarter', quarter::timestamp)),
+    -- The day of the calculation. The rate applies from the next month on.
     set_on date NOT NULL,
     rate smallint NOT NULL,
     ceiling smallint NOT NULL,
@@ -33,6 +33,8 @@ CREATE TABLE rates (
     commission bigint NOT NULL,
     support bigint NOT NULL,
     volume bigint NOT NULL,
+    -- The reserve of the rate before; for the first rate what the months of
+    -- payments before the quarter left, at least 0.
     reserve_before bigint NOT NULL,
     founders bigint NOT NULL CHECK (founders >= 0),
     reserve bigint NOT NULL CHECK (reserve >= 0),

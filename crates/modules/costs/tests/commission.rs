@@ -134,6 +134,9 @@ async fn the_rate_follows_from_the_costs_and_payments_of_the_finished_quarter(po
     enter(&site, "2027-01-20", &["2026-12"], "100.00").await;
     let rates = settle(&site, &payments, "2027-01-20").await;
     assert_eq!(rates, ["rate 685 from 2026-10"]);
+    // All charges of a month have one rate.
+    assert_eq!(rate(&site).await, BasisPoints::new(1000).unwrap());
+    site.set_ledger_day(day("2027-02-01")).await;
     assert_eq!(rate(&site).await, BasisPoints::new(685).unwrap());
     let last_quarter = json!({
         "quarter": "2026-10-01", "set_on": "2027-01-20", "rate": 685, "ceiling": 1000,
@@ -167,6 +170,29 @@ async fn the_rate_follows_from_the_costs_and_payments_of_the_finished_quarter(po
         let refused = sqlx::query(sql).execute(&site.pool).await.unwrap_err();
         assert!(refused.to_string().contains("cannot change or go"), "{sql}");
     }
+}
+
+/// The quarter of the start never gets all its costs. What its payments left
+/// is in the reserve, so nobody's commission is lost.
+#[sqlx::test(migrations = false)]
+async fn a_hub_that_starts_within_a_quarter_gets_its_rate_from_the_next(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let payments = Payments::default();
+    payments.add("2026-12-10", Kind::Charge, 100_000);
+    payments.add("2026-12-11", Kind::Charge, 100_000);
+    enter(&site, "2027-01-15", &["2026-12", "2027-01"], "100.00").await;
+    let start = settle(&site, &payments, "2027-01-15").await;
+    assert_eq!(start, ["month 2026-12"]);
+    payments.add("2027-02-10", Kind::Charge, 300_000);
+    payments.add("2027-02-11", Kind::Charge, 300_000);
+    enter(&site, "2027-04-10", &["2027-02", "2027-03"], "100.00").await;
+    let rates = settle(&site, &payments, "2027-04-15").await;
+    assert_eq!(rates.last().unwrap(), "rate 833 from 2027-01");
+    let first = &stored(&site, "rates").await[0];
+    assert_eq!(
+        (&first["reserve_before"], &first["founders"]),
+        (&json!(10_000), &json!(0))
+    );
 }
 
 /// Both see that the rate is due, and both wait for whoever has the ledger.

@@ -7,7 +7,8 @@
 //!    `month_payments`. The day in between lets in what was being entered as
 //!    the month ended.
 //! 2. From the 15th day after a quarter, once each of its months has a cost
-//!    in the ledger, it stores the rate in `rates`.
+//!    in the ledger, it stores the rate in `rates`. The rate applies from the
+//!    first day of the next month, so a month's charges have one rate.
 //!
 //! A step holds the lock of a take-in (`ledger::store`). So of two processes
 //! the second finds the step done, and no cost arrives between two reads of
@@ -34,15 +35,17 @@ const CEILING: i16 = 1000;
 /// How many months of costs the reserve is to hold.
 const RESERVE_MONTHS: i16 = 6;
 
-/// The commission rate the costs module set last, or the ceiling before the
-/// first.
+/// The commission rate the costs module set last before this month, or the
+/// ceiling before the first.
 #[derive(Debug, Clone, Copy)]
 pub struct StoredRate;
 
 impl CommissionRate for StoredRate {
     fn rate<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, BasisPoints> {
         Box::pin(async move {
-            let query = "SELECT rate FROM costs.rates ORDER BY quarter DESC LIMIT 1";
+            let query = "SELECT rate FROM costs.rates \
+                         WHERE set_on < date_trunc('month', costs.ledger_today()::timestamp) \
+                         ORDER BY quarter DESC LIMIT 1";
             let rate: Option<i16> = sqlx::query_scalar(query).fetch_optional(conn).await?;
             let rate = u16::try_from(rate.unwrap_or(CEILING)).ok();
             rate.and_then(BasisPoints::new)
@@ -170,8 +173,9 @@ enum Due {
 }
 
 /// The month after the last one stored, or at first the month before today's;
-/// else the quarter after the last one, or at first that of the first month.
-/// Without a cost there is no currency, and so nothing to store.
+/// else the quarter after the last one, or at first the earliest with a cost
+/// in each month since the one of the first month stored. A hub that starts
+/// in the middle of a quarter never has all costs of that one. Without a cost there is no currency, and so nothing to store.
 async fn due(conn: &mut PgConnection) -> Result<Option<Due>, Failure> {
     let month: Option<(String, Date, Date)> = sqlx::query_as(
         "SELECT currency, month, until \
@@ -190,14 +194,17 @@ async fn due(conn: &mut PgConnection) -> Result<Option<Due>, Failure> {
         return Ok(Some(Due::Month(currency, month, until)));
     }
     let quarter: Option<Date> = sqlx::query_scalar(
-        "SELECT quarter \
-         FROM (SELECT coalesce( \
-                   (SELECT max(quarter) + interval '3 months' FROM costs.rates), \
-                   (SELECT date_trunc('quarter', min(month)::timestamp) \
-                    FROM costs.month_payments))::date) AS q (quarter) \
-         WHERE costs.ledger_today() >= quarter + interval '3 months 14 days' \
-           AND (SELECT count(DISTINCT month) FROM costs.ledger_entries \
-                WHERE month >= quarter AND month < quarter + interval '3 months') = 3",
+        "SELECT date_trunc('quarter', month::timestamp)::date AS quarter \
+         FROM costs.ledger_entries \
+         WHERE CASE WHEN EXISTS (SELECT 1 FROM costs.rates) \
+                    THEN date_trunc('quarter', month::timestamp) \
+                         = (SELECT max(quarter) + interval '3 months' FROM costs.rates) \
+                    ELSE month >= (SELECT date_trunc('quarter', min(month)::timestamp) \
+                                   FROM costs.month_payments) END \
+         GROUP BY 1 HAVING count(DISTINCT month) = 3 \
+             AND costs.ledger_today() \
+                 >= date_trunc('quarter', min(month)::timestamp) + interval '3 months 14 days' \
+         ORDER BY 1 LIMIT 1",
     )
     .fetch_optional(conn)
     .await?;
@@ -247,13 +254,17 @@ async fn close(
 /// Calculates and stores the rate from `quarter`.
 async fn set_rate(conn: &mut PgConnection, quarter: Date) -> Result<i16, Failure> {
     // An entry of an earlier quarter that the rate before did not see is late.
-    // Before the first rate none is: the founders paid what came before it.
+    // Before the first rate none is: what the payments since the first month
+    // stored left after the costs of their months begins the reserve, and the
+    // founders paid the rest.
     let Json(inputs): Json<Calculation> = sqlx::query_scalar(
         "WITH before AS ( \
              SELECT reserve, ledger_total FROM costs.rates ORDER BY quarter DESC LIMIT 1 \
          ), ledger AS ( \
              SELECT coalesce(sum(amount) FILTER (WHERE month >= $1), 0) AS costs, \
-                    coalesce(sum(amount) FILTER (WHERE month < $1), 0) AS earlier \
+                    coalesce(sum(amount) FILTER (WHERE month < $1), 0) AS earlier, \
+                    coalesce(sum(amount) FILTER (WHERE month < $1 AND month >= \
+                        (SELECT min(month) FROM costs.month_payments)), 0) AS started \
              FROM costs.ledger_entries WHERE month < $1 + interval '3 months' \
          ), paid AS ( \
              SELECT coalesce(sum(volume), 0) AS volume, \
@@ -261,13 +272,18 @@ async fn set_rate(conn: &mut PgConnection, quarter: Date) -> Result<i16, Failure
                     coalesce(sum(support), 0) AS support, coalesce(sum(borne), 0) AS borne \
              FROM costs.month_payments \
              WHERE month >= $1 AND month < $1 + interval '3 months' \
+         ), start AS ( \
+             SELECT coalesce(sum(coalesce(commission, 0) + coalesce(support, 0) \
+                                 - coalesce(borne, 0)), 0) AS income \
+             FROM costs.month_payments WHERE month < $1 \
          ) \
          SELECT to_jsonb(inputs) FROM ( \
              SELECT $1 AS quarter, costs.ledger_today() AS set_on, paid.*, costs, \
                     costs + earlier AS ledger_total, \
                     coalesce(earlier - before.ledger_total, 0) AS late_costs, \
-                    coalesce(before.reserve, 0) AS reserve_before \
-             FROM ledger CROSS JOIN paid LEFT JOIN before ON true) AS inputs",
+                    coalesce(before.reserve, greatest(income - started, 0)) \
+                        AS reserve_before \
+             FROM ledger CROSS JOIN paid CROSS JOIN start LEFT JOIN before ON true) AS inputs",
     )
     .bind(quarter)
     .fetch_one(&mut *conn)
