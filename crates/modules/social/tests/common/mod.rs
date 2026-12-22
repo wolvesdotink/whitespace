@@ -450,6 +450,12 @@ impl Site {
         self.call("DELETE", &path, Some(blocker)).await
     }
 
+    /// `GET /social/blocks/{blocked}` as `blocker`.
+    pub async fn is_blocked(&self, blocker: AccountId, blocked: AccountId) -> Reply {
+        let path = format!("/social/blocks/{}", id(blocked));
+        self.call("GET", &path, Some(blocker)).await
+    }
+
     /// `GET /social/blocks` as `account`, with `query`.
     pub async fn blocks(&self, account: AccountId, query: &str) -> Reply {
         self.call("GET", &with_query("/social/blocks", query), Some(account))

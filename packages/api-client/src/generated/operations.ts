@@ -459,6 +459,12 @@ export const operationTable = {
     }
   },
   "/social/blocks/{account}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
     "put": {
       "signed": true,
       "success": {
