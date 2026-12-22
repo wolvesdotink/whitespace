@@ -8,6 +8,8 @@
 //!
 //! - [`DeviceCertificate`]: the root key states that a device key acts for
 //!   the account.
+//! - [`MlsKeyCertificate`]: a device key certifies an ML-DSA-87 MLS
+//!   signing key for the account.
 //! - [`DeviceRevocation`]: the root key revokes one device key of the
 //!   account.
 //! - [`SignOut`]: a device key revokes itself.
@@ -16,7 +18,7 @@
 //!   sends to which device, for which request.
 //! - [`RequestSignature`]: a device key signs one API request.
 //!
-//! The first four travel in the signed envelope that the storage
+//! The first six travel in the signed envelope that the storage
 //! structures use, with their own structure types and signing contexts. As
 //! there, parsing gives a [`Signed`](crate::Signed) value whose contents
 //! cannot be read, and only `verify` gives a [`Verified`](crate::Verified)
@@ -110,6 +112,7 @@
 mod certificate;
 mod deletion;
 mod export;
+mod messaging_key;
 mod request;
 mod revocation;
 
@@ -125,6 +128,10 @@ pub use export::{
     ExportOpenError, ExportOpener, ExportSealer, MAX_EXPORT_CERTIFICATES, MAX_EXPORT_CHUNK_LEN,
     SEALED_EXPORT_MAGIC, SEALED_EXPORT_VERSION, SignedExportHeader, VerifiedExportHeader,
     check_export_signer, open_sealed_export, request_id,
+};
+pub use messaging_key::{
+    MLS_KEY_ALGORITHM, MLS_KEY_CERTIFICATE_VERSION, MlsKeyCertificate, SignedMlsKeyCertificate,
+    VerifiedMlsKeyCertificate,
 };
 pub use request::{
     Audience, CanonicalQuery, HttpRequest, REQUEST_CONTEXT, REQUEST_MAGIC, REQUEST_VERSION,
