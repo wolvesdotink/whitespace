@@ -1,10 +1,12 @@
+import type { MessageId } from "@whitespace/i18n";
 import { IconButton, Panel, PillButton, Text } from "@whitespace/ui";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
+import { isolate } from "../i18n/isolate";
 import { LegalLinks } from "../legal/LegalLinks";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
@@ -33,8 +35,7 @@ const MEMBERSHIPS = [
 /**
  * The account: the way to its export and its deletion, and this device's
  * sign-in. Signing out follows the identity protocol: the hub records the
- * sign-out, then the device deletes its key. The account's root key stays
- * in this browser.
+ * sign-out, then the device deletes its key.
  */
 export default function AccountScreen() {
   const { state, actions } = useSession();
@@ -83,7 +84,26 @@ function SignedInDevice({
       void mark.check();
     }, [mark]),
   );
-  const { confirming, ask, cancel, trigger } = useConfirmation(atStake);
+  // Only a handle Whitespace shows lets the person sign in again, so each
+  // question reads the profile, and the action waits for the answer.
+  const [answer, setAnswer] = useState<Awaited<ReturnType<typeof state.api.readProfile>> | null>(
+    null,
+  );
+  // The answer to an earlier question must not stand under this one.
+  const reading = useRef(0);
+  const profile = answer?.ok === true ? answer.value : null;
+  const handle = (profile?.removed_by_case ?? null) === null ? profile?.handle : undefined;
+  const again: MessageId =
+    answer === null
+      ? "account.confirmReading"
+      : !answer.ok
+        ? "account.confirmUnread"
+        : handle === undefined
+          ? "account.confirmNoHandle"
+          : "account.confirm";
+  const asks: MessageId[] = state.phraseDue ? ["account.confirmDue"] : [];
+  if (atStake) asks.push("account.confirmUnsent");
+  const { confirming, ask, cancel, trigger } = useConfirmation(asks.join());
   const running = state.busy;
   const busy = running !== null;
   return (
@@ -92,9 +112,10 @@ function SignedInDevice({
       actions={
         confirming ? (
           <Confirm
-            question={intl.formatMessage({
-              id: atStake ? "account.confirmUnsent" : "account.confirm",
-            })}
+            question={[again, ...asks]
+              .map((id) => intl.formatMessage({ id }, { handle: isolate(`@${handle}`) }))
+              .join(" ")}
+            gate={{ field: null, ready: answer !== null }}
             confirmLabel={intl.formatMessage({ id: "account.signOut" })}
             cancelLabel={intl.formatMessage({ id: "common.cancel" })}
             onConfirm={() => {
@@ -116,7 +137,17 @@ function SignedInDevice({
                     ? "account.signingOut"
                     : "account.signOut",
             })}
-            onPress={ask}
+            onPress={() => {
+              setAnswer(null);
+              ask();
+              reading.current += 1;
+              const read = reading.current;
+              const show = (result: typeof answer) => {
+                if (read === reading.current) setAnswer(result);
+              };
+              const unread = () => show({ ok: false, problem: { kind: "unexpected" } });
+              state.api.readProfile().then(show, unread);
+            }}
             disabled={busy}
           />
         )
@@ -154,6 +185,21 @@ function SignedInDevice({
           onPress={() => router.push("/footprint")}
           disabled={busy}
         />
+      </Panel>
+      <Panel gap="lg">
+        <Text variant="title" level={2}>
+          {intl.formatMessage({ id: "recovery.title" })}
+        </Text>
+        <Text>
+          {intl.formatMessage({ id: state.phraseDue ? "account.phraseDue" : "account.phraseKept" })}
+        </Text>
+        {state.phraseDue && (
+          <PillButton
+            label={intl.formatMessage({ id: "account.phraseWrite" })}
+            {...linkTo("/recovery-phrase")}
+            disabled={busy}
+          />
+        )}
       </Panel>
       {!needsOnboarding(state) &&
         MEMBERSHIPS.map(({ title, what, link, path }) => (
@@ -197,7 +243,6 @@ function SignedInDevice({
           {intl.formatMessage({ id: "account.deviceTitle" })}
         </Text>
         <Text>{intl.formatMessage({ id: "account.body" })}</Text>
-        <Text tone="muted">{intl.formatMessage({ id: "account.rootKeyStays" })}</Text>
         {state.problem !== null && <ProblemNotice problem={state.problem} />}
         {state.problem?.kind === "post_settling" && (
           // The sign-out stopped because a copy of the pending post may

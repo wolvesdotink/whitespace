@@ -2,6 +2,7 @@ import { expect, test } from "../fixtures";
 import {
   appReady,
   chooseProfile,
+  confirmRecovery,
   createAccount,
   expectProfileHeader,
   expectTabs,
@@ -25,14 +26,7 @@ test("creating an account leads through recovery and the profile step to the tab
   await expectWelcome(page);
   await createAccount(page);
   await expect(page.getByRole("heading", { name: text("recovery.title") })).toBeVisible();
-  const proceed = page.getByRole("button", { name: text("recovery.continue") });
-  await expect(proceed, "Continue waits for the tick").toBeDisabled();
-  await shoot(page, "recovery");
-  await page.getByRole("checkbox", { name: text("recovery.confirm") }).click();
-  await expect(page.getByRole("checkbox", { name: text("recovery.confirm") })).toBeChecked();
-  await expect(proceed).toBeEnabled();
-  await shoot(page, "recovery ticked");
-  await proceed.click();
+  await confirmRecovery(page);
   await expect(page.getByRole("heading", { name: text("profileSetup.title") })).toBeVisible();
   await shoot(page, "profile step");
   await chooseProfile(page, profile);
