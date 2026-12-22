@@ -149,6 +149,38 @@ async fn two_erasures_of_accounts_that_follow_each_other(pool: PgPool) {
     assert_eq!(site.rows_naming(b).await, (0, 0));
 }
 
+/// Two deleted accounts that block each other, erased at once: both
+/// erasures lock both account rows in ascending order, so the second
+/// waits and neither deadlocks.
+#[sqlx::test(migrations = false)]
+async fn two_erasures_of_accounts_that_block_each_other(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let (a, b) = (account(1), account(2));
+    site.block(a, b).await.assert_status(StatusCode::CREATED);
+    site.block(b, a).await.assert_status(StatusCode::CREATED);
+    let gates = Arc::new(Gates::default());
+    let env = Env::default().with_hooks(gates.clone());
+    let gate = gates.arm(Point::ErasureLocked);
+    let spawn = |account: AccountId| {
+        let pool = pool.clone();
+        let env = env.clone();
+        tokio::spawn(async move { store::erase_blocks(&pool, &account, &env).await })
+    };
+    let first = spawn(a);
+    gate.reached().await;
+    let second = spawn(b);
+    site.wait_for_lock_waiters(1).await;
+    gate.release();
+    for task in [first, second] {
+        task.await
+            .unwrap_or_else(|err| panic!("{err}"))
+            .unwrap_or_else(|err| panic!("{err:?}"));
+    }
+    assert_eq!(site.block_rows_naming(a).await, 0);
+    assert_eq!(site.block_rows_naming(b).await, 0);
+    site.assert_counts_match_rows().await;
+}
+
 /// A handler that stops in its second batch, as in a crash, keeps the
 /// first batch, and the next run finishes the work. A run after that
 /// changes nothing.

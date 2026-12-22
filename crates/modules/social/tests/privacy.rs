@@ -47,6 +47,10 @@ const WREN: u8 = 3;
 const FERN: u8 = 4;
 /// An account that follows quill in the second world only.
 const ROOK: u8 = 5;
+/// An account quill blocks in both worlds.
+const LARK: u8 = 6;
+/// An account quill blocks in the second world only.
+const DOVE: u8 = 7;
 /// An id that no account in either world uses.
 const NOBODY: u8 = 0x99;
 
@@ -111,6 +115,10 @@ async fn build(site: &Site, which: u8) {
             site.follow(fern, quill)
                 .await
                 .assert_status(StatusCode::CREATED);
+            // Quill blocks lark alone in this world.
+            site.block(quill, account(LARK))
+                .await
+                .assert_status(StatusCode::CREATED);
         }
         _ => {
             // Quill's post has three more likes, before and after moss's,
@@ -149,6 +157,13 @@ async fn build(site: &Site, which: u8) {
             site.follow(wren, fern)
                 .await
                 .assert_status(StatusCode::CREATED);
+            // Quill blocks dove and lark in this world.
+            site.block(quill, account(DOVE))
+                .await
+                .assert_status(StatusCode::CREATED);
+            site.block(quill, account(LARK))
+                .await
+                .assert_status(StatusCode::CREATED);
         }
     }
 }
@@ -162,6 +177,8 @@ fn requests(template: &str, method: &str) -> Option<Vec<String>> {
         id(account(WREN)),
         id(account(FERN)),
         id(account(ROOK)),
+        id(account(LARK)),
+        id(account(DOVE)),
         id(account(NOBODY)),
         "not-an-id".to_owned(),
     ];
@@ -220,13 +237,21 @@ fn requests(template: &str, method: &str) -> Option<Vec<String>> {
         ("get", "/social/following") => Some(lists("/social/following")),
         ("get", "/social/followers") => Some(lists("/social/followers")),
         ("get", "/social/me") => Some(vec!["/social/me".to_owned()]),
+        ("put" | "delete", "/social/blocks/{account}") => Some(with_account("/social/blocks")),
+        ("get", "/social/blocks") => Some(lists("/social/blocks")),
         _ => None,
     }
 }
 
 /// The order in which the script calls the methods: reads, then the
-/// writes, then the reads again to see what the writes did.
-const ORDER: [&str; 5] = ["get", "put", "delete", "get", "put"];
+/// writes, then the reads again to see what the writes did. The first
+/// `put` pass makes no block, so the `delete` pass after it ends live
+/// follows; the last `put` pass blocks too, which ends the follows it
+/// made, and the passes after it lift the blocks and read once more.
+const ORDER: [&str; 7] = ["get", "put", "delete", "get", "put", "delete", "get"];
+
+/// The index in [`ORDER`] of the `put` pass that makes no block.
+const PUT_WITHOUT_BLOCKS: usize = 1;
 
 /// Every route of the module as (path, method), from its API description.
 fn routes(site: &Site) -> BTreeSet<(String, String)> {
@@ -263,11 +288,29 @@ async fn script(
     let never_liked = format!("/social/post-likes/{}", wrens_post().to_text());
     let reply = site.call("DELETE", &never_liked, caller).await;
     out.push((format!("delete {never_liked} before any put"), reply));
-    for method in ORDER {
-        for (template, route_method) in routes {
-            if route_method != method {
-                continue;
-            }
+    for (pass, method) in ORDER.into_iter().enumerate() {
+        // Sort follow routes before block routes within a put pass, so
+        // the follows succeed before blocks prevent them.
+        let mut templates: Vec<_> = routes
+            .iter()
+            .filter(|(t, m)| m == method && !(pass == PUT_WITHOUT_BLOCKS && t.contains("/blocks")))
+            .map(|(t, _)| t.as_str())
+            .collect();
+        if method == "put" {
+            templates.sort_by(|a, b| {
+                let rank = |t: &str| -> u8 {
+                    if t.contains("/following") {
+                        0
+                    } else if t.contains("/post-likes") {
+                        1
+                    } else {
+                        2
+                    }
+                };
+                rank(a).cmp(&rank(b)).then(a.cmp(b))
+            });
+        }
+        for template in &templates {
             let paths = requests(template, method)
                 .unwrap_or_else(|| panic!("the privacy script does not call {method} {template}"));
             for path in paths {
@@ -302,13 +345,14 @@ async fn script(
 
 /// What an account's own routes show of its graph and its likes: its
 /// counts, its following list and its followers list, each walked to the
-/// end, the likes of its post, and which posts it likes.
+/// end, its blocks, the likes of its post, and which posts it likes.
 #[derive(Debug, PartialEq)]
 struct Graph {
     following_count: u64,
     follower_count: u64,
     following: Vec<String>,
     followers: Vec<String>,
+    blocks: Vec<String>,
     likes_of_own_post: (u64, Vec<String>),
     likes: Vec<bool>,
 }
@@ -320,6 +364,7 @@ async fn graph(site: &Site, account: AccountId, own_post: ContentId) -> Graph {
         follower_count,
         following: site.walk(account, false, 100).await,
         followers: site.walk(account, true, 100).await,
+        blocks: site.walk_blocks(account, 100).await,
         likes_of_own_post: site.walk_likers(account, own_post, 100).await,
         likes: site
             .liked(
@@ -407,8 +452,8 @@ async fn stored(
 /// from nothing.
 async fn reset(site: &Site) {
     sqlx::query(
-        "TRUNCATE social.follows, social.accounts, social.post_likes, social.liked_posts,
-                  test_posts.posts, ws_core.events CASCADE",
+        "TRUNCATE social.follows, social.blocks, social.accounts, social.post_likes,
+                  social.liked_posts, test_posts.posts, ws_core.events CASCADE",
     )
     .execute(&site.pool)
     .await
@@ -426,7 +471,7 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
             "{method} {template} is not in the privacy script"
         );
     }
-    assert_eq!(routes.len(), 11, "{routes:?}");
+    assert_eq!(routes.len(), 14, "{routes:?}");
 
     let mut worlds = Vec::new();
     let mut quill_has = Vec::new();
@@ -451,6 +496,7 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
     assert_ne!(a.follower_count, b.follower_count);
     assert_ne!(a.following, b.following);
     assert_ne!(a.followers, b.followers);
+    assert_ne!(a.blocks, b.blocks);
     assert_ne!(a.likes_of_own_post.0, b.likes_of_own_post.0);
     assert_ne!(a.likes_of_own_post.1, b.likes_of_own_post.1);
     assert_ne!(a.likes, b.likes);
@@ -525,15 +571,16 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
         heads += 1;
     }
     // Every path of the script, and the page that a cursor leads to.
-    assert!(heads > 2 * (7 + 6 + 6 + 1 + 4 + 6 * 6), "{heads}");
+    assert!(heads > 2 * (9 + 6 + 6 + 1 + 4 + 6 * 6), "{heads}");
     assert!(
         one.0
             .iter()
             .any(|(request, _)| request.starts_with("head /social/followers?limit=1&cursor=")),
         "no HEAD of a page that a cursor leads to"
     );
-    // Moss's writes went through in both worlds, quill's follow limit
-    // aside: moss followed quill, and removed quill as a follower.
+    // Moss's writes went through in both worlds. The script runs follows
+    // before blocks, so moss follows quill first (201), then the block
+    // ends that follow. The result is the same in both worlds.
     let follow = one
         .0
         .iter()
@@ -543,7 +590,7 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
 
     // The likes routes showed moss its own likes and the likes of its own
     // post, and no other account's like and no other total.
-    let others = [WREN, FERN, ROOK].map(|seed| id(account(seed)));
+    let others = [WREN, FERN, ROOK, LARK, DOVE].map(|seed| id(account(seed)));
     let mut totals = 0;
     for (request, reply) in &one.0 {
         if !request.contains("/social/post-likes") || request.starts_with("head ") {
@@ -627,7 +674,13 @@ async fn the_module_stores_nothing_about_reads(pool: PgPool) {
         .fetch_all(&site.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-        (rows, edges, likes, posts, site.all_events().await)
+        let blocks: Vec<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
+            "SELECT blocker, blocked, position FROM social.blocks ORDER BY blocker, blocked",
+        )
+        .fetch_all(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        (rows, edges, likes, posts, blocks, site.all_events().await)
     };
     let before = snapshot(site.clone()).await;
     // Every read, by every kind of caller, about every kind of account.
@@ -645,6 +698,7 @@ async fn the_module_stores_nothing_about_reads(pool: PgPool) {
             ),
             format!("/social/post-likes/{}/likers", quills_post().to_text()),
             format!("/social/post-likes/{}/likers", unknown_post().to_text()),
+            "/social/blocks".to_owned(),
         ] {
             site.call("GET", &path, caller).await;
         }
