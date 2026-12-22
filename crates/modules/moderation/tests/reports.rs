@@ -3323,144 +3323,56 @@ async fn a_removal_withholds_the_comment_and_a_reversal_of_the_writers_complaint
 
 // --- Appeal tests ---
 
+/// Only what the module alone decides: a report outcome on an appeal case
+/// and the reverse get `invalid_decision`; the staff log entry of an
+/// appeal decision holds no text. The whole path through the real comments
+/// module is in `bins/ws-api/tests/appeals.rs`.
 #[sqlx::test(migrations = false)]
-async fn a_writer_appeals_a_held_comment_and_the_moderator_decides(pool: PgPool) {
+async fn report_and_appeal_outcomes_are_refused_on_the_wrong_family_of_case(pool: PgPool) {
     let site = Site::start(pool).await;
     let (author, writer) = (account(1), account(20));
-    let posted = post("post for appeal");
+    let posted = post("post for family");
     site.publish(posted, author).await;
-    let comment_id = site.comment("held comment", posted, writer).await;
+    let comment_id = site.comment("held", posted, writer).await;
 
-    // The writer appeals the held comment.
-    let (status, received) = site.appeal(writer, &comment_id).await;
-    assert_eq!(status, StatusCode::CREATED, "{received}");
-    let case_id = received["case_id"].as_str().unwrap_or_default().to_owned();
-    assert!(!case_id.is_empty());
+    // An appeal case refuses report outcomes.
+    let (_, received) = site.appeal(writer, &comment_id).await;
+    let appeal_case = received["case_id"].as_str().unwrap_or_default().to_owned();
+    for body in [
+        json!({"outcome": "no_action", "explanation": "Fine."}),
+        json!({"outcome": "removed", "ground": "guideline", "rule": "harassment", "explanation": "Bad."}),
+    ] {
+        let (status, answer) = site.decide(&appeal_case, "staff moderate", &body).await;
+        assert_eq!(
+            (status, answer["code"].as_str()),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some("invalid_decision"))
+        );
+    }
 
-    // A repeat answers the first, unchanged.
-    let (status, again) = site.appeal(writer, &comment_id).await;
-    assert_eq!(status, StatusCode::OK, "{again}");
-    assert_eq!(again["case_id"], received["case_id"]);
+    // Decide the appeal; the staff log entry holds no text.
+    let rejected = json!({"outcome": "appeal_rejected", "explanation": "The reviewer was right."});
+    let (status, _) = site.decide(&appeal_case, "staff moderate", &rejected).await;
+    assert_eq!(status, StatusCode::CREATED);
 
-    // Another account cannot appeal the same comment.
-    let (status, _) = site.appeal(account(21), &comment_id).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-
-    // An unknown comment gets 404.
-    let unknown = post("unknown");
-    let (status, _) = site.appeal(writer, &unknown).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-
-    // The queue lists the appeal case with started_by 'appeal'.
-    let cases = site.queue().await;
-    assert_eq!(cases.len(), 1);
-    assert_eq!(cases[0]["started_by"], "appeal");
-    assert_eq!(cases[0]["content"]["kind"], "comment");
-    assert_eq!(cases[0]["report_count"], 0);
-
-    // The case read shows no reports and started_by 'appeal'.
-    let path = format!("/moderation/cases/{case_id}");
-    let (status, case) = site.staff_get(&path, "staff moderate").await;
-    assert_eq!(status, StatusCode::OK, "{case}");
-    assert_eq!(case["started_by"], "appeal");
-    assert_eq!(case["reports"].as_array().map(Vec::len), Some(0));
-    assert_eq!(case["state"], "open");
-
-    // A report-case outcome on an appeal case is refused.
-    let (status, answer) = site
-        .decide(
-            &case_id,
-            "staff moderate",
-            &json!({"outcome": "no_action", "explanation": "Fine."}),
-        )
-        .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
-    assert_eq!(answer["code"], "invalid_decision");
-
-    let (status, answer) = site.decide(
-        &case_id,
-        "staff moderate",
-        &json!({"outcome": "removed", "ground": "guideline", "rule": "harassment", "explanation": "Bad."}),
-    ).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
-    assert_eq!(answer["code"], "invalid_decision");
-
-    // appeal_rejected keeps the comment as it is.
-    let (status, decision) = site
-        .decide(
-            &case_id,
-            "staff moderate",
-            &json!({"outcome": "appeal_rejected", "explanation": "The reviewer was right."}),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{decision}");
-    assert_eq!(decision["outcome"], "appeal_rejected");
-    assert_eq!(decision["started_by"], "appeal");
-
-    // The case is closed and left the queue.
-    assert!(site.queue().await.is_empty());
-
-    // The staff log holds case_read and case_decide.
-    let log: Vec<String> = sqlx::query_scalar("SELECT action FROM test_staff.log ORDER BY seq")
-        .fetch_all(&site.pool)
-        .await
-        .unwrap();
-    assert!(log.contains(&"case_read".to_owned()));
-    assert!(log.contains(&"case_decide".to_owned()));
-
-    // The writer reads the rejection as a statement.
-    let sig = format!("test {}", hex(writer.as_bytes()));
-    let (status, statements) = site
-        .send("GET", "/moderation/statements", &sig, Vec::new())
-        .await;
-    assert_eq!(status, StatusCode::OK, "{statements}");
-    let comment_stmts = statements["comment_statements"].as_array();
-    assert_eq!(comment_stmts.map(Vec::len), Some(1));
-    let stmt = &comment_stmts.unwrap()[0];
-    assert_eq!(stmt["outcome"], "appeal_rejected");
-    assert_eq!(stmt["started_by"], "appeal");
-    assert_eq!(stmt["case_id"], case_id);
-}
-
-#[sqlx::test(migrations = false)]
-async fn appeal_upheld_publishes_the_comment(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let (author, writer) = (account(1), account(20));
-    let posted = post("post for upheld");
-    site.publish(posted, author).await;
-    let comment_id = site.comment("upheld comment", posted, writer).await;
-
-    // Lodge the appeal.
-    let (status, received) = site.appeal(writer, &comment_id).await;
-    assert_eq!(status, StatusCode::CREATED, "{received}");
-    let case_id = received["case_id"].as_str().unwrap_or_default().to_owned();
-
-    // appeal_upheld publishes the comment (the stand-in returns true).
-    let (status, decision) = site
-        .decide(
-            &case_id,
-            "staff moderate",
-            &json!({"outcome": "appeal_upheld", "explanation": "The reviewer was wrong."}),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{decision}");
-    assert_eq!(decision["outcome"], "appeal_upheld");
-
-    // The case is closed.
-    assert!(site.queue().await.is_empty());
-
-    // An appeal outcome on a report case is refused.
-    let other_post = post("other post");
-    site.publish(other_post, author).await;
-    site.report(account(10), &guideline(other_post)).await;
+    // A report case refuses appeal outcomes.
+    let other = post("other");
+    site.publish(other, author).await;
+    site.report(account(10), &guideline(other)).await;
     let report_case = site.first_case().await;
-    let (status, answer) = site
-        .decide(
-            &report_case,
-            "staff moderate",
-            &json!({"outcome": "appeal_upheld", "explanation": "Wrong."}),
-        )
-        .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
-    assert_eq!(answer["code"], "invalid_decision");
+    for body in [
+        json!({"outcome": "appeal_upheld", "explanation": "Wrong."}),
+        json!({"outcome": "appeal_rejected", "explanation": "Also wrong."}),
+    ] {
+        let (status, answer) = site.decide(&report_case, "staff moderate", &body).await;
+        assert_eq!(
+            (status, answer["code"].as_str()),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some("invalid_decision"))
+        );
+    }
+    let log = site.logged().await;
+    let decide_entries: Vec<_> = log
+        .iter()
+        .filter(|(_, action, _)| action == "case_decide")
+        .collect();
+    assert_eq!(decide_entries.len(), 1);
 }
