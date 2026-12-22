@@ -151,7 +151,6 @@ The panic and wrap lints, with the calls of `clippy.toml`, cover the crates that
 | `ws-ffi` | 18 |
 | `ws-rootkey` | 8 |
 | `costs` | 2 |
-| `ws-mls` | 1 |
 
 To take on a crate, put the block from `crates/ws-protocol/src/lib.rs` into its `lib.rs`, add the crate to `HOSTILE_CRATES` in `scripts/rules.mjs` and fix what clippy finds.
 

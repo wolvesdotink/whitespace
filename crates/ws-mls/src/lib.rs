@@ -53,6 +53,28 @@
 //! AES-256-GCM, SHA-384 and ML-DSA-87 verification. `ws-crypto` signs.
 //! This crate contains no algorithm code of its own.
 
+// Bytes from strangers reach this crate. In code outside tests, no index,
+// slice, arithmetic, cast or call in the lists of clippy.toml may panic or
+// wrap: use get, checked_*, try_from and iterators. See docs/engineering.md,
+// "Types that refuse wrong states".
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros
+    )
+)]
+
 use openmls::prelude::{
     BasicCredential, Capabilities, Ciphersuite, CredentialType, CredentialWithKey, ExtensionType,
     LeafNode, MlsGroup, SignaturePublicKey, SignatureScheme, StagedCommit, UnknownExtension,
@@ -229,7 +251,10 @@ impl Signer for DeviceSigner {
 
 /// Drops the leading `ws-crypto` tag byte.
 fn untagged(encoded: &[u8]) -> &[u8] {
-    encoded.get(1..).unwrap_or_default()
+    match encoded.split_first() {
+        Some((_, rest)) => rest,
+        None => &[],
+    }
 }
 
 /// A device's MLS identity: the signer, the credential, and the leaf
@@ -538,7 +563,7 @@ pub fn ensure_post_quantum(group: &MlsGroup) -> Result<(), Error> {
     }
     for member in group.members() {
         let index = member.index.u32();
-        let mut tagged = Vec::with_capacity(1 + member.signature_key.len());
+        let mut tagged = Vec::with_capacity(member.signature_key.len().saturating_add(1));
         tagged.push(ML_DSA_87_VERIFYING_KEY_TAG);
         tagged.extend_from_slice(&member.signature_key);
         let key = VerifyingKey::from_bytes(&tagged).map_err(|_| {
