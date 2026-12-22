@@ -3349,6 +3349,104 @@
         "x-whitespace-limit-class": "media_manifest"
       }
     },
+    "/moderation/appeals": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Appeal a reviewer's verdict on a comment.",
+        "description": "The writer of a comment in `held` or `rephrase` state appeals against\nthe reviewer's verdict. The appeal opens a case that a moderator\nreads and decides. One appeal per comment: appealing again answers the\nfirst, unchanged. The rate limit class is `report`.",
+        "operationId": "post_appeal",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAppeal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The caller appealed this comment before: the first case, unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppealReceived"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The hub took the appeal now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppealReceived"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body is not JSON of this shape, or the comment id does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`comment_not_found`: no comment of this account in held or rephrase state has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `report`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "report"
+      }
+    },
     "/moderation/cases": {
       "get": {
         "tags": [
@@ -3707,7 +3805,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3717,7 +3815,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4403,7 +4501,7 @@
           {
             "name": "cursor",
             "in": "query",
-            "description": "A position, as the `next_cursor` of the page before gives it. Without it, the first page.",
+            "description": "The `next_cursor` of the page before.",
             "required": false,
             "schema": {
               "type": "string"
@@ -4412,7 +4510,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "How many entries a page holds at most: 1 to 100, by default 50.",
+            "description": "1 to 100, by default 50.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -4424,7 +4522,7 @@
         ],
         "responses": {
           "200": {
-            "description": "One page of the caller's organisations, newest membership first.",
+            "description": "One page.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4434,7 +4532,7 @@
             }
           },
           "400": {
-            "description": "`invalid_cursor`: the cursor is malformed. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice.",
+            "description": "`invalid_cursor`, `invalid_limit` or `malformed`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4444,7 +4542,7 @@
             }
           },
           "401": {
-            "description": "The request is not signed, or the signature was refused.",
+            "description": "The signature is missing or was refused.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4454,7 +4552,7 @@
             }
           },
           "410": {
-            "description": "`account_deleted`: the hub deleted this account.",
+            "description": "`account_deleted`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4496,7 +4594,7 @@
           "organisations"
         ],
         "summary": "Create an organisation.",
-        "description": "The caller creates an organisation with a name and a description, and\nbecomes its owner. A retry with the same `creation_key` returns the\nexisting organisation and compares nothing of the body: the answer\nshows the stored name, so it claims nothing false. An account creates\nno organisation while it owns 10 or more.",
+        "description": "The caller creates an organisation with a name and a description, and\nbecomes its owner. A retry with the same `creation_key` returns the\nexisting organisation.",
         "operationId": "create",
         "requestBody": {
           "content": {
@@ -4510,7 +4608,7 @@
         },
         "responses": {
           "200": {
-            "description": "The creation key was used before. The existing organisation.",
+            "description": "The creation key was used before.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4520,13 +4618,13 @@
             }
           },
           "201": {
-            "description": "The organisation was created. The caller is its owner.",
+            "description": "The organisation was created.",
             "headers": {
               "Location": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "The path of this organisation."
+                "description": "The path."
               }
             },
             "content": {
@@ -4538,7 +4636,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the body does not parse, the creation key is not 32 lowercase hex digits, or the request has a query. `name_too_short`, `name_too_long`, `name_bad_characters`: the name is invalid. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the description is invalid.",
+            "description": "`malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4548,7 +4646,7 @@
             }
           },
           "401": {
-            "description": "The request is not signed, or the signature was refused.",
+            "description": "The signature is missing or was refused.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4558,7 +4656,7 @@
             }
           },
           "409": {
-            "description": "`organisation_limit_reached`: the caller already owns 10 or more organisations.",
+            "description": "`organisation_limit_reached`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4568,7 +4666,7 @@
             }
           },
           "410": {
-            "description": "`account_deleted`: the hub deleted this account.",
+            "description": "`account_deleted`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4606,38 +4704,50 @@
         "x-whitespace-limit-class": "organisation_write"
       }
     },
-    "/organisations/{id}": {
+    "/organisations/invitations": {
       "get": {
         "tags": [
           "organisations"
         ],
-        "summary": "Read one organisation.",
-        "description": "Returns the organisation if the caller is a member. For anyone else,\nand for an id that does not exist, the same 404 with the same body\nand headers, so the route tells nobody whether an organisation\nexists.",
-        "operationId": "get_one",
+        "summary": "Your open invitations.",
+        "description": "The caller's own open invitations, newest first, in pages.\nInvitations whose inviter blocks the caller or vice versa are left\nout.",
+        "operationId": "list_my_invitations",
         "parameters": [
           {
-            "name": "id",
-            "in": "path",
-            "description": "The organisation, 32 lowercase hex digits.",
-            "required": true,
+            "name": "cursor",
+            "in": "query",
+            "description": "A cursor from the previous page.",
+            "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 100, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "The organisation, as the caller's membership sees it.",
+            "description": "One page.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OrganisationView"
+                  "$ref": "#/components/schemas/InvitationPage"
                 }
               }
             }
           },
           "400": {
-            "description": "`malformed`: the id is not 32 lowercase hex digits, or the request has a query.",
+            "description": "`invalid_cursor`, `invalid_limit` or `malformed`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4647,17 +4757,7 @@
             }
           },
           "401": {
-            "description": "The request is not signed, or the signature was refused.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "`not_found`: the organisation does not exist, or the caller is not a member.",
+            "description": "The signature is missing or was refused.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4667,7 +4767,720 @@
             }
           },
           "410": {
-            "description": "`account_deleted`: the hub deleted this account.",
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/organisations/{id}": {
+      "get": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Read one organisation.",
+        "description": "Returns the organisation if the caller is a member. For anyone else,\nand for an id that does not exist, the same 404.",
+        "operationId": "get_one",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The organisation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganisationView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/organisations/{id}/invitations": {
+      "get": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "The open invitations of an organisation.",
+        "description": "Admins and owners read the open invitations in pages, newest first.",
+        "operationId": "list_org_invitations",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A cursor from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 100, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgInvitationPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`, `invalid_limit` or `malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "post": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Invite an account to the organisation.",
+        "description": "An admin or owner invites an account with a role up to their own. If\nan open invitation for this account already exists, the existing\ninvitation is returned unchanged.",
+        "operationId": "invite",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "An open invitation already exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The path."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`already_a_member` or `invitation_limit_reached`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`cannot_invite_account` or `invalid_role`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/organisations/{id}/invitations/{invitation_id}": {
+      "delete": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Remove an invitation.",
+        "description": "The invited person declines, or an admin or owner withdraws. A\nrepeated removal answers 204.",
+        "operationId": "remove_invitation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "invitation_id",
+            "in": "path",
+            "description": "The invitation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The invitation was removed."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/organisations/{id}/invitations/{invitation_id}/accept": {
+      "post": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Accept an invitation.",
+        "description": "The caller becomes a member of the organisation with the offered role.\nA repeat of an accept that already held answers 200 with the\nmembership.",
+        "operationId": "accept_invitation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "invitation_id",
+            "in": "path",
+            "description": "The invitation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller is now a member.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`invitation_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/organisations/{id}/members": {
+      "get": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "The members of an organisation.",
+        "description": "Any member reads the members in pages, newest first.",
+        "operationId": "list_members",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A cursor from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 100, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`, `invalid_limit` or `malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8976,6 +9789,35 @@
         ],
         "description": "What a notification points to. `kind` names what happened, and the\nother members, which each kind names for itself, the ids to follow."
       },
+      "AcceptView": {
+        "type": "object",
+        "description": "The result of accepting an invitation.",
+        "required": [
+          "organisation",
+          "name",
+          "role",
+          "joined_at"
+        ],
+        "properties": {
+          "joined_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds since the Unix epoch when the caller joined."
+          },
+          "name": {
+            "type": "string",
+            "description": "The organisation's name."
+          },
+          "organisation": {
+            "type": "string",
+            "description": "The organisation's id."
+          },
+          "role": {
+            "type": "string",
+            "description": "The role the caller now holds."
+          }
+        }
+      },
       "AccountCreated": {
         "type": "object",
         "description": "The answer to an account creation: which account was created, with\nwhich root key and which first device key.\n\nIt names only what the request itself carried. The account's keys are\nserved by `GET /identity/accounts/{account}/keys`, which is signed.",
@@ -9081,6 +9923,33 @@
           }
         }
       },
+      "Appeal": {
+        "type": "string",
+        "description": "Where a comment's appeal stands.",
+        "enum": [
+          "open",
+          "rejected"
+        ]
+      },
+      "AppealReceived": {
+        "type": "object",
+        "description": "The confirmation of an appeal: the case id and when the hub received\nit.",
+        "required": [
+          "case_id",
+          "received_at"
+        ],
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "The case id, 32 lowercase hex digits."
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received the appeal, in seconds since the Unix epoch."
+          }
+        }
+      },
       "BlockView": {
         "type": "object",
         "description": "Whether the caller blocks an account.",
@@ -9126,8 +9995,15 @@
               "null"
             ],
             "format": "int64",
-            "description": "Hub data, outside every signature: when the hub published the\ncomment, in seconds since the Unix epoch, null when gone.",
+            "description": "Hub data, outside every signature: when the hub published the\ncomment, in seconds since the Unix epoch, null when gone or not yet\npublished.",
             "minimum": 0
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reviewer's reason for holding or sending back the comment, for\n`held` and `rephrase` only. Absent otherwise."
           },
           "record": {
             "type": [
@@ -9177,6 +10053,8 @@
           "published",
           "hidden",
           "withheld",
+          "held",
+          "rephrase",
           "gone"
         ]
       },
@@ -9217,6 +10095,7 @@
         "required": [
           "case_id",
           "content",
+          "started_by",
           "opened_at",
           "report_count",
           "illegal"
@@ -9242,7 +10121,11 @@
           "report_count": {
             "type": "integer",
             "format": "int64",
-            "description": "How many reports the case holds. Only the queue, which requires\n`moderate`, shows it."
+            "description": "How many reports the case holds. Only the queue, which requires\n`moderate`, shows it. Zero for an appeal case."
+          },
+          "started_by": {
+            "$ref": "#/components/schemas/StartedBy",
+            "description": "What started the case: `report` or `appeal`."
           }
         }
       },
@@ -9252,6 +10135,7 @@
         "required": [
           "case_id",
           "content",
+          "started_by",
           "state",
           "opened_at",
           "reports",
@@ -9294,7 +10178,11 @@
             "items": {
               "$ref": "#/components/schemas/ReportView"
             },
-            "description": "The reports, oldest first."
+            "description": "The reports, oldest first. Empty for an appeal case."
+          },
+          "started_by": {
+            "$ref": "#/components/schemas/StartedBy",
+            "description": "What started the case: `report` or `appeal`."
           },
           "state": {
             "$ref": "#/components/schemas/CaseState",
@@ -9425,6 +10313,21 @@
                 "type": "string",
                 "enum": [
                   "possible"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The platform does not take a complaint about this decision: an\nappeal's decision, which the appeal itself was the complaint\nagainst the reviewer's verdict.",
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "not_available"
                 ]
               }
             }
@@ -9902,7 +10805,7 @@
         "properties": {
           "creation_key": {
             "type": "string",
-            "description": "32 lowercase hex digits the client drew at random. A retry with\nthe same key returns the existing organisation."
+            "description": "32 lowercase hex digits the client drew at random."
           },
           "description": {
             "type": "string",
@@ -10445,6 +11348,88 @@
           }
         }
       },
+      "InvitationPage": {
+        "type": "object",
+        "description": "One page of the caller's open invitations.",
+        "required": [
+          "invitations"
+        ],
+        "properties": {
+          "invitations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvitationView"
+            },
+            "description": "The invitations of this page, newest first. A page may hold fewer\nthan `limit` entries when blocked invitations were left out."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page. A page\nwith a cursor may hold fewer than `limit` entries or none."
+          }
+        }
+      },
+      "InvitationView": {
+        "type": "object",
+        "description": "One invitation as the invited person sees it.",
+        "required": [
+          "id",
+          "organisation",
+          "name",
+          "role",
+          "invited_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The invitation id, 32 lowercase hex digits."
+          },
+          "invited_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds since the Unix epoch."
+          },
+          "invited_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who invited, 32 lowercase hex digits, or null when the inviter's\naccount was deleted."
+          },
+          "name": {
+            "type": "string",
+            "description": "The organisation's name."
+          },
+          "organisation": {
+            "type": "string",
+            "description": "The organisation's id."
+          },
+          "role": {
+            "type": "string",
+            "description": "The offered role."
+          }
+        }
+      },
+      "InviteInput": {
+        "type": "object",
+        "description": "The body of `POST /organisations/{id}/invitations`.",
+        "required": [
+          "account",
+          "role"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account to invite, 32 lowercase hex digits."
+          },
+          "role": {
+            "type": "string",
+            "description": "The role: `member`, `editor`, `admin` or `owner`."
+          }
+        }
+      },
       "KeyAdded": {
         "type": "object",
         "description": "The answer to adding a staff key.",
@@ -10787,6 +11772,30 @@
           }
         }
       },
+      "MemberEntry": {
+        "type": "object",
+        "description": "One member of an organisation.",
+        "required": [
+          "account",
+          "role",
+          "joined_at"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account, 32 lowercase hex digits."
+          },
+          "joined_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds since the Unix epoch when the person joined."
+          },
+          "role": {
+            "type": "string",
+            "description": "The role."
+          }
+        }
+      },
       "MemberList": {
         "type": "object",
         "description": "The staff members.",
@@ -10800,6 +11809,29 @@
               "$ref": "#/components/schemas/Member"
             },
             "description": "Every member, revoked ones too, in the order they were enrolled."
+          }
+        }
+      },
+      "MemberPage": {
+        "type": "object",
+        "description": "One page of an organisation's members.",
+        "required": [
+          "members"
+        ],
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemberEntry"
+            },
+            "description": "The members of this page, newest first."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page."
           }
         }
       },
@@ -10856,6 +11888,20 @@
             "description": "The account deletion envelope, structure type 21, signed by the\naccount's root key and naming this hub, in base64url without\npadding."
           }
         }
+      },
+      "NewAppeal": {
+        "type": "object",
+        "description": "An appeal against the reviewer's verdict on a comment.",
+        "required": [
+          "comment_id"
+        ],
+        "properties": {
+          "comment_id": {
+            "type": "string",
+            "description": "The comment id, 66 lowercase hex digits."
+          }
+        },
+        "additionalProperties": false
       },
       "NewCertificate": {
         "type": "object",
@@ -11396,6 +12442,65 @@
           }
         }
       },
+      "OrgInvitationEntry": {
+        "type": "object",
+        "description": "One invitation from the organisation's side.",
+        "required": [
+          "id",
+          "account",
+          "role",
+          "invited_at"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The invited account, 32 lowercase hex digits."
+          },
+          "id": {
+            "type": "string",
+            "description": "The invitation id, 32 lowercase hex digits."
+          },
+          "invited_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds since the Unix epoch."
+          },
+          "invited_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who invited, or null when the inviter's account was deleted."
+          },
+          "role": {
+            "type": "string",
+            "description": "The offered role."
+          }
+        }
+      },
+      "OrgInvitationPage": {
+        "type": "object",
+        "description": "One page of an organisation's open invitations (admin and owner).",
+        "required": [
+          "invitations"
+        ],
+        "properties": {
+          "invitations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgInvitationEntry"
+            },
+            "description": "The invitations of this page, newest first."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page."
+          }
+        }
+      },
       "OrganisationEntry": {
         "type": "object",
         "description": "One organisation in a list.",
@@ -11488,7 +12593,9 @@
         "description": "What a moderator decided. Suspending and closing accounts are later\nchanges, which add outcomes.",
         "enum": [
           "no_action",
-          "removed"
+          "removed",
+          "appeal_upheld",
+          "appeal_rejected"
         ]
       },
       "OwnComment": {
@@ -11502,6 +12609,17 @@
           "comment"
         ],
         "properties": {
+          "appeal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Appeal",
+                "description": "Whether the writer lodged an appeal against the reviewer's verdict:\n`open` while a moderator has not decided, `rejected` after\n`appeal_rejected`. Absent when no appeal was lodged and once\nthe comment is published (after `appeal_upheld`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "comment": {
             "type": "string",
             "description": "The comment envelope, in base64url without padding."
@@ -12522,7 +13640,8 @@
         "type": "string",
         "description": "What started a case.",
         "enum": [
-          "report"
+          "report",
+          "appeal"
         ]
       },
       "Statement": {
@@ -12536,7 +13655,6 @@
           "decided_at",
           "started_by",
           "automated",
-          "ground",
           "explanation",
           "media_delisted",
           "complaint"
@@ -12576,8 +13694,15 @@
             "description": "The moderator's explanation of why the content breaks the law or\nthe rule."
           },
           "ground": {
-            "$ref": "#/components/schemas/Ground",
-            "description": "Illegal or against the guideline."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Ground",
+                "description": "Illegal or against the guideline, for a removal. Null for an\nappeal decision."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "law": {
             "type": [

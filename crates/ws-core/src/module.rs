@@ -15,8 +15,8 @@ use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
 use crate::record_signer::HubRecordSigner;
 use crate::records::{
-    AccountStanding, FollowGraph, HubDirectory, KeyDirectory, KeyRecords, ManifestRecords,
-    ManifestUsers, MediaDelisting, PublishedComments, PublishedPosts,
+    AccountStanding, BlockCheck, FollowGraph, HubDirectory, KeyDirectory, KeyRecords,
+    ManifestRecords, ManifestUsers, MediaDelisting, PublishedComments, PublishedPosts,
 };
 use crate::review::CommentReviewer;
 use crate::staff::{StaffLog, StaffRequestVerifier};
@@ -42,6 +42,7 @@ pub struct AppState {
     key_directory: Option<Arc<dyn KeyDirectory>>,
     key_records: Option<Arc<dyn KeyRecords>>,
     follow_graph: Option<Arc<dyn FollowGraph>>,
+    block_check: Option<Arc<dyn BlockCheck>>,
     account_standing: Option<Arc<dyn AccountStanding>>,
     account_exports: Arc<[Arc<dyn AccountExport>]>,
     export_signer: Option<Arc<dyn ExportHeaderSigner>>,
@@ -68,6 +69,7 @@ impl AppState {
             key_directory: None,
             key_records: None,
             follow_graph: None,
+            block_check: None,
             account_standing: None,
             account_exports: Arc::new([]),
             export_signer: None,
@@ -116,6 +118,12 @@ impl AppState {
     /// Sets the follow graph.
     pub fn with_follow_graph(mut self, graph: impl FollowGraph) -> Self {
         self.follow_graph = Some(Arc::new(graph));
+        self
+    }
+
+    /// Sets the source of block checks between accounts.
+    pub fn with_block_check(mut self, check: impl BlockCheck) -> Self {
+        self.block_check = Some(Arc::new(check));
         self
     }
 
@@ -231,6 +239,11 @@ impl AppState {
         self.follow_graph.as_deref()
     }
 
+    /// The source of block checks between accounts, if one is set.
+    pub fn block_check(&self) -> Option<&dyn BlockCheck> {
+        self.block_check.as_deref()
+    }
+
     /// The source of account standings, if one is set.
     pub fn account_standing(&self) -> Option<&dyn AccountStanding> {
         self.account_standing.as_deref()
@@ -304,6 +317,7 @@ impl fmt::Debug for AppState {
             .field("key_directory", &self.key_directory.is_some())
             .field("key_records", &self.key_records.is_some())
             .field("follow_graph", &self.follow_graph.is_some())
+            .field("block_check", &self.block_check.is_some())
             .field("account_standing", &self.account_standing.is_some())
             .field("account_exports", &self.account_exports.len())
             .field("manifest_records", &self.manifest_records.is_some())
