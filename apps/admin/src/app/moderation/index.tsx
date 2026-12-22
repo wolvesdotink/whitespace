@@ -20,14 +20,21 @@ export default function Queue() {
   const t = useText();
   const intl = useIntl();
   const theme = useTheme();
-  const { step } = useDevice();
-  const { queue, reload, more, takeLeft } = useQueue();
+  const { step, announce } = useDevice();
+  const { queue, reload, more, skipUrgent, takeLeft } = useQueue();
   const rows = useRef(new Map<string, ComponentRef<typeof Pressable>>());
   // Back from a case, focus goes to its row, after the heading took it.
   useEffect(() => {
     const left = takeLeft();
     if (left !== null) webElement(rows.current.get(left))?.focus();
   }, [takeLeft]);
+  const state = useRef<ComponentRef<typeof View>>(null);
+  // The rows change and the button can go, so focus moves to what the queue now holds.
+  const skip = async () => {
+    if (!(await skipUrgent()) || state.current === null) return;
+    announce("moderation.skipped");
+    webElement(state.current)?.focus();
+  };
   return (
     <>
       <Heading>{t("moderation.title")}</Heading>
@@ -48,7 +55,23 @@ export default function Queue() {
           action={{ label: t("moderation.retry"), onPress: reload }}
         />
       )}
-      {queue.kind === "ready" && queue.cases.length === 0 && <Text>{t("moderation.empty")}</Text>}
+      {queue.kind === "ready" && (
+        <View ref={state} tabIndex={-1} testID="queue-state">
+          <Text>
+            {queue.open === 0
+              ? t("moderation.empty")
+              : t("moderation.total", { open: queue.open, urgent: queue.urgent })}
+          </Text>
+          {queue.open > 0 && queue.cases.length === 0 && <Text>{t("moderation.part_empty")}</Text>}
+        </View>
+      )}
+      {queue.kind === "ready" && queue.urgent > 0 && queue.urgent < queue.open && (
+        <View style={{ alignItems: "flex-start" }}>
+          {/* Never disabled: that would drop the focus, and a press during a read does nothing. */}
+          <PillButton label={t("moderation.skip_urgent")} onPress={() => void skip()} />
+          {queue.skipFailed !== null && <Notice text={t(queue.skipFailed)} />}
+        </View>
+      )}
       {queue.kind === "ready" && queue.cases.length > 0 && (
         <Panel>
           <View role="list" testID="cases" style={{ gap: theme.space.sm }}>

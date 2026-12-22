@@ -2280,6 +2280,163 @@ const uniffiTypeClientErrorObjectFactory: UniffiObjectFactory<ClientErrorLike> =
 const FfiConverterTypeClientError = new FfiConverterObject(uniffiTypeClientErrorObjectFactory);
 const FfiConverterTypeClientError__as_error = new FfiConverterObjectAsError("ClientError", FfiConverterTypeClientError);
 
+export type ExportRequestLike = ExportRequest;
+
+
+/**
+ * One export request of one account at one hub: a fresh ML-KEM-1024 key
+ * pair whose public half goes into the request body, and whose private
+ * half opens the answer once.
+ *
+ * Section 10.9 asks for a new key pair per request, and for the device to
+ * accept at most one result for a request and then discard the key. So
+ * [`open`](Self::open) drops the key on its first call, whether the export
+ * opens or not; a second call fails with
+ * [`InvalidInput`](ErrorCode::InvalidInput). A failed export needs a new
+ * request, and so a new `ExportRequest`.
+ */
+export class ExportRequest extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "ExportRequest";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeExportRequestObjectFactory.bless(pointer);
+}
+
+    
+/**
+ * A new key pair from the platform's secure random source, for the
+ * export of `account` from the hub whose root key is `hub_root_key`.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes or a hub root key that does not decode,
+ * [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for a hub
+ * root key that is not ML-DSA-87, and
+ * [`Randomness`](ErrorCode::Randomness).
+ */
+    static generate(account: Uint8Array, hubRootKey: Uint8Array): ExportRequestLike /*throws*/ {
+    return FfiConverterTypeExportRequest.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_constructor_exportrequest_generate(
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(hubRootKey, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    
+/**
+ * The JSON body of `POST /identity/accounts/{account}/export`:
+ * `{"recipient_key":"<base64url>"}`, the encoded encapsulation key.
+ * Sign the request with the session of the account, and keep the
+ * value of its `Whitespace-Signature` header for [`open`](Self::open).
+ */
+    body(): string {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_exportrequest_body(
+                uniffiTypeExportRequestObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeExportRequestObjectFactory.pointer(this);
+            uniffiTypeExportRequestObjectFactory.freePointer(pointer);
+            uniffiTypeExportRequestObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is ExportRequest {
+        return uniffiTypeExportRequestObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeExportRequestObjectFactory: UniffiObjectFactory<ExportRequestLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeExportRequestObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): ExportRequestLike {
+        const instance = Object.create(ExportRequest.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "ExportRequest";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: ExportRequestLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: ExportRequestLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_exportrequest(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_exportrequest(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is ExportRequestLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "ExportRequest";
+    },
+}})();
+const FfiConverterTypeExportRequest = new FfiConverterObject(uniffiTypeExportRequestObjectFactory);
+
 export type ObjectCheckLike = ObjectCheck;
 
 
@@ -4072,6 +4229,12 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_func_post_id_text() !== 27817) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_post_id_text");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_constructor_exportrequest_generate() !== 35434) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_exportrequest_generate");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_exportrequest_body() !== 27086) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_exportrequest_body");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_objectcheck_new() !== 1239) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_objectcheck_new");
     }
@@ -4214,6 +4377,7 @@ export default Object.freeze({
     FfiConverterTypeDraftFault,
     FfiConverterTypeDraftImage,
     FfiConverterTypeErrorCode,
+    FfiConverterTypeExportRequest,
     FfiConverterTypeObjectCheck,
     FfiConverterTypePhraseFault,
     FfiConverterTypePostBlock,

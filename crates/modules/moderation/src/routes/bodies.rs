@@ -128,6 +128,9 @@ pub struct CaseSummary {
     /// How many reports the case holds. Only the queue, which requires
     /// `moderate`, shows it. Zero for an appeal case.
     pub report_count: i64,
+    /// The categories the reports name, each once, the urgent ones first:
+    /// what the reporters chose, not a finding. Empty for an appeal case.
+    pub categories: Vec<Category>,
     /// Whether a report of the case says `illegal`.
     pub illegal: bool,
 }
@@ -135,9 +138,17 @@ pub struct CaseSummary {
 /// A page of the queue.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CaseList {
-    /// Open cases, those with an `illegal` report first, then oldest
-    /// first. At most 50.
+    /// Open cases, those with a report in an urgent category first; within
+    /// these and within the others, those with an `illegal` report first,
+    /// then oldest first. At most 50.
     pub cases: Vec<CaseSummary>,
+    /// How many cases are open, on every page of the queue together.
+    pub open_count: i64,
+    /// How many of them have a report in an urgent category.
+    pub urgent_count: i64,
+    /// The cursor of the first page after the urgent cases, or null while
+    /// there are none. Treat it as opaque.
+    pub after_urgent: Option<String>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
@@ -381,6 +392,19 @@ pub struct CaseView {
     pub decision: Option<DecisionView>,
     /// The complaints against the decision, oldest first.
     pub complaints: Vec<ComplaintView>,
+    /// The other member of staff who read the case last, if in the last 30
+    /// minutes and, for a closed case, since its decision, otherwise null.
+    /// Nothing is locked: both can decide it.
+    pub read_by_other: Option<OtherRead>,
+}
+
+/// A read of a case by another member of staff, from the staff log.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OtherRead {
+    /// Their staff id, 32 lowercase hex digits.
+    pub staff: String,
+    /// When they read the case, in seconds since the Unix epoch.
+    pub read_at: i64,
 }
 
 /// A complaint against a case's decision, as a moderator reads it. It
