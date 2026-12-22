@@ -1,7 +1,7 @@
 import type { MessageId } from "@whitespace/i18n";
 import { IconButton, Panel, PillButton, Text } from "@whitespace/ui";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
@@ -89,6 +89,8 @@ function SignedInDevice({
   const [answer, setAnswer] = useState<Awaited<ReturnType<typeof state.api.readProfile>> | null>(
     null,
   );
+  // The answer to an earlier question must not stand under this one.
+  const reading = useRef(0);
   const profile = answer?.ok === true ? answer.value : null;
   const handle = (profile?.removed_by_case ?? null) === null ? profile?.handle : undefined;
   const again: MessageId =
@@ -138,8 +140,13 @@ function SignedInDevice({
             onPress={() => {
               setAnswer(null);
               ask();
-              const unread = () => setAnswer({ ok: false, problem: { kind: "unexpected" } });
-              state.api.readProfile().then(setAnswer, unread);
+              reading.current += 1;
+              const read = reading.current;
+              const show = (result: typeof answer) => {
+                if (read === reading.current) setAnswer(result);
+              };
+              const unread = () => show({ ok: false, problem: { kind: "unexpected" } });
+              state.api.readProfile().then(show, unread);
             }}
             disabled={busy}
           />

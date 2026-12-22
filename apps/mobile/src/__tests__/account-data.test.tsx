@@ -365,6 +365,19 @@ describe("the question before a sign-out", () => {
     const said = en[id].replace("{handle}", "\u2068@quill\u2069");
     expect(await screen.findByText(`${said} ${en["account.confirmDue"]}`)).toBeOnTheScreen();
   });
+
+  it("does not take the answer to a question that was closed", async () => {
+    const { hub } = await accountScreen("quill");
+    const first = deferred<void>();
+    hub.queue("GET /profiles/me", { wait: first.promise }, REMOVED);
+    await fireEvent.press(await button(en["account.signOut"]));
+    await fireEvent.press(await button(en["common.cancel"]));
+    await fireEvent.press(await button(en["account.signOut"]));
+    const said = `${en["account.confirmNoHandle"]} ${en["account.confirmDue"]}`;
+    expect(await screen.findByText(said)).toBeOnTheScreen();
+    await act(async () => first.resolve());
+    expect(screen.getByText(said)).toBeOnTheScreen();
+  });
 });
 
 describe("the typed confirmation", () => {

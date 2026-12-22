@@ -181,7 +181,7 @@
   "account.confirm": "Auf diesem Gerät abmelden? Um dich wieder anzumelden, hier oder auf einem anderen Gerät, brauchst du deinen Handle {handle} und deine 24 Wörter.",
   "account.confirmReading": "Auf diesem Gerät abmelden? Die App prüft, ob du dich wieder anmelden kannst …",
   "account.confirmUnread": "Auf diesem Gerät abmelden? Die App konnte nicht prüfen, ob dein Konto einen Handle hat. Um dich wieder anzumelden, hier oder auf einem anderen Gerät, brauchst du deine 24 Wörter und einen Handle, unter dem Whitespace dein Konto zeigt.",
-  "account.confirmNoHandle": "Auf diesem Gerät abmelden? Whitespace zeigt keinen Handle für dein Konto, und zum Anmelden brauchst du einen. Wenn du dich jetzt abmeldest, erreichst du dieses Konto nicht mehr, auch nicht mit deinen 24 Wörtern, bis die App ohne Handle anmelden kann. Um das zu vermeiden, brich ab und wähle zuerst einen Handle.",
+  "account.confirmNoHandle": "Auf diesem Gerät abmelden? Whitespace zeigt keinen Handle für dein Konto, und zum Anmelden brauchst du einen. Wenn du dich jetzt abmeldest, erreichst du dieses Konto nicht mehr, auch nicht mit deinen 24 Wörtern, bis du dich ohne Handle anmelden kannst. Um das zu vermeiden, brich ab und wähle zuerst einen Handle.",
   "account.confirmDue": "Du hast die 24 Wörter noch nicht aufgeschrieben. Dieses Gerät zeigt sie dir auch nach dem Abmelden noch, aber wenn seine Daten gelöscht werden, ist dein Konto weg.",
   "account.confirmUnsent": "Dein Beitrag ist noch nicht fertig: Die App zieht ihn vorher zurück, außer Whitespace hat ihn schon veröffentlicht.",
   "account.signOutAnyway": "Trotzdem abmelden",

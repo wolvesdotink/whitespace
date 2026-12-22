@@ -222,10 +222,27 @@ describe("deleting the account", () => {
     const channels = memoryChannels();
     const a = await start(device, hub, { channel: channels.open() });
     await a.create();
-    const b = await start(device, hub, { channel: channels.open() });
+    // Another write, without a reason, comes while this tab reads the record.
+    const other = channels.open();
+    let meanwhile = () => {};
+    const store = {
+      ...device.store,
+      get: async (key: Parameters<typeof device.store.get>[0]) => {
+        const read = await device.store.get(key);
+        meanwhile();
+        // check-allow(test-clock): lets the channel deliver before the read ends.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return read;
+      },
+    };
+    const b = await start({ ...device, store }, hub, { channel: channels.open() });
     expect(b.getState().status).toBe("signed_in");
     const phrase = await a.readPhrase();
     if (kept) await a.forgetPhrase();
+    meanwhile = () => {
+      meanwhile = () => {};
+      other.post();
+    };
     await a.deleteAccount(kept && phrase.ok ? phrase.value.join(" ") : null);
     const reason = (s: SessionState) =>
       s.status === "none" ? s.ended : s.status === "signed_out" ? s.gone : null;
