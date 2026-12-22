@@ -104,18 +104,18 @@ it("lists a comment the reviewer sent back among the account's own, with its rea
     if (++tries > 100) throw new Error("the comment was not reviewed");
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  const asked = () => api.readWithheldComment(comment.commentIdText);
-  expect(await asked()).toEqual({
+  const asked = (id: string) => api.readWithheldComment(id);
+  expect(await asked(comment.commentIdText)).toEqual({
     ok: true,
     value: { kind: "text", text: "Answering myself.", language: "en" },
   });
   const other = api.signComment(postId, "Something else.", "en");
   if (!other.ok) throw new Error(other.problem.kind);
-  removed = () => other.comment.body.comment;
-  expect(await asked()).toEqual({ ok: true, value: { kind: "unverified" } });
+  const unverified = { ok: true, value: { kind: "unverified" } };
+  expect(await asked(other.comment.commentIdText)).toEqual(unverified);
   removed = (signed) => signed.slice(0, -8);
-  expect(await asked()).toEqual({ ok: true, value: { kind: "unverified" } });
-  expect(await api.readWithheldComment("not an id")).toEqual({ ok: true, value: null });
+  expect(await asked(comment.commentIdText)).toEqual(unverified);
+  expect(await asked("not an id")).toEqual({ ok: true, value: null });
   // Another post's list holds none of it.
   expect(await api.readOwnComments(await publishText(api, "Another post."), signal)).toEqual({
     ok: true,
