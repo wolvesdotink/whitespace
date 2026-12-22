@@ -681,6 +681,8 @@ export const projectProblemCodes = [
   "invitation_limit_reached",
   "invitation_not_found",
   "invalid_role",
+  "last_owner",
+  "project_archived",
 ] as const;
 
 /** A `code` of the projects module, for `/projects/...`. */

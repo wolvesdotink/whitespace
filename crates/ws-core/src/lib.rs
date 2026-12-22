@@ -192,7 +192,7 @@ pub use records::{
     HubDirectory, ImageHints, KeyDirectory, KeyRecords, LookupError, LookupFuture, ManifestReceipt,
     ManifestRecords, ManifestUsers, MediaDelisting, ObjectHints, PublishedComments, PublishedPosts,
     PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
-    StoryCases, StoryStanding,
+    StoryCases, StoryStanding, without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};

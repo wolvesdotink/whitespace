@@ -24,6 +24,10 @@
 //! | `GET /projects/{id}` | One project the caller is a member of |
 //! | `GET /projects` | The projects the caller is a member of, in pages |
 //! | `GET /projects/{id}/members` | The members, for every member, in pages |
+//! | `PUT /projects/{id}/members/{account}` | The owner or an admin sets a role, a member steps down, or the owner hands the project over |
+//! | `DELETE /projects/{id}/members/{account}` | The owner or an admin removes a member |
+//! | `POST /projects/{id}/leave` | The caller ends their own membership |
+//! | `POST /projects/{id}/archive` | The owner archives the project |
 //! | `POST /projects/{id}/invitations` | The owner or an admin invites a person as contributor or admin |
 //! | `GET /projects/{id}/invitations` | The open invitations, for the owner and admins, in pages |
 //! | `DELETE /projects/{id}/invitations/{invitation_id}` | The invited person declines, or the owner or an admin withdraws |
@@ -47,7 +51,17 @@
 //!
 //! Stored as an integer: 0 = contributor, 1 = admin, 2 = owner.
 //! Each includes the rights of the roles below it. Creating a project
-//! gives `owner`; an invitation gives one of the other two.
+//! gives `owner`; an invitation gives one of the other two. The owner
+//! and admins set the role of everyone but the owner and remove them,
+//! and a member may lower their own role. The owner hands the project
+//! over by making another member owner, and becomes an admin.
+//!
+//! # Archiving
+//!
+//! The owner archives a project, for good. It keeps its members and who
+//! can read it, and takes no invitation, no removal and no change of
+//! roles. Its members may leave, the owner too. A project that is not
+//! archived has an owner.
 //!
 //! # Deleted accounts
 //!
@@ -55,7 +69,7 @@
 //! received go. The invitations it sent stay, with no inviter. A
 //! project with no member left goes. When the owner goes and others
 //! remain, the longest-serving admin becomes the owner; with no admin
-//! the project stays without an owner.
+//! the project is archived.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -82,6 +96,7 @@
 mod error;
 mod export;
 mod invitations;
+mod members;
 mod routes;
 mod store;
 mod text;
@@ -94,7 +109,8 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 pub use error::Code;
 pub use routes::{
     CreateProjectInput, ProjectAcceptView, ProjectEntry, ProjectInvitation, ProjectInvitationPage,
-    ProjectInviteInput, ProjectMemberEntry, ProjectMemberPage, ProjectPage, ProjectViewResponse,
+    ProjectInviteInput, ProjectMemberEntry, ProjectMemberPage, ProjectPage, ProjectSetRoleInput,
+    ProjectViewResponse,
 };
 
 /// The projects module.
@@ -129,6 +145,11 @@ impl Module for Projects {
                 3,
                 "index of the member list",
                 include_str!("../migrations/0003_members_by_joining.sql"),
+            ),
+            Migration::new(
+                4,
+                "archiving",
+                include_str!("../migrations/0004_archiving.sql"),
             ),
         ]
     }

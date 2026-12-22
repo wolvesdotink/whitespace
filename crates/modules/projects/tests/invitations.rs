@@ -4,20 +4,10 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{Site, TestBlockCheck, TestStanding, account, hex};
+use common::{Site, TestBlockCheck, TestStanding, account, hex, member};
 use sqlx::PgPool;
-use ws_protocol::AccountId;
 
 const NOWHERE: &str = "ffffffffffffffffffffffffffffffff";
-
-/// The role of `who`, as the page of `project` shows it to them.
-async fn role(site: &Site, who: AccountId, project: &str) -> String {
-    let reply = site.ask("GET", who, &format!("/{project}")).await;
-    reply.assert_status(StatusCode::OK)["role"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
 
 #[sqlx::test]
 async fn who_may_invite_whom_with_which_role(pool: PgPool) {
@@ -225,6 +215,25 @@ async fn a_stranger_learns_nothing(pool: PgPool) {
             assert_eq!(ask(path).await, real, "{method} {path}");
         }
     }
+    let ask = async |project: &str| {
+        let replies = async {
+            [
+                site.set_role(3, project, 1, "admin").await,
+                site.ask("POST", stranger, &format!("/{project}/archive"))
+                    .await,
+                site.ask("DELETE", stranger, &member(project, 1)).await,
+                site.ask("POST", stranger, &format!("/{project}/leave"))
+                    .await,
+            ]
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(20), replies)
+            .await
+            .expect("a stranger waits for the project's lock")
+    };
+    let real = ask(&project).await;
+    let statuses = real.each_ref().map(|reply| reply.status.as_u16());
+    assert_eq!(statuses, [404, 404, 204, 204]);
+    assert_eq!(ask(NOWHERE).await, real);
     let nowhere = site.ask("GET", stranger, &format!("/{NOWHERE}")).await;
     for who in [stranger, bob] {
         for list in ["", "/members", "/invitations"] {
@@ -338,7 +347,7 @@ async fn pages_hold_every_row_once(pool: PgPool) {
 
 /// An invitation with a block between the reader and its inviter is not on
 /// the reader's list and cannot be accepted. Neither the length of a page
-/// nor its cursor tells of it. The project still sees it.
+/// nor its cursor nor the export tells of it. The project still sees it.
 #[sqlx::test]
 async fn a_page_of_project_invitations_does_not_tell_of_a_block(pool: PgPool) {
     let site = Site::start(pool).await;
@@ -358,6 +367,14 @@ async fn a_page_of_project_invitations_does_not_tell_of_a_block(pool: PgPool) {
         .follow(reader, "/invitations", "invitations", "invited_by")
         .await;
     assert_eq!(shown, [35, 30].map(|s| hex(account(s).as_bytes())));
+    let mut exported: Vec<String> = site
+        .export(reader)
+        .await
+        .iter()
+        .map(|record| record["data"]["invited_by"].as_str().unwrap().to_owned())
+        .collect();
+    exported.sort();
+    assert_eq!(exported, [30, 35].map(|s| hex(account(s).as_bytes())));
 
     let hidden = &paths[1];
     let reply = site.ask("POST", reader, &format!("{hidden}/accept")).await;
@@ -381,11 +398,18 @@ async fn a_deleted_caller_gets_410_on_every_route(pool: PgPool) {
             ("GET", format!("/{project}/members")),
             ("POST", format!("{path}/accept")),
             ("DELETE", path.clone()),
+            ("DELETE", member(&project, 1)),
+            ("POST", format!("/{project}/leave")),
+            ("POST", format!("/{project}/archive")),
         ] {
             let reply = site.ask(method, gone, &path).await;
             assert_eq!(reply.status, StatusCode::GONE, "{method} {path}");
         }
         let reply = site.invite(gone, &project, account(3), "admin").await;
+        reply.assert_refused(StatusCode::GONE, "account_deleted");
+        let path = member(&project, 1);
+        let role = serde_json::json!({"role": "admin"});
+        let reply = site.tell("PUT", gone, &path, role).await;
         reply.assert_refused(StatusCode::GONE, "account_deleted");
     }
 }
@@ -435,7 +459,7 @@ async fn an_invitation_outlives_its_inviter_and_not_the_invited(pool: PgPool) {
 
 /// When the owner's account goes, the admin who joined first becomes the
 /// owner. When an admin's goes, the owner stays the owner. With no admin
-/// left the project stays, without an owner.
+/// left the project is archived, and who could read it still can.
 #[sqlx::test]
 async fn the_longest_serving_admin_follows_the_owner(pool: PgPool) {
     let site = Site::start(pool).await;
@@ -451,14 +475,21 @@ async fn the_longest_serving_admin_follows_the_owner(pool: PgPool) {
             .unwrap();
     }
     site.erase(1).await;
-    assert_eq!(role(&site, account(3), &project).await, "owner");
-    assert_eq!(role(&site, account(2), &project).await, "admin");
+    assert_eq!(site.role(3, &project).await, "owner");
+    assert_eq!(site.role(2, &project).await, "admin");
     site.erase(5).await;
-    assert_eq!(role(&site, account(2), &project).await, "admin");
+    assert_eq!(site.role(2, &project).await, "admin");
     site.erase(3).await;
-    assert_eq!(role(&site, account(2), &project).await, "owner");
+    assert_eq!(site.role(2, &project).await, "owner");
+    let bob = site.person(6).await;
+    let path = site.invited(account(2), &project, bob, "admin").await;
     site.erase(2).await;
-    assert_eq!(role(&site, account(4), &project).await, "contributor");
+    let page = site.ask("GET", account(4), &format!("/{project}")).await;
+    assert_eq!(page.body["role"], "contributor");
+    assert!(page.body["archived_at"].is_i64(), "{:#}", page.body);
+    // Nobody becomes a member of an archived project.
+    let reply = site.ask("POST", bob, &format!("{path}/accept")).await;
+    reply.assert_refused(StatusCode::NOT_FOUND, "invitation_not_found");
     site.erase(4).await;
     assert_eq!(
         site.count("SELECT count(*) FROM projects.projects").await,

@@ -275,6 +275,25 @@ pub trait BlockCheck: Any + Send + Sync + 'static {
     }
 }
 
+/// `rows` without those whose `other` account blocks `account` or is
+/// blocked by it, for a list that must not tell of a block. A row that
+/// names no other account stays.
+pub async fn without_blocked<T>(
+    conn: &mut PgConnection,
+    blocks: &dyn BlockCheck,
+    account: &AccountId,
+    mut rows: Vec<T>,
+    other: impl Fn(&T) -> Option<AccountId>,
+) -> Result<Vec<T>, LookupError> {
+    let others: Vec<AccountId> = rows.iter().filter_map(&other).collect();
+    if others.is_empty() {
+        return Ok(rows);
+    }
+    let blocked = blocks.blocked_among(conn, account, &others).await?;
+    rows.retain(|row| other(row).is_none_or(|other| !blocked.contains(&other)));
+    Ok(rows)
+}
+
 /// What the hub recorded when it accepted a media manifest (section 8 of
 /// `docs/protocol/storage.md`).
 #[derive(Debug, Clone, PartialEq, Eq)]
