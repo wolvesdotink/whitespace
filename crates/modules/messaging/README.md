@@ -90,7 +90,7 @@ The handlers of a deletion and of a revocation run after it committed. They take
 
 Somebody who reads the database sees which device of which account is in which group, which two accounts share a direct chat, the epoch of a group, and for each queue what waits in it, for which group, how large it is and when the hub received it. A commit names its sender in clear. This is what section 3 of the protocol admits. No table says when a device fetched or acknowledged.
 
-A welcome holds the tree of its epoch, up to 1.5 MB, which names every account in the group.
+A welcome holds the tree of its epoch, at most 2 MiB and measured at 1.5 MB for 100 members, which names every account in the group.
 
 A message goes with the last entry that points to it: when every device acknowledged it, after 30 days, or, for a welcome, when a later commit overtakes it. What remains of a queue is how many entries it ever had, because its numbers must not start again.
 
@@ -110,7 +110,7 @@ A group in which no device is left that can commit, because each is revoked or i
 
 ## Export
 
-The `messaging` section of the account export lists each group that has a device of the account, revoked ones included: the group id, the key ids of these devices and the other accounts, without deleted ones. It leaves out key packages, which are public keys for others to fetch, the state of the groups, and the queues, whose entries are encrypted for the device that fetches them.
+The `messaging` section of the account export lists each group that has a device of the account, revoked ones included: the group id, the key ids of these devices and the other accounts, without deleted ones. It names no other account in a group where each of these devices is revoked or fell behind, because the person can no longer see who joins it. It leaves out key packages, which are public keys for others to fetch, the state of the groups, and the queues, whose entries are encrypted for the device that fetches them.
 
 ## Decisions
 
@@ -119,11 +119,11 @@ The `messaging` section of the account export lists each group that has a device
 - **The membership of a revoked device stays, marked, until a commit removes its leaf.** If the account is deleted next, the directory answers nothing about the key, and only the notice of the deletion lets the members remove the leaf. Rejected: removing the membership, after which the deletion finds no group to tell.
 - **A leave goes to every other device in the group, also of accounts that left before.** A commit names the proposals it carries out by their hash, so whoever processes it needs them all. Rejected: leaving out accounts that left, which then could not process the commit that removes them.
 - **A device that did not fetch a notice for 30 days fell behind in the group.** Rejected: dropping the notice in silence, which leaves the device sending to a revoked one.
-- **The stored group is a column of its row, kept out of line.** It is up to 1.5 MB, and Postgres reads such a column only for a statement that names it. Only the load of a commit does; the queue routes do not touch the table. Rejected: a table of its own, which is the same storage and one more join, and object storage, which cannot change in the transaction that takes the commit.
+- **The stored group is a column of its row, kept out of line.** It is about 1.5 MB at 100 members, and Postgres reads such a column only for a statement that names it. Only the load of a commit does; the queue routes do not touch the table. Rejected: a table of its own, which is the same storage and one more join, and object storage, which cannot change in the transaction that takes the commit.
 - **A commit is checked without a lock and stored only if the group is still at the revision it was checked at.** The loser of two commits did its work for nothing. Rejected: parsing under the lock of the group, which makes each queue the commit touches wait for a check of tens of milliseconds.
 - **What several devices get is stored once, and each queue points to it.** Rejected: a copy for each device, which writes a commit of 1 MiB up to 100 times.
 - **The tree of an epoch is a column of the welcome that leads to it.** So it is there as long as a device can need it, and goes with the last such device. Rejected: a table of trees by group and epoch, with a rule of its own for when a tree goes.
-- **The tree travels in JSON as base64url, as every MLS message here.** At 100 leaves it is 2.0 MB instead of 1.5, once for each group a device joins. Rejected: the bare bytes, which need a new kind of answer in the client.
+- **The tree travels in JSON as base64url, as every MLS message here.** At 100 leaves it is about 2 MB instead of 1.5, once for each group a device joins. Rejected: the bare bytes, which need a new kind of answer in the client.
 - **An acknowledgement covers every entry up to its number.** A device processes its queue in order, so it never has a gap to report. Rejected: a list of numbers, which leaves holes the hub has to keep.
 - **A device falls behind in one group, not as a whole.** The mark sits with its membership, stays until a commit adds the device again, and stops the entries of that group, which it could not decrypt. Rejected: a mark that the next fetch clears, which a lost answer would lose.
 - **A device that a commit removes and adds again gets the welcome alone.** Rejected: the commit as well, which it cannot process.

@@ -965,6 +965,16 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         }
     }
 
+    // Nobody is named in a group that no device of the account follows.
+    sqlx::query("UPDATE messaging.members SET fell_behind = TRUE WHERE account = $1")
+        .bind(&gone.account.as_bytes()[..])
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let (_, bundle) = setup.export(gone).await;
+    let bundle = String::from_utf8(bundle.unwrap_or_default()).unwrap_or_default();
+    assert!(bundle.contains("\"other_accounts\":[]"), "{bundle}");
+
     // The other account's export names it no more once it is deleted, also
     // before the event of the deletion arrives.
     let body = deletion_body(&setup, gone);

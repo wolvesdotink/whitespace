@@ -21,6 +21,9 @@ use crate::store::{self, Tx};
 /// it is smaller than a key package.
 const MAX_SINGLE_LEAF_SIZE: usize = store::MAX_KEY_PACKAGE_SIZE;
 
+/// Largest tree a device that joins has to fetch (messaging section 13.2).
+const MAX_TREE_LEN: usize = 2 << 20;
+
 /// A group id, 32 bytes that the creating device chose.
 pub type GroupId = [u8; 32];
 
@@ -136,6 +139,13 @@ async fn check(
         let kept = |id| devices.iter().any(|device| device.key_id == id);
         let removed = change.removed.iter().map(|device| device.key_id);
         let accounts: BTreeSet<_> = devices.iter().map(|device| device.account).collect();
+        let tree = match change.added[..] {
+            [] => None,
+            _ => Some(next.tree()?),
+        };
+        if tree.as_ref().is_some_and(|tree| tree.len() > MAX_TREE_LEN) {
+            return Err(HubError::OverLimit);
+        }
         Ok(Checked {
             group: next
                 .group_id()
@@ -148,10 +158,7 @@ async fn check(
                 .filter(|id| !kept(*id))
                 .map(|id| id.as_bytes().to_vec())
                 .collect(),
-            tree: match change.added[..] {
-                [] => None,
-                _ => Some(next.tree()?),
-            },
+            tree,
             change,
             sent,
         })
@@ -313,13 +320,14 @@ pub async fn leave(
         let statement = sqlx::query(statement).bind(&group[..]).bind(value);
         statement.execute(&mut *tx).await?;
     }
-    let to = queues::recipients(&mut tx, &group, &[device.as_bytes().to_vec()]).await?;
-    let mut ids = Vec::with_capacity(proposals.len());
-    for proposal in &proposals {
-        ids.push(queues::put(&mut tx, &group, EntryKind::Leave, proposal, None, &to).await?);
+    if !drop_abandoned(&mut tx, &group).await? {
+        let to = queues::recipients(&mut tx, &group, &[device.as_bytes().to_vec()]).await?;
+        let mut ids = Vec::with_capacity(proposals.len());
+        for proposal in &proposals {
+            ids.push(queues::put(&mut tx, &group, EntryKind::Leave, proposal, None, &to).await?);
+        }
+        queues::stamp(&mut tx, store::directory(state)?, &ids).await?;
     }
-    drop_abandoned(&mut tx, &group).await?;
-    queues::stamp(&mut tx, store::directory(state)?, &ids).await?;
     Ok(tx.commit().await?)
 }
 
@@ -422,7 +430,7 @@ pub async fn end_delivery(
     let key = device.map(|device| &device.as_bytes()[..]);
     let groups: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT group_id FROM messaging.members \
-         WHERE account = $1 AND ($2::bytea IS NULL OR device_key_id = $2) \
+         WHERE account = $1 AND ($2::bytea IS NULL OR (device_key_id = $2 AND NOT revoked)) \
          UNION SELECT group_id FROM messaging.groups WHERE $2 IS NULL AND direct @> ARRAY[$1]",
     )
     .bind(id)
@@ -465,10 +473,9 @@ pub async fn end_delivery(
             }
         };
         let ended = sqlx::query(end).bind(&group).bind(named).execute(&mut *tx);
-        if ended.await?.rows_affected() > 0 {
+        if ended.await?.rows_affected() > 0 && !drop_abandoned(&mut tx, &group).await? {
             let to = queues::recipients(&mut tx, &group, &[]).await?;
             let notice = queues::put(&mut tx, &group, kind, named, None, &to).await?;
-            drop_abandoned(&mut tx, &group).await?;
             queues::stamp(&mut tx, store::directory(state)?, &[notice]).await?;
         }
         tx.commit().await?;
@@ -476,9 +483,10 @@ pub async fn end_delivery(
     queues::end(state, account, device).await
 }
 
-/// Deletes `group` if no device in it can commit any more.
-async fn drop_abandoned(conn: &mut PgConnection, group: &[u8]) -> Result<(), sqlx::Error> {
-    sqlx::query(
+/// Deletes `group` if no device in it can commit any more, and tells whether
+/// it did. Then nobody can act on another entry, so the caller queues none.
+async fn drop_abandoned(conn: &mut PgConnection, group: &[u8]) -> Result<bool, sqlx::Error> {
+    let dropped = sqlx::query(
         "DELETE FROM messaging.groups g WHERE group_id = $1 AND NOT EXISTS \
          (SELECT 1 FROM messaging.members m \
           WHERE m.group_id = g.group_id AND NOT revoked AND NOT leaving)",
@@ -486,5 +494,5 @@ async fn drop_abandoned(conn: &mut PgConnection, group: &[u8]) -> Result<(), sql
     .bind(group)
     .execute(conn)
     .await?;
-    Ok(())
+    Ok(dropped.rows_affected() > 0)
 }

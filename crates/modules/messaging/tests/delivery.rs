@@ -616,4 +616,16 @@ async fn an_account_leaves_with_all_its_devices(pool: PgPool) {
     let last = leave(&site, &alice, 7, &left).await;
     last.assert(StatusCode::NO_CONTENT);
     assert_eq!(site.number(GROUPS).await, 0);
+
+    // It also goes with the last account that is deleted, and then one that
+    // left before hears no more of it.
+    let [mut carol, mut dave] = [3, 4].map(|n| site.device(account(n)));
+    group(&site, &mut carol, 8, &mut [&mut dave]).await;
+    let left = leaving(&mut dave, &[1]);
+    let left = leave(&site, &dave, 8, &left).await;
+    left.assert(StatusCode::NO_CONTENT);
+    site.others.world().deleted.insert(account(3));
+    site.deliver(&AccountDeleted::new(&account(3))).await;
+    assert_eq!(site.number(GROUPS).await, 0);
+    assert_eq!(notices(&site, &dave).await, []);
 }

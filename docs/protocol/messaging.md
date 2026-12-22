@@ -1,6 +1,6 @@
 # Whitespace messaging protocol, version 1
 
-Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, verifies credentials, and keeps a device's MLS state sealed at rest. `crates/modules/messaging` stores key packages on the hub, with publishing, fetching, deletion, the last-resort package and the seven checks of section 6.1. `ws_mls::HubGroup` decides what the hub accepts for a group, and the module takes new groups and commits and puts them into the queue of each device. It carries no application messages and serves no tree yet.
+Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, verifies credentials, and keeps a device's MLS state sealed at rest. `crates/modules/messaging` stores key packages on the hub, with publishing, fetching, deletion, the last-resort package and the seven checks of section 6.1. `ws_mls::HubGroup` decides what the hub accepts for a group, and the module takes new groups and commits and puts them into the queue of each device. It carries no application messages yet.
 
 This document defines how devices exchange end-to-end encrypted messages through the hub: the MLS groups that carry conversations, the keys and credentials that bind MLS to the identity protocol, the delivery of ciphertext, the plaintext format inside application messages, encrypted attachments, backups and reporting abuse. It is written so that anyone can build a client or a hub from this text alone, under any licence, without our code.
 
@@ -425,7 +425,7 @@ The device that creates a group uploads the tree of epoch 0, which is its own le
 
 The hub keeps the tree of an epoch while a welcome of that epoch waits: not acknowledged, not expired (section 8.5), and not overtaken. A later commit that removes the welcomed device, or a later welcome for it into the same group, ends the wait, and the hub drops the old welcome. So a group never keeps more trees than it has leaves, however often a member adds and removes the same device.
 
-The joiner names the welcome by its number in the queue, fetches the tree of the welcome's epoch and compares its hash with the one in the welcome's group info (RFC 9420, section 7.8) before it acknowledges the welcome. Another hash: `tree_hash_mismatch`. At 100 leaves the tree is 1,493,535 bytes (decision 0002, answer 6), within the limit of 2 MiB.
+The joiner names the welcome by its number in the queue, fetches the tree of the welcome's epoch and compares its hash with the one in the welcome's group info (RFC 9420, section 7.8) before it acknowledges the welcome. Another hash: `tree_hash_mismatch`. At 100 leaves the tree is 1,493,535 bytes (decision 0002, answer 6), within the limit of 2 MiB for the bytes of the tree. The hub refuses a commit that adds a device to a larger one with `over_limit`.
 
 ### 8.7 What the hub checks on a message
 
@@ -717,7 +717,7 @@ The statement of reasons of moderation section 6, which never says who reported.
 | MLS welcome | 256 KiB, without the tree (section 8.6) |
 | MLS proposal to leave (section 7.8) | 32 KiB |
 | Group info and tree of epoch 0 (section 8.6) | 25 KiB each, as a key package |
-| Ratchet tree fetch | 2 MiB (section 8.6) |
+| Ratchet tree fetch | 2 MiB of tree, before base64url (section 8.6) |
 | Plaintext text message | 10000 bytes of UTF-8, 2000 grapheme clusters |
 | Attachment blob (encrypted) | 100 MiB |
 | Queue per device | 10000 messages, or 100 MiB of ciphertext, whichever is reached first |

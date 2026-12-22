@@ -9,7 +9,9 @@ use ws_protocol::AccountId;
 
 /// Writes each group that has a device of the account, in the order of the
 /// ids: the account's devices in it and the other accounts, without those
-/// the hub deleted. The README says what the export leaves out.
+/// the hub deleted. It names none in a group that no device of the account
+/// follows any more, because the person cannot see who joined since. The
+/// README says what the export leaves out.
 pub(crate) struct MessagingExport;
 
 /// Groups read at once.
@@ -28,7 +30,10 @@ async fn write(
         let page: Vec<Row> = sqlx::query_as(
             "SELECT group_id, \
                  array_agg(device_key_id ORDER BY device_key_id) FILTER (WHERE account = $1), \
-                 coalesce(array_agg(DISTINCT account) FILTER (WHERE account <> $1), '{}') \
+                 coalesce(array_agg(DISTINCT account ORDER BY account) FILTER ( \
+                     WHERE account <> $1 AND group_id IN ( \
+                         SELECT group_id FROM messaging.members \
+                         WHERE account = $1 AND NOT fell_behind AND NOT revoked)), '{}') \
              FROM messaging.members WHERE group_id IN ( \
                  SELECT DISTINCT group_id FROM messaging.members \
                  WHERE account = $1 AND group_id > $2 ORDER BY group_id LIMIT $3) \

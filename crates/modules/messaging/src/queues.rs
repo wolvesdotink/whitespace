@@ -222,7 +222,7 @@ pub async fn read(
     let (mut tx, _) = store::begin(state, &[account]).await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT number, kind, group_id, data, received_at FROM (
-             SELECT e.number, m.*,
+             SELECT e.number, m.kind, m.group_id, m.data, m.received_at,
                  sum(octet_length(m.data)) OVER (ORDER BY e.number) - octet_length(m.data) AS before
              FROM messaging.entries e JOIN messaging.messages m ON m.id = e.message_id
              WHERE e.device_key_id = $1 ORDER BY e.number LIMIT $2
