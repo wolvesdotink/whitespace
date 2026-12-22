@@ -215,7 +215,7 @@
   "readers.limitCollected": "Was schon gesammelt wurde, bleibt gesammelt.",
   "readers.limitOpenPage": "Eine Seite, die jemand schon offen hat, kann es zeigen, bis sie neu geladen wird.",
   "readers.limitPhoto": "Wer die Adresse eines Fotos hat, kann es ohne Konto öffnen.",
-  "readers.limitLink": "Ein Link zu deinem Profil oder zu einem Beitrag verrät weiter, dass es sie gibt.",
+  "readers.limitLink": "Links zu deinem Profil oder zu Beiträgen verraten weiter, dass es sie gibt.",
   "account.deviceTitle": "Dieses Gerät",
   "account.dataTitle": "Deine Daten",
   "account.dataBody": "Hol dir eine Kopie deiner Daten bei Whitespace, oder lösch dein Konto endgültig.",
