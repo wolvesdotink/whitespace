@@ -11,9 +11,12 @@ The crate docs (`cargo doc -p ws-profiles --open`) hold the full rules. This fil
 | `PUT /profiles/me` | yes | 201 created, 200 replaced or unchanged, 400, 401, 409, 410, 413, 422 |
 | `GET /profiles/me` | yes | 200, 400, 401, 404 |
 | `DELETE /profiles/me` | yes | 204, 400, 401, 404, 410 |
-| `GET /profiles/{handle}` | no | 200, 404 |
-| `GET /profiles/by-account/{account}` | no | 200, 400, 404 |
-| `GET /profiles/search` | no | 200, 400 |
+| `GET /profiles/{handle}` | no | 200, 401, 404 |
+| `GET /profiles/{handle}/account` | no | 200, 404 |
+| `GET /profiles/by-account/{account}` | no | 200, 400, 401, 404 |
+| `GET /profiles/search` | no | 200, 400, 401 |
+
+The reads of a profile and the search take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a profile answers 401 `sign_in_required` and the search leaves it out. `GET /profiles/{handle}/account` answers only the account id, whatever the account chose.
 
 Rate limit classes of `ws-api`: `PUT` and `DELETE /profiles/me` are `profile_write`, limited per client before the signature is checked and per account after it verified, which slows each account that probes which handles are taken or held. `GET /profiles/me` is `account_read`. The public lookups are `handle_lookup`, limited per client, which slows one address that walks the handle space but cannot stop probing spread across many addresses. The search is `profile_search`, a fifth of `handle_lookup`'s budget, because a search runs three statements and a common word sorts every match. Like the view limit in the plan, the limiter keeps its state in memory and never writes a client address to disk. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 

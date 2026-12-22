@@ -24,7 +24,7 @@ use crate::{Role, log, parse_staff_key};
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(LimitClass::Staff, routes!(me)))
-        .routes(limited(LimitClass::Staff, routes!(reading_pass)))
+        .routes(limited(LimitClass::Staff, routes!(staff_reading_pass)))
         .routes(limited(LimitClass::Staff, routes!(members, enrol)))
         .routes(limited(LimitClass::Staff, routes!(revoke_member)))
         .routes(limited(LimitClass::Staff, routes!(set_roles)))
@@ -245,7 +245,7 @@ async fn me(
         (status = 403, description = "`missing_permission`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
-async fn reading_pass(
+async fn staff_reading_pass(
     State(state): State<AppState>,
     _staff: StaffRequest<require::Moderate>,
 ) -> Result<Json<ReadingPass>, Problem> {

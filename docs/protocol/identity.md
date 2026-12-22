@@ -229,7 +229,7 @@ Rejected alternative: every device that signs in keeps the root key, and could t
 The new device has the phrase and the account's handle, from the account holder, and the hub root key, from the app. It MUST do this in order:
 
 1. Read the phrase (section 6.1). On an error it sends nothing.
-2. Ask the hub for the account id of the handle, and for the account's root key statement with the hub key certificates.
+2. Ask the hub for the account id of the handle, which it answers also for an account that shows its profile only to people who are signed in, and for the account's root key statement with the hub key certificates.
 3. Verify the statement for that account id with the hub root key, as directory section 11.4 says, and compare the root key it names with the phrase's root key. If the statement does not verify, or names another key, the device stops. Until here it has sent nothing that depends on the phrase.
 4. Make a device key, certify it with the root key (section 8), store the device key with the certificate, and wipe the root key (section 6.2).
 5. Send the enrolment request (section 10.8). If no answer comes, it sends the same certificate again under a new signature, so that one sign-in never leaves two device keys at the hub.

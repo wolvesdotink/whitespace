@@ -37,6 +37,15 @@ pub const READING_PASS_HEADER: &str = "whitespace-reading-pass";
 /// `#[utoipa::path]`, and the API server defines it.
 pub const READING_PASS_SECURITY_SCHEME: &str = "whitespace_reading_pass";
 
+/// What a direct read documents for its 401.
+pub const SIGN_IN_REQUIRED: &str = "`sign_in_required`: the account shows this only to people who \
+     are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading \
+     pass ended or is not one of this hub.";
+
+/// What a list that leaves closed accounts out documents for its 401.
+pub const READING_PASS_REFUSED: &str =
+    "`reading_pass_refused`: the reading pass ended or is not one of this hub.";
+
 /// The authentication scheme in `WWW-Authenticate` of a 401 that a reading
 /// pass, or a fresh one, resolves.
 const AUTH_SCHEME: &str = "Whitespace-Reading-Pass";
@@ -86,6 +95,11 @@ impl Reader {
     /// shares its read with an unsigned one.
     pub fn signed_in() -> Self {
         Self(None)
+    }
+
+    /// Whether this reader may get everything an account published.
+    pub fn is_signed_in(&self) -> bool {
+        self.0.is_none()
     }
 
     /// The accounts of `accounts` whose content this reader may not get.

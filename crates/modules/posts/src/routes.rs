@@ -827,14 +827,7 @@ async fn put_post(
             body = Problem,
             content_type = "application/problem+json",
         ),
-        (
-            status = 401,
-            description = "`sign_in_required`: the account shows the post only to people who are signed in, \
-                           and the request carries no reading pass. `reading_pass_refused`: the reading pass \
-                           ended or is not one of this hub.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
+        (status = 401, description = ws_core::SIGN_IN_REQUIRED, body = Problem, content_type = "application/problem+json"),
         (
             status = 404,
             description = "`post_not_found`: the hub serves no post with this id.",
@@ -1126,14 +1119,7 @@ async fn delete_post(
             body = Problem,
             content_type = "application/problem+json",
         ),
-        (
-            status = 401,
-            description = "`sign_in_required`: the account shows its posts only to people who are signed in, \
-                           and the request carries no reading pass. `reading_pass_refused`: the reading pass \
-                           ended or is not one of this hub.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
+        (status = 401, description = ws_core::SIGN_IN_REQUIRED, body = Problem, content_type = "application/problem+json"),
         (
             status = 500,
             description = "Internal error. The hub also answers 500 when a recorded device \
@@ -1232,13 +1218,7 @@ async fn list_account_posts(
             body = Problem,
             content_type = "application/problem+json",
         ),
-        (
-            status = 401,
-            description = "`reading_pass_refused`: the reading pass \
-                           ended or is not one of this hub.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
+        (status = 401, description = ws_core::READING_PASS_REFUSED, body = Problem, content_type = "application/problem+json"),
         (
             status = 500,
             description = "Internal error.",

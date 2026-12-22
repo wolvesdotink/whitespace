@@ -149,13 +149,7 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
             content_type = "application/problem+json",
             headers(("Cache-Control" = String, description = "`public, max-age=60`")),
         ),
-        (
-            status = 401,
-            description = "`reading_pass_refused`: the reading pass \
-                           ended or is not one of this hub.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
+        (status = 401, description = ws_core::READING_PASS_REFUSED, body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(super) async fn search_profiles(

@@ -199,8 +199,8 @@ pub use page::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, pag
 pub use posts::PostDeleted;
 pub use problem::{PROBLEM_JSON, Problem};
 pub use reading::{
-    READING_PASS_HEADER, READING_PASS_SECURITY_SCHEME, Reader, ReadingAccess, ReadingPass,
-    sign_in_required,
+    READING_PASS_HEADER, READING_PASS_REFUSED, READING_PASS_SECURITY_SCHEME, Reader, ReadingAccess,
+    ReadingPass, SIGN_IN_REQUIRED, sign_in_required,
 };
 pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{

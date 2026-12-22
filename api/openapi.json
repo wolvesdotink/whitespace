@@ -72,7 +72,7 @@
             }
           },
           "401": {
-            "description": "`sign_in_required`: the post's account shows it, and so the comments under it, only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9049,7 +9049,7 @@
             }
           },
           "401": {
-            "description": "`sign_in_required`: the account shows its posts only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9520,7 +9520,7 @@
             }
           },
           "401": {
-            "description": "`sign_in_required`: the account shows the post only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9882,7 +9882,7 @@
             }
           },
           "401": {
-            "description": "`sign_in_required`: the account shows its profile only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10352,7 +10352,7 @@
             }
           },
           "401": {
-            "description": "`sign_in_required`: the account shows its profile only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10396,6 +10396,60 @@
             "whitespace_reading_pass": []
           }
         ],
+        "x-whitespace-limit-class": "handle_lookup"
+      }
+    },
+    "/profiles/{handle}/account": {
+      "get": {
+        "tags": [
+          "profiles"
+        ],
+        "summary": "Read which account has a handle.",
+        "description": "Public, no signature. A device that signs in with a recovery phrase\nfinds its account here before it has a key to sign with, so the route\nalso answers for an account that shows its profile only to people who\nare signed in. It returns nothing of the profile, and answers 404 as\n`GET /profiles/{handle}` does.",
+        "operationId": "account_of",
+        "parameters": [
+          {
+            "name": "handle",
+            "in": "path",
+            "description": "The handle, in any case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandleAccount"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`profile_not_found`: no profile has this handle.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
         "x-whitespace-limit-class": "handle_lookup"
       }
     },
@@ -14037,7 +14091,7 @@
         ],
         "summary": "A reading pass, as `GET /identity/reading-pass` gives an account.\nRequires `moderate`.",
         "description": "A moderator reads the post of a case through the public route, and\nstaff have no account that could fetch a pass.",
-        "operationId": "reading_pass",
+        "operationId": "staff_reading_pass",
         "responses": {
           "200": {
             "description": "The pass of this hour.",
@@ -14214,7 +14268,7 @@
             }
           },
           "401": {
-            "description": "`sign_in_required`: the account shows its stories only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16734,6 +16788,19 @@
           "group_id": {
             "type": "string",
             "description": "The group id, 64 hex digits."
+          }
+        }
+      },
+      "HandleAccount": {
+        "type": "object",
+        "description": "The account that has a handle.",
+        "required": [
+          "account"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account id, 32 lowercase hex digits."
           }
         }
       },

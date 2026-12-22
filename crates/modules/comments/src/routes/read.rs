@@ -343,14 +343,7 @@ pub(super) async fn list_mine(
             body = Problem,
             content_type = "application/problem+json",
         ),
-        (
-            status = 401,
-            description = "`sign_in_required`: the post's account shows it, and so the comments under it, only to people who are signed in, \
-                           and the request carries no reading pass. `reading_pass_refused`: the reading pass \
-                           ended or is not one of this hub.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
+        (status = 401, description = ws_core::SIGN_IN_REQUIRED, body = Problem, content_type = "application/problem+json"),
         (
             status = 404,
             description = "`post_not_found`: the hub serves no post with this id: it never \

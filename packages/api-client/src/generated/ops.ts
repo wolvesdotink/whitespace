@@ -515,7 +515,8 @@ export interface operations {
 
 /**
  * For each path and method of the spec: whether the operation needs a
- * `Whitespace-Signature` header, and which success statuses carry a JSON body.
+ * `Whitespace-Signature` header, whether it takes a reading pass, and which
+ * success statuses carry a JSON body.
  */
 export const opsOperationTable = {
   "/ops/servers": {

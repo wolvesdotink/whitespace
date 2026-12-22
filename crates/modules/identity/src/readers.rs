@@ -15,6 +15,9 @@ use crate::error::Failure;
 use crate::routes::{Shared, missing_account};
 use crate::store;
 
+const REFUSED: &str = "The request is not signed, or the signature was refused.";
+const DELETED: &str = "`account_deleted`: the hub deleted the caller's account.";
+
 /// Who may read what an account publishes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -50,18 +53,8 @@ fn setting(signed_in_only: bool) -> Json<ReadersSetting> {
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The setting.", body = ReadersSetting),
-        (
-            status = 401,
-            description = "The request is not signed, or the signature was refused.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-        (
-            status = 410,
-            description = "`account_deleted`: the hub deleted the caller's account.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
+        (status = 401, description = REFUSED, body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = DELETED, body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn get_readers(
@@ -99,18 +92,8 @@ pub(crate) async fn get_readers(
             body = Problem,
             content_type = "application/problem+json",
         ),
-        (
-            status = 401,
-            description = "The request is not signed, or the signature was refused.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-        (
-            status = 410,
-            description = "`account_deleted`: the hub deleted the caller's account.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
+        (status = 401, description = REFUSED, body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = DELETED, body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn put_readers(
@@ -143,12 +126,7 @@ pub(crate) async fn put_readers(
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The pass of this hour.", body = ReadingPass),
-        (
-            status = 401,
-            description = "The request is not signed, or the signature was refused.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
+        (status = 401, description = REFUSED, body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn reading_pass(

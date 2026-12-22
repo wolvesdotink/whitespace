@@ -67,6 +67,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .layer(map_response(private_cache));
     let public = OpenApiRouter::default()
         .routes(limited(LimitClass::HandleLookup, routes!(by_handle)))
+        .routes(limited(LimitClass::HandleLookup, routes!(account_of)))
         .routes(limited(LimitClass::HandleLookup, routes!(by_account)))
         .routes(limited(
             LimitClass::ProfileSearch,
@@ -508,14 +509,7 @@ async fn delete_own(
             body = ProfileView,
             headers(("Cache-Control" = String, description = "`public, no-cache`")),
         ),
-        (
-            status = 401,
-            description = "`sign_in_required`: the account shows its profile only to people who are signed in, \
-                           and the request carries no reading pass. `reading_pass_refused`: the reading pass \
-                           ended or is not one of this hub.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
+        (status = 401, description = ws_core::SIGN_IN_REQUIRED, body = Problem, content_type = "application/problem+json"),
         (
             status = 404,
             description = "`profile_not_found`: no profile has this handle.",
@@ -538,6 +532,41 @@ async fn by_handle(
         .await?
         .map(|profile| Json(profile_view(profile)))
         .ok_or_else(Failure::not_found)
+}
+
+/// The account that has a handle.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HandleAccount {
+    /// The account id, 32 lowercase hex digits.
+    pub account: String,
+}
+
+/// Read which account has a handle.
+///
+/// Public, no signature. A device that signs in with a recovery phrase
+/// finds its account here before it has a key to sign with, so the route
+/// also answers for an account that shows its profile only to people who
+/// are signed in. It returns nothing of the profile, and answers 404 as
+/// `GET /profiles/{handle}` does.
+#[utoipa::path(
+    get,
+    path = "/{handle}/account",
+    tag = "profiles",
+    params(("handle" = String, Path, description = "The handle, in any case.")),
+    responses(
+        (status = 200, description = "The account.", body = HandleAccount),
+        (status = 404, description = "`profile_not_found`: no profile has this handle.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn account_of(
+    State(state): State<AppState>,
+    handle: PathParam,
+) -> Result<Json<HandleAccount>, Failure> {
+    let anyone = Reader::signed_in();
+    let Json(profile) = by_handle(State(state), anyone, handle).await?;
+    Ok(Json(HandleAccount {
+        account: profile.account,
+    }))
 }
 
 /// Read a profile by account.
@@ -563,14 +592,7 @@ async fn by_handle(
             content_type = "application/problem+json",
             headers(("Cache-Control" = String, description = "`public, max-age=60`")),
         ),
-        (
-            status = 401,
-            description = "`sign_in_required`: the account shows its profile only to people who are signed in, \
-                           and the request carries no reading pass. `reading_pass_refused`: the reading pass \
-                           ended or is not one of this hub.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
+        (status = 401, description = ws_core::SIGN_IN_REQUIRED, body = Problem, content_type = "application/problem+json"),
         (
             status = 404,
             description = "`profile_not_found`: the account has no profile.",
