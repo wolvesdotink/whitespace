@@ -50,7 +50,8 @@
 
 mod error;
 mod routes;
-mod store;
+/// Key package storage. Public for integration tests.
+pub mod store;
 
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountDeleted, AppState, Delivery, Migration, Module, Subscription};
