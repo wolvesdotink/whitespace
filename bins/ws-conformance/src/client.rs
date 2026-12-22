@@ -1,17 +1,18 @@
 //! A minimal HTTP/1.1 client for the conformance suite: one TCP
-//! connection per request, no TLS, no redirect following.
+//! connection per request, no TLS, no redirect following. Repeated
+//! header lines are joined with `, ` as RFC 9110 section 5.3 allows.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Method, Request, StatusCode, Uri, header};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpStream;
 
 /// One answer, read whole.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Response {
     pub(crate) status: StatusCode,
     pub(crate) headers: HashMap<String, String>,
@@ -25,12 +26,6 @@ impl Response {
             .get(&name.to_ascii_lowercase())
             .map(String::as_str)
     }
-
-    /// The `code` member of a problem+json body.
-    pub(crate) fn code(&self) -> Option<String> {
-        let v: serde_json::Value = serde_json::from_slice(&self.body).ok()?;
-        v.get("code")?.as_str().map(String::from)
-    }
 }
 
 /// The base URL of a provider, split for request building.
@@ -40,52 +35,51 @@ pub(crate) struct Client {
 }
 
 const TIMEOUT: Duration = Duration::from_secs(30);
+const BODY_LIMIT: usize = 1024 * 1024;
 
 impl Client {
-    pub(crate) fn new(base_url: &str) -> Self {
-        let uri: Uri = base_url.parse().expect("valid base URL");
-        let authority = uri.authority().expect("base URL has authority");
+    pub(crate) fn new(base_url: &str) -> Result<Self, String> {
+        let uri: Uri = base_url.parse().map_err(|e| format!("{e}"))?;
+        let authority = uri.authority().ok_or("no authority in URL")?;
         let authority = if authority.port().is_some() {
             authority.as_str().to_owned()
         } else {
-            let port = if uri.scheme_str() == Some("https") {
-                443
-            } else {
-                80
-            };
-            format!("{}:{port}", authority.host())
+            format!("{}:80", authority.host())
         };
         let prefix = uri.path().trim_end_matches('/').to_owned();
-        Self { authority, prefix }
+        Ok(Self { authority, prefix })
     }
 
-    /// GET `path` (appended to the base URL prefix).
-    pub(crate) async fn get(&self, path: &str) -> Response {
+    pub(crate) async fn get(&self, path: &str) -> Result<Response, String> {
         self.request(Method::GET, path, None, &[]).await
     }
 
-    /// HEAD `path`.
-    pub(crate) async fn head(&self, path: &str) -> Response {
+    pub(crate) async fn head(&self, path: &str) -> Result<Response, String> {
         self.request(Method::HEAD, path, None, &[]).await
     }
 
-    /// POST `path` with `body` and extra headers.
     pub(crate) async fn post(
         &self,
         path: &str,
         body: Vec<u8>,
         headers: &[(&str, &str)],
-    ) -> Response {
+    ) -> Result<Response, String> {
         self.request(Method::POST, path, Some(body), headers).await
     }
 
-    /// GET `path` with extra headers.
-    pub(crate) async fn get_with(&self, path: &str, headers: &[(&str, &str)]) -> Response {
+    pub(crate) async fn get_with(
+        &self,
+        path: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<Response, String> {
         self.request(Method::GET, path, None, headers).await
     }
 
-    /// OPTIONS `path` with extra headers.
-    pub(crate) async fn options(&self, path: &str, headers: &[(&str, &str)]) -> Response {
+    pub(crate) async fn options(
+        &self,
+        path: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<Response, String> {
         self.request(Method::OPTIONS, path, None, headers).await
     }
 
@@ -95,15 +89,15 @@ impl Client {
         path: &str,
         body: Option<Vec<u8>>,
         extra_headers: &[(&str, &str)],
-    ) -> Response {
+    ) -> Result<Response, String> {
         let full_path = format!("{}{path}", self.prefix);
         let stream = tokio::time::timeout(TIMEOUT, TcpStream::connect(&self.authority))
             .await
-            .expect("connect timed out")
-            .expect("connect failed");
+            .map_err(|_| "connect timed out".to_owned())?
+            .map_err(|e| format!("connect failed: {e}"))?;
         let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
-            .expect("handshake failed");
+            .map_err(|e| format!("handshake failed: {e}"))?;
         let driver = tokio::spawn(connection);
 
         let mut builder = Request::builder()
@@ -121,32 +115,41 @@ impl Client {
         }
         let request = builder
             .body(Full::new(Bytes::from(body_bytes)))
-            .expect("request build");
+            .map_err(|e| format!("request build: {e}"))?;
         let response = tokio::time::timeout(TIMEOUT, sender.send_request(request))
             .await
-            .expect("request timed out")
-            .expect("request failed");
+            .map_err(|_| "request timed out".to_owned())?
+            .map_err(|e| format!("request failed: {e}"))?;
 
         let status = response.status();
         let mut headers = HashMap::new();
         for (name, value) in response.headers() {
+            let key = name.as_str().to_ascii_lowercase();
+            let val = value.to_str().unwrap_or("");
             headers
-                .entry(name.as_str().to_ascii_lowercase())
-                .or_insert_with(|| value.to_str().unwrap_or("").to_owned());
+                .entry(key)
+                .and_modify(|existing: &mut String| {
+                    existing.push_str(", ");
+                    existing.push_str(val);
+                })
+                .or_insert_with(|| val.to_owned());
         }
-        let body_bytes = tokio::time::timeout(TIMEOUT, response.into_body().collect())
-            .await
-            .expect("body timed out")
-            .expect("body read failed")
-            .to_bytes()
-            .to_vec();
+        let body_bytes = tokio::time::timeout(
+            TIMEOUT,
+            Limited::new(response.into_body(), BODY_LIMIT).collect(),
+        )
+        .await
+        .map_err(|_| "body timed out".to_owned())?
+        .map_err(|e| format!("body read failed: {e}"))?
+        .to_bytes()
+        .to_vec();
 
         driver.abort();
 
-        Response {
+        Ok(Response {
             status,
             headers,
             body: body_bytes,
-        }
+        })
     }
 }

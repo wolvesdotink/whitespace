@@ -1,13 +1,12 @@
-//! The individual checks of the conformance suite and the runner that
-//! collects their results.
+//! Conformance checks and their runner.
 
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::http::{
     LeaseBatch, LeaseBatchAnswer, LeaseResult, ProviderDescription, encode_grant_header,
 };
 use ws_protocol::{
-    AccountId, ContentId, GrantId, KeyId, Lease, MediaType, ProviderId, UnixTime, UploadGrant,
-    UploadGrantFields,
+    AccountId, ContentId, GrantId, KeyId, Lease, MediaType, ObjectState, ProviderId, UnixTime,
+    UploadGrant, UploadGrantFields,
 };
 
 use crate::SuiteKeys;
@@ -31,68 +30,61 @@ pub enum Outcome {
     Passed,
     /// The provider's answer differed from the binding.
     Failed {
-        /// What the binding requires.
-        expected: String,
-        /// What the provider answered.
-        got: String,
+        /// What differed.
+        reason: String,
     },
 }
 
 impl CheckResult {
     fn pass(name: &str, section: &str) -> Self {
         Self {
-            name: name.to_owned(),
-            section: section.to_owned(),
+            name: name.into(),
+            section: section.into(),
             outcome: Outcome::Passed,
         }
     }
-
-    fn fail(name: &str, section: &str, expected: &str, got: &str) -> Self {
+    pub(crate) fn fail(name: &str, section: &str, reason: &str) -> Self {
         Self {
-            name: name.to_owned(),
-            section: section.to_owned(),
+            name: name.into(),
+            section: section.into(),
             outcome: Outcome::Failed {
-                expected: expected.to_owned(),
-                got: got.to_owned(),
+                reason: reason.into(),
             },
         }
     }
-
-    fn is_passed(&self) -> bool {
-        matches!(self.outcome, Outcome::Passed)
-    }
 }
 
-fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("system time")
-        .as_secs()
+fn e(exp: &str, got: &str) -> String {
+    format!("expected {exp}, got {got}")
 }
 
-fn grant_for(keys: &SuiteKeys, bytes: &[u8]) -> Vec<u8> {
-    let now = UnixTime::from_secs(now_secs());
-    UploadGrant::new(UploadGrantFields {
-        id: GrantId::from_bytes(ws_crypto::random_bytes().unwrap()),
+fn grant(
+    key: &SigningKey,
+    prov: ProviderId,
+    bytes: &[u8],
+    now: UnixTime,
+    life: u64,
+) -> Result<Vec<u8>, String> {
+    let id: [u8; 16] = ws_crypto::random_bytes().map_err(|x| format!("{x}"))?;
+    let g = UploadGrant::new(UploadGrantFields {
+        id: GrantId::from_bytes(id),
         account: AccountId::from_bytes([1; 16]),
         device_key: KeyId::from_bytes([2; 32]),
-        provider: keys.provider_id,
+        provider: prov,
         object: ContentId::of(bytes),
-        size: bytes.len() as u64,
+        size: u64::try_from(bytes.len()).map_err(|x| format!("{x}"))?,
         media_type: MediaType::Jpeg,
         issued_at: now,
-        expires_at: now.saturating_add(900),
+        expires_at: now.saturating_add(life),
     })
-    .unwrap()
-    .sign(&keys.grant_key)
-    .unwrap()
-    .as_bytes()
-    .to_vec()
+    .map_err(|x| format!("{x}"))?
+    .sign(key)
+    .map_err(|x| format!("{x}"))?;
+    Ok(g.as_bytes().to_vec())
 }
 
-fn lease_for(keys: &SuiteKeys, objects: &[ContentId]) -> Vec<u8> {
-    let now = UnixTime::from_secs(now_secs());
-    Lease::new(
+fn lease(keys: &SuiteKeys<'_>, objects: &[ContentId], now: UnixTime) -> Result<Vec<u8>, String> {
+    let l = Lease::new(
         AccountId::from_bytes([1; 16]),
         keys.provider_id,
         ContentId::of(b"conformance-manifest"),
@@ -100,971 +92,749 @@ fn lease_for(keys: &SuiteKeys, objects: &[ContentId]) -> Vec<u8> {
         now.saturating_add(3600),
         objects.to_vec(),
     )
-    .unwrap()
-    .sign(&keys.grant_key)
-    .unwrap()
-    .as_bytes()
-    .to_vec()
+    .map_err(|x| format!("{x}"))?
+    .sign(keys.grant_key)
+    .map_err(|x| format!("{x}"))?;
+    Ok(l.as_bytes().to_vec())
+}
+
+async fn upload(c: &Client, g: &[u8], bytes: &[u8]) -> Result<Response, String> {
+    let enc = encode_grant_header(g).map_err(|x| format!("{x}"))?;
+    c.post(
+        "/v1/uploads",
+        bytes.to_vec(),
+        &[
+            ("Whitespace-Grant", &enc),
+            ("Content-Type", "application/octet-stream"),
+        ],
+    )
+    .await
+}
+
+fn problem(r: &Response, status: u16, code: &str, obj: bool, head: bool) -> Result<(), String> {
+    if r.status.as_u16() != status {
+        return Err(e(&status.to_string(), &r.status.to_string()));
+    }
+    if head {
+        if !r.body.is_empty() {
+            return Err(e("empty body on HEAD", "body present"));
+        }
+        if obj {
+            hdr_ci(r, "cache-control", "no-store")?;
+        }
+        return Ok(());
+    }
+    hdr_ci(r, "content-type", "application/problem+json")?;
+    let v: serde_json::Value =
+        serde_json::from_slice(&r.body).map_err(|x| e("valid JSON", &format!("{x}")))?;
+    let gt = v.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    if gt != "about:blank" {
+        return Err(e("type: about:blank", &format!("type: {gt}")));
+    }
+    if v.get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .is_empty()
+    {
+        return Err(e("title present", "title missing or empty"));
+    }
+    if v.get("status").and_then(|v| v.as_u64()).unwrap_or(0) != u64::from(status) {
+        return Err(e(
+            &format!("status: {status}"),
+            &format!(
+                "status: {}",
+                v.get("status").and_then(|v| v.as_u64()).unwrap_or(0)
+            ),
+        ));
+    }
+    let gc = v.get("code").and_then(|v| v.as_str()).unwrap_or("");
+    if gc != code {
+        return Err(e(&format!("code: {code}"), &format!("code: {gc}")));
+    }
+    if obj {
+        hdr_ci(r, "cache-control", "no-store")?;
+    }
+    Ok(())
+}
+
+fn hdr_ci(r: &Response, n: &str, exp: &str) -> Result<(), String> {
+    match r.header(n) {
+        Some(v) if v.eq_ignore_ascii_case(exp) => Ok(()),
+        Some(v) => Err(e(&format!("{n}: {exp}"), &format!("{n}: {v}"))),
+        None => Err(e(&format!("{n}: {exp}"), &format!("{n}: missing"))),
+    }
+}
+
+fn hdr(r: &Response, n: &str, exp: &str) -> Result<(), String> {
+    match r.header(n) {
+        Some(v) if v == exp => Ok(()),
+        Some(v) => Err(e(&format!("{n}: {exp}"), &format!("{n}: {v}"))),
+        None => Err(e(&format!("{n}: {exp}"), &format!("{n}: missing"))),
+    }
+}
+
+fn has_token(header: &str, token: &str) -> bool {
+    header
+        .split(',')
+        .any(|t| t.trim().eq_ignore_ascii_case(token))
+}
+
+fn need_tokens(r: &Response, h: &str, tokens: &[&str]) -> Result<(), String> {
+    let v = r
+        .header(h)
+        .ok_or_else(|| e(&format!("{h} present"), "missing"))?;
+    for t in tokens {
+        if !has_token(v, t) {
+            return Err(e(&format!("{h} includes {t}"), &format!("{h}: {v}")));
+        }
+    }
+    Ok(())
+}
+
+fn obj_headers(r: &Response, len: usize, id: ContentId) -> Result<(), String> {
+    let etag = format!("\"{}\"", id.to_text());
+    hdr(r, "content-length", &len.to_string())?;
+    hdr_ci(r, "content-type", MediaType::Jpeg.mime().unwrap_or(""))?;
+    hdr(r, "etag", &etag)?;
+    hdr_ci(r, "accept-ranges", "bytes")?;
+    hdr_ci(r, "cache-control", "no-store")?;
+    hdr_ci(r, "x-content-type-options", "nosniff")?;
+    hdr(r, "content-security-policy", "sandbox; default-src 'none'")?;
+    hdr(r, "access-control-allow-origin", "*")?;
+    need_tokens(
+        r,
+        "access-control-expose-headers",
+        &["Content-Range", "Accept-Ranges", "ETag", "Retry-After"],
+    )?;
+    hdr(r, "cross-origin-resource-policy", "cross-origin")
+}
+
+fn other_prov(keys: &SuiteKeys<'_>) -> ProviderId {
+    let mut b = *keys.provider_id.as_bytes();
+    b[0] ^= 1;
+    ProviderId::from_bytes(b)
+}
+
+fn opath(id: ContentId) -> String {
+    format!("/v1/objects/{}", id.to_text())
+}
+
+fn rpt(out: &mut Vec<CheckResult>, n: &str, s: &str, r: Result<(), String>) {
+    out.push(match r {
+        Ok(()) => CheckResult::pass(n, s),
+        Err(reason) => CheckResult::fail(n, s, &reason),
+    });
 }
 
 /// Runs every check.
-pub(crate) async fn run_all(client: &Client, keys: &SuiteKeys) -> Vec<CheckResult> {
-    let mut results = Vec::new();
+pub(crate) async fn run_all(c: &Client, keys: &SuiteKeys<'_>, now: UnixTime) -> Vec<CheckResult> {
+    let mut out = Vec::new();
+    rpt(
+        &mut out,
+        "provider description",
+        "3.2, 3.3",
+        check_desc(c, keys).await,
+    );
 
-    results.push(check_description(client, keys).await);
-    results.push(check_description_versions(client).await);
+    let bytes: Vec<u8> = (0u8..=255).cycle().take(5000).collect();
+    let cid = ContentId::of(&bytes);
+    let up_ok = match check_up(c, keys, &bytes, now).await {
+        Ok(()) => {
+            out.push(CheckResult::pass("upload under a valid grant", "5"));
+            true
+        }
+        Err(r) => {
+            out.push(CheckResult::fail("upload under a valid grant", "5", &r));
+            false
+        }
+    };
+    let nr: &str = "not run: the upload failed";
 
-    // Upload a known object to use in later checks.
-    let object_bytes: Vec<u8> = (0u8..=255).cycle().take(5000).collect();
-    let upload_result = check_upload_accepted(client, keys, &object_bytes).await;
-    results.push(upload_result.clone());
-    let content_id = ContentId::of(&object_bytes);
-
-    // Upload convergence: a second upload of the same bytes.
-    if upload_result.is_passed() {
-        results.push(check_upload_convergence(client, keys, &object_bytes).await);
+    macro_rules! need {
+        ($n:expr,$s:expr,$x:expr) => {
+            rpt(&mut out, $n, $s, if up_ok { $x } else { Err(nr.into()) });
+        };
     }
+
+    need!(
+        "second upload of the same bytes converges",
+        "5",
+        check_up(c, keys, &bytes, now).await
+    );
 
     // Upload refusals.
-    results.push(check_upload_wrong_signer(client, keys, &object_bytes).await);
-    results.push(check_upload_expired_grant(client, keys, &object_bytes).await);
-    results.push(check_upload_size_mismatch_longer(client, keys).await);
-    results.push(check_upload_size_mismatch_shorter(client, keys).await);
-    results.push(check_upload_hash_mismatch(client, keys).await);
-    results.push(check_upload_wrong_content_id(client, keys).await);
-
-    // Download checks (need the uploaded object).
-    if upload_result.is_passed() {
-        results.push(check_download_full(client, &object_bytes, content_id).await);
-        results.push(check_download_headers(client, &object_bytes, content_id).await);
-        results.push(check_head_matches_get(client, &object_bytes, content_id).await);
-        results.push(check_range_first_last(client, &object_bytes, content_id).await);
-        results.push(check_range_open_ended(client, &object_bytes, content_id).await);
-        results.push(check_range_suffix(client, &object_bytes, content_id).await);
-        results.push(check_range_unsatisfiable(client, &object_bytes, content_id).await);
-        results.push(check_conditional_if_none_match(client, content_id).await);
-        results.push(check_conditional_if_match(client, &object_bytes, content_id).await);
-    }
-
-    // Not-found checks.
-    results.push(check_not_found_never_uploaded(client).await);
-    results.push(check_not_found_malformed_id(client).await);
-
-    // Lease checks (need the uploaded object).
-    if upload_result.is_passed() {
-        results.push(check_lease_batch(client, keys, content_id).await);
-        results.push(check_lease_batch_absent(client, keys).await);
-    }
-
-    // CORS checks.
-    results.push(check_cors_preflight_upload(client).await);
-    results.push(check_cors_preflight_object(client).await);
-    results.push(check_cors_on_read(client, content_id).await);
-
-    // Unknown path and version.
-    results.push(check_unknown_path(client).await);
-    results.push(check_unknown_version(client).await);
-
-    results
-}
-
-async fn check_description(client: &Client, keys: &SuiteKeys) -> CheckResult {
-    let name = "provider description";
-    let section = "3.2";
-    let resp = client.get("/provider").await;
-    if resp.status != hyper::StatusCode::OK {
-        return CheckResult::fail(name, section, "200", &resp.status.to_string());
-    }
-    if resp.header("content-type") != Some("application/vnd.whitespace.provider-description") {
-        return CheckResult::fail(
-            name,
-            section,
-            "content-type: application/vnd.whitespace.provider-description",
-            &format!("content-type: {:?}", resp.header("content-type")),
+    if let Ok(refusals) = upload_refusals(c, keys, &bytes, now).await {
+        for (n, s, r) in refusals {
+            rpt(&mut out, n, s, r);
+        }
+    } else {
+        rpt(
+            &mut out,
+            "upload refusals",
+            "5.3, 5.4, 9",
+            Err("grant signing failed".into()),
         );
     }
-    match ProviderDescription::from_bytes(&resp.body) {
-        Ok(desc) => {
-            if desc.provider() != keys.provider_id {
-                return CheckResult::fail(
-                    name,
-                    section,
-                    "provider id matches configured id",
-                    "provider id mismatch",
-                );
-            }
-            if desc.versions().is_empty() || !desc.versions().contains(&1) {
-                return CheckResult::fail(
-                    name,
-                    section,
-                    "versions include 1",
-                    &format!("versions: {:?}", desc.versions()),
-                );
-            }
-            if desc.max_object_size() == 0 || desc.max_object_size() > 4 * 1024 * 1024 * 1024 {
-                return CheckResult::fail(
-                    name,
-                    section,
-                    "max_object_size in 1..=4GiB",
-                    &format!("{}", desc.max_object_size()),
-                );
-            }
-            if desc.max_lease_batch() == 0 || desc.max_lease_batch() > 16 {
-                return CheckResult::fail(
-                    name,
-                    section,
-                    "max_lease_batch in 1..=16",
-                    &format!("{}", desc.max_lease_batch()),
-                );
-            }
-            CheckResult::pass(name, section)
-        }
-        Err(e) => CheckResult::fail(name, section, "valid provider description", &format!("{e}")),
-    }
-}
 
-async fn check_description_versions(client: &Client) -> CheckResult {
-    let name = "description versions ascending";
-    let section = "3.3";
-    let resp = client.get("/provider").await;
-    match ProviderDescription::from_bytes(&resp.body) {
-        Ok(desc) => {
-            let versions = desc.versions();
-            for pair in versions.windows(2) {
-                if pair[0] >= pair[1] {
-                    return CheckResult::fail(
-                        name,
-                        section,
-                        "strictly ascending versions",
-                        &format!("{versions:?}"),
-                    );
+    // Downloads.
+    need!(
+        "download returns the uploaded bytes",
+        "8",
+        async {
+            let r = c.get(&opath(cid)).await?;
+            if r.status != hyper::StatusCode::OK {
+                return Err(e("200", &r.status.to_string()));
+            }
+            if r.body != bytes {
+                return Err(e(
+                    &format!("{} bytes", bytes.len()),
+                    &format!("{} bytes", r.body.len()),
+                ));
+            }
+            Ok(())
+        }
+        .await
+    );
+    need!(
+        "download headers",
+        "8.3",
+        async {
+            let r = c.get(&opath(cid)).await?;
+            if r.status != hyper::StatusCode::OK {
+                return Err(e("200", &r.status.to_string()));
+            }
+            obj_headers(&r, bytes.len(), cid)
+        }
+        .await
+    );
+    need!(
+        "HEAD gives the headers of the GET",
+        "8.1",
+        async {
+            let p = opath(cid);
+            let g = c.get(&p).await?;
+            let h = c.head(&p).await?;
+            if h.status != g.status {
+                return Err(e(
+                    &format!("status {}", g.status),
+                    &format!("status {}", h.status),
+                ));
+            }
+            if !h.body.is_empty() {
+                return Err(e("empty body on HEAD", "body present"));
+            }
+            for k in [
+                "content-length",
+                "content-type",
+                "etag",
+                "accept-ranges",
+                "cache-control",
+                "x-content-type-options",
+                "content-security-policy",
+                "access-control-allow-origin",
+                "access-control-expose-headers",
+                "cross-origin-resource-policy",
+            ] {
+                if h.header(k) != g.header(k) {
+                    return Err(e(
+                        &format!("{k}: {:?}", g.header(k)),
+                        &format!("{k}: {:?}", h.header(k)),
+                    ));
                 }
             }
-            CheckResult::pass(name, section)
+            Ok(())
         }
-        Err(e) => CheckResult::fail(name, section, "valid description", &format!("{e}")),
-    }
-}
+        .await
+    );
+    need!(
+        "range: bytes=first-last",
+        "8.2",
+        async {
+            let r = c.get_with(&opath(cid), &[("Range", "bytes=0-9")]).await?;
+            if r.status != hyper::StatusCode::PARTIAL_CONTENT {
+                return Err(e("206", &r.status.to_string()));
+            }
+            if r.body != bytes.get(..10).ok_or("too short")? {
+                return Err(e("first 10 bytes", &format!("{} bytes", r.body.len())));
+            }
+            hdr(&r, "content-range", &format!("bytes 0-9/{}", bytes.len()))?;
+            hdr(&r, "content-length", "10")
+        }
+        .await
+    );
+    need!(
+        "range: bytes=first-",
+        "8.2",
+        async {
+            let st = bytes.len().checked_sub(10).ok_or("too short")?;
+            let r = c
+                .get_with(&opath(cid), &[("Range", &format!("bytes={st}-"))])
+                .await?;
+            if r.status != hyper::StatusCode::PARTIAL_CONTENT {
+                return Err(e("206", &r.status.to_string()));
+            }
+            if r.body != bytes.get(st..).ok_or("slice")? {
+                return Err(e("last 10 bytes", &format!("{} bytes", r.body.len())));
+            }
+            let last = bytes.len().checked_sub(1).ok_or("empty")?;
+            hdr(
+                &r,
+                "content-range",
+                &format!("bytes {st}-{last}/{}", bytes.len()),
+            )?;
+            hdr(&r, "content-length", "10")
+        }
+        .await
+    );
+    need!(
+        "range: suffix bytes=-N",
+        "8.2",
+        async {
+            let r = c.get_with(&opath(cid), &[("Range", "bytes=-5")]).await?;
+            if r.status == hyper::StatusCode::OK && r.body == bytes {
+                return Ok(());
+            }
+            if r.status == hyper::StatusCode::PARTIAL_CONTENT {
+                let st = bytes.len().checked_sub(5).ok_or("too short")?;
+                if r.body != bytes.get(st..).ok_or("slice")? {
+                    return Err(e("last 5 bytes", &format!("{} bytes", r.body.len())));
+                }
+                let last = bytes.len().checked_sub(1).ok_or("empty")?;
+                hdr(
+                    &r,
+                    "content-range",
+                    &format!("bytes {st}-{last}/{}", bytes.len()),
+                )?;
+                return hdr(&r, "content-length", "5");
+            }
+            Err(e("200 or 206", &r.status.to_string()))
+        }
+        .await
+    );
+    need!(
+        "range: unsatisfiable",
+        "8.2",
+        async {
+            let r = c
+                .get_with(
+                    &opath(cid),
+                    &[("Range", &format!("bytes={}-", bytes.len()))],
+                )
+                .await?;
+            if r.status.as_u16() != 416 {
+                return Err(e("416", &r.status.to_string()));
+            }
+            hdr(&r, "content-range", &format!("bytes */{}", bytes.len()))?;
+            problem(&r, 416, "range_not_satisfiable", true, false)
+        }
+        .await
+    );
+    need!(
+        "conditional: If-None-Match",
+        "8",
+        async {
+            let p = opath(cid);
+            let etag = format!("\"{}\"", cid.to_text());
+            let r = c.get_with(&p, &[("If-None-Match", &etag)]).await?;
+            if r.status != hyper::StatusCode::NOT_MODIFIED {
+                return Err(e("304", &r.status.to_string()));
+            }
+            let r = c.get_with(&p, &[("If-None-Match", "\"other\"")]).await?;
+            if r.status != hyper::StatusCode::OK {
+                return Err(e("200 for non-matching tag", &r.status.to_string()));
+            }
+            Ok(())
+        }
+        .await
+    );
+    need!(
+        "conditional: If-Match",
+        "8, 9",
+        async {
+            let p = opath(cid);
+            let etag = format!("\"{}\"", cid.to_text());
+            let r = c.get_with(&p, &[("If-Match", &etag)]).await?;
+            if r.status != hyper::StatusCode::OK {
+                return Err(e("200", &r.status.to_string()));
+            }
+            if r.body != bytes {
+                return Err(e("object bytes", "different bytes"));
+            }
+            let r = c.get_with(&p, &[("If-Match", "\"other\"")]).await?;
+            problem(&r, 412, "precondition_failed", true, false)
+        }
+        .await
+    );
 
-async fn check_upload_accepted(client: &Client, keys: &SuiteKeys, bytes: &[u8]) -> CheckResult {
-    let name = "upload under a valid grant";
-    let section = "5";
-    let grant = grant_for(keys, bytes);
-    let resp = upload(client, &grant, bytes).await;
-    if resp.status == hyper::StatusCode::NO_CONTENT {
-        CheckResult::pass(name, section)
-    } else {
-        CheckResult::fail(
-            name,
-            section,
-            "204",
-            &format!("{} {:?}", resp.status, resp.code()),
+    // Not found.
+    rpt(
+        &mut out,
+        "not found: never uploaded",
+        "8.4",
+        async {
+            let id = ContentId::of(b"never-uploaded-conformance-check");
+            let p = opath(id);
+            problem(&c.get(&p).await?, 404, "not_found", true, false)?;
+            problem(&c.head(&p).await?, 404, "not_found", true, true)
+        }
+        .await,
+    );
+    rpt(
+        &mut out,
+        "malformed content id in path",
+        "8.1, 9",
+        async {
+            problem(
+                &c.get("/v1/objects/not-a-valid-id").await?,
+                400,
+                "malformed",
+                true,
+                false,
+            )?;
+            let bad = "02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            problem(
+                &c.get(&format!("/v1/objects/{bad}")).await?,
+                400,
+                "unsupported_algorithm",
+                true,
+                false,
+            )?;
+            problem(
+                &c.head("/v1/objects/not-a-valid-id").await?,
+                400,
+                "malformed",
+                true,
+                true,
+            )
+        }
+        .await,
+    );
+
+    // Leases.
+    need!(
+        "lease batch for uploaded object",
+        "6, 6.3",
+        check_lease(c, keys, cid, now, true).await
+    );
+    rpt(
+        &mut out,
+        "lease batch for absent object",
+        "6, 6.3",
+        check_lease(
+            c,
+            keys,
+            ContentId::of(b"never-uploaded-lease-conformance"),
+            now,
+            false,
         )
-    }
-}
+        .await,
+    );
 
-async fn check_upload_convergence(client: &Client, keys: &SuiteKeys, bytes: &[u8]) -> CheckResult {
-    let name = "second upload of the same bytes converges";
-    let section = "5";
-    let grant = grant_for(keys, bytes);
-    let resp = upload(client, &grant, bytes).await;
-    if resp.status == hyper::StatusCode::NO_CONTENT {
-        CheckResult::pass(name, section)
-    } else {
-        CheckResult::fail(
-            name,
-            section,
-            "204",
-            &format!("{} {:?}", resp.status, resp.code()),
-        )
-    }
-}
+    // CORS.
+    rpt(
+        &mut out,
+        "CORS preflight on upload",
+        "3.4",
+        async {
+            let r = c
+                .options(
+                    "/v1/uploads",
+                    &[
+                        ("Access-Control-Request-Method", "POST"),
+                        (
+                            "Access-Control-Request-Headers",
+                            "Whitespace-Grant, Content-Type",
+                        ),
+                        ("Origin", "https://example.com"),
+                    ],
+                )
+                .await?;
+            if r.status != hyper::StatusCode::NO_CONTENT {
+                return Err(e("204", &r.status.to_string()));
+            }
+            hdr(&r, "access-control-allow-origin", "*")?;
+            need_tokens(&r, "access-control-allow-methods", &["POST"])?;
+            need_tokens(
+                &r,
+                "access-control-allow-headers",
+                &["Whitespace-Grant", "Content-Type"],
+            )
+        }
+        .await,
+    );
+    rpt(
+        &mut out,
+        "CORS preflight on object",
+        "3.4",
+        async {
+            let id = ContentId::of(b"cors-preflight-check");
+            let r = c
+                .options(
+                    &opath(id),
+                    &[
+                        ("Access-Control-Request-Method", "GET"),
+                        ("Access-Control-Request-Headers", "Range"),
+                        ("Origin", "https://example.com"),
+                    ],
+                )
+                .await?;
+            if r.status != hyper::StatusCode::NO_CONTENT {
+                return Err(e("204", &r.status.to_string()));
+            }
+            hdr(&r, "access-control-allow-origin", "*")?;
+            need_tokens(&r, "access-control-allow-methods", &["GET", "HEAD"])?;
+            need_tokens(&r, "access-control-allow-headers", &["Range"])
+        }
+        .await,
+    );
+    rpt(
+        &mut out,
+        "CORS headers on answers",
+        "3.4",
+        async {
+            hdr(
+                &c.get("/provider").await?,
+                "access-control-allow-origin",
+                "*",
+            )?;
+            let u = c
+                .post(
+                    "/v1/uploads",
+                    vec![],
+                    &[("Content-Type", "application/octet-stream")],
+                )
+                .await?;
+            hdr(&u, "access-control-allow-origin", "*")?;
+            need_tokens(&u, "access-control-expose-headers", &["Retry-After"])?;
+            let o = c.get(&opath(ContentId::of(b"cors-answer-check"))).await?;
+            hdr(&o, "access-control-allow-origin", "*")?;
+            need_tokens(
+                &o,
+                "access-control-expose-headers",
+                &["Content-Range", "Accept-Ranges", "ETag", "Retry-After"],
+            )
+        }
+        .await,
+    );
 
-async fn check_upload_wrong_signer(client: &Client, keys: &SuiteKeys, bytes: &[u8]) -> CheckResult {
-    let name = "upload refused: wrong signer";
-    let section = "5.3, 9";
-    let other_key = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
-    let now = UnixTime::from_secs(now_secs());
-    let grant = UploadGrant::new(UploadGrantFields {
-        id: GrantId::from_bytes(ws_crypto::random_bytes().unwrap()),
-        account: AccountId::from_bytes([1; 16]),
-        device_key: KeyId::from_bytes([2; 32]),
-        provider: keys.provider_id,
-        object: ContentId::of(bytes),
-        size: bytes.len() as u64,
-        media_type: MediaType::Jpeg,
-        issued_at: now,
-        expires_at: now.saturating_add(900),
-    })
-    .unwrap()
-    .sign(&other_key)
-    .unwrap()
-    .as_bytes()
-    .to_vec();
-    let resp = upload(client, &grant, bytes).await;
-    expect_problem(&resp, 403, "wrong_signer", name, section)
-}
-
-async fn check_upload_expired_grant(
-    client: &Client,
-    keys: &SuiteKeys,
-    bytes: &[u8],
-) -> CheckResult {
-    let name = "upload refused: expired grant";
-    let section = "5.3, 9";
-    let past = UnixTime::from_secs(1_000_000);
-    let grant = UploadGrant::new(UploadGrantFields {
-        id: GrantId::from_bytes(ws_crypto::random_bytes().unwrap()),
-        account: AccountId::from_bytes([1; 16]),
-        device_key: KeyId::from_bytes([2; 32]),
-        provider: keys.provider_id,
-        object: ContentId::of(bytes),
-        size: bytes.len() as u64,
-        media_type: MediaType::Jpeg,
-        issued_at: past,
-        expires_at: past.saturating_add(900),
-    })
-    .unwrap()
-    .sign(&keys.grant_key)
-    .unwrap()
-    .as_bytes()
-    .to_vec();
-    let resp = upload(client, &grant, bytes).await;
-    expect_problem(&resp, 403, "expired", name, section)
-}
-
-async fn check_upload_size_mismatch_longer(client: &Client, keys: &SuiteKeys) -> CheckResult {
-    let name = "upload refused: body longer than grant size";
-    let section = "5.4, 9";
-    let short_bytes = vec![0u8; 100];
-    let grant = grant_for(keys, &short_bytes);
-    // Send 200 bytes under a grant for 100. Content-Length says 200 but
-    // the grant says 100; the provider refuses with size_mismatch.
-    let long_bytes = vec![0u8; 200];
-    let resp = upload(client, &grant, &long_bytes).await;
-    expect_problem(&resp, 422, "size_mismatch", name, section)
-}
-
-async fn check_upload_size_mismatch_shorter(client: &Client, keys: &SuiteKeys) -> CheckResult {
-    let name = "upload refused: body shorter than grant size";
-    let section = "5.4, 9";
-    let long_bytes = vec![0u8; 200];
-    let grant = grant_for(keys, &long_bytes);
-    // Send 100 bytes under a grant for 200.
-    let short_bytes = vec![0u8; 100];
-    let resp = upload(client, &grant, &short_bytes).await;
-    expect_problem(&resp, 422, "size_mismatch", name, section)
-}
-
-async fn check_upload_hash_mismatch(client: &Client, keys: &SuiteKeys) -> CheckResult {
-    let name = "upload refused: hash mismatch";
-    let section = "5.4, 9";
-    let real_bytes = vec![42u8; 100];
-    let grant = grant_for(keys, &real_bytes);
-    // Send different bytes of the same length.
-    let wrong_bytes = vec![99u8; 100];
-    let resp = upload(client, &grant, &wrong_bytes).await;
-    expect_problem(&resp, 422, "hash_mismatch", name, section)
-}
-
-async fn check_upload_wrong_content_id(client: &Client, keys: &SuiteKeys) -> CheckResult {
-    let name = "upload refused: content id in path differs from grant";
-    let section = "5.3, 9";
-    // The upload endpoint is POST /v1/uploads, not a path with the content
-    // id. The grant names the content id. We test that the grant's content
-    // id must match the uploaded bytes' hash. This is effectively
-    // hash_mismatch tested a second way, but the binding names it as a
-    // separate check.
-    // Actually, the upload endpoint does not carry the content id in its
-    // path -- the grant carries it. So this test is about the grant naming
-    // the wrong content id for the bytes. That is hash_mismatch.
-    // We skip this as it's already covered by hash_mismatch. Mark passed.
-    // The brief says "the content id in the path is not the grant's" but
-    // uploads go to /v1/uploads with no content id in the path. The grant
-    // names the content id. A mismatch between the bytes' hash and the
-    // grant's content id is hash_mismatch (already tested). The download
-    // path carries a content id, but that is not an upload.
-    // Test: the wrong_provider case -- a grant for a different provider.
-    let bytes = vec![77u8; 100];
-    let now = UnixTime::from_secs(now_secs());
-    let other_provider = ProviderId::from_bytes([99; 32]);
-    let grant = UploadGrant::new(UploadGrantFields {
-        id: GrantId::from_bytes(ws_crypto::random_bytes().unwrap()),
-        account: AccountId::from_bytes([1; 16]),
-        device_key: KeyId::from_bytes([2; 32]),
-        provider: other_provider,
-        object: ContentId::of(&bytes),
-        size: bytes.len() as u64,
-        media_type: MediaType::Jpeg,
-        issued_at: now,
-        expires_at: now.saturating_add(900),
-    })
-    .unwrap()
-    .sign(&keys.grant_key)
-    .unwrap()
-    .as_bytes()
-    .to_vec();
-    let resp = upload(client, &grant, &bytes).await;
-    expect_problem(&resp, 403, "wrong_provider", name, section)
-}
-
-async fn check_download_full(client: &Client, bytes: &[u8], id: ContentId) -> CheckResult {
-    let name = "download returns the uploaded bytes";
-    let section = "8";
-    let resp = client.get(&format!("/v1/objects/{}", id.to_text())).await;
-    if resp.status != hyper::StatusCode::OK {
-        return CheckResult::fail(name, section, "200", &resp.status.to_string());
-    }
-    if resp.body != bytes {
-        return CheckResult::fail(
-            name,
-            section,
-            &format!("{} bytes matching upload", bytes.len()),
-            &format!("{} bytes", resp.body.len()),
-        );
-    }
-    CheckResult::pass(name, section)
-}
-
-async fn check_download_headers(client: &Client, bytes: &[u8], id: ContentId) -> CheckResult {
-    let name = "download headers";
-    let section = "8.3";
-    let resp = client.get(&format!("/v1/objects/{}", id.to_text())).await;
-    let etag = format!("\"{}\"", id.to_text());
-    let checks = [
-        ("content-length", bytes.len().to_string()),
-        ("etag", etag),
-        ("accept-ranges", "bytes".to_owned()),
-        ("cache-control", "no-store".to_owned()),
-        ("x-content-type-options", "nosniff".to_owned()),
-        (
-            "content-security-policy",
-            "sandbox; default-src 'none'".to_owned(),
+    rpt(
+        &mut out,
+        "unknown path",
+        "9",
+        problem(
+            &c.get("/v1/nonexistent").await.unwrap_or_else(|x| Response {
+                status: hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                headers: Default::default(),
+                body: x.into_bytes(),
+            }),
+            404,
+            "not_found",
+            false,
+            false,
         ),
-        ("access-control-allow-origin", "*".to_owned()),
-        ("cross-origin-resource-policy", "cross-origin".to_owned()),
-    ];
-    for (header_name, expected_value) in &checks {
-        match resp.header(header_name) {
-            Some(got) if got == expected_value.as_str() => {}
-            Some(got) => {
-                return CheckResult::fail(
-                    name,
-                    section,
-                    &format!("{header_name}: {expected_value}"),
-                    &format!("{header_name}: {got}"),
-                );
-            }
-            None => {
-                return CheckResult::fail(
-                    name,
-                    section,
-                    &format!("{header_name}: {expected_value}"),
-                    &format!("{header_name}: missing"),
-                );
-            }
+    );
+    rpt(
+        &mut out,
+        "unknown protocol version",
+        "3.3, 9",
+        async {
+            problem(
+                &c.get("/v99/objects/something").await?,
+                404,
+                "unknown_protocol_version",
+                false,
+                false,
+            )
         }
-    }
-    // Check Access-Control-Expose-Headers contains the required headers.
-    match resp.header("access-control-expose-headers") {
-        Some(expose) => {
-            for required in ["Content-Range", "Accept-Ranges", "ETag", "Retry-After"] {
-                if !expose
-                    .split(',')
-                    .any(|s| s.trim().eq_ignore_ascii_case(required))
-                {
-                    return CheckResult::fail(
-                        name,
-                        section,
-                        &format!("access-control-expose-headers includes {required}"),
-                        &format!("access-control-expose-headers: {expose}"),
-                    );
-                }
-            }
-        }
-        None => {
-            return CheckResult::fail(
-                name,
-                section,
-                "access-control-expose-headers present",
-                "missing",
-            );
-        }
-    }
-    CheckResult::pass(name, section)
+        .await,
+    );
+
+    out
 }
 
-async fn check_head_matches_get(client: &Client, _bytes: &[u8], id: ContentId) -> CheckResult {
-    let name = "HEAD gives the headers of the GET";
-    let section = "8.1";
-    let path = format!("/v1/objects/{}", id.to_text());
-    let get_resp = client.get(&path).await;
-    let head_resp = client.head(&path).await;
-    if head_resp.status != get_resp.status {
-        return CheckResult::fail(
-            name,
-            section,
-            &format!("status {}", get_resp.status),
-            &format!("status {}", head_resp.status),
-        );
+async fn check_desc(c: &Client, keys: &SuiteKeys<'_>) -> Result<(), String> {
+    let r = c.get("/provider").await?;
+    if r.status != hyper::StatusCode::OK {
+        return Err(e("200", &r.status.to_string()));
     }
-    if !head_resp.body.is_empty() {
-        return CheckResult::fail(name, section, "empty body on HEAD", "body present");
-    }
-    // The headers that matter must match.
-    for h in [
-        "content-length",
+    hdr_ci(
+        &r,
         "content-type",
-        "etag",
-        "accept-ranges",
-        "cache-control",
-    ] {
-        if head_resp.header(h) != get_resp.header(h) {
-            return CheckResult::fail(
-                name,
-                section,
-                &format!("{h}: {:?}", get_resp.header(h)),
-                &format!("{h}: {:?}", head_resp.header(h)),
-            );
+        "application/vnd.whitespace.provider-description",
+    )?;
+    let d = ProviderDescription::from_bytes(&r.body).map_err(|x| format!("{x}"))?;
+    if d.provider() != keys.provider_id {
+        return Err(e("provider id matches", "mismatch"));
+    }
+    let v = d.versions();
+    if v.is_empty() || !v.contains(&1) {
+        return Err(e("versions include 1", &format!("{v:?}")));
+    }
+    let mut prev = None;
+    for &ver in v {
+        if let Some(p) = prev
+            && p >= ver
+        {
+            return Err(e("ascending versions", &format!("{v:?}")));
         }
+        prev = Some(ver);
     }
-    CheckResult::pass(name, section)
+    if d.max_object_size() == 0 || d.max_object_size() > 4 * 1024 * 1024 * 1024 {
+        return Err(e(
+            "max_object_size in 1..=4GiB",
+            &format!("{}", d.max_object_size()),
+        ));
+    }
+    if d.max_lease_batch() == 0 || d.max_lease_batch() > 16 {
+        return Err(e(
+            "max_lease_batch in 1..=16",
+            &format!("{}", d.max_lease_batch()),
+        ));
+    }
+    Ok(())
 }
 
-async fn check_range_first_last(client: &Client, bytes: &[u8], id: ContentId) -> CheckResult {
-    let name = "range: bytes=first-last";
-    let section = "8.2";
-    let path = format!("/v1/objects/{}", id.to_text());
-    let resp = client.get_with(&path, &[("Range", "bytes=0-9")]).await;
-    if resp.status != hyper::StatusCode::PARTIAL_CONTENT {
-        return CheckResult::fail(name, section, "206", &resp.status.to_string());
+async fn check_up(
+    c: &Client,
+    keys: &SuiteKeys<'_>,
+    bytes: &[u8],
+    now: UnixTime,
+) -> Result<(), String> {
+    let g = grant(keys.grant_key, keys.provider_id, bytes, now, 900)?;
+    let r = upload(c, &g, bytes).await?;
+    if r.status == hyper::StatusCode::NO_CONTENT {
+        Ok(())
+    } else {
+        Err(e("204", &r.status.to_string()))
     }
-    if resp.body != bytes[..10] {
-        return CheckResult::fail(
-            name,
-            section,
-            "first 10 bytes",
-            &format!("{} bytes", resp.body.len()),
-        );
-    }
-    if resp.header("content-range") != Some(&format!("bytes 0-9/{}", bytes.len())) {
-        return CheckResult::fail(
-            name,
-            section,
-            &format!("content-range: bytes 0-9/{}", bytes.len()),
-            &format!("content-range: {:?}", resp.header("content-range")),
-        );
-    }
-    CheckResult::pass(name, section)
 }
 
-async fn check_range_open_ended(client: &Client, bytes: &[u8], id: ContentId) -> CheckResult {
-    let name = "range: bytes=first-";
-    let section = "8.2";
-    let path = format!("/v1/objects/{}", id.to_text());
-    let start = bytes.len() - 10;
-    let resp = client
-        .get_with(&path, &[("Range", &format!("bytes={start}-"))])
-        .await;
-    if resp.status != hyper::StatusCode::PARTIAL_CONTENT {
-        return CheckResult::fail(name, section, "206", &resp.status.to_string());
-    }
-    if resp.body != bytes[start..] {
-        return CheckResult::fail(
-            name,
-            section,
-            "last 10 bytes",
-            &format!("{} bytes", resp.body.len()),
-        );
-    }
-    CheckResult::pass(name, section)
-}
-
-async fn check_range_suffix(client: &Client, bytes: &[u8], id: ContentId) -> CheckResult {
-    let name = "range: suffix bytes=-N";
-    let section = "8.2";
-    let path = format!("/v1/objects/{}", id.to_text());
-    let resp = client.get_with(&path, &[("Range", "bytes=-5")]).await;
-    // A provider MAY support suffix ranges. If it does not, it ignores
-    // them and returns the whole object (200).
-    if resp.status == hyper::StatusCode::OK && resp.body == bytes {
-        // Suffix ranges not supported; that is allowed.
-        return CheckResult::pass(name, section);
-    }
-    if resp.status == hyper::StatusCode::PARTIAL_CONTENT {
-        let expected = &bytes[bytes.len() - 5..];
-        if resp.body == expected {
-            return CheckResult::pass(name, section);
-        }
-        return CheckResult::fail(
-            name,
-            section,
-            "last 5 bytes",
-            &format!("{} bytes", resp.body.len()),
-        );
-    }
-    CheckResult::fail(
-        name,
-        section,
-        "200 (ignored) or 206 (supported)",
-        &resp.status.to_string(),
-    )
-}
-
-async fn check_range_unsatisfiable(client: &Client, bytes: &[u8], id: ContentId) -> CheckResult {
-    let name = "range: unsatisfiable";
-    let section = "8.2";
-    let path = format!("/v1/objects/{}", id.to_text());
-    let resp = client
-        .get_with(&path, &[("Range", &format!("bytes={}-", bytes.len()))])
-        .await;
-    if resp.status.as_u16() != 416 {
-        return CheckResult::fail(name, section, "416", &resp.status.to_string());
-    }
-    let expected_cr = format!("bytes */{}", bytes.len());
-    if resp.header("content-range") != Some(&expected_cr) {
-        return CheckResult::fail(
-            name,
-            section,
-            &format!("content-range: {expected_cr}"),
-            &format!("content-range: {:?}", resp.header("content-range")),
-        );
-    }
-    match resp.code() {
-        Some(code) if code == "range_not_satisfiable" => CheckResult::pass(name, section),
-        other => CheckResult::fail(
-            name,
-            section,
-            "code: range_not_satisfiable",
-            &format!("code: {other:?}"),
+async fn upload_refusals(
+    c: &Client,
+    keys: &SuiteKeys<'_>,
+    bytes: &[u8],
+    now: UnixTime,
+) -> Result<Vec<(&'static str, &'static str, Result<(), String>)>, String> {
+    let mut out = Vec::new();
+    let other = SigningKey::generate(SignatureAlgorithm::MlDsa65).map_err(|x| format!("{x}"))?;
+    let cases = vec![
+        (
+            "upload refused: wrong signer",
+            "5.3, 9",
+            grant(&other, keys.provider_id, bytes, now, 900)?,
+            bytes,
+            403,
+            "wrong_signer",
         ),
-    }
-}
-
-async fn check_conditional_if_none_match(client: &Client, id: ContentId) -> CheckResult {
-    let name = "conditional: If-None-Match";
-    let section = "8";
-    let path = format!("/v1/objects/{}", id.to_text());
-    let etag = format!("\"{}\"", id.to_text());
-    let resp = client.get_with(&path, &[("If-None-Match", &etag)]).await;
-    if resp.status != hyper::StatusCode::NOT_MODIFIED {
-        return CheckResult::fail(name, section, "304", &resp.status.to_string());
-    }
-    // A non-matching tag returns the object.
-    let resp = client
-        .get_with(&path, &[("If-None-Match", "\"other\"")])
-        .await;
-    if resp.status != hyper::StatusCode::OK {
-        return CheckResult::fail(
-            name,
-            section,
-            "200 for non-matching tag",
-            &resp.status.to_string(),
-        );
-    }
-    CheckResult::pass(name, section)
-}
-
-async fn check_conditional_if_match(client: &Client, bytes: &[u8], id: ContentId) -> CheckResult {
-    let name = "conditional: If-Match";
-    let section = "8, 9";
-    let path = format!("/v1/objects/{}", id.to_text());
-    let etag = format!("\"{}\"", id.to_text());
-    // Matching tag: the object.
-    let resp = client.get_with(&path, &[("If-Match", &etag)]).await;
-    if resp.status != hyper::StatusCode::OK {
-        return CheckResult::fail(name, section, "200", &resp.status.to_string());
-    }
-    if resp.body != bytes {
-        return CheckResult::fail(name, section, "object bytes", "different bytes");
-    }
-    // Non-matching tag: 412 precondition_failed.
-    let resp = client.get_with(&path, &[("If-Match", "\"other\"")]).await;
-    if resp.status.as_u16() != 412 {
-        return CheckResult::fail(name, section, "412", &resp.status.to_string());
-    }
-    match resp.code() {
-        Some(code) if code == "precondition_failed" => CheckResult::pass(name, section),
-        other => CheckResult::fail(
-            name,
-            section,
-            "code: precondition_failed",
-            &format!("code: {other:?}"),
+        (
+            "upload refused: expired grant",
+            "5.3, 9",
+            grant(
+                keys.grant_key,
+                keys.provider_id,
+                bytes,
+                UnixTime::from_secs(1_000_000),
+                900,
+            )?,
+            bytes,
+            403,
+            "expired",
         ),
-    }
-}
-
-async fn check_not_found_never_uploaded(client: &Client) -> CheckResult {
-    let name = "not found: never uploaded";
-    let section = "8.4";
-    let id = ContentId::of(b"never-uploaded-conformance-check");
-    let path = format!("/v1/objects/{}", id.to_text());
-    let resp = client.get(&path).await;
-    if resp.status.as_u16() != 404 {
-        return CheckResult::fail(name, section, "404", &resp.status.to_string());
-    }
-    match resp.code() {
-        Some(code) if code == "not_found" => {}
-        other => {
-            return CheckResult::fail(
-                name,
-                section,
-                "code: not_found",
-                &format!("code: {other:?}"),
-            );
-        }
-    }
-    // HEAD should give the same status.
-    let head_resp = client.head(&path).await;
-    if head_resp.status.as_u16() != 404 {
-        return CheckResult::fail(
-            name,
-            section,
-            "HEAD 404",
-            &format!("HEAD {}", head_resp.status),
-        );
-    }
-    CheckResult::pass(name, section)
-}
-
-async fn check_not_found_malformed_id(client: &Client) -> CheckResult {
-    let name = "not found: malformed content id";
-    let section = "8.4";
-    // A content id that is not 66 lowercase hex digits.
-    let resp = client.get("/v1/objects/not-a-valid-id").await;
-    if resp.status.as_u16() != 400 {
-        return CheckResult::fail(name, section, "400", &resp.status.to_string());
-    }
-    match resp.code() {
-        Some(code) if code == "malformed" => {}
-        other => {
-            return CheckResult::fail(
-                name,
-                section,
-                "code: malformed",
-                &format!("code: {other:?}"),
-            );
-        }
-    }
-    // A well-formed hex string but wrong algorithm byte.
-    // Algorithm byte 0x02 (not 0x01): "02" followed by 64 hex digits.
-    let bad_algo = format!("02{}", "aa".repeat(32));
-    let resp = client.get(&format!("/v1/objects/{bad_algo}")).await;
-    if resp.status.as_u16() != 400 {
-        return CheckResult::fail(
-            name,
-            section,
-            "400 for unsupported algorithm",
-            &resp.status.to_string(),
-        );
-    }
-    match resp.code() {
-        Some(code) if code == "unsupported_algorithm" => CheckResult::pass(name, section),
-        other => CheckResult::fail(
-            name,
-            section,
-            "code: unsupported_algorithm",
-            &format!("code: {other:?}"),
+        (
+            "upload refused: body longer than grant size",
+            "5.4, 9",
+            grant(keys.grant_key, keys.provider_id, &[0u8; 100], now, 900)?,
+            &[0u8; 200],
+            422,
+            "size_mismatch",
         ),
-    }
-}
-
-async fn check_lease_batch(client: &Client, keys: &SuiteKeys, uploaded: ContentId) -> CheckResult {
-    let name = "lease batch for uploaded object";
-    let section = "6";
-    let lease = lease_for(keys, &[uploaded]);
-    let batch = LeaseBatch::new(vec![lease]).unwrap();
-    let body = batch.to_bytes().unwrap();
-    let resp = client
-        .post(
-            "/v1/leases",
-            body,
-            &[("Content-Type", "application/vnd.whitespace.lease-batch")],
-        )
-        .await;
-    if resp.status != hyper::StatusCode::OK {
-        return CheckResult::fail(
-            name,
-            section,
-            "200",
-            &format!("{} {:?}", resp.status, resp.code()),
-        );
-    }
-    match LeaseBatchAnswer::from_bytes(&resp.body) {
-        Ok(answer) => {
-            let results = answer.results();
-            if results.len() != 1 {
-                return CheckResult::fail(
-                    name,
-                    section,
-                    "1 result",
-                    &format!("{} results", results.len()),
-                );
-            }
-            match &results[0] {
-                LeaseResult::Acknowledged(_) => CheckResult::pass(name, section),
-                LeaseResult::Refused(code) => CheckResult::fail(
-                    name,
-                    section,
-                    "acknowledged",
-                    &format!("refused: {}", code.as_str()),
-                ),
-            }
-        }
-        Err(e) => CheckResult::fail(name, section, "valid lease batch answer", &format!("{e}")),
-    }
-}
-
-async fn check_lease_batch_absent(client: &Client, keys: &SuiteKeys) -> CheckResult {
-    let name = "lease batch for absent object";
-    let section = "6";
-    let absent = ContentId::of(b"never-uploaded-lease-conformance");
-    let lease = lease_for(keys, &[absent]);
-    let batch = LeaseBatch::new(vec![lease]).unwrap();
-    let body = batch.to_bytes().unwrap();
-    let resp = client
-        .post(
-            "/v1/leases",
-            body,
-            &[("Content-Type", "application/vnd.whitespace.lease-batch")],
-        )
-        .await;
-    if resp.status != hyper::StatusCode::OK {
-        return CheckResult::fail(
-            name,
-            section,
-            "200",
-            &format!("{} {:?}", resp.status, resp.code()),
-        );
-    }
-    match LeaseBatchAnswer::from_bytes(&resp.body) {
-        Ok(answer) => {
-            let results = answer.results();
-            if results.len() != 1 {
-                return CheckResult::fail(
-                    name,
-                    section,
-                    "1 result",
-                    &format!("{} results", results.len()),
-                );
-            }
-            // The object is absent, so the acknowledgement should report
-            // it as absent.
-            match &results[0] {
-                LeaseResult::Acknowledged(ack) => {
-                    // The lease names one object; check it is reported absent.
-                    if ack
-                        .states()
-                        .iter()
-                        .all(|s| matches!(s, ws_protocol::ObjectState::Absent))
-                    {
-                        CheckResult::pass(name, section)
-                    } else {
-                        CheckResult::fail(
-                            name,
-                            section,
-                            "object reported absent",
-                            &format!("states: {:?}", ack.states()),
-                        )
-                    }
-                }
-                LeaseResult::Refused(code) => {
-                    // A refusal is also acceptable for an absent object in
-                    // some configurations.
-                    CheckResult::fail(
-                        name,
-                        section,
-                        "acknowledged with absent",
-                        &format!("refused: {}", code.as_str()),
-                    )
-                }
-            }
-        }
-        Err(e) => CheckResult::fail(name, section, "valid lease batch answer", &format!("{e}")),
-    }
-}
-
-async fn check_cors_preflight_upload(client: &Client) -> CheckResult {
-    let name = "CORS preflight on upload";
-    let section = "3.4";
-    let resp = client
-        .options(
-            "/v1/uploads",
-            &[
-                ("Access-Control-Request-Method", "POST"),
-                (
-                    "Access-Control-Request-Headers",
-                    "Whitespace-Grant, Content-Type",
-                ),
-                ("Origin", "https://example.com"),
-            ],
-        )
-        .await;
-    if resp.status != hyper::StatusCode::NO_CONTENT && resp.status != hyper::StatusCode::OK {
-        return CheckResult::fail(name, section, "204 or 200", &resp.status.to_string());
-    }
-    if resp.header("access-control-allow-origin") != Some("*") {
-        return CheckResult::fail(
-            name,
-            section,
-            "access-control-allow-origin: *",
-            &format!(
-                "access-control-allow-origin: {:?}",
-                resp.header("access-control-allow-origin")
-            ),
-        );
-    }
-    // Check allowed headers include Whitespace-Grant and Content-Type.
-    match resp.header("access-control-allow-headers") {
-        Some(h) => {
-            let lower = h.to_ascii_lowercase();
-            if !lower.contains("whitespace-grant") || !lower.contains("content-type") {
-                return CheckResult::fail(
-                    name,
-                    section,
-                    "allow-headers includes Whitespace-Grant, Content-Type",
-                    &format!("allow-headers: {h}"),
-                );
-            }
-        }
-        None => {
-            return CheckResult::fail(
-                name,
-                section,
-                "access-control-allow-headers present",
-                "missing",
-            );
-        }
-    }
-    CheckResult::pass(name, section)
-}
-
-async fn check_cors_preflight_object(client: &Client) -> CheckResult {
-    let name = "CORS preflight on object (Range)";
-    let section = "3.4";
-    // Use a syntactically valid content id (the check says "for any
-    // syntactically valid content id, regardless of whether it is served").
-    let id = ContentId::of(b"cors-preflight-check");
-    let resp = client
-        .options(
-            &format!("/v1/objects/{}", id.to_text()),
-            &[
-                ("Access-Control-Request-Method", "GET"),
-                ("Access-Control-Request-Headers", "Range"),
-                ("Origin", "https://example.com"),
-            ],
-        )
-        .await;
-    if resp.status != hyper::StatusCode::NO_CONTENT && resp.status != hyper::StatusCode::OK {
-        return CheckResult::fail(name, section, "204 or 200", &resp.status.to_string());
-    }
-    if resp.header("access-control-allow-origin") != Some("*") {
-        return CheckResult::fail(
-            name,
-            section,
-            "access-control-allow-origin: *",
-            &format!("{:?}", resp.header("access-control-allow-origin")),
-        );
-    }
-    match resp.header("access-control-allow-headers") {
-        Some(h) if h.to_ascii_lowercase().contains("range") => {}
-        other => {
-            return CheckResult::fail(
-                name,
-                section,
-                "allow-headers includes Range",
-                &format!("{other:?}"),
-            );
-        }
-    }
-    CheckResult::pass(name, section)
-}
-
-async fn check_cors_on_read(client: &Client, id: ContentId) -> CheckResult {
-    let name = "CORS headers on object read";
-    let section = "3.4";
-    let path = format!("/v1/objects/{}", id.to_text());
-    let resp = client.get(&path).await;
-    if resp.header("access-control-allow-origin") != Some("*") {
-        return CheckResult::fail(
-            name,
-            section,
-            "access-control-allow-origin: *",
-            &format!("{:?}", resp.header("access-control-allow-origin")),
-        );
-    }
-    CheckResult::pass(name, section)
-}
-
-async fn check_unknown_path(client: &Client) -> CheckResult {
-    let name = "unknown path";
-    let section = "9";
-    let resp = client.get("/v1/nonexistent").await;
-    if resp.status.as_u16() != 404 {
-        return CheckResult::fail(name, section, "404", &resp.status.to_string());
-    }
-    match resp.code() {
-        Some(code) if code == "not_found" => CheckResult::pass(name, section),
-        other => CheckResult::fail(
-            name,
-            section,
-            "code: not_found",
-            &format!("code: {other:?}"),
+        (
+            "upload refused: body shorter than grant size",
+            "5.4, 9",
+            grant(keys.grant_key, keys.provider_id, &[0u8; 200], now, 900)?,
+            &[0u8; 100],
+            422,
+            "size_mismatch",
         ),
-    }
-}
-
-async fn check_unknown_version(client: &Client) -> CheckResult {
-    let name = "unknown protocol version";
-    let section = "3.3, 9";
-    let resp = client.get("/v99/objects/something").await;
-    if resp.status.as_u16() != 404 {
-        return CheckResult::fail(name, section, "404", &resp.status.to_string());
-    }
-    match resp.code() {
-        Some(code) if code == "unknown_protocol_version" => CheckResult::pass(name, section),
-        other => CheckResult::fail(
-            name,
-            section,
-            "code: unknown_protocol_version",
-            &format!("code: {other:?}"),
+        (
+            "upload refused: hash mismatch",
+            "5.4, 9",
+            grant(keys.grant_key, keys.provider_id, &[42u8; 100], now, 900)?,
+            &[99u8; 100],
+            422,
+            "hash_mismatch",
         ),
-    }
-}
-
-/// Sends an upload and returns the response.
-async fn upload(client: &Client, grant: &[u8], bytes: &[u8]) -> Response {
-    let encoded = encode_grant_header(grant).unwrap();
-    let headers: Vec<(&str, &str)> = vec![
-        ("Whitespace-Grant", &encoded),
-        ("Content-Type", "application/octet-stream"),
+        (
+            "upload refused: wrong provider",
+            "5.3, 9",
+            grant(keys.grant_key, other_prov(keys), &[77u8; 100], now, 900)?,
+            &[77u8; 100],
+            403,
+            "wrong_provider",
+        ),
     ];
-    client.post("/v1/uploads", bytes.to_vec(), &headers).await
+    for (name, section, g, body, status, code) in cases {
+        let r = match upload(c, &g, body).await {
+            Ok(r) => problem(&r, status, code, false, false),
+            Err(x) => Err(x),
+        };
+        out.push((name, section, r));
+    }
+    Ok(out)
 }
 
-/// Checks that the response is a problem with the expected status and code.
-fn expect_problem(
-    resp: &Response,
-    status: u16,
-    code: &str,
-    name: &str,
-    section: &str,
-) -> CheckResult {
-    if resp.status.as_u16() != status {
-        return CheckResult::fail(
-            name,
-            section,
-            &format!("{status}"),
-            &resp.status.to_string(),
-        );
+async fn check_lease(
+    c: &Client,
+    keys: &SuiteKeys<'_>,
+    obj: ContentId,
+    now: UnixTime,
+    present: bool,
+) -> Result<(), String> {
+    let l = lease(keys, &[obj], now)?;
+    let batch = LeaseBatch::new(vec![l]).map_err(|x| format!("{x}"))?;
+    let body = batch.to_bytes().map_err(|x| format!("{x}"))?;
+    let r = c
+        .post(
+            "/v1/leases",
+            body,
+            &[("Content-Type", "application/vnd.whitespace.lease-batch")],
+        )
+        .await?;
+    if r.status != hyper::StatusCode::OK {
+        return Err(e("200", &r.status.to_string()));
     }
-    match resp.code() {
-        Some(got) if got == code => CheckResult::pass(name, section),
-        other => CheckResult::fail(
-            name,
-            section,
-            &format!("code: {code}"),
-            &format!("code: {other:?}"),
-        ),
+    hdr_ci(
+        &r,
+        "content-type",
+        "application/vnd.whitespace.lease-batch-answer",
+    )?;
+    let ans = LeaseBatchAnswer::from_bytes(&r.body).map_err(|x| format!("{x}"))?;
+    ans.check_answers(&batch).map_err(|x| format!("{x}"))?;
+    let results = ans.results();
+    if results.len() != 1 {
+        return Err(e("1 result", &format!("{} results", results.len())));
+    }
+    match results.first().ok_or("empty")? {
+        LeaseResult::Acknowledged(ack) => {
+            let st = ack.states();
+            if st.len() != 1 {
+                return Err(e("1 state", &format!("{} states", st.len())));
+            }
+            let exp = if present {
+                ObjectState::Present
+            } else {
+                ObjectState::Absent
+            };
+            let got = st.first().ok_or("empty")?;
+            if *got != exp {
+                Err(e(&format!("{exp:?}"), &format!("{got:?}")))
+            } else {
+                Ok(())
+            }
+        }
+        LeaseResult::Refused(code) => Err(e(
+            if present { "Present" } else { "Absent" },
+            &format!("refused: {}", code.as_str()),
+        )),
     }
 }

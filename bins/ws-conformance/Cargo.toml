@@ -23,8 +23,8 @@ sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 ws-crypto.workspace = true
 ws-protocol.workspace = true
-ws-storage = { path = "../../crates/ws-storage" }
-ws-storage-http = { path = "../../crates/ws-storage-http" }
+ws-storage.workspace = true
+ws-storage-http.workspace = true
 
 [lints]
 workspace = true
