@@ -25,6 +25,7 @@ pub(crate) enum Code {
     ReversalNotBuilt,
     CommentNotFound,
     CannotPublish,
+    NoPriorWarning,
     StoryNotFound,
     ProfileNotFound,
 }
@@ -48,6 +49,7 @@ impl Code {
             Self::ReversalNotBuilt => "reversal_not_built",
             Self::CommentNotFound => "comment_not_found",
             Self::CannotPublish => "cannot_publish",
+            Self::NoPriorWarning => "no_prior_warning",
             Self::StoryNotFound => "story_not_found",
             Self::ProfileNotFound => "profile_not_found",
         }
@@ -56,8 +58,8 @@ impl Code {
     /// The HTTP status of a refusal with this code: what does not parse is
     /// 400, a report, a decision or a complaint that parses but breaks a
     /// rule 422, as does a reversal this version cannot make,
-    /// what does not exist 404, a case or a complaint decided before 409,
-    /// and a deleted account 410.
+    /// what does not exist 404, a case or a complaint decided before and a
+    /// decision the records do not allow 409, and a deleted account 410.
     pub(crate) const fn status(self) -> StatusCode {
         match self {
             Self::Malformed | Self::InvalidCursor => StatusCode::BAD_REQUEST,
@@ -73,7 +75,7 @@ impl Code {
             | Self::DecisionNotFound
             | Self::ComplaintNotFound => StatusCode::NOT_FOUND,
             Self::CaseClosed | Self::ComplaintDecided => StatusCode::CONFLICT,
-            Self::CannotPublish => StatusCode::CONFLICT,
+            Self::CannotPublish | Self::NoPriorWarning => StatusCode::CONFLICT,
             Self::AccountDeleted => StatusCode::GONE,
         }
     }
