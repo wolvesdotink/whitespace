@@ -15,8 +15,8 @@ use site::{Reply, Site, TestBlockCheck, TestStanding, account, hex};
 use sqlx::PgPool;
 use ws_core::payment_double::{Fault, InMemoryProvider};
 use ws_core::{
-    BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId, CheckoutState, Currency, FixedRate,
-    Money, PaymentProvider, Refund, WebhookEvent,
+    BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId, CheckoutState, Currency,
+    DisputeStatus, FixedRate, Money, PaymentProvider, Refund, RefundStatus, WebhookEvent,
 };
 use ws_payments::{PaymentService, Payments, closing_step};
 use ws_protocol::{AccountId, UnixTime};
@@ -90,6 +90,15 @@ impl Hub {
     /// Ada's gift, and the session she can pay it in.
     async fn open(&self, gift: &Value) -> CheckoutId {
         session(&self.give(ADA, gift).await)
+    }
+
+    async fn read(&self, who: AccountId, id: u8) -> Reply {
+        let path = format!("/support/{}", hex(&[id; 16]));
+        self.site.ask("GET", who, &path).await
+    }
+
+    async fn state(&self, id: u8) -> Value {
+        self.read(ADA, id).await.assert_status(OK)["state"].clone()
     }
 
     /// Takes a lock. Await what this answers together with `count` requests:
@@ -291,6 +300,59 @@ async fn the_cap_of_a_day_counts_what_is_paid_and_what_can_still_be_paid(pool: P
 }
 
 #[sqlx::test(migrations = false)]
+async fn only_the_giver_reads_what_became_of_a_payment(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let (ends, page) = (hub.open(&gift(1)).await, hub.open(&gift(2)).await);
+    hub.provider.expire_checkout(&ends).await.unwrap();
+    hub.hear(&ends).await;
+    assert_eq!(hub.state(1).await, "ended");
+
+    let view = hub.read(ADA, 2).await;
+    let view = view.assert_status(OK);
+    assert_eq!(view["state"], "open");
+    assert_eq!(
+        (&view["amount"], &view["paid_at"]),
+        (&json!(1000), &Value::Null)
+    );
+    let unknown = hub.read(ADA, 9).await;
+    is(&unknown, 404, "payment_not_found");
+
+    let charge = hub.pay(&page);
+    hub.hear(&page).await;
+    let paid = hub.read(ADA, 2).await;
+    assert_eq!(paid.body["state"], "paid");
+    for other in [BEN, CLEO] {
+        assert_eq!(hub.read(other, 2).await, unknown);
+    }
+    assert!(paid.body["paid_at"].as_i64() >= paid.body["opened_at"].as_i64());
+
+    for (amount, end, state) in [
+        (400, DisputeStatus::Won, "paid"),
+        (400, DisputeStatus::Lost, "partly_given_back"),
+    ] {
+        let dispute = hub.provider.open_dispute(&charge, amount, 0).unwrap();
+        let changed = WebhookEvent::DisputeChanged(dispute.clone());
+        assert_eq!(hub.tell(changed.clone()).await, 204);
+        assert_eq!(hub.state(2).await, "disputed");
+        hub.provider.end_dispute(&dispute, end).unwrap();
+        assert_eq!(hub.tell(changed).await, 204);
+        assert_eq!(hub.state(2).await, state);
+    }
+
+    let page = hub.open(&with(gift(3), "amount", json!(500))).await;
+    let charge = hub.pay(&page);
+    hub.hear(&page).await;
+    let refund = hub.provider.create_refund(&charge, "r").await.unwrap().id;
+    let changed = WebhookEvent::RefundChanged(refund.clone());
+    assert_eq!(hub.tell(changed.clone()).await, 204);
+    assert_eq!(hub.state(3).await, "given_back");
+    let failed = RefundStatus::Failed;
+    hub.provider.move_refund(&refund, failed).unwrap();
+    assert_eq!(hub.tell(changed).await, 204);
+    assert_eq!(hub.state(3).await, "paid", "the money did not arrive");
+}
+
+#[sqlx::test(migrations = false)]
 async fn an_export_names_a_giver_only_as_they_chose(pool: PgPool) {
     let hub = Hub::start(pool).await;
     for (id, visibility) in (1..).zip(["recipient", "unnamed", "public", "public"]) {
@@ -331,7 +393,7 @@ async fn an_export_names_a_giver_only_as_they_chose(pool: PgPool) {
         let records = records.map(|((giver, amount), given)| {
             let data = json!({
                 "giver": giver, "amount": amount, "currency": "EUR",
-                "paid_at": given["data"]["paid_at"],
+                "paid_at": given["data"]["paid_at"], "state": "paid",
             });
             json!({"type": "record", "section": "payments", "kind": "support_received", "data": data})
         });
@@ -425,4 +487,6 @@ async fn a_hub_without_a_provider_says_so(pool: PgPool) {
         503,
         "payments_off",
     );
+    let path = format!("/support/{}", hex(&[1; 16]));
+    is(&site.ask("GET", ada, &path).await, 503, "payments_off");
 }

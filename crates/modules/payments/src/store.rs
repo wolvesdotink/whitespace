@@ -429,6 +429,11 @@ async fn lock(conn: &mut PgConnection, name: &str) -> Result<Option<(Uuid, Book)
     let Some(id) = locked else {
         return Ok(None);
     };
+    Ok(Some((id, book(conn, id).await?)))
+}
+
+/// Reads the book of a payment that exists.
+pub(crate) async fn book(conn: &mut PgConnection, id: Uuid) -> Result<Book, sqlx::Error> {
     let Json(book) = sqlx::query_scalar(
         "SELECT to_jsonb(p) || jsonb_build_object( \
              'entries', (SELECT coalesce(jsonb_agg(e ORDER BY e.id), '[]') \
@@ -445,7 +450,7 @@ async fn lock(conn: &mut PgConnection, name: &str) -> Result<Option<(Uuid, Book)
     .bind(id)
     .fetch_one(conn)
     .await?;
-    Ok(Some((id, book)))
+    Ok(book)
 }
 
 /// Writes the book back: the entries after the first `entered`, and the

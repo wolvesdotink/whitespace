@@ -27,12 +27,12 @@ crates/       Rust library crates
   ws-core     Module trait, migrations and event outbox
   ws-app      Module list; passes on the process setup of ws-process under its old names
   ws-process  Process setup the binaries share: settings, logging, the database pool, shutdown signals
-  ws-ffi      Client core behind one interface for bindings: account keys, signed requests, posts, post verification
+  ws-ffi      Client core behind one interface for bindings: account keys, signed requests, posts, post verification, clean copies of video and sound
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      MLS with the pure post-quantum suite through OpenMLS: signer, leaf and commit checks, a group as the hub sees it
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
   ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints and previews
-  ws-video    Reads untrusted MP4 and QuickTime files for the hub, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
+  ws-video    Reads untrusted MP4 and QuickTime files for the hub and the client core, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
   ws-fetch    HTTPS between a hub and its storage nodes: the guarded fetcher for a node's address, the hub's check of a node, and a node's client for its hub
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
@@ -356,7 +356,10 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `key_package_publish` | `POST /messaging/key-packages`, `DELETE /messaging/key-packages` | 6000/60 | 100/3600 | Publishing and deleting MLS key packages. Each publish verifies the key package's MLS signature and certificate. 100 requests an hour for all devices of an account together, where the protocol asks for 100 per device (messaging section 13.1) |
 | `key_package_fetch` | `GET /messaging/key-packages/{account}` | 6000/60 | 50/3600 | Fetching another account's key packages to start a conversation. Each fetch consumes one regular package per device. 50 per hour per account is the protocol's limit (messaging section 13.1) |
 | `payment_setup` | `POST /payments/onboarding`, `POST /payments/onboarding/link` | 6000/60 | 10/600 | Each request makes up to three calls to the payment provider, which limits the hub as a whole. 10, then one a minute, is enough to go to the provider's pages and come back a few times |
+<<<<<<< HEAD
 | `support_write` | `POST /payments/support` | 6000/60 | 10/600 | Each request makes up to two calls to the payment provider. 10, then one a minute, is enough to give to a few people and to repeat a request whose answer got lost |
+=======
+>>>>>>> origin/main
 | `group_create` | `POST /messaging/groups` | 6000/60 | 10/3600 | Creating an encrypted group. The hub parses the group and verifies each added device. 10 per hour per account is the protocol's limit (messaging section 13.1) |
 | `group_commit` | `POST /messaging/groups/{group}/commits`, `POST /messaging/groups/{group}/leave` | 6000/60 | 10/60 | Changing an encrypted group, or leaving it. Each commit makes every member process it, and the hub parses up to 1.5 MB. 10 a minute for all groups of an account together, where the protocol asks for 10 per group (messaging section 13.1) |
 | `message_send` | `POST /messaging/groups/{group}/messages` | 6000/60 | 300/60 | Sending a message to an encrypted group, which the hub puts into up to 99 queues. An account spends at most a fifth of its budget on one group: 60 a minute to a group and 300 to all of them are the protocol's limits (messaging section 13.1) |

@@ -182,7 +182,7 @@ impl AccountExport for PaymentsExport {
             }
             let mut after = None;
             loop {
-                let page = support::list(conn, account, after, EXPORT_PAGE).await?;
+                let page = support::list(conn, account, after, None, EXPORT_PAGE).await?;
                 let Some(last) = page.last() else {
                     return Ok(());
                 };
@@ -208,18 +208,20 @@ async fn export_support(
     let other = other.map(AccountId::from_bytes);
     let gone = standing.deleted(conn, other.as_slice()).await?;
     let other = support.other.as_ref().filter(|_| gone.is_empty());
+    let state = support.state(conn).await?;
     let (kind, data) = if support.gave {
         let data = json!({
             "id": hex(support.id.as_bytes()), "recipient": other, "amount": support.amount,
             "currency": support.currency, "visibility": support.visibility,
             "words": support.words, "opened_at": support.opened_at,
             "expires_at": support.expires_at, "paid_at": support.paid_at,
+            "state": state,
         });
         ("support_given", data)
     } else {
         let data = json!({
             "giver": other, "amount": support.amount, "currency": support.currency,
-            "paid_at": support.paid_at,
+            "paid_at": support.paid_at, "state": state,
         });
         ("support_received", data)
     };

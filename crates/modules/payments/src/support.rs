@@ -14,16 +14,17 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 use ws_core::{
-    AppState, CheckoutId, CheckoutState, CreateCheckout, Currency, LimitClass, Money, Problem,
-    ProviderError, SignedRequest, Standing, begin_write_on, limited, no_query, parse_hex,
+    AppState, CheckoutId, CheckoutState, CreateCheckout, Currency, LimitClass, Money, PathId,
+    Problem, ProviderError, SignedRequest, Standing, begin_read_as, begin_write_on, limited,
+    no_query, parse_hex, path_id,
 };
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
 use crate::onboarding::{Refusals, service, standing};
-use crate::store::{Recipient, clock, open_payment, seconds};
+use crate::store::{self, Recipient, clock, open_payment, seconds};
 use crate::transfers::{DAY, ask};
-use crate::words::Visibility;
+use crate::words::{SupportState, Visibility};
 use crate::{PaymentService, log_word};
 
 /// The version of the words a giver states now. The README holds them.
@@ -37,7 +38,9 @@ const MINIMUM: u32 = 200;
 const OPEN_FOR: i64 = 35 * 60;
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::default().routes(limited(LimitClass::SupportWrite, routes!(give)))
+    OpenApiRouter::default()
+        .routes(limited(LimitClass::SupportWrite, routes!(give)))
+        .routes(limited(LimitClass::AccountRead, routes!(read_support)))
 }
 
 /// What a person gives to another.
@@ -66,6 +69,20 @@ struct SupportCheckout {
     expires_at: i64,
 }
 
+#[derive(Serialize, ToSchema)]
+struct SupportView {
+    /// The amount in euro cents.
+    amount: i64,
+    state: SupportState,
+    /// When the giver asked for it, in Unix seconds.
+    opened_at: i64,
+    /// Until when they can or could pay, in Unix seconds.
+    expires_at: i64,
+    /// When the hub entered the payment, in Unix seconds. `null` until then,
+    /// which can be a short time after the giver paid.
+    paid_at: Option<i64>,
+}
+
 /// Support a person.
 ///
 /// Stores the payment and answers the provider's page to pay it on. A repeat
@@ -78,7 +95,7 @@ struct SupportCheckout {
         (status = 200, description = "The page to pay on.", body = SupportCheckout),
         (status = 409, description = "`words_outdated`: the hub asks for other words. \
             `payment_id_taken`: the id stands for another payment. `support_closed`: nobody can \
-            pay this payment any more. `support_limit_reached`: it is more than the caller can \
+            pay this payment any more, read its state. `support_limit_reached`: it is more than the caller can \
             give in a day, with their open pages. `cannot_receive`: this account cannot be \
             given this now. The hub does not say why.",
             body = Problem, content_type = "application/problem+json"),
@@ -148,6 +165,44 @@ async fn give(
             refuse(Code::SupportClosed, "Nobody can pay it any more.")
         }
     }
+}
+
+/// Read a support payment.
+///
+/// Only its giver reads it. Everybody else gets the answer of an unknown id.
+#[utoipa::path(
+    get, path = "/support/{id}", tag = "payments",
+    params(("id" = String, Path, description = "The payment, 32 hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The payment.", body = SupportView),
+        (status = 404, description = "`payment_not_found`: the caller gave no such payment.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`payments_off`: the hub has no payment provider.",
+            body = Problem, content_type = "application/problem+json"),
+        Refusals,
+    ),
+)]
+async fn read_support(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Json<SupportView>, Failure> {
+    service(&state)?;
+    no_query::<Code>(&signed)?;
+    let id = path_id(path, "A payment id is 32 lowercase hex digits.")?;
+    let caller = signed.caller().account();
+    let mut tx = begin_read_as::<Code>(state.pool(), standing(&state)?, &caller).await?;
+    let found = list(&mut tx, &caller, None, Some(Uuid::from_bytes(id)), 1).await?;
+    let unknown = Failure::refuse(Code::PaymentNotFound, "The caller gave no such payment.");
+    let found = found.into_iter().find(|found| found.gave).ok_or(unknown)?;
+    Ok(Json(SupportView {
+        amount: found.amount,
+        state: found.state(&mut tx).await?,
+        opened_at: found.opened_at,
+        expires_at: found.expires_at,
+        paid_at: found.paid_at,
+    }))
 }
 
 /// The log does not say for which payment the provider failed.
@@ -273,14 +328,31 @@ pub(crate) struct Support {
     pub(crate) opened_at: i64,
     pub(crate) expires_at: i64,
     pub(crate) paid_at: Option<i64>,
+    charge_id: Option<String>,
+    checkout_id: Option<String>,
+    ended: bool,
 }
 
-/// At most `limit` support payments of `account` with an id after `after`, in
-/// the order of their ids: those it gave, and those it got that are paid.
+impl Support {
+    pub(crate) async fn state(&self, conn: &mut PgConnection) -> Result<SupportState, sqlx::Error> {
+        Ok(if self.charge_id.is_some() {
+            store::book(conn, self.id).await?.supporter_state()
+        } else if self.ended || self.checkout_id.is_none() {
+            SupportState::Ended
+        } else {
+            SupportState::Open
+        })
+    }
+}
+
+/// At most `limit` support payments of `account` with an id after `after`, or
+/// `only` the one with this id, in the order of their ids: those it gave, and
+/// those it got that are paid.
 pub(crate) async fn list(
     conn: &mut PgConnection,
     account: &AccountId,
     after: Option<Uuid>,
+    only: Option<Uuid>,
     limit: i64,
 ) -> Result<Vec<Support>, sqlx::Error> {
     let rows: Vec<Jsonb<Support>> = sqlx::query_scalar(
@@ -296,12 +368,13 @@ pub(crate) async fn list(
          JOIN payments.payees g ON g.payee = s.giver \
          JOIN payments.payees r ON r.payee = p.payee \
          LEFT JOIN payments.entries charge ON charge.payment_id = p.id AND charge.kind = 'charge' \
-         WHERE me.account = $1 AND ($2 IS NULL OR p.id > $2) \
+         WHERE me.account = $1 AND ($2 IS NULL OR p.id > $2) AND ($3 IS NULL OR p.id = $3) \
              AND (s.giver = me.payee OR charge.id IS NOT NULL) \
-         ORDER BY p.id LIMIT $3",
+         ORDER BY p.id LIMIT $4",
     )
     .bind(&account.as_bytes()[..])
     .bind(after)
+    .bind(only)
     .bind(limit)
     .fetch_all(conn)
     .await?;

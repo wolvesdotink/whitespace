@@ -420,6 +420,35 @@ Decision: abandoning deletes the manifest. Rejected: leaving it, which keeps the
 - A download is a plain `GET` of a content id with `credentials: "omit"`, `referrerPolicy: "no-referrer"`, `cache: "no-store"` and `redirect: "error"` (`providerRequest`). It carries no account, no signature, no cookie and no referrer. What the platform adds stays: in Chromium, measured by `apps/mobile/e2e/specs/media.e2e.ts`, the page's `Origin` (the web app's origin, the same for every viewer of that app), `User-Agent`, `Accept-Language`, the client hints `Sec-CH-UA`, `Sec-CH-UA-Mobile` and `Sec-CH-UA-Platform`, `Sec-Fetch-*`, and `Cache-Control: no-cache` and `Pragma: no-cache` for `no-store`. So the provider learns that some address, with some browser and language, fetched an object from a page of some app, and nothing that names a reader or an account. The `Origin` cannot be left out: a browser puts it on every `fetch` to another origin in `cors` mode, and the one mode that might leave it out, `no-cors`, hands the page an opaque answer whose bytes it cannot read, so they could not be checked against the content id. The hub does not see downloads at all. A cookie the page's host holds is not sent, and the spec checks that too.
 - Nothing relies on TLS for integrity: the bytes are checked against the signed content id, and the provider entry against the hub directory key.
 
+## Video and sound
+
+A recording holds where and with what it was taken. The device uploads a copy that `crates/ws-video` writes from what its parser knows, and never the file a person picked. `@whitespace/crypto/clean-copy` makes it in the browser:
+
+| Function | What it does |
+|---|---|
+| `copyVideo(crypto, source, maxDurationSecs, options?)` | The clean copy of a video in a `Blob`. The limit is 600 seconds for a post and 60 for a story. |
+| `copySound(crypto, source, options?)` | The clean copy of a file of sound, or of the sound of a video. |
+
+Both answer one of three results:
+
+- `copied`, with `copy.file`, a `Blob` that the browser reads from the disk; `contentId` and `size`, taken while the copy was written, so an upload can state them without reading the file; `durationMillis`; and for a video `width` and `height` after its rotation and `hasSound`. Call `copy.release()` once the upload is done or given up: it deletes the file.
+- `refused`, with one code of `copyRefusals`. `CopyRefusal` in `crates/ws-ffi/src/clean.rs` says what each means. `unreadable`, `not_written` and `changed` are about this device, `unexpected` is a bug, and the rest are about the file. A browser without room or without an origin private file system, as in some private windows, gives `not_written`.
+- `aborted`, once `options.signal` fires.
+
+`options.onProgress` gets the share of the work done, from 0 to 1. Only `copied` carries a file: after a refusal or an abort the part of a copy is deleted.
+
+The browser needs module workers, Web Locks and the origin private file system with `createSyncAccessHandle`. The app may import the subpath without loading the core. It is not in the package entry, because CommonJS tools such as Jest cannot read its `import.meta`.
+
+Decision: the core asks its host for blocks of the source and hands out the copy piece by piece, in calls that block (`CopyHost`). The browser runs it in a worker with `FileReaderSync`, a phone will on a background thread. Rejected: fetching ahead what the parser will ask for, which only the parser knows; and a parser that yields, which would make `ws-video` asynchronous for the hub too and still share the page's thread.
+
+Decision: the core hashes each block of the source and refuses a source whose block differs when it is read again (`changed`). The parser reads the samples twice, and the second time trusts the first. A block that lies wholly within one slice of a picture is read once, so a change in it alone passes and is a part of that picture. Rejected: running `inspect` on the finished copy, which cannot tell a changed picture either and needs a host that reads the copy back.
+
+Decision: the copy is a file of the origin private file system. Rejected: a `Blob` of the pieces, which a browser may keep in memory; and a `Blob` of slices of the source, which is a view of the original that changes with it.
+
+Decision: the worker holds a Web Lock on its copy for as long as the page wants it, and each new copy first deletes those without a lock, which closed tabs left. Rejected: deleting by age, which would take the file from a slow upload in another tab. So a copy that a closed tab left stays on the disk until the next copy, also after a sign-out; the app has to delete it at the sign-out once it uploads videos.
+
+Decision: the worker runs the module the page has compiled, in an instance of its own. So nothing is downloaded twice, and the parser of a stranger's file does not share its memory with the account's keys. Rejected: a second WebAssembly module for videos, because the parser adds 67 KB with gzip to what the app loads, less than a second build is worth.
+
 ## Comments
 
 `src/comments.ts` moves comments over the hub's API (`crates/modules/comments/README.md`) with the generated client:
@@ -480,7 +509,7 @@ Decisions:
 
 A staff key is what a staff member of the hub signs staff requests with (`docs/protocol/staff.md`). It is an ML-DSA-65 key like a device key, but a type of its own: `crypto.generateStaffKey()` makes one on the member's device, `verifyingKeyText` is the public key an owner sends to `POST /staff/members` or puts into `WS_STAFF_FIRST_OWNER_KEY`, and `exportForDeviceStorage` and `crypto.restoreStaffKey` store and load it in a stored form with its own kind tag, so it never loads as a session or a root key. The key names no staff id: the hub assigns one at enrolment, and the owner hands it to the member. `crypto.staffKeyIdText(text)` gives the key id of a staff key's text, as `GET /staff/members` lists it.
 
-`staffKey.staffSigner({ hubRootKey, staffId })` gives a `StaffSigner` for that member at that hub, and `new StaffClient({ baseUrl, signer })` gives one call per staff route: `me`, `members`, `enrol`, `setRoles`, `addKey`, `revokeMember`, `revokeKey`, `log`, and for the permission `moderate` the queue, `cases`, one case, `readCase`, which the hub records in the staff log, the comment and the story a case names, `caseComment` and `caseStory`, each verified as the case's, its decision, `decide`, the open complaints, `complaints`, and a complaint's decision, `decideComplaint`. Each answers what the generated client answers. `new StaffOpsClient({ baseUrl, signer })`, with the operations service's address (`bins/ws-ops`), signs with the same `StaffSigner` for the hub's audience, which the service verifies, and has `servers` for `GET /ops/servers`.
+`staffKey.staffSigner({ hubRootKey, staffId })` gives a `StaffSigner` for that member at that hub, and `new StaffClient({ baseUrl, signer })` gives one call per staff route: `me`, `members`, `enrol`, `setRoles`, `addKey`, `revokeMember`, `revokeKey`, `log`, and for the permission `moderate` the queue, `cases`, one case, `readCase`, which the hub records in the staff log, the comment and the story a case names, `caseComment` and `caseStory`, each verified as the case's, the words of a profile's case, `caseProfile`, which nothing signs, its decision, `decide`, the open complaints, `complaints`, and a complaint's decision, `decideComplaint`. Each answers what the generated client answers. `new StaffOpsClient({ baseUrl, signer })`, with the operations service's address (`bins/ws-ops`), signs with the same `StaffSigner` for the hub's audience, which the service verifies, and has `servers` for `GET /ops/servers`.
 
 `readPost` reads one post by its id through the public `GET /posts/{post_id}` and verifies it as the author's, given by the caller, pinning the author's root key from the hub's signed statement as `readPostComments` does. It answers `verified`, with the content ids the hub says it delisted, `not_found` (deleted, withheld or never published: the hub answers all three alike), `unverified` or `failed`. The admin app reads the post a case names with it, unsigned, as anyone reads a post.
 
@@ -564,7 +593,7 @@ The Rust side is tested in `crates/ws-ffi`: against the protocol's test vectors 
 
 ## The interface of ws-ffi
 
-`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey` and `StaffKey` are immutable, `Session`, `ViewerState`, `ObjectCheck` and `ExportRequest` protect mutable state with a `Mutex`, and all six are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock and the storage.
+`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey` and `StaffKey` are immutable, `Session`, `ViewerState`, `ObjectCheck` and `ExportRequest` protect mutable state with a `Mutex`, and all six are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock, the storage and, behind the trait `CopyHost`, the two files of a clean copy, whose refusals are a set of their own (`CopyRefusal`).
 
 The crate refuses the unsafe-by-accident cases itself:
 
@@ -586,7 +615,7 @@ The change that adds it must:
 1. Add `uniffi` to `ws-ffi` behind a feature, with `#[uniffi::export]` on the objects and functions, `uniffi::Record` on the records and `uniffi::Error` on `ClientError`. Constructors return `Arc<Self>`. Keep the plain Rust interface as it is, so the WebAssembly adapter and the tests do not change.
 2. Build the static libraries for `aarch64-apple-ios`, `aarch64-apple-ios-sim` and the Android ABIs the app ships, from `rust-toolchain.toml`, and check those builds in CI.
 3. Keep secret keys out of JavaScript. On native, store and load the keys inside the native module (Keychain with `WhenUnlockedThisDeviceOnly`, Keystore-wrapped storage on Android), so the stored form never becomes a JavaScript value. `exportForDeviceStorage` stays for deliberate export only.
-4. Give `@whitespace/crypto` one entry for both: the WebAssembly module on the web, the native module on iOS and Android, behind the same TypeScript classes. Run the unit tests of this package against both.
+4. Give `@whitespace/crypto` one entry for both: the WebAssembly module on the web, the native module on iOS and Android, behind the same TypeScript classes. A clean copy runs on a background thread there, with a `CopyHost` over two files. Run the unit tests of this package against both.
 5. Pin and record every new tool and dependency, and add them to `cargo deny`.
 
 ## Next steps for the app

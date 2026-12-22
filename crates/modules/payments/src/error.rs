@@ -22,6 +22,7 @@ pub(crate) enum Code {
     SupportLimitReached,
     PaymentIdTaken,
     SupportClosed,
+    PaymentNotFound,
 }
 
 impl From<crate::Error> for Failure {
@@ -58,6 +59,7 @@ impl RefusalCode for Code {
             Self::SupportLimitReached => "support_limit_reached",
             Self::PaymentIdTaken => "payment_id_taken",
             Self::SupportClosed => "support_closed",
+            Self::PaymentNotFound => "payment_not_found",
         }
     }
 
@@ -65,6 +67,7 @@ impl RefusalCode for Code {
         match self {
             Self::Malformed => StatusCode::BAD_REQUEST,
             Self::AccountDeleted => StatusCode::GONE,
+            Self::PaymentNotFound => StatusCode::NOT_FOUND,
             Self::CountryNotSupported | Self::AmountTooSmall => StatusCode::UNPROCESSABLE_ENTITY,
             Self::WordsOutdated
             | Self::CountryFixed

@@ -737,6 +737,7 @@ export const paymentProblemCodes = [
   "support_limit_reached",
   "payment_id_taken",
   "support_closed",
+  "payment_not_found",
 ] as const;
 
 /** A `code` of the payments module, for `/payments/onboarding...` and `/payments/support...`. */

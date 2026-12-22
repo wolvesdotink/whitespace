@@ -1798,6 +1798,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/payments/support/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a support payment.
+         * @description Only its giver reads it. Everybody else gets the answer of an unknown id.
+         */
+        get: operations["read_support"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/payments/webhook": {
         parameters: {
             query?: never;
@@ -5914,6 +5934,35 @@ export interface components {
              * @description The version of the words the giver read for this: 1.
              */
             words: number;
+        };
+        /**
+         * @description What became of a support payment, as its giver reads it.
+         * @enum {string}
+         */
+        SupportState: "open" | "ended" | "paid" | "given_back" | "partly_given_back" | "disputed";
+        SupportView: {
+            /**
+             * Format: int64
+             * @description The amount in euro cents.
+             */
+            amount: number;
+            /**
+             * Format: int64
+             * @description Until when they can or could pay, in Unix seconds.
+             */
+            expires_at: number;
+            /**
+             * Format: int64
+             * @description When the giver asked for it, in Unix seconds.
+             */
+            opened_at: number;
+            /**
+             * Format: int64
+             * @description When the hub entered the payment, in Unix seconds. `null` until then,
+             *     which can be a short time after the giver paid.
+             */
+            paid_at?: number | null;
+            state: components["schemas"]["SupportState"];
         };
         /**
          * @description The caller's usage on one UTC day. Amounts are whole numbers in
@@ -11855,7 +11904,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `words_outdated`: the hub asks for other words. `payment_id_taken`: the id stands for another payment. `support_closed`: nobody can pay this payment any more. `support_limit_reached`: it is more than the caller can give in a day, with their open pages. `cannot_receive`: this account cannot be given this now. The hub does not say why. */
+            /** @description `words_outdated`: the hub asks for other words. `payment_id_taken`: the id stands for another payment. `support_closed`: nobody can pay this payment any more, read its state. `support_limit_reached`: it is more than the caller can give in a day, with their open pages. `cannot_receive`: this account cannot be given this now. The hub does not say why. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11901,6 +11950,92 @@ export interface operations {
                 };
             };
             /** @description `payments_off`: the hub has no payment provider. `provider_unavailable`: it answered no page. Repeat the request with the same id. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_support: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The payment, 32 hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The payment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payment_not_found`: the caller gave no such payment. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
             503: {
                 headers: {
                     [name: string]: unknown;

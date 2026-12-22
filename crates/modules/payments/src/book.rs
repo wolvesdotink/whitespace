@@ -29,7 +29,7 @@ use crate::store::Seen;
 use crate::words::Account::{
     CommissionEarned, FeesPlatform, Losses, PlatformBank, ProviderBalance, RefundsOwed,
 };
-use crate::words::{Account, Kind, Stage, State};
+use crate::words::{Account, Kind, Stage, State, SupportState};
 
 /// The metadata key under which a transfer carries the id of its intent.
 pub const INTENT_METADATA: &str = "intent";
@@ -589,6 +589,26 @@ impl Book {
     }
 
     // What the book says.
+
+    /// What a supporter reads about a payment whose charge is entered.
+    pub(crate) fn supporter_state(&self) -> SupportState {
+        let mut stages = self.claims.values();
+        if stages.any(|stage| matches!(stage, Stage::Inquiry | Stage::Open)) {
+            return SupportState::Disputed;
+        }
+        let back = self.entries.iter().fold(0, |back: i64, e| match e.kind {
+            Kind::Refund | Kind::RefundSettled | Kind::Dispute => back.saturating_add(e.amount),
+            Kind::RefundFailed | Kind::DisputeWon => back.saturating_sub(e.amount),
+            _ => back,
+        });
+        if back <= 0 {
+            SupportState::Paid
+        } else if back < self.amount {
+            SupportState::PartlyGivenBack
+        } else {
+            SupportState::GivenBack
+        }
+    }
 
     /// The account in which the payment's money stands.
     fn main(&self) -> Account {

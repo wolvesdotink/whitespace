@@ -10,6 +10,7 @@ No live provider exists yet, so no hub takes payments. A hub that has one puts a
 | `POST /payments/onboarding/link` | Answers a new link. It takes no statement, so none is stored for a person who only goes on | 200, 400, 401, 409, 410, 413, 429, 503 |
 | `GET /payments/onboarding` | Whether the caller can receive money | 200, 400, 401, 410, 413, 429, 503 |
 | `POST /payments/support` | Stores a payment to a person and answers the provider's page to pay it on | 200, 400, 401, 409, 410, 413, 422, 429, 503 |
+| `GET /payments/support/{id}` | What became of a payment the caller gave | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `POST /payments/webhook` | Verifies the provider's signature over the raw body, reads the object the event names from the provider, and applies it | 204, 400, 413, 429, 503 |
 
 ## The webhook
@@ -45,7 +46,7 @@ The screen that shows it takes its text from the app's translations. Other words
 
 ## Supporting a person
 
-`POST /payments/support` is signed and never cached. It takes an `id` the client made, the `recipient`, the `amount` in euro cents, the `visibility`, `adult` and the version of the `words`. It answers the `url` of the provider's page and until when it is open, 35 minutes. No route shows yet what became of a payment.
+`POST /payments/support` is signed and never cached. It takes an `id` the client made, the `recipient`, the `amount` in euro cents, the `visibility`, `adult` and the version of the `words`. It answers the `url` of the provider's page and until when it is open, 35 minutes.
 
 **The statement** is `adult`, of which the hub takes only `true`. The hub keeps the version with the payment, and `opened_at` is its time. It says, in version 1:
 
@@ -68,6 +69,16 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 **`cannot_receive` never says why.** It is one answer for an unknown or deleted account, the caller's own, one that is not `enabled`, one with a block in either direction, and one that reached its cap. A reason would tell of a block, or how much somebody got today.
 
 **The caps** hold for 24 hours after the end of a session. They count what was paid, also when it went back later, and each session until the provider says that it ended unpaid. The binary that builds the `PaymentService` sets both. The one for a recipient has to be well above the one for a giver, or one person could keep others from giving with sessions they do not pay.
+
+**What became of a payment** only its giver reads: the amount, `opened_at`, `expires_at`, `paid_at` and the state. Everybody else, the recipient included, gets the 404 of an unknown id.
+
+| State | Meaning |
+|---|---|
+| `open` | The giver can pay until `expires_at`. After that the hub waits for the provider to say how it ended |
+| `ended` | It ended unpaid, or the provider made no page yet. In the second case a repeat with the same id can still make one |
+| `paid` | The giver paid. `paid_at` is `null` until the ledger has the charge |
+| `given_back`, `partly_given_back` | A refund or a lost dispute gave the money back, in full or in part. A refund that failed counts as `paid`, and staff see it |
+| `disputed` | The giver's bank asks about the payment or disputes it |
 
 **What the provider learns** is the amount, the payment's id and one page for everybody. The log names no payment when a call for a session fails.
 
@@ -130,10 +141,8 @@ A dispute counts as won once its money is back, not when its status says so.
 
 **The export** has the section `payments` with one record of kind `recipient` for a person who made the statement: `stated_at`, `words`, `country`, `connected_account` and `state`. It leaves out the random id and the hub's bookkeeping of its calls. Then come the support payments, amounts in cents:
 
-- `support_given`, for each payment the person asked for: `id`, `recipient`, `amount`, `currency`, `visibility`, `words`, `opened_at`, `expires_at`, and `paid_at` or `null`.
-- `support_received`, for each payment to them that was paid: `giver`, `amount`, `currency` and `paid_at`. `giver` is `null` for `unnamed`, and also for a deleted account, so the file does not say which. It holds neither the payment's id nor its `visibility`, and no payment that was opened and not paid.
-
-Neither says yet whether a payment went back.
+- `support_given`, for each payment the person asked for: `id`, `recipient`, `amount`, `currency`, `visibility`, `words`, `opened_at`, `expires_at`, `paid_at` or `null`, and `state`.
+- `support_received`, for each payment to them that was paid: `giver`, `amount`, `currency`, `paid_at` and `state`. `giver` is `null` for `unnamed`, and also for a deleted account, so the file does not say which. It holds neither the payment's id nor its `visibility`, and no payment that was opened and not paid.
 
 **A deletion** takes the account off its row and keeps the rest: the random id, the connected account, its state, the statement and the country. What stays names nobody at the hub; the provider knows who the connected account belongs to. The hub closes nothing there and asks for nothing back. A transfer that was due before the deletion is still sent, also when a dispute held it back or it has to be made a second time. One that was not due waits, and `sent` or `failed` ones run their course.
 

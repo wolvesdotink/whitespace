@@ -79,6 +79,25 @@ pub(crate) enum Visibility {
     Public,
 }
 
+/// What became of a support payment, as its giver reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SupportState {
+    /// The giver can pay until `expires_at`. After that the hub waits for
+    /// the provider to say how it ended.
+    Open,
+    /// It ended unpaid, or the provider made no page to pay on yet.
+    Ended,
+    /// The giver paid.
+    Paid,
+    /// The giver has the whole amount back.
+    GivenBack,
+    /// The giver has a part of the amount back.
+    PartlyGivenBack,
+    /// The giver's bank asks about the payment or disputes it.
+    Disputed,
+}
+
 /// An account of the ledger, as section 2 of the decision defines it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]

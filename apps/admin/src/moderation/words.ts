@@ -8,6 +8,7 @@ import type {
   PostBlock,
   PostRead,
   PublishedComment,
+  StaffClient,
   VerifiedStory,
 } from "@whitespace/crypto";
 import { ADMIN_MESSAGES, type AdminMessageId } from "@whitespace/i18n/admin";
@@ -20,7 +21,7 @@ export type Decision = components["schemas"]["DecisionView"];
 export type ContentRef = components["schemas"]["ContentRef"];
 
 /** What a case names, of the kinds this version can show. */
-export type Kind = "post" | "comment" | "story";
+export type Kind = "post" | "comment" | "story" | "profile";
 
 /**
  * What a case names, or `null` for a kind this version does not know, and
@@ -31,6 +32,7 @@ export function kindOf(content: ContentRef): Kind | null {
   const kind: string = content.kind;
   switch (kind) {
     case "post":
+    case "profile":
       return kind;
     case "comment":
       return content.comment_id == null ? null : kind;
@@ -236,6 +238,53 @@ export function storySentence(
   }
 }
 
+/** The words of a profile, as the hub's staff read gives them. */
+export type ProfileWords = components["schemas"]["CaseProfileWords"];
+
+/**
+ * What the page shows of the reported profile, from the hub's staff read
+ * of it: the words the case is about, never replaced by what the profile says
+ * now, or why it shows none.
+ */
+export type ProfileShown =
+  | {
+      readonly kind: "profile";
+      readonly reported: ProfileWords;
+      /** What the profile says now when that differs, which a removal does not hide. */
+      readonly changed: ProfileWords | null;
+      /** Read as a string, as a comment's. */
+      readonly state: string;
+    }
+  /** The hub deleted the account, and the reported words with it. */
+  | { readonly kind: "gone" }
+  | { readonly kind: "failed"; readonly refusal: Refusal };
+
+export function profileShown(read: Awaited<ReturnType<StaffClient["caseProfile"]>>): ProfileShown {
+  if (!read.ok) return { kind: "failed", refusal: refusalOf(read.error) };
+  const { state, reported, now } = read.data;
+  if (reported == null) return { kind: "gone" };
+  const same =
+    now == null ||
+    (now.handle === reported.handle &&
+      now.display_name === reported.display_name &&
+      (now.bio ?? null) === (reported.bio ?? null));
+  return { kind: "profile", reported, changed: same ? null : now, state };
+}
+
+/** The sentence the page shows with the profile's words, or in their place. */
+export function profileSentence(
+  shown: ProfileShown,
+): readonly [AdminMessageId | Refusal, Record<string, string>] {
+  switch (shown.kind) {
+    case "profile":
+      return ["case.profile_state", { state: shown.state }];
+    case "gone":
+      return ["case.profile_absent", {}];
+    case "failed":
+      return [shown.refusal, {}];
+  }
+}
+
 /**
  * What a case names and what this page shows of it, as the forms need it.
  * `read` and `shown` are `null` while the read runs, and `seen` counts the
@@ -244,7 +293,8 @@ export function storySentence(
 export type Shown =
   | { readonly kind: "post"; readonly read: PostRead | null; readonly seen: number }
   | { readonly kind: "comment"; readonly shown: CommentShown | null }
-  | { readonly kind: "story"; readonly shown: StoryShown | null; readonly seen: number };
+  | { readonly kind: "story"; readonly shown: StoryShown | null; readonly seen: number }
+  | { readonly kind: "profile"; readonly shown: ProfileShown | null };
 
 const NOT_SERVED = {
   withheld: "case.post_withheld",
