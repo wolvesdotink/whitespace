@@ -1943,8 +1943,9 @@ impl StateStore for PgStateStore {
         // a new hold will charge is not counted twice.
         //
         // An object that ended and that this lease takes up again charges
-        // its size too, without an admission (rule 7).
-        let takes_up = self.renewed.is_some() && !lease.require_present;
+        // its size too, without an admission (rule 7). A conditional lease
+        // gets here only with objects that are live.
+        let takes_up = self.renewed.is_some();
         let is_live = |row: &ObjectRow| {
             row.retain_until
                 .is_some_and(|retain_until| rules::is_live(retain_until, clock))
