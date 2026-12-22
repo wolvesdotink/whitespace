@@ -43,7 +43,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use tracing::debug;
 use utoipa::openapi::OpenApi as OpenApiDocument;
-use ws_core::{AccountLimit, LimitClass, RateLimited};
+use ws_core::{AccountLimit, LimitClass, OpenToSuspended, RateLimited};
 use ws_protocol::AccountId;
 
 use crate::config::{Quota, RateLimits};
@@ -708,7 +708,8 @@ fn refuse(class: LimitClass, scope: &'static str, wait: u64) -> RateLimited {
 /// The middleware: finds the class of the matched route, or
 /// [`LimitClass::Preflight`] for a CORS preflight to a route's path, spends one
 /// request of the client's budget or answers 429, and puts the account
-/// budget of the class into the request for [`ws_core::SignedRequest`].
+/// budget of the class, and whether a suspended account may send the
+/// request, into the request for [`ws_core::SignedRequest`].
 pub async fn limit(
     State(limiter): State<Arc<RateLimiter>>,
     mut request: Request,
@@ -745,6 +746,9 @@ pub async fn limit(
             move |account| admit.admit_account(class, account, group),
             move |account| check.check_account(class, account),
         ));
+    }
+    if class.open_to_suspended(request.method()) {
+        request.extensions_mut().insert(OpenToSuspended);
     }
     next.run(request).await
 }

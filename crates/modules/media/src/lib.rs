@@ -193,7 +193,7 @@ pub use routes::{
 pub use scan::{ImageScanner, SCAN_SLOTS, SCANNER_REVISION, Scanner, scans};
 pub use store::{
     GRANT_UPLOAD_RATE, MAX_OPEN_GRANTS, MIN_GRANT_LIFETIME_SECS, RENEW_BATCH, RENEW_MARGIN_SECS,
-    RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport, grant_lifetime,
+    RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport, grant_lifetime, renewed_objects,
 };
 pub use video::{ScanState, VIDEO_SCAN_POLL_SECS, VIDEO_SCAN_SLOTS, scan_next_video};
 
