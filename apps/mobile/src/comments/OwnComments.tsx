@@ -213,8 +213,7 @@ export function OwnComments({
               !isReplacing &&
               (comment.state === "rephrase" || comment.state === "unreviewable");
             const canAppeal =
-              comment.appeal === null &&
-              (comment.state === "held" || comment.state === "rephrase");
+              comment.appeal === null && (comment.state === "held" || comment.state === "rephrase");
             return (
               <Panel key={comment.id} gap="sm" testID="own-comment">
                 <View

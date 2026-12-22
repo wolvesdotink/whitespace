@@ -788,12 +788,11 @@ export function memoryApi(
       requests.push(`POST /moderation/appeals`);
       const answer = queued<null>("appealComment");
       if (answer !== undefined) return answer;
-      for (const [, own] of state.ownComments) {
-        for (const comment of own) {
-          if (comment.id === commentId) {
-            (comment as { appeal: OwnComment["appeal"] }).appeal = "open";
-          }
-        }
+      for (const [postId, own] of state.ownComments) {
+        state.ownComments.set(
+          postId,
+          own.map((c) => (c.id === commentId ? { ...c, appeal: "open" } : c)),
+        );
       }
       return { ok: true, value: null };
     },
