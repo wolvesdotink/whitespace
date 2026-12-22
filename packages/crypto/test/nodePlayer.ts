@@ -44,12 +44,17 @@ const entry = library.register({
   structs: {},
   callbacks: {},
   functions: {
-    ws_native_test_unlock: { args: [], ret: FfiType.UInt8, hasRustCallStatus: false },
+    ws_native_test_unlock: { args: [FfiType.UInt8], ret: FfiType.UInt8, hasRustCallStatus: false },
   },
 });
 
-// The storage of this process, which the app's Swift and Kotlin code opens.
-if (entry["ws_native_test_unlock"]?.() !== 1) throw new Error("the storage did not open");
+/** Opens the storage of this process, as the app's Swift and Kotlin code does. */
+export function unlock(newRootKey = false): void {
+  const done = entry["ws_native_test_unlock"]?.(newRootKey ? 1 : 0);
+  if (done !== 1) throw new Error("the storage did not open");
+}
+
+unlock();
 
 afterAll(() => {
   rmSync(join(tmpdir(), `ws-native-${process.pid}`), { recursive: true, force: true });

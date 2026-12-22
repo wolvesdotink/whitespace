@@ -47,8 +47,9 @@ class VaultModule : Module() {
     }
 
   private fun unlock() {
-    // Without the key that wrapped it, nothing in the folder opens again.
-    if (!store.containsAlias(alias("device")) || !wrapped("device").exists()) {
+    // Without the key that wrapped it, nothing in the folder opens again. Not
+    // `containsAlias`, which also says no when the Keystore fails.
+    if (store.getKey(alias("device"), null) == null || !wrapped("device").exists()) {
       forget("device")
       forget("root")
       folder.deleteRecursively()
@@ -84,8 +85,14 @@ class VaultModule : Module() {
     return cipher.doFinal(bytes, NONCE, bytes.size - NONCE)
   }
 
+  /** Only for a key that `read` did not find: what is left of an old one opens nothing. */
   private fun make(name: String): ByteArray {
     folder.mkdirs()
+    // Before the Keystore's new key: if the write below fails, an old file
+    // beside it would not open, and each later start would fail on it.
+    if (wrapped(name).exists() && !wrapped(name).delete()) {
+      throw IOException("the old $name key was not removed")
+    }
     val key = ByteArray(32).also { SecureRandom().nextBytes(it) }
     val cipher = Cipher.getInstance(AES_GCM)
     cipher.init(Cipher.ENCRYPT_MODE, wrappingKey(name))
