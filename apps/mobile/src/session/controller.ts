@@ -274,15 +274,30 @@ export type OwnComments = {
   readonly failed: boolean;
 };
 
+/** The content of a text story. */
+export type TextStoryContent = {
+  readonly kind: "text";
+  readonly text: string;
+};
+
+/** The content of an image story, with what the screen needs to fetch and frame the picture. */
+export type ImageStoryContent = {
+  readonly kind: "image";
+  readonly image: PostImage;
+};
+
+/** What a verified story shows: a text card or one image. */
+export type StoryContent = TextStoryContent | ImageStoryContent;
+
 /**
- * A text story of an account, after the client core verified it against
- * the account's root key and the hub's signed record (stories protocol
- * section 9).
+ * A verified story of an account, after the client core checked it
+ * against the account's root key and the hub's signed record (stories
+ * protocol section 9).
  */
 export type Story = {
   readonly id: string;
   readonly account: string;
-  readonly text: string;
+  readonly content: StoryContent;
   readonly language: string | null;
   /** When the hub published it, from its signed record, in seconds since the Unix epoch. */
   readonly publishedAt: number;
@@ -2072,7 +2087,7 @@ export class SessionController {
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
       readStories: (story, signal) =>
-        this.#readStories(env, crypto, hub, { account, story, signal }, live, stored),
+        this.#readStories(env, crypto, hub, { account, story, signal }, live, stored, lookupOf),
       readStoryRow: async () => {
         const answer = await env.core.readFollowedStories({ client: hub });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
@@ -2568,6 +2583,7 @@ export class SessionController {
     { account, story, signal }: { account: string; story: string; signal: AbortSignal },
     live: () => boolean,
     stored: () => Promise<boolean>,
+    lookupOf: (viewer: ViewerState) => ProviderAddresses,
   ): Promise<Outcome<AccountStories>> {
     const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
     if (!live() || !isAccountId(story)) return unexpected;
@@ -2583,18 +2599,40 @@ export class SessionController {
       });
       if (!list.ok) return { ok: false, problem: problemOf(list.error) };
       if (!live() || this.#othersPins !== viewer) return unexpected;
+      const addresses = lookupOf(viewer);
       const stories = list.stories
-        .filter((shown) => shown.story.content.kind === "text")
-        .map(
-          (shown): Story => ({
+        .filter(
+          (shown) => shown.story.content.kind === "text" || shown.story.content.kind === "image",
+        )
+        .map((shown): Story => {
+          const { content } = shown.story;
+          let storyContent: StoryContent;
+          if (content.kind === "image") {
+            storyContent = {
+              kind: "image",
+              image: {
+                original: content.imageOriginal,
+                size: content.imageSize,
+                mediaType: content.imageMediaType,
+                locations: content.imageLocations,
+                ratio: ratioOf(content.aspectRatio),
+                altText: content.altText ?? "",
+                hints: shown.displayHints,
+                addresses,
+              },
+            };
+          } else {
+            storyContent = { kind: "text", text: content.text };
+          }
+          return {
             id: shown.story.storyIdText,
             account: shown.story.accountText,
-            text: shown.story.content.kind === "text" ? shown.story.content.text : "",
+            content: storyContent,
             language: shown.story.language,
             publishedAt: shown.story.publishedAt,
             expiresAt: shown.story.expiresAt,
-          }),
-        )
+          };
+        })
         // The hub lists them newest first; a person reads them as they came.
         .reverse();
       return { ok: true, value: { stories, failed: list.failed > 0 } };

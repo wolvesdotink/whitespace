@@ -51,7 +51,7 @@ function useImageState(store: ImageStore, image: PostImage): ImageState {
 }
 
 /** Keeps `image` wanted from the store while `wanted` holds. */
-function useWanted(store: ImageStore, image: PostImage, wanted: boolean): void {
+export function useWanted(store: ImageStore, image: PostImage, wanted: boolean): void {
   useEffect(() => (wanted ? store.want(image) : undefined), [store, image, wanted]);
 }
 
@@ -66,8 +66,8 @@ function useLabel(image: PostImage): string {
 type PhotoProps = {
   store: ImageStore;
   image: PostImage;
-  /** The tallest the frame may be. */
-  maxHeight: number;
+  /** The tallest the frame may be, where the place it stands in does not say. */
+  maxHeight?: number;
   testID?: string;
 };
 
@@ -89,7 +89,7 @@ export function PostPhoto({ store, image, maxHeight, testID }: PhotoProps) {
   return (
     <Photo
       ratio={image.ratio}
-      maxHeight={maxHeight}
+      {...(maxHeight !== undefined && { maxHeight })}
       label={label}
       fit="cover"
       {...(placeholder !== undefined && { placeholder })}
