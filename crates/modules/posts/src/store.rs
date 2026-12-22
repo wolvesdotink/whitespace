@@ -1515,8 +1515,7 @@ pub(crate) async fn feed_page(
 /// at [`EXPLORE_MAX_SAMPLE`]. It reads through `posts_by_published_at`.
 /// A withheld or deleted post is filtered out by the index's partial
 /// condition and the WHERE clause.
-const EXPLORE_SQL: &str =
-    "SELECT p.post_id, p.account, p.received_at, p.published_at, p.seq,
+const EXPLORE_SQL: &str = "SELECT p.post_id, p.account, p.received_at, p.published_at, p.seq,
             p.envelope, p.signer_key_id, p.record, p.manifest_id
      FROM (
          SELECT q.*,
@@ -1611,7 +1610,7 @@ pub(crate) async fn explore_page_from(
         .enumerate()
         .map(|(i, attr)| (i, explore_key(&seed, &attr.post_id)))
         .collect();
-    indexed.sort_by(|(_, ka), (_, kb)| ka.cmp(kb));
+    indexed.sort_by_key(|(_, k)| *k);
 
     let start = usize::try_from(offset).unwrap_or(usize::MAX);
     let take = usize::try_from(limit).unwrap_or(usize::MAX);

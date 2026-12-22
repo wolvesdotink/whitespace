@@ -1232,10 +1232,7 @@ async fn list_account_posts(
         ),
     ),
 )]
-async fn get_explore(
-    State(state): State<AppState>,
-    query: RawQuery,
-) -> Result<Response, Failure> {
+async fn get_explore(State(state): State<AppState>, query: RawQuery) -> Result<Response, Failure> {
     use crate::ordering::{explore_period, explore_period_remaining, explore_seed};
 
     let query = unsigned_query(&query)?;
@@ -1298,11 +1295,14 @@ async fn get_explore(
 
     Ok((
         StatusCode::OK,
-        [
-            (header::CACHE_CONTROL, HeaderValue::from_str(&cache).unwrap_or_else(|_| HeaderValue::from_static("public, max-age=3600"))),
-        ],
+        [(
+            header::CACHE_CONTROL,
+            HeaderValue::from_str(&cache)
+                .unwrap_or_else(|_| HeaderValue::from_static("public, max-age=3600")),
+        )],
         Json(body),
-    ).into_response())
+    )
+        .into_response())
 }
 
 /// Your following feed.
@@ -1542,7 +1542,12 @@ mod tests {
         }
 
         fn kind() -> impl Strategy<Value = Kind> {
-            prop_oneof![Just(Kind::Account), Just(Kind::Feed), Just(Kind::Mark), Just(Kind::Explore)]
+            prop_oneof![
+                Just(Kind::Account),
+                Just(Kind::Feed),
+                Just(Kind::Mark),
+                Just(Kind::Explore)
+            ]
         }
 
         #[track_caller]

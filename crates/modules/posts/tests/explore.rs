@@ -6,9 +6,7 @@ use axum::http::StatusCode;
 use common::*;
 use sqlx::PgPool;
 use std::collections::HashSet;
-use ws_posts::ordering::{
-    EXPLORE_PERIOD_SECS, EXPLORE_POSTS_PER_ACCOUNT, EXPLORE_WINDOW_SECS,
-};
+use ws_posts::ordering::{EXPLORE_PERIOD_SECS, EXPLORE_POSTS_PER_ACCOUNT, EXPLORE_WINDOW_SECS};
 
 /// Publishes a post of `creator` with the clock at `at`, returns its id.
 async fn publish_at(site: &Site, creator: &Creator, text: &str, at: u64) -> String {
@@ -73,7 +71,11 @@ async fn a_walk_within_a_period_shows_each_post_once(pool: PgPool) {
         }
     }
     let unique: HashSet<&String> = all_ids.iter().collect();
-    assert_eq!(unique.len(), all_ids.len(), "a post came twice: {all_ids:?}");
+    assert_eq!(
+        unique.len(),
+        all_ids.len(),
+        "a post came twice: {all_ids:?}"
+    );
     assert_eq!(all_ids.len(), 5);
 }
 
@@ -90,7 +92,10 @@ async fn a_deleted_post_is_not_in_the_sample(pool: PgPool) {
 
     let reply = site.call("GET", &explore_path(""), None).await;
     reply.assert_status(StatusCode::OK);
-    assert!(!reply.post_ids().contains(&id), "deleted post is in the sample");
+    assert!(
+        !reply.post_ids().contains(&id),
+        "deleted post is in the sample"
+    );
     assert_eq!(reply.post_ids().len(), 1);
 }
 
@@ -111,7 +116,10 @@ async fn a_withheld_post_is_not_in_the_sample(pool: PgPool) {
 
     let reply = site.call("GET", &explore_path(""), None).await;
     reply.assert_status(StatusCode::OK);
-    assert!(!reply.post_ids().contains(&id), "withheld post is in the sample");
+    assert!(
+        !reply.post_ids().contains(&id),
+        "withheld post is in the sample"
+    );
 }
 
 #[sqlx::test(migrations = false)]
@@ -123,14 +131,12 @@ async fn posts_outside_the_window_are_not_in_the_sample(pool: PgPool) {
     let old_time = START.saturating_sub(EXPLORE_WINDOW_SECS + 1);
     let post_bytes = hex_to_bytes(&old_id);
     let old_db = i64::try_from(old_time).unwrap_or(0);
-    sqlx::query(
-        "UPDATE posts.posts SET received_at = $2, published_at = $2 WHERE post_id = $1",
-    )
-    .bind(&post_bytes)
-    .bind(old_db)
-    .execute(&site.pool)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE posts.posts SET received_at = $2, published_at = $2 WHERE post_id = $1")
+        .bind(&post_bytes)
+        .bind(old_db)
+        .execute(&site.pool)
+        .await
+        .unwrap();
 
     // A post within the window.
     let new_id = publish_at(&site, &creator, "New post", START).await;

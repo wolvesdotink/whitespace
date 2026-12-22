@@ -202,7 +202,7 @@ impl Rule {
                 posts.sort_by(|a, b| self.compare(a, b));
             }
             Self::ExploreSample => {
-                posts.sort_by(|a, b| explore_key(&seed, &a.post_id).cmp(&explore_key(&seed, &b.post_id)));
+                posts.sort_by_key(|a| explore_key(&seed, &a.post_id));
             }
         }
         posts
