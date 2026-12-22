@@ -12,6 +12,7 @@
 //! | `WS_HUB_FRANKING_KEY` | required | The secret key that tags encrypted messages, 64 lowercase hex digits. See [`Config::franking_keys`] |
 //! | `WS_HUB_RETIRED_FRANKING_KEYS` | unset | The franking keys before it, separated by commas. Secret. See [`Config::franking_keys`] |
 //! | `WS_DIRECTORY_PROVIDERS_FILE` | unset: no provider | The storage providers the directory answers for. See [`Config::providers`] |
+//! | `WS_API_LEGAL_TEXTS_DIR` | unset: no texts | The folder with the operator's legal texts. See [`crate::legal`] |
 //! | `WS_API_AUDIENCE` | the key id of the hub root key | If set, it must equal the key id of the hub root key, 64 lowercase hex digits |
 //! | `WS_API_ADDR` | `127.0.0.1:8080` | Socket address to listen on |
 //! | `WS_API_BODY_LIMIT_BYTES` | 2097152 (2 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
@@ -50,6 +51,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::legal::LegalTexts;
 use crate::{FrankingKeys, HubMediaKey};
 use ws_app::config::{CommonConfig, ConfigError, Vars};
 use ws_core::LimitClass;
@@ -299,6 +301,7 @@ pub fn class_var(class: LimitClass) -> &'static str {
         LimitClass::MediaGrant => "WS_API_RATE_LIMIT_MEDIA_GRANT",
         LimitClass::MediaManifest => "WS_API_RATE_LIMIT_MEDIA_MANIFEST",
         LimitClass::CostRead => "WS_API_RATE_LIMIT_COST_READ",
+        LimitClass::LegalRead => "WS_API_RATE_LIMIT_LEGAL_READ",
         LimitClass::CommentWrite => "WS_API_RATE_LIMIT_COMMENT_WRITE",
         LimitClass::CommentHide => "WS_API_RATE_LIMIT_COMMENT_HIDE",
         LimitClass::Staff => "WS_API_RATE_LIMIT_STAFF",
@@ -345,6 +348,7 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
         LimitClass::MediaGrant => (SIGNED, Some(Quota::of(120, 600))),
         LimitClass::MediaManifest => (SIGNED, Some(Quota::of(30, 600))),
         LimitClass::CostRead => (Some(Quota::of(600, 60)), None),
+        LimitClass::LegalRead => (Some(Quota::of(600, 60)), None),
         LimitClass::CommentWrite => (SIGNED, Some(Quota::of(20, 600))),
         LimitClass::CommentHide => (SIGNED, Some(Quota::of(120, 600))),
         LimitClass::Staff => (Some(Quota::of(600, 60)), None),
@@ -496,6 +500,9 @@ pub struct Config {
     /// answers for, from a JSON file, see [`ws_directory::parse_providers`].
     /// Unset: the directory answers for no provider.
     pub providers: Vec<ProviderSetting>,
+    /// `WS_API_LEGAL_TEXTS_DIR`: the operator's legal texts, see
+    /// [`crate::legal`]. Unset: this hub publishes none.
+    pub legal_texts: Option<LegalTexts>,
     /// `WS_API_ADDR`: the address to listen on. Port 0 picks a free port.
     pub addr: SocketAddr,
     /// `WS_API_BODY_LIMIT_BYTES`, `WS_API_REQUEST_TIMEOUT_SECS` and the
@@ -630,6 +637,7 @@ impl Config {
             media_key,
             grant_key: grant_key.map(|key| key.verifying_key().clone()),
             providers: providers(vars)?,
+            legal_texts: LegalTexts::from_vars(vars)?,
             root_key,
             addr: vars.parse("WS_API_ADDR", Self::DEFAULT_ADDR, |value| {
                 value

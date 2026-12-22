@@ -2904,6 +2904,69 @@
         "x-whitespace-limit-class": "account_creation"
       }
     },
+    "/legal/{document}/{language}": {
+      "get": {
+        "tags": [
+          "legal"
+        ],
+        "summary": "A legal text of the operator.",
+        "description": "The legal notice, the privacy statement, the terms, the community\nguidelines or the contact points, in the language asked for, or in the\nother one where the operator publishes only that. The same for every\ncaller, without a signature. A hub publishes all five or none.",
+        "operationId": "legal_text",
+        "parameters": [
+          {
+            "name": "document",
+            "in": "path",
+            "description": "Which text.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LegalDocument"
+            }
+          },
+          {
+            "name": "language",
+            "in": "path",
+            "description": "The reader's language.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LegalLanguage"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The text. `Cache-Control: public, max-age=300`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalText"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`no_legal_texts`: the operator of this hub publishes none. Without a code: there is no such document or language.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `legal_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "legal_read"
+      }
+    },
     "/media/grants": {
       "post": {
         "tags": [
@@ -16283,6 +16346,111 @@
           }
         }
       },
+      "LegalBlock": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "heading"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "subheading"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "runs",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "paragraph"
+                ]
+              },
+              "runs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LegalRun"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "items",
+              "kind"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LegalRun"
+                  }
+                }
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "list"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "A part of a text. All of it is plain text and none of it markup."
+      },
+      "LegalDocument": {
+        "type": "string",
+        "description": "A document every operator owes its readers.",
+        "enum": [
+          "legal-notice",
+          "privacy",
+          "terms",
+          "guidelines",
+          "contact"
+        ]
+      },
+      "LegalLanguage": {
+        "type": "string",
+        "description": "A language the app ships.",
+        "enum": [
+          "en",
+          "de"
+        ]
+      },
       "LegalNotice": {
         "type": "object",
         "description": "Who answers for an organisation, in its owner's words. The body of\n`PUT /organisations/{id}/legal-notice`.",
@@ -16303,6 +16471,52 @@
           "entity": {
             "type": "string",
             "description": "The name of the legal entity: one line, 1 to 300 grapheme clusters."
+          }
+        }
+      },
+      "LegalRun": {
+        "type": "object",
+        "description": "A stretch of text, which keeps its line breaks.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "href": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the text links to, an `https://`, `mailto:` or `tel:` address,\nor null for text that is no link."
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "LegalText": {
+        "type": "object",
+        "description": "One document in one language.",
+        "required": [
+          "language",
+          "applies_from",
+          "blocks"
+        ],
+        "properties": {
+          "applies_from": {
+            "type": "string",
+            "description": "The day from which the text applies, `YYYY-MM-DD`, as the operator\nwrote it.",
+            "example": "2027-01-01"
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegalBlock"
+            },
+            "description": "The text, in order. Never empty."
+          },
+          "language": {
+            "$ref": "#/components/schemas/LegalLanguage",
+            "description": "The language of this text: the other one than asked for, where the\noperator publishes the document in that one only."
           }
         }
       },
@@ -19737,6 +19951,10 @@
     {
       "name": "health",
       "description": "Liveness and readiness probes."
+    },
+    {
+      "name": "legal",
+      "description": "The operator's legal texts: legal notice, privacy statement, terms, community guidelines and contact points."
     },
     {
       "name": "identity",
