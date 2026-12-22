@@ -15,7 +15,8 @@
 //! module's tables. It asks the identity module for device keys, the hub
 //! clock and account standing through [`ws_core::KeyDirectory`] and
 //! [`ws_core::AccountStanding`], the posts module whether a post is
-//! published and whose it is through [`ws_core::PublishedPosts`], and the
+//! published and whose it is through [`ws_core::PublishedPosts`], the social
+//! module about blocks through [`ws_core::BlockCheck`], and the
 //! directory module for signed answers through [`ws_core::HubDirectory`].
 //! It has records signed with the hub media key through the
 //! [`ws_core::HubRecordSigner`] of the app state, which holds the key.
