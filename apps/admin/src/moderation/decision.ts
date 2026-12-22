@@ -29,8 +29,7 @@ export const APPEAL_OUTCOMES = [
   "appeal_upheld",
   "appeal_rejected",
 ] as const satisfies readonly Outcome[];
-/** The outcomes, grounds and rules the form offers, in the protocol's order. */
-export const OUTCOMES = REPORT_OUTCOMES;
+/** The grounds and rules the form offers, in the protocol's order. */
 export const GROUNDS = ["illegal", "guideline"] as const satisfies readonly Ground[];
 export const RULES = [
   "violence_or_threat",

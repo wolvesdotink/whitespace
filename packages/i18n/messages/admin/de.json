@@ -267,7 +267,7 @@
   "decide.question_guideline": "Entscheidung: den {kind, select, comment {Kommentar} other {Beitrag}} entfernen, weil er gegen die Richtlinie verstößt, Regel: {rule}.",
   "decide.question_illegal": "{kind, select, comment {Entscheidung: den Kommentar entfernen, weil er gegen das Gesetz verstößt.} other {Entscheidung: den Beitrag entfernen, weil er gegen das Gesetz verstößt. Seine Medien bleiben beim Anbieter.}}",
   "decide.question_delist": "Entscheidung: den Beitrag entfernen, weil er gegen das Gesetz verstößt, und seine Medien für immer von der Plattform nehmen.",
-  "decide.question_appeal_upheld": "Entscheidung: Die Prüfung lag falsch. Der Kommentar ist jetzt für alle veröffentlicht. Die schreibende Person liest die Entscheidung und deine Begründung unter ihren Entscheidungen.",
+  "decide.question_appeal_upheld": "Entscheidung: Die Prüfung lag falsch. Der Kommentar wird jetzt für alle veröffentlicht. Die schreibende Person liest die Entscheidung und deine Begründung unter ihren Entscheidungen.",
   "decide.question_appeal_rejected": "Entscheidung: Das Urteil der Prüfung bleibt. Die schreibende Person liest die Entscheidung und deine Begründung unter ihren Entscheidungen.",
   "decide.cannot_publish": "Der Kommentar kann nicht mehr veröffentlicht werden: Er wurde gelöscht, ersetzt, oder sein Beitrag oder Konto ist gegangen, oder die Kommentare sind für den Beitrag geschlossen. Der Fall bleibt offen. Du kannst den Einspruch stattdessen ablehnen.",
   "decide.question_once": "Ein Fall wird einmal entschieden: Diese Version der Admin-App kann eine Entscheidung weder ändern noch aufheben.",

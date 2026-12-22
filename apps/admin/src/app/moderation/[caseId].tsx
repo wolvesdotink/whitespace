@@ -254,8 +254,11 @@ function CaseBody({
   const t = useText();
   const intl = useIntl();
   const reversed = reversedOf(view);
-  const kind = kindOf(view.content);
   const startedBy: string = view.started_by;
+  // A case this version knows no decision for shows nothing of its content
+  // and reads none of it: it is treated as a kind this version does not know.
+  const named = kindOf(view.content);
+  const kind = named !== null && caseOutcomesFor(startedBy, named).length > 0 ? named : null;
   const isAppeal = startedBy === "appeal";
   const { post_id: postId, author } = view.content;
   const { read: post, open } = usePost(
@@ -274,9 +277,7 @@ function CaseBody({
     <>
       {isAppeal && kind === "comment" && <Text>{t("case.about_appeal", { author })}</Text>}
       {!isAppeal && kind === "comment" && <Text>{t("case.about_comment", { author })}</Text>}
-      {(kind === null || caseOutcomesFor(startedBy, kind === null ? null : kind).length === 0) && (
-        <Notice text={t("case.about_unknown")} />
-      )}
+      {kind === null && <Notice text={t("case.about_unknown")} />}
       <Text>
         {t(closed(view) ? "case.closed" : "case.open", { opened: when(intl, view.opened_at) })}
       </Text>
@@ -332,9 +333,7 @@ function CaseBody({
         </Text>
       )}
       {complaints(kind, decided, frames.seen)}
-      {kind !== null &&
-        caseOutcomesFor(startedBy, kind).length > 0 &&
-        form?.(kind, decided, frames.seen, comment.shown)}
+      {kind !== null && form?.(kind, decided, frames.seen, comment.shown)}
     </>
   );
 }

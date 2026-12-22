@@ -226,6 +226,7 @@ export function Choice<T extends string>({
             variant={option.value === chosen ? "primary" : "outline"}
             active={option.value === chosen}
             disabled={disabled}
+            {...(option.hint != null && { describedBy: `${id}-${option.value}` })}
             onPress={() => onChoose(option.value)}
           />
         ))}

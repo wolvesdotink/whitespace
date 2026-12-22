@@ -22,13 +22,13 @@ function summary(
   report_count: number,
   illegal: boolean,
   kind = "post",
-  started_by: "report" | "appeal" = "report",
+  started_by = "report",
 ): CaseSummary {
   const comment_id = kind === "comment" ? "02".repeat(33) : null;
   return {
     case_id: "9a3e8d7b41c2a6e0f1d2c3b4a5965f0c",
     content: { author: "5f".repeat(16), post_id: "01".repeat(33), comment_id, kind } as ContentRef,
-    started_by,
+    started_by: started_by as CaseSummary["started_by"],
     opened_at: 1767225600,
     report_count,
     illegal,
@@ -70,6 +70,16 @@ test.each([
     "an appeal of a comment",
     summary(0, false, "comment", "appeal"),
     "Appeal: the comment's writer asks for a second look. Opened Jan 1, 2026, 12:00 AM.",
+  ],
+  [
+    "an appeal of something that is not a comment",
+    summary(0, false, "post", "appeal"),
+    "Of a kind this version does not know. Opened Jan 1, 2026, 12:00 AM.",
+  ],
+  [
+    "a start this version does not know",
+    summary(1, false, "comment", "later"),
+    "Of a kind this version does not know. Opened Jan 1, 2026, 12:00 AM.",
   ],
 ])("the queue's row of a case with %s says what the queue knows", (_, row, expected) => {
   expect(caseRow(intl, row)).toBe(expected);

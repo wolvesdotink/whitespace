@@ -317,13 +317,15 @@ test("the writer appeals a rephrase comment, a moderator reads the reason and up
   }
 
   // The moderator reads the case's comment: verified, with the rephrase reason.
+  const viewer = crypto.createViewerState(hub.rootKey);
+  const directory = createApiClient({ baseUrl: hub.url });
   const read = await owners.caseComment({
     caseId,
     postId: post.postIdText,
     commentId: comment.commentIdText,
     writer: writer.session.accountText,
-    viewer: crypto.createViewerState(hub.rootKey),
-    directory: createApiClient({ baseUrl: hub.url }),
+    viewer,
+    directory,
   });
   expect(read.ok).toBe(true);
   if (!read.ok) return;
@@ -344,9 +346,7 @@ test("the writer appeals a rephrase comment, a moderator reads the reason and up
   if (!closed.ok) throw new Error(closed.error.message);
   expect(closed.data).toMatchObject({ state: "closed" });
 
-  // The comment is now published: a public read of the post's comments finds it.
-  const viewer = crypto.createViewerState(hub.rootKey);
-  const directory = createApiClient({ baseUrl: hub.url });
+  // The comment is now published: the staff read says so, with its publication time.
   const afterRead = await owners.caseComment({
     caseId,
     postId: post.postIdText,

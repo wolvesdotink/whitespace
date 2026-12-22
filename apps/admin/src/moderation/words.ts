@@ -34,7 +34,8 @@ export function when(intl: IntlShape, seconds: number): string {
 /** What a row of the queue says: what the case names, when it opened, how many reports, whether one says illegal. */
 export function caseRow(intl: IntlShape, summary: CaseSummary): string {
   const startedBy: string = summary.started_by;
-  if (startedBy === "appeal") {
+  // An appeal is of a comment; one of anything else is a kind this version does not know.
+  if (startedBy === "appeal" && kindOf(summary.content) === "comment") {
     return intl.formatMessage(
       { id: "moderation.row_appeal" },
       { opened: when(intl, summary.opened_at) },
