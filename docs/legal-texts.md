@@ -103,6 +103,7 @@ The app shows the texts at `/legal-texts/legal-notice`, `/legal-texts/privacy`, 
 5. Does the sentence beside the button point to the privacy statement clearly enough, given that the person does not accept it but is told of it?
 6. The hub sends no email. Somebody who reports illegal content without an account gets the confirmation and later the decision on a page, with a code shown once. Is that enough for article 16, paragraphs 4 and 5, given that they left an email address?
 7. The name and address in a report of illegal content go 184 days after the last decision about it, once no complaint is open (`WS_REPORTER_CONTACT_DAYS`, which can be longer and not shorter). The reason is that a decision can be contested for six months. Is that long enough for a dispute in court or before a settlement body, and may it be that long, given that somebody without an account cannot end it sooner?
+8. **Is the reservation of text and data mining valid?** The hub and the app say it in `robots.txt`, in a header and in the page ([what the hub and the app ask of crawlers](../README.md#what-the-hub-and-the-app-ask-of-crawlers)). Article 4(3) of Directive (EU) 2019/790 asks for a reservation by the rightholders, who are the people who publish, not the operator. Do the terms have to let the operator reserve it for them, are these forms "appropriate" and machine-readable in the sense of the article, and does a photo that a storage node serves without the header need its own?
 
 ## Decisions
 

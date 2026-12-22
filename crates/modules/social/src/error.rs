@@ -38,11 +38,14 @@ pub enum Code {
     /// likes of a post, the caller is not its author. The same code as the
     /// posts module's for a post it does not serve.
     PostNotFound,
+    /// `like_not_allowed`: a block between the caller and the post's
+    /// account prevents the like. The answer names no reason.
+    LikeNotAllowed,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Malformed,
         Self::InvalidCursor,
         Self::InvalidLimit,
@@ -53,6 +56,7 @@ impl Code {
         Self::CannotBlockSelf,
         Self::BlockLimitReached,
         Self::PostNotFound,
+        Self::LikeNotAllowed,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -68,23 +72,25 @@ impl Code {
             Self::CannotBlockSelf => "cannot_block_self",
             Self::BlockLimitReached => "block_limit_reached",
             Self::PostNotFound => "post_not_found",
+            Self::LikeNotAllowed => "like_not_allowed",
         }
     }
 
     /// The HTTP status of a refusal with this code.
     ///
     /// A path or query that does not parse is 400. A follow that breaks a
-    /// rule of its own, whatever the state, is 422. A follow that the
-    /// state of the caller's graph rules out is 409. A request about an
+    /// rule of its own, whatever the state, is 422. A follow or a like that
+    /// the state of the caller's graph rules out is 409. A request about an
     /// account the hub deleted is 410. A post that is not there, for the
     /// caller, is 404.
     pub const fn status(self) -> StatusCode {
         match self {
             Self::Malformed | Self::InvalidCursor | Self::InvalidLimit => StatusCode::BAD_REQUEST,
             Self::CannotFollowSelf | Self::CannotBlockSelf => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::FollowingLimitReached | Self::FollowNotAllowed | Self::BlockLimitReached => {
-                StatusCode::CONFLICT
-            }
+            Self::FollowingLimitReached
+            | Self::FollowNotAllowed
+            | Self::BlockLimitReached
+            | Self::LikeNotAllowed => StatusCode::CONFLICT,
             Self::AccountDeleted => StatusCode::GONE,
             Self::PostNotFound => StatusCode::NOT_FOUND,
         }
