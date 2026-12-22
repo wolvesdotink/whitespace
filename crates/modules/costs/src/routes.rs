@@ -2,15 +2,15 @@
 //!
 //! A signed route, the caller's own usage per finished UTC day, which takes
 //! no account from the path or the query, so no caller can name another
-//! account; and an unsigned one, the platform's costs per finished month,
-//! the same for everyone.
+//! account; an unsigned one, the platform's costs per finished month, the
+//! same for everyone; and a staff route that enters cost entries.
 
 use axum::Json;
 use std::sync::Arc;
 
 use axum::Extension;
 use axum::extract::{DefaultBodyLimit, RawQuery, State};
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
@@ -19,13 +19,19 @@ use tracing::error;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AccountStanding, AppState, LimitClass, Problem, SignedRequest, limited};
+use ws_core::{
+    AccountStanding, AppState, LimitClass, Problem, SignedRequest, StaffAction, StaffLogEntry,
+    StaffRequest, StaffResource, limited, require,
+};
 use ws_protocol::identity::CanonicalQuery;
 
 use crate::clock::Clock;
 use crate::error::{Code, Failure};
 use crate::ledger::totals::{EntryKind, cost_per_account, month_totals};
-use crate::ledger::{Category, Month};
+use crate::ledger::{
+    Category, Currency, Entry, EntryId, Month, Note, Refusal, RefusalKind, Source, Sourced,
+    parse_amount,
+};
 use crate::{ledger, store};
 
 /// The largest body the usage route reads: none. A body of one byte or
@@ -59,15 +65,19 @@ pub const MAX_DAYS: u32 = 366;
 #[derive(Clone)]
 struct RouteClock(Arc<dyn Clock>);
 
+/// The most entries one request may hold. A person enters a month, not a
+/// year: 10 entries per category, 6 categories, with corrections.
+pub(crate) const MAX_ENTRIES_PER_REQUEST: usize = 120;
+
 /// The routes, with the clock the handlers read.
 pub(crate) fn router(clock: Arc<dyn Clock>) -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
-        // The rate limit classes, see the README.
         .routes(limited(LimitClass::AccountRead, routes!(get_usage)))
         .layer(map_response(no_store))
         .routes(limited(LimitClass::CostRead, routes!(get_months)))
-        .layer(Extension(RouteClock(clock)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
+        .layer(Extension(RouteClock(clock)))
+        .routes(limited(LimitClass::Staff, routes!(post_entries)))
 }
 
 async fn no_store(mut response: Response) -> Response {
@@ -249,7 +259,7 @@ fn page_limit(
         ),
         (
             status = 413,
-            description = "The request has a body. No route of this module takes one.",
+            description = "The request has a body. This route takes none.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -525,6 +535,273 @@ async fn get_months(
         .into_response())
 }
 
+/// One entry of the body of `POST /costs/entries`, with the same members
+/// as a line of the operator's file.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NewEntry {
+    /// 1 to 64 letters, digits, `.`, `_`, `:` or `-`.
+    pub id: String,
+    /// A cost's month, `YYYY-MM`. A correction leaves it out.
+    #[serde(default)]
+    pub month: Option<String>,
+    /// A cost's category. A correction leaves it out.
+    #[serde(default)]
+    pub category: Option<String>,
+    /// A decimal with exactly the currency's digits after the point.
+    pub amount: String,
+    /// `EUR`, `USD`, `GBP` or `CHF`, and the ledger's currency once it has
+    /// one.
+    pub currency: String,
+    /// For a correction: the id of the cost it corrects.
+    #[serde(default)]
+    pub corrects: Option<String>,
+    /// Optional, at most 500 characters on one line. Private.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// The body of `POST /costs/entries`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NewEntries {
+    /// The entries to take in, 1 to 120.
+    pub entries: Vec<NewEntry>,
+}
+
+/// What the take-in did.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub(crate) struct EntriesResult {
+    /// How many entries the ledger did not hold before.
+    pub added: u64,
+    /// How many entries the ledger held already with the same values.
+    pub already: u64,
+}
+
+/// Parses one element of the body into a [`Sourced`] entry, or returns a
+/// [`Failure`] that names the entry and the broken member.
+fn parse_entry(index: usize, line: &NewEntry) -> Result<Sourced, Failure> {
+    let place = format!("entry {index}");
+    let pointer = |member: &str| format!("/entries/{index}/{member}");
+    let refuse = |member: &str, detail: String| Failure::RefusedEntry {
+        code: Code::InvalidEntry,
+        detail,
+        pointer: pointer(member),
+    };
+    let id = EntryId::parse(&line.id).ok_or_else(|| {
+        refuse(
+            "id",
+            "id is 1 to 64 letters, digits, dots, underscores, colons or hyphens".to_owned(),
+        )
+    })?;
+    let currency = Currency::parse(&line.currency).ok_or_else(|| {
+        let known: Vec<&str> = Currency::ALL.iter().map(|c| c.code()).collect();
+        refuse(
+            "currency",
+            format!("currency is one of {}", known.join(", ")),
+        )
+    })?;
+    let amount = parse_amount(&line.amount, currency.digits())
+        .map_err(|detail| refuse("amount", detail.to_owned()))?;
+    let note = Note::parse(line.note.as_deref().unwrap_or_default()).ok_or_else(|| {
+        refuse(
+            "note",
+            "note is at most 500 characters, without line breaks or other control characters"
+                .to_owned(),
+        )
+    })?;
+    let entry = match (&line.corrects, &line.month, &line.category) {
+        (Some(corrects), None, None) => {
+            let corrects = EntryId::parse(corrects).ok_or_else(|| {
+                refuse("corrects", "corrects names an entry by its id".to_owned())
+            })?;
+            Entry::correction(id, currency, corrects, amount, note)
+                .map_err(|detail| refuse("amount", detail.to_owned()))?
+        }
+        (Some(_), _, _) => {
+            return Err(refuse(
+                "corrects",
+                "a correction takes the month and category of the entry it corrects: leave out \
+                 month and category"
+                    .to_owned(),
+            ));
+        }
+        (None, Some(month), Some(category)) => {
+            let month = Month::parse(month).ok_or_else(|| {
+                refuse(
+                    "month",
+                    "month is written YYYY-MM, such as 2026-11".to_owned(),
+                )
+            })?;
+            let category = Category::parse(category).ok_or_else(|| {
+                let known: Vec<&str> = Category::ALL.iter().map(|c| c.as_str()).collect();
+                refuse(
+                    "category",
+                    format!("category is one of {}", known.join(", ")),
+                )
+            })?;
+            Entry::cost(id, currency, month, category, amount, note)
+                .map_err(|detail| refuse("amount", detail.to_owned()))?
+        }
+        (None, Some(_), None) => {
+            return Err(refuse(
+                "category",
+                "a cost names its month and category".to_owned(),
+            ));
+        }
+        (None, None, _) => {
+            return Err(refuse(
+                "month",
+                "a cost names its month and category".to_owned(),
+            ));
+        }
+    };
+    Ok(Sourced { place, entry })
+}
+
+/// Enter costs. Requires `enter_costs`.
+///
+/// A staff member who holds `enter_costs` takes in cost entries under the
+/// ledger's rules: every entry of the request or none. An entry already in
+/// the ledger with the same values counts as there already. The body holds
+/// 1 to 120 entries, each with the members a line of the operator's file
+/// has, checked by the same code. The staff log records who entered and
+/// when; the entries' ids are in the ledger with the day they were entered.
+#[utoipa::path(
+    post,
+    path = "/entries",
+    tag = "costs",
+    request_body = NewEntries,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 201, description = "The ledger took in entries now.", body = EntriesResult),
+        (status = 200, description = "Every entry was in the ledger already. Nothing changed, and no log entry was written.", body = EntriesResult),
+        (status = 400, description = "`malformed`: the body is not JSON of this shape, or holds no entry or more than 120.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `enter_costs` or was revoked before the log entry.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`missing_permission`: the signer does not hold `enter_costs`.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`entry_conflict`: the ledger holds an entry with this id and other values; `pointer` names the entry. An entry cannot change: write a correction.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`invalid_entry`: a member of one entry breaks a rule; `pointer` names the entry and the member.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn post_entries(
+    State(state): State<AppState>,
+    staff: StaffRequest<require::EnterCosts>,
+) -> Result<Response, Failure> {
+    let body: NewEntries = staff.json().map_err(|_| {
+        Failure::refuse(
+            Code::Malformed,
+            "The body is a JSON object with an entries array.",
+        )
+    })?;
+    if body.entries.is_empty() || body.entries.len() > MAX_ENTRIES_PER_REQUEST {
+        return Err(Failure::refuse(
+            Code::Malformed,
+            "entries holds 1 to 120 entries.",
+        ));
+    }
+    let entries: Vec<Sourced> = body
+        .entries
+        .iter()
+        .enumerate()
+        .map(|(i, line)| parse_entry(i, line))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut tx = state.pool().begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("LOCK TABLE costs.ledger_entries IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await?;
+    let result = ledger::store::take_in_on(&mut tx, Source::Manual, &entries)
+        .await
+        .map_err(|err| match err {
+            ledger::store::TakeInError::Refused(refusals) => refusal_to_failure(&refusals),
+            ledger::store::TakeInError::Database(err) => Failure::Database(err),
+            ledger::store::TakeInError::Internal(what) => Failure::Internal(what),
+        })?;
+    if result.added > 0 {
+        let log = state
+            .staff_log()
+            .ok_or(Failure::Internal("the app has no staff log"))?;
+        log.append(
+            &mut tx,
+            staff.caller(),
+            StaffLogEntry {
+                action: StaffAction::CostsEnter,
+                resource: StaffResource::Ledger,
+            },
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    let body = EntriesResult {
+        added: u64::try_from(result.added).unwrap_or(u64::MAX),
+        already: u64::try_from(result.already).unwrap_or(u64::MAX),
+    };
+    if result.added > 0 {
+        Ok((StatusCode::CREATED, Json(body)).into_response())
+    } else {
+        Ok((StatusCode::OK, Json(body)).into_response())
+    }
+}
+
+/// Turns the first refusal from the plan into a typed [`Failure`] with a
+/// pointer. The plan's places are `entry N` from `parse_entry`, and the
+/// plan's refusal kind says which rule was broken. The route gives each
+/// kind a fixed sentence with no entry id, no amount and no note.
+fn refusal_to_failure(refusals: &[Refusal]) -> Failure {
+    let first = match refusals.first() {
+        Some(refusal) => refusal,
+        None => return Failure::Internal("refused with no reason"),
+    };
+    let index = first
+        .place
+        .strip_prefix("entry ")
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(0);
+    match first.kind {
+        RefusalKind::Conflict => Failure::RefusedEntry {
+            code: Code::EntryConflict,
+            detail: "The ledger holds an entry with this id and other values. An entry \
+                     cannot change: write a correction."
+                .to_owned(),
+            pointer: format!("/entries/{index}/id"),
+        },
+        RefusalKind::WrongCurrency => Failure::RefusedEntry {
+            code: Code::InvalidEntry,
+            detail: "The entry is not in the ledger's currency.".to_owned(),
+            pointer: format!("/entries/{index}/currency"),
+        },
+        RefusalKind::DuplicateId => Failure::RefusedEntry {
+            code: Code::InvalidEntry,
+            detail: "The same id appears in this request with other values.".to_owned(),
+            pointer: format!("/entries/{index}/id"),
+        },
+        RefusalKind::FutureMonth => Failure::RefusedEntry {
+            code: Code::InvalidEntry,
+            detail: "The month has not begun yet.".to_owned(),
+            pointer: format!("/entries/{index}/month"),
+        },
+        RefusalKind::UnknownCorrects => Failure::RefusedEntry {
+            code: Code::InvalidEntry,
+            detail: "The entry it corrects is not in the ledger or in this request.".to_owned(),
+            pointer: format!("/entries/{index}/corrects"),
+        },
+        RefusalKind::CorrectsCorrection => Failure::RefusedEntry {
+            code: Code::InvalidEntry,
+            detail: "It corrects a correction. Correct the cost that one corrects.".to_owned(),
+            pointer: format!("/entries/{index}/corrects"),
+        },
+        RefusalKind::SumBelowZero => Failure::RefusedEntry {
+            code: Code::InvalidEntry,
+            detail: "A cost and its corrections would sum to less than zero.".to_owned(),
+            pointer: format!("/entries/{index}/amount"),
+        },
+        RefusalKind::Source => Failure::Internal("the plan refused the source"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -568,6 +845,112 @@ mod tests {
         assert!(matches!(parse_before(Some(b"2026-12-16")), Ok(Some(_))));
         for bad in ["2026-12-32", "20261216", "", "2026-12-16T00:00:00Z"] {
             assert!(parse_before(Some(bad.as_bytes())).is_err(), "{bad}");
+        }
+    }
+
+    /// Each kind of plan refusal gets the right code, pointer and a detail
+    /// that holds neither an entry id nor an amount.
+    #[test]
+    fn a_cost_without_its_month_or_category_points_to_the_missing_member() {
+        let line = |month: Option<&str>, category: Option<&str>| NewEntry {
+            id: "a".to_owned(),
+            month: month.map(str::to_owned),
+            category: category.map(str::to_owned),
+            corrects: None,
+            amount: "1.00".to_owned(),
+            currency: "EUR".to_owned(),
+            note: None,
+        };
+        let pointer_of = |line: &NewEntry| match parse_entry(0, line) {
+            Err(Failure::RefusedEntry { pointer, .. }) => pointer,
+            other => panic!("expected a refused entry, got {other:?}"),
+        };
+        assert_eq!(
+            pointer_of(&line(Some("2024-11"), None)),
+            "/entries/0/category"
+        );
+        assert_eq!(pointer_of(&line(None, Some("other"))), "/entries/0/month");
+        assert_eq!(pointer_of(&line(None, None)), "/entries/0/month");
+    }
+
+    #[test]
+    fn each_refusal_kind_gets_its_code_and_pointer() {
+        use crate::ledger::RefusalKind;
+
+        let cases: &[(RefusalKind, &str, &str, &str)] = &[
+            (
+                RefusalKind::WrongCurrency,
+                "invalid_entry",
+                "/entries/0/currency",
+                "not in the ledger's currency",
+            ),
+            (
+                RefusalKind::SumBelowZero,
+                "invalid_entry",
+                "/entries/0/amount",
+                "less than zero",
+            ),
+            (
+                RefusalKind::DuplicateId,
+                "invalid_entry",
+                "/entries/0/id",
+                "same id",
+            ),
+            (
+                RefusalKind::UnknownCorrects,
+                "invalid_entry",
+                "/entries/0/corrects",
+                "not in the ledger",
+            ),
+            (
+                RefusalKind::Conflict,
+                "entry_conflict",
+                "/entries/0/id",
+                "other values",
+            ),
+            (
+                RefusalKind::FutureMonth,
+                "invalid_entry",
+                "/entries/0/month",
+                "not begun",
+            ),
+            (
+                RefusalKind::CorrectsCorrection,
+                "invalid_entry",
+                "/entries/0/corrects",
+                "correction",
+            ),
+        ];
+        for (kind, expected_code, expected_pointer, detail_contains) in cases {
+            let refusals = vec![Refusal::of(
+                *kind,
+                "entry 0",
+                "2024-11-salaries would sum to -1000.00 EUR in this file",
+            )];
+            let failure = refusal_to_failure(&refusals);
+            match &failure {
+                Failure::RefusedEntry {
+                    code,
+                    detail,
+                    pointer,
+                } => {
+                    assert_eq!(code.as_str(), *expected_code, "{kind:?}: wrong code");
+                    assert_eq!(pointer, expected_pointer, "{kind:?}: wrong pointer");
+                    assert!(
+                        detail.contains(detail_contains),
+                        "{kind:?}: detail {detail:?} should contain {detail_contains:?}"
+                    );
+                    assert!(
+                        !detail.contains("2024-11-salaries"),
+                        "{kind:?}: detail must not hold an entry id: {detail}"
+                    );
+                    assert!(
+                        !detail.contains("1000"),
+                        "{kind:?}: detail must not hold an amount: {detail}"
+                    );
+                }
+                _ => panic!("{kind:?}: expected RefusedEntry, got {failure:?}"),
+            }
         }
     }
 }

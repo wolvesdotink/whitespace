@@ -80,6 +80,9 @@ async fn a_deleted_account_takes_its_comments_in_every_state(pool: sqlx::PgPool)
     let bob = site.writer(account(2), 2).await;
     every_state(&site, &ada, (post, account(9)), "ada").await;
     let kept = every_state(&site, &bob, (post, account(9)), "bob").await;
+    site.close(account(9), post)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
     assert!(site.rows_naming(ada.account).await > 0);
     let bobs_rows = rows(&site).await - site.rows_naming(ada.account).await;
 
@@ -94,6 +97,9 @@ async fn a_deleted_account_takes_its_comments_in_every_state(pool: sqlx::PgPool)
     assert_eq!(site.mine(bob.account, "").await.comment_ids().len(), 4);
     // The post's position counter stays: bob's waiting comment and his
     // next one come after.
+    site.open(account(9), post)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
     site.set_time(START + 1).await;
     let next = bob.comment(post, "After.");
     site.comment(bob.account, &next)
@@ -116,6 +122,9 @@ async fn a_deleted_account_takes_the_comments_on_its_posts(pool: sqlx::PgPool) {
     site.publish_post(other, account(8)).await;
     every_state(&site, &ada, (theirs, account(9)), "on theirs").await;
     let kept = every_state(&site, &ada, (other, account(8)), "on other").await;
+    site.close(account(9), theirs)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
     assert!(site.rows_naming(account(9)).await > 0);
 
     site.delete_account(account(9)).await;
@@ -139,6 +148,9 @@ async fn a_deleted_post_takes_its_comments_in_every_state(pool: sqlx::PgPool) {
     site.publish_post(kept_post, account(9)).await;
     every_state(&site, &ada, (gone, account(9)), "gone").await;
     let kept = every_state(&site, &ada, (kept_post, account(9)), "kept").await;
+    site.close(account(9), gone)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
     assert!(site.rows_of_post(gone).await > 0);
     let before = site.rows_of_post(kept_post).await;
 

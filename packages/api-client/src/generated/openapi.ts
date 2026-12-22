@@ -33,6 +33,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/comments/by-post/{post_id}/closed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn comments off for one of the caller's posts.
+         * @description The post's author stops accepting new comments under the post. Comments
+         *     already published stay where they are, and a comment waiting for review
+         *     is not published until comments are on again. Idempotent: 204 also when
+         *     comments are already off. A post of another account gets the same 404 as
+         *     a post the hub does not serve.
+         */
+        put: operations["close_comments"];
+        post?: never;
+        /**
+         * Turn comments on again for one of the caller's posts.
+         * @description The post's author accepts new comments under the post again. The
+         *     review takes up comments that waited while comments were off again
+         *     within an hour of the reopening. Idempotent: 204 also when comments
+         *     are already on. The same 404 as for turning them off.
+         */
+        delete: operations["open_comments"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/comments/by-post/{post_id}/hidden": {
         parameters: {
             query?: never;
@@ -144,7 +175,8 @@ export interface paths {
          *     7. `unreviewed_extension` for a comment with any extension. Then the
          *        publish rule: `invalid_characters`, `not_normalized`,
          *        `invalid_format`, `cluster_too_long`, `too_long` above 2000
-         *        grapheme clusters or 10000 bytes. Then `too_many_waiting` if the
+         *        grapheme clusters or 10000 bytes. Then `comments_closed` if the
+         *        post's author turned comments off. Then `too_many_waiting` if the
          *        caller has 20 comments waiting for review; a replacement counts.
          *     8. With `replaces`: `comment_not_found` if the caller has no comment
          *        of that id, `not_replaceable` unless it was sent back or is
@@ -200,6 +232,31 @@ export interface paths {
          *     The same 404 as for hiding.
          */
         delete: operations["show_comment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/costs/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enter costs. Requires `enter_costs`.
+         * @description A staff member who holds `enter_costs` takes in cost entries under the
+         *     ledger's rules: every entry of the request or none. An entry already in
+         *     the ledger with the same values counts as there already. The body holds
+         *     1 to 120 entries, each with the members a line of the operator's file
+         *     has, checked by the same code. The staff log records who entered and
+         *     when; the entries' ids are in the ledger with the day they were entered.
+         */
+        post: operations["post_entries"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1120,8 +1177,9 @@ export interface paths {
         /**
          * The caller's notifications.
          * @description Newest first, 50 a page: what was done to the caller or decided about
-         *     them, each a pointer to where they read it. Today three kinds,
-         *     `post_removed`, `report_decided` and `comment_removed`. Pass `cursor` from the last page
+         *     them, each a pointer to where they read it. Today four kinds,
+         *     `post_removed`, `report_decided`, `comment_removed` and
+         *     `complaint_decided`. Pass `cursor` from the last page
          *     for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the
          *     newer ones. The hub keeps no record of what the caller read, and
          *     reading writes nothing.
@@ -1425,6 +1483,62 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/social/blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your blocks.
+         * @description Only the caller's own list: nobody can read whom another account
+         *     blocks. The order: newest block first. Nothing else decides the order.
+         *
+         *     Pages are read with `cursor`. A cursor of another list, or a
+         *     malformed one, gets `invalid_cursor`.
+         */
+        get: operations["list_blocks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/social/blocks/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Block an account.
+         * @description The caller blocks the account in the path. From then on neither
+         *     follows the other, and the blocked account cannot follow the caller
+         *     until the block is lifted. If either side followed the other, the
+         *     block ends both follows.
+         *
+         *     Idempotent: 201 when the block began, 200 when the caller already
+         *     blocked it. Any well-formed account id can be blocked, whether or not
+         *     an account has it.
+         */
+        put: operations["put_block"];
+        post?: never;
+        /**
+         * Lift a block.
+         * @description Idempotent: 204 whether or not the caller blocked the account.
+         *     Lifting a block restores no follow.
+         */
+        delete: operations["delete_block"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1919,6 +2033,11 @@ export interface components {
             case_id: string;
             /** @enum {string} */
             kind: "comment_removed";
+        } | {
+            /** @description The complaint id, 32 lowercase hex digits. */
+            complaint_id: string;
+            /** @enum {string} */
+            kind: "complaint_decided";
         };
         /**
          * @description The answer to an account creation: which account was created, with
@@ -1982,15 +2101,25 @@ export interface components {
         };
         /** @description One page of a list of accounts. */
         AccountPage: {
-            /** @description The accounts of this page, newest follow first. */
+            /** @description The accounts of this page, newest first. */
             accounts: components["schemas"]["AccountEntry"][];
             /**
              * @description The cursor of the next page, or null on the last page. Pass it as
              *     `cursor` to read on. It is a position in this list of the caller,
-             *     so it leads only through the caller's own list, and the other list
+             *     so it leads only through the caller's own list, and another list
              *     refuses it. Treat it as opaque: its format may change.
              */
             next_cursor?: string | null;
+        };
+        /** @description Whether the caller blocks an account. */
+        BlockView: {
+            /**
+             * @description The account, 32 lowercase hex digits.
+             * @example 8f14e45fceea167a5a36dedd4bea2543
+             */
+            account: string;
+            /** @description Whether the caller blocks it. */
+            blocked: boolean;
         };
         /**
          * @description The comment a case names, as the hub holds it now. The hub does not
@@ -2137,6 +2266,8 @@ export interface components {
         };
         /** @description One page of the published comments of a post. */
         CommentPage: {
+            /** @description Whether the post's author turned comments off for this post. */
+            closed?: boolean;
             /** @description The comments of this page, oldest first. */
             comments: components["schemas"]["PublishedComment"][];
             /** @description The directory answers for every comment of the page. */
@@ -2622,6 +2753,19 @@ export interface components {
             /** @description The staff id of the member, 32 lowercase hex digits. */
             staff: string;
         };
+        /** @description What the take-in did. */
+        EntriesResult: {
+            /**
+             * Format: int64
+             * @description How many entries the ledger did not hold before.
+             */
+            added: number;
+            /**
+             * Format: int64
+             * @description How many entries the ledger held already with the same values.
+             */
+            already: number;
+        };
         /**
          * @description What an entry is: a cost, or a correction of one.
          * @enum {string}
@@ -3092,6 +3236,34 @@ export interface components {
             /** @description What the moderator decides. */
             outcome: components["schemas"]["Outcome"];
             rule?: components["schemas"]["ReportCategory"] | null;
+        };
+        /** @description The body of `POST /costs/entries`. */
+        NewEntries: {
+            /** @description The entries to take in, 1 to 120. */
+            entries: components["schemas"]["NewEntry"][];
+        };
+        /**
+         * @description One entry of the body of `POST /costs/entries`, with the same members
+         *     as a line of the operator's file.
+         */
+        NewEntry: {
+            /** @description A decimal with exactly the currency's digits after the point. */
+            amount: string;
+            /** @description A cost's category. A correction leaves it out. */
+            category?: string | null;
+            /** @description For a correction: the id of the cost it corrects. */
+            corrects?: string | null;
+            /**
+             * @description `EUR`, `USD`, `GBP` or `CHF`, and the ledger's currency once it has
+             *     one.
+             */
+            currency: string;
+            /** @description 1 to 64 letters, digits, `.`, `_`, `:` or `-`. */
+            id: string;
+            /** @description A cost's month, `YYYY-MM`. A correction leaves it out. */
+            month?: string | null;
+            /** @description Optional, at most 500 characters on one line. Private. */
+            note?: string | null;
         };
         /** @description The body of an export request. */
         NewExport: {
@@ -3878,7 +4050,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "complaint_decide" | "server_reboot";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "complaint_decide" | "server_reboot" | "costs_enter";
         /**
          * @description What started a case.
          * @enum {string}
@@ -4204,6 +4376,156 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait before asking again. Sent with `busy` only. */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    close_comments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post, 66 lowercase hex digits. */
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Comments are off for the post. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`: the hub serves no post with this id, or the post is not the caller's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    open_comments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post, 66 lowercase hex digits. */
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Comments are on for the post. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`: the hub serves no post with this id, or the post is not the caller's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
@@ -4611,7 +4933,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed. */
+            /** @description `comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed. `comments_closed`: the post's author turned comments off for the post; nothing is stored and no review runs. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4892,6 +5214,93 @@ export interface operations {
             };
         };
     };
+    post_entries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewEntries"];
+            };
+        };
+        responses: {
+            /** @description Every entry was in the ledger already. Nothing changed, and no log entry was written. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntriesResult"];
+                };
+            };
+            /** @description The ledger took in entries now. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntriesResult"];
+                };
+            };
+            /** @description `malformed`: the body is not JSON of this shape, or holds no entry or more than 120. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `enter_costs` or was revoked before the log entry. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `enter_costs`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `entry_conflict`: the ledger holds an entry with this id and other values; `pointer` names the entry. An entry cannot change: write a correction. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_entry`: a member of one entry breaks a rule; `pointer` names the entry and the member. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_months: {
         parameters: {
             query?: {
@@ -4985,7 +5394,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request has a body. No route of this module takes one. */
+            /** @description The request has a body. This route takes none. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -8118,6 +8527,239 @@ export interface operations {
             };
         };
     };
+    list_blocks: {
+        parameters: {
+            query?: {
+                /** @description A position in the caller's blocks, as the `next_cursor` of the page before gives it. Without it, the first page. */
+                cursor?: string;
+                /** @description How many accounts a page holds at most: 1 to 100, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the accounts the caller blocks, newest block first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountPage"];
+                };
+            };
+            /** @description `invalid_cursor`: the cursor is malformed, or it is a cursor of another list. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_block: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account to block, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller already blocked the account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlockView"];
+                };
+            };
+            /** @description The caller blocks the account now. */
+            201: {
+                headers: {
+                    /** @description The path of this block. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlockView"];
+                };
+            };
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `block_limit_reached`: the caller already has 5,000 blocks. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account or the account in the path. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `cannot_block_self`: the account is the caller's own. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `follow`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_block: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account to unblock, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller does not block the account. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `follow`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_followers: {
         parameters: {
             query?: {
@@ -8442,7 +9084,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `following_limit_reached`: the caller already follows 5,000 accounts. */
+            /** @description `following_limit_reached`: the caller already follows 5,000 accounts. `follow_not_allowed`: a block between the two accounts prevents the follow. */
             409: {
                 headers: {
                     [name: string]: unknown;

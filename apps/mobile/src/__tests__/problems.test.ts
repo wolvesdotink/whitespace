@@ -87,6 +87,8 @@ describe("commenting", () => {
     [422, "invalid_format", { kind: "comment_text", code: "invalid_format" }],
     [422, "cluster_too_long", { kind: "comment_text", code: "cluster_too_long" }],
     [409, "too_many_waiting", { kind: "too_many_waiting" }],
+    [409, "not_replaceable", { kind: "not_replaceable" }],
+    [404, "comment_not_found", { kind: "not_replaceable" }],
     [401, "wrong_signer", { kind: "device_not_accepted" }],
     [403, "wrong_signer", { kind: "device_not_accepted" }],
   ])("reads the hub's %i %s to a comment", async (status, code, expected) => {

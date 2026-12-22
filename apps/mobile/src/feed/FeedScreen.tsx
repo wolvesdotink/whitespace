@@ -74,7 +74,10 @@ export function FeedScreen({ api }: { api: AccountApi }) {
           menu: (
             <>
               <LikeControl store={likes} postId={entry.id} />
-              <CommentsLink postId={entry.id} />
+              <CommentsLink
+                postId={entry.id}
+                {...(entry.post.kind !== "unverified" && { author: entry.post.author })}
+              />
               {!own && <ReportLink postId={entry.id} author={byline.name} />}
             </>
           ),

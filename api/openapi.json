@@ -125,6 +125,188 @@
         "x-whitespace-limit-class": "post_read"
       }
     },
+    "/comments/by-post/{post_id}/closed": {
+      "put": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "Turn comments off for one of the caller's posts.",
+        "description": "The post's author stops accepting new comments under the post. Comments\nalready published stay where they are, and a comment waiting for review\nis not published until comments are on again. Idempotent: 204 also when\ncomments are already off. A post of another account gets the same 404 as\na post the hub does not serve.",
+        "operationId": "close_comments",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Comments are off for the post."
+          },
+          "400": {
+            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: the hub serves no post with this id, or the post is not the caller's.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "comment_hide"
+      },
+      "delete": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "Turn comments on again for one of the caller's posts.",
+        "description": "The post's author accepts new comments under the post again. The\nreview takes up comments that waited while comments were off again\nwithin an hour of the reopening. Idempotent: 204 also when comments\nare already on. The same 404 as for turning them off.",
+        "operationId": "open_comments",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Comments are on for the post."
+          },
+          "400": {
+            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: the hub serves no post with this id, or the post is not the caller's.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "comment_hide"
+      }
+    },
     "/comments/by-post/{post_id}/hidden": {
       "get": {
         "tags": [
@@ -578,7 +760,7 @@
           "comments"
         ],
         "summary": "Send a comment.",
-        "description": "The body carries the comment envelope the writer's device key signed.\nThe request must be signed by a device key of the comment's account,\nany one, and binds the comment id in its path. The hub runs the checks\nof section 10 of docs/protocol/comments.md in this order, and the first\nthat fails decides the answer:\n\n1. The path, the query (none) and the body.\n2. The comment id in the path against the content id of the\n   envelope's raw bytes: `comment_id_mismatch`.\n3. The envelope layout.\n4. The post the comment answers: `post_not_found` if the hub serves no\n   such post. The caller's account: `account_deleted`.\n5. Steps 4 to 9 of section 9 with the hub's receipt time, its record\n   of the signing key and the hub clock: `wrong_signer`,\n   `wrong_structure_type`, `unsupported_algorithm`, `bad_signature`,\n   the payload's parse errors, `wrong_account`, `not_yet_valid`.\n6. A comment the hub holds: `comment_deleted` if the writer deleted or\n   replaced it, otherwise 200 with its state now.\n7. `unreviewed_extension` for a comment with any extension. Then the\n   publish rule: `invalid_characters`, `not_normalized`,\n   `invalid_format`, `cluster_too_long`, `too_long` above 2000\n   grapheme clusters or 10000 bytes. Then `too_many_waiting` if the\n   caller has 20 comments waiting for review; a replacement counts.\n8. With `replaces`: `comment_not_found` if the caller has no comment\n   of that id, `not_replaceable` unless it was sent back or is\n   unreviewable, and answers the same post. The hub deletes it.\n\nThe hub then signs the comment record with the hub media key and keeps\nthe comment waiting for review. The answer shows only the caller's own\ncomment: nobody else sees it until it is published. The review runs\nlater, outside this request.",
+        "description": "The body carries the comment envelope the writer's device key signed.\nThe request must be signed by a device key of the comment's account,\nany one, and binds the comment id in its path. The hub runs the checks\nof section 10 of docs/protocol/comments.md in this order, and the first\nthat fails decides the answer:\n\n1. The path, the query (none) and the body.\n2. The comment id in the path against the content id of the\n   envelope's raw bytes: `comment_id_mismatch`.\n3. The envelope layout.\n4. The post the comment answers: `post_not_found` if the hub serves no\n   such post. The caller's account: `account_deleted`.\n5. Steps 4 to 9 of section 9 with the hub's receipt time, its record\n   of the signing key and the hub clock: `wrong_signer`,\n   `wrong_structure_type`, `unsupported_algorithm`, `bad_signature`,\n   the payload's parse errors, `wrong_account`, `not_yet_valid`.\n6. A comment the hub holds: `comment_deleted` if the writer deleted or\n   replaced it, otherwise 200 with its state now.\n7. `unreviewed_extension` for a comment with any extension. Then the\n   publish rule: `invalid_characters`, `not_normalized`,\n   `invalid_format`, `cluster_too_long`, `too_long` above 2000\n   grapheme clusters or 10000 bytes. Then `comments_closed` if the\n   post's author turned comments off. Then `too_many_waiting` if the\n   caller has 20 comments waiting for review; a replacement counts.\n8. With `replaces`: `comment_not_found` if the caller has no comment\n   of that id, `not_replaceable` unless it was sent back or is\n   unreviewable, and answers the same post. The hub deletes it.\n\nThe hub then signs the comment record with the hub media key and keeps\nthe comment waiting for review. The answer shows only the caller's own\ncomment: nobody else sees it until it is published. The review runs\nlater, outside this request.",
         "operationId": "put_comment",
         "parameters": [
           {
@@ -672,7 +854,7 @@
             }
           },
           "409": {
-            "description": "`comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed.",
+            "description": "`comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed. `comments_closed`: the post's author turned comments off for the post; nothing is stored and no review runs.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1012,6 +1194,114 @@
         "x-whitespace-limit-class": "comment_hide"
       }
     },
+    "/costs/entries": {
+      "post": {
+        "tags": [
+          "costs"
+        ],
+        "summary": "Enter costs. Requires `enter_costs`.",
+        "description": "A staff member who holds `enter_costs` takes in cost entries under the\nledger's rules: every entry of the request or none. An entry already in\nthe ledger with the same values counts as there already. The body holds\n1 to 120 entries, each with the members a line of the operator's file\nhas, checked by the same code. The staff log records who entered and\nwhen; the entries' ids are in the ledger with the day they were entered.",
+        "operationId": "post_entries",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewEntries"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Every entry was in the ledger already. Nothing changed, and no log entry was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntriesResult"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The ledger took in entries now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntriesResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body is not JSON of this shape, or holds no entry or more than 120.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `enter_costs` or was revoked before the log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `enter_costs`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`entry_conflict`: the ledger holds an entry with this id and other values; `pointer` names the entry. An entry cannot change: write a correction.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_entry`: a member of one entry breaks a rule; `pointer` names the entry and the member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
     "/costs/months": {
       "get": {
         "tags": [
@@ -1149,7 +1439,7 @@
             }
           },
           "413": {
-            "description": "The request has a body. No route of this module takes one.",
+            "description": "The request has a body. This route takes none.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4029,7 +4319,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications.",
-        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. Today three kinds,\n`post_removed`, `report_decided` and `comment_removed`. Pass `cursor` from the last page\nfor the next. Pass `newer_than`, the highest `id` the device has shown, to get only the\nnewer ones. The hub keeps no record of what the caller read, and\nreading writes nothing.",
+        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. Today four kinds,\n`post_removed`, `report_decided`, `comment_removed` and\n`complaint_decided`. Pass `cursor` from the last page\nfor the next. Pass `newer_than`, the highest `id` the device has shown, to get only the\nnewer ones. The hub keeps no record of what the caller read, and\nreading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -5265,6 +5555,314 @@
         "x-whitespace-limit-class": "health"
       }
     },
+    "/social/blocks": {
+      "get": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Your blocks.",
+        "description": "Only the caller's own list: nobody can read whom another account\nblocks. The order: newest block first. Nothing else decides the order.\n\nPages are read with `cursor`. A cursor of another list, or a\nmalformed one, gets `invalid_cursor`.",
+        "operationId": "list_blocks",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A position in the caller's blocks, as the `next_cursor` of the page before gives it. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many accounts a page holds at most: 1 to 100, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the accounts the caller blocks, newest block first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`: the cursor is malformed, or it is a cursor of another list. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/social/blocks/{account}": {
+      "put": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Block an account.",
+        "description": "The caller blocks the account in the path. From then on neither\nfollows the other, and the blocked account cannot follow the caller\nuntil the block is lifted. If either side followed the other, the\nblock ends both follows.\n\nIdempotent: 201 when the block began, 200 when the caller already\nblocked it. Any well-formed account id can be blocked, whether or not\nan account has it.",
+        "operationId": "put_block",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The account to block, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller already blocked the account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlockView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The caller blocks the account now.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The path of this block."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlockView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`block_limit_reached`: the caller already has 5,000 blocks.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account or the account in the path.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`cannot_block_self`: the account is the caller's own.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `follow`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "follow"
+      },
+      "delete": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Lift a block.",
+        "description": "Idempotent: 204 whether or not the caller blocked the account.\nLifting a block restores no follow.",
+        "operationId": "delete_block",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The account to unblock, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The caller does not block the account."
+          },
+          "400": {
+            "description": "`malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `follow`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "follow"
+      }
+    },
     "/social/followers": {
       "get": {
         "tags": [
@@ -5705,7 +6303,7 @@
             }
           },
           "409": {
-            "description": "`following_limit_reached`: the caller already follows 5,000 accounts.",
+            "description": "`following_limit_reached`: the caller already follows 5,000 accounts. `follow_not_allowed`: a block between the two accounts prevents the follow.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7444,6 +8042,26 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A moderator decided one of the caller's complaints. The outcome\nand the reasons are on the complaint with this `complaint_id` in\nthe caller's statements or reports.",
+            "required": [
+              "complaint_id",
+              "kind"
+            ],
+            "properties": {
+              "complaint_id": {
+                "type": "string",
+                "description": "The complaint id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "complaint_decided"
+                ]
+              }
+            }
           }
         ],
         "description": "What a notification points to. `kind` names what happened, and the\nother members, which each kind names for itself, the ids to follow."
@@ -7542,14 +8160,33 @@
             "items": {
               "$ref": "#/components/schemas/AccountEntry"
             },
-            "description": "The accounts of this page, newest follow first."
+            "description": "The accounts of this page, newest first."
           },
           "next_cursor": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The cursor of the next page, or null on the last page. Pass it as\n`cursor` to read on. It is a position in this list of the caller,\nso it leads only through the caller's own list, and the other list\nrefuses it. Treat it as opaque: its format may change."
+            "description": "The cursor of the next page, or null on the last page. Pass it as\n`cursor` to read on. It is a position in this list of the caller,\nso it leads only through the caller's own list, and another list\nrefuses it. Treat it as opaque: its format may change."
+          }
+        }
+      },
+      "BlockView": {
+        "type": "object",
+        "description": "Whether the caller blocks an account.",
+        "required": [
+          "account",
+          "blocked"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account, 32 lowercase hex digits.",
+            "example": "8f14e45fceea167a5a36dedd4bea2543"
+          },
+          "blocked": {
+            "type": "boolean",
+            "description": "Whether the caller blocks it."
           }
         }
       },
@@ -7818,6 +8455,10 @@
           "directory"
         ],
         "properties": {
+          "closed": {
+            "type": "boolean",
+            "description": "Whether the post's author turned comments off for this post."
+          },
           "comments": {
             "type": "array",
             "items": {
@@ -8572,6 +9213,28 @@
           "staff": {
             "type": "string",
             "description": "The staff id of the member, 32 lowercase hex digits."
+          }
+        }
+      },
+      "EntriesResult": {
+        "type": "object",
+        "description": "What the take-in did.",
+        "required": [
+          "added",
+          "already"
+        ],
+        "properties": {
+          "added": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many entries the ledger did not hold before.",
+            "minimum": 0
+          },
+          "already": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many entries the ledger held already with the same values.",
+            "minimum": 0
           }
         }
       },
@@ -9380,6 +10043,75 @@
                 "type": "null"
               }
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewEntries": {
+        "type": "object",
+        "description": "The body of `POST /costs/entries`.",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewEntry"
+            },
+            "description": "The entries to take in, 1 to 120."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewEntry": {
+        "type": "object",
+        "description": "One entry of the body of `POST /costs/entries`, with the same members\nas a line of the operator's file.",
+        "required": [
+          "id",
+          "amount",
+          "currency"
+        ],
+        "properties": {
+          "amount": {
+            "type": "string",
+            "description": "A decimal with exactly the currency's digits after the point."
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A cost's category. A correction leaves it out."
+          },
+          "corrects": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a correction: the id of the cost it corrects."
+          },
+          "currency": {
+            "type": "string",
+            "description": "`EUR`, `USD`, `GBP` or `CHF`, and the ledger's currency once it has\none."
+          },
+          "id": {
+            "type": "string",
+            "description": "1 to 64 letters, digits, `.`, `_`, `:` or `-`."
+          },
+          "month": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A cost's month, `YYYY-MM`. A correction leaves it out."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional, at most 500 characters on one line. Private."
           }
         },
         "additionalProperties": false
@@ -10625,7 +11357,8 @@
           "case_decide",
           "media_delist",
           "complaint_decide",
-          "server_reboot"
+          "server_reboot",
+          "costs_enter"
         ]
       },
       "StartedBy": {
