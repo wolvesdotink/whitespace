@@ -949,7 +949,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await checkStep(page, "profile removal question", shoot);
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
   await expectAnnounced(page, "announcement", en["decide.done"]);
-  const bioAlone = { kind: "profile", fields: en["case.profile_bio"], handle: "no" };
+  const bioAlone = { kind: "profile", fields: en["case.profile_bio"], handle: "no", closed: "no" };
   const withheldBio = intl.formatMessage({ id: "case.withheld" }, bioAlone);
   await expect(page.getByText(withheldBio)).toBeVisible();
   const publicWords = async () =>
