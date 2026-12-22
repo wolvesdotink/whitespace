@@ -4,7 +4,8 @@
 //! The module talks to the provider only through [`HostedStorage`]: it
 //! reads an account's usage as it would be with a proposed upload,
 //! fetches and verifies an object for the scan (steps 1 to 3 of the
-//! publish gate of section 8 of `docs/protocol/storage.md`), and delivers a lease and gets
+//! publish gate of section 8 of `docs/protocol/storage.md`), stores an
+//! object the hub derived, and delivers a lease and gets
 //! its acknowledgement back as bytes (step 4 and section 10.5). A
 //! registration delivers its lease on the condition that every listed
 //! object is present, an operation of the in-process provider that the
@@ -20,6 +21,7 @@ use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use tokio::sync::mpsc::Receiver;
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, MAX_OBJECT_SIZE};
 use ws_protocol::{AccountId, ContentId, ObjectVerifier, ProviderId, check_base_url};
 use ws_storage::{
@@ -146,6 +148,17 @@ pub trait HostedStorage: Send + Sync + 'static {
     /// scanner's input limit.
     fn fetch_object(&self, id: ContentId, size: ScanSize) -> StorageFuture<'_, Fetched>;
 
+    /// Stores the object that the upload grant `grant` names from the
+    /// pieces `bytes` gives, and keeps it for the upload hold, as an upload
+    /// by a device. Holds one piece at a time. The provider verifies the
+    /// size and the content id, so pieces that end early store nothing.
+    /// The inner error is the code the provider refused the upload with.
+    fn store_object(
+        &self,
+        grant: Vec<u8>,
+        bytes: Receiver<Vec<u8>>,
+    ) -> StorageFuture<'_, Result<(), &'static str>>;
+
     /// Delivers the lease envelope `envelope`, applied as `apply` says.
     fn deliver_lease(&self, envelope: Vec<u8>, apply: Apply) -> StorageFuture<'_, LeaseAnswer>;
 }
@@ -237,6 +250,27 @@ where
                     Err(ProviderError::Refused(Refusal::NotFound)) => return Ok(Fetched::Absent),
                     Err(other) => return Err(failure(other)),
                 }
+            }
+        })
+    }
+
+    fn store_object(
+        &self,
+        grant: Vec<u8>,
+        mut bytes: Receiver<Vec<u8>>,
+    ) -> StorageFuture<'_, Result<(), &'static str>> {
+        Box::pin(async move {
+            let stored = async {
+                let mut upload = self.provider.start_upload(&grant, None).await?;
+                while let Some(piece) = bytes.recv().await {
+                    upload.write(&piece).await?;
+                }
+                upload.finish().await
+            };
+            match stored.await {
+                Ok(_) => Ok(Ok(())),
+                Err(ProviderError::Refused(refusal)) => Ok(Err(refusal.code())),
+                Err(other) => Err(failure(other)),
             }
         })
     }
@@ -507,6 +541,13 @@ mod tests {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
         fn fetch_object(&self, _: ContentId, _: ScanSize) -> StorageFuture<'_, Fetched> {
+            Box::pin(async { Err(StorageFailure::Unavailable) })
+        }
+        fn store_object(
+            &self,
+            _: Vec<u8>,
+            _: Receiver<Vec<u8>>,
+        ) -> StorageFuture<'_, Result<(), &'static str>> {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
         fn deliver_lease(&self, _: Vec<u8>, _: Apply) -> StorageFuture<'_, LeaseAnswer> {

@@ -16,19 +16,18 @@ const DECIDED = 1_800_000_000;
 const REPORT = "3".repeat(32);
 const POST = `01${"1".repeat(64)}`;
 const COMMENT = `01${"2".repeat(64)}`;
+const STORY = `01${"6".repeat(64)}`;
+type Named = { post_id: string; comment_id?: string } | { story_id: string };
+const OF_COMMENT: Named = { post_id: POST, comment_id: COMMENT };
+const OF_STORY: Named = { story_id: STORY };
 const intl = createIntl({ locale: "en", messages: en });
 
 function report(
   decision: Record<string, unknown> | null,
   id = REPORT,
-  comment?: string,
+  named: Named = { post_id: POST },
 ): OwnReport {
-  const base: OwnReport = {
-    report_id: id,
-    received_at: DECIDED - 3600,
-    post_id: POST,
-    ...(comment !== undefined && { comment_id: comment }),
-  };
+  const base: OwnReport = { report_id: id, received_at: DECIDED - 3600, ...named };
   // A newer hub's values, which the generated types do not name.
   return Object.assign(base, { decision });
 }
@@ -80,13 +79,14 @@ const replaced = (replacing: object = {}, complaint: object = { state: "possible
   });
 const REVERSED = "On January 18, 2027, Whitespace reversed this decision. It no longer applies.";
 const REPLACED = [REVERSED, "In its place, Whitespace removed the post on January 18, 2027."];
+const REPLACED_ILLEGAL = "The removal says the post breaks the law.";
 const NO_ACTION = [
   "On January 15, 2027, Whitespace decided to take no action on the post.",
   en["reports.byPerson"],
 ];
 
 describe("the sentences of a report", () => {
-  it.each<[string, Record<string, unknown> | null, string[], string?]>([
+  it.each<[string, Record<string, unknown> | null, string[], Named?]>([
     ["open", null, [en["reports.open"]]],
     [
       "of a comment, decided with no action",
@@ -97,7 +97,7 @@ describe("the sentences of a report", () => {
         en["statements.complaintPossible"],
         ...REDRESS,
       ],
-      COMMENT,
+      OF_COMMENT,
     ],
     [
       "of a comment, removed as illegal",
@@ -109,7 +109,21 @@ describe("the sentences of a report", () => {
         en["statements.complaintPossible"],
         ...REDRESS,
       ],
-      COMMENT,
+      OF_COMMENT,
+    ],
+    [
+      "of a story, of no action, replaced by a removal",
+      replaced(),
+      [
+        REVERSED,
+        "In its place, Whitespace decided on January 18, 2027 to remove the story. If it had ended or been deleted by then, it was already gone.",
+        "The removal says the story breaks the law.",
+        "On January 15, 2027, Whitespace decided to take no action on the story.",
+        en["reports.byPerson"],
+        en["statements.complaintPossible"],
+        ...REDRESS,
+      ],
+      OF_STORY,
     ],
     [
       "decided with no action",
@@ -170,20 +184,14 @@ describe("the sentences of a report", () => {
     [
       "of no action, replaced by a removal",
       replaced(),
-      [
-        ...REPLACED,
-        en["reports.replacedIllegal"],
-        ...NO_ACTION,
-        en["statements.complaintPossible"],
-        ...REDRESS,
-      ],
+      [...REPLACED, REPLACED_ILLEGAL, ...NO_ACTION, en["statements.complaintPossible"], ...REDRESS],
     ],
     [
       "of no action, replaced by a removal that was reversed too",
       replaced({ ground: "guideline", reversed_at: REVERSED_AT + 86_400 }),
       [
         ...REPLACED,
-        en["reports.replacedGuideline"],
+        "The removal says the post breaks the platform's guidelines.",
         "On January 19, 2027, Whitespace reversed this removal too. It no longer applies.",
         ...NO_ACTION,
         en["statements.complaintPossible"],
@@ -195,7 +203,7 @@ describe("the sentences of a report", () => {
       replaced({}, { ...UPHELD, outcome: "reversed", decided_at: REVERSED_AT, reasons: REASONS }),
       [
         ...REPLACED,
-        en["reports.replacedIllegal"],
+        REPLACED_ILLEGAL,
         ...NO_ACTION,
         "On January 18, 2027, Whitespace looked at your complaint and decided that the decision no longer applies.",
         REASONS,
@@ -208,7 +216,7 @@ describe("the sentences of a report", () => {
       replaced({}, { ...UPHELD, reasons: REASONS }),
       [
         ...REPLACED,
-        en["reports.replacedIllegal"],
+        REPLACED_ILLEGAL,
         ...NO_ACTION,
         "On January 17, 2027, Whitespace looked at your complaint and decided that the decision stands.",
         REASONS,
@@ -228,24 +236,13 @@ describe("the sentences of a report", () => {
       ],
     ],
     // The default keeps the function at three parameters, so jest passes no `done` for a row of three.
-  ])("say a report %s in order, and no more", (_, decision, sentences, comment = undefined) => {
-    const text = reportText(report(decision, REPORT, comment));
+  ])("say a report %s in order, and no more", (_, decision, sentences, named = undefined) => {
+    const text = reportText(report(decision, REPORT, named));
     expect(said(text)).toEqual(sentences);
     expect(text.complete).toBe(true);
   });
 
-  it.each<[string, Record<string, unknown>, string[], string?]>([
-    [
-      "removal in place of a decision on a comment",
-      replaced(),
-      [
-        REVERSED,
-        "On January 15, 2027, Whitespace decided to take no action on the comment.",
-        en["reports.byPerson"],
-        en["statements.complaintPossible"],
-      ],
-      COMMENT,
-    ],
+  it.each<[string, Record<string, unknown>, string[]]>([
     [
       "outcome",
       { outcome: "suspended" },
@@ -276,12 +273,7 @@ describe("the sentences of a report", () => {
     [
       "member of the removal in place",
       replaced({ law: "Section 130" }),
-      [
-        ...REPLACED,
-        en["reports.replacedIllegal"],
-        ...NO_ACTION,
-        en["statements.complaintPossible"],
-      ],
+      [...REPLACED, REPLACED_ILLEGAL, ...NO_ACTION, en["statements.complaintPossible"]],
     ],
     [
       "member",
@@ -294,8 +286,8 @@ describe("the sentences of a report", () => {
     ],
   ])(
     "show an unknown %s as nothing else, and say the decision is not whole",
-    (_, change, sentences, comment = undefined) => {
-      const text = reportText(report(decided(change), REPORT, comment));
+    (_, change, sentences) => {
+      const text = reportText(report(decided(change)));
       expect(said(text)).toEqual([...sentences, ...REDRESS]);
       expect(text.complete).toBe(false);
     },
@@ -306,17 +298,18 @@ describe("the page", () => {
   const heading = (seconds: number) =>
     intl.formatMessage({ id: "reports.heading" }, { date: new Date(seconds * 1000) });
 
-  it("shows each report under its own heading, of a comment among those of posts by time, with the redress beside a decided one only", async () => {
+  it("shows each report under its own heading, of a comment and of a story among those of posts by time, with the redress beside a decided one only", async () => {
     const older = { ...report(null, "4".repeat(32)), received_at: DECIDED - 7200 };
-    const ofComment = { ...report(null, "5".repeat(32), COMMENT), received_at: DECIDED - 5400 };
+    const ofComment = { ...report(null, "5".repeat(32), OF_COMMENT), received_at: DECIDED - 5400 };
+    const ofStory = { ...report(null, "6".repeat(32), OF_STORY), received_at: DECIDED - 9000 };
     const memory = memoryApi({
-      reports: [report(decided({ outcome: "suspended" })), ofComment, older],
+      reports: [report(decided({ outcome: "suspended" })), ofComment, older, ofStory],
     });
     await renderScreens(memory.api, { index: () => <ReportsScreen api={memory.api} /> });
-    const [first, middle, second] = await screen.findAllByTestId("report");
-    if (first === undefined || middle === undefined || second === undefined) {
-      throw new Error("no three reports");
-    }
+    const [first, middle, second, last] = await screen.findAllByTestId("report");
+    if (!first || !middle || !second || !last) throw new Error("no four reports");
+    expect(within(last).getByRole("heading", { name: /^Your report of a story, / })).toBeVisible();
+    expect(within(last).getByText(`Reported story: ${STORY}`)).toBeOnTheScreen();
     expect(
       within(middle).getByRole("heading", {
         name: intl.formatMessage(

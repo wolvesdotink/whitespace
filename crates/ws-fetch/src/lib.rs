@@ -1,4 +1,6 @@
-//! Guarded HTTPS fetcher for a storage node's address.
+//! HTTPS between a hub and its storage nodes: the guarded fetcher for a
+//! node's address, and [`HubClient`], the way back from a node to the hub
+//! its operator named.
 //!
 //! The hub fetches from an address a stranger chose. [`Fetcher::fetch`]
 //! makes one `GET` or `POST` under the rules of
@@ -8,7 +10,7 @@
 //! goes to a checked address, TLS verifies the name, no redirect is
 //! followed, and size, time and [`Slots`] are bounded.
 //!
-//! Nothing calls this crate yet. The media module will use it to fetch
+//! Nothing calls the fetcher yet. The media module will use it to fetch
 //! objects from a connected node and to deliver leases.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
@@ -34,10 +36,12 @@
 )]
 
 mod address;
+mod hub;
 mod ranges;
 mod request;
 mod slots;
 
 pub use address::{AddressError, CheckedAddress, check_address};
+pub use hub::HubClient;
 pub use request::{Answer, FetchError, FetchRequest, Fetcher, deadline_for_size};
 pub use slots::Slots;

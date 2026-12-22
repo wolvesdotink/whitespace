@@ -1,22 +1,24 @@
 //! The hub media key: the ML-DSA-65 key that signs publication records
-//! (section 12.5 of `docs/protocol/posts.md`) and comment records
-//! (section 7 of `docs/protocol/comments.md`).
+//! (section 12.5 of `docs/protocol/posts.md`), comment records (section 7
+//! of `docs/protocol/comments.md`) and derivation records (section 9.2 of
+//! `docs/protocol/storage.md`).
 
 use std::fmt;
 
-use ws_core::HubRecordSigner;
+use ws_core::{DerivationSigner, HubRecordSigner};
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_protocol::comment::{CommentRecord, SignedCommentRecord};
 use ws_protocol::post::{Publication, SignedPublication};
-use ws_protocol::{KeyId, UnixTime};
+use ws_protocol::{Derivation, KeyId, SignedDerivation, UnixTime};
 use zeroize::Zeroizing;
 
 /// The current hub media key. The hub builds it from its configuration
 /// and puts it into the app state as the [`HubRecordSigner`], with
 /// [`AppState::with_record_signer`](ws_core::AppState::with_record_signer).
 /// The posts module signs every new publication record through it, the
-/// comments module every comment record, and neither can reach the key:
-/// this type lives in the binary, which no module depends on, and the
+/// comments module every comment record, and the media module every
+/// derivation record through the [`DerivationSigner`]. None can reach the
+/// key: this type lives in the binary, which no module depends on, and the
 /// state hands modules only the interface.
 ///
 /// The key comes from a 32-byte seed, the seed of FIPS 204 key generation.
@@ -134,6 +136,16 @@ impl HubRecordSigner for HubMediaKey {
         &self,
         record: &CommentRecord,
     ) -> Result<SignedCommentRecord, ws_protocol::Error> {
+        record.sign(&self.key)
+    }
+}
+
+impl DerivationSigner for HubMediaKey {
+    fn check_signing(&self, at: UnixTime) -> Result<(), String> {
+        Self::check_signing(self, at)
+    }
+
+    fn sign_derivation(&self, record: &Derivation) -> Result<SignedDerivation, ws_protocol::Error> {
         record.sign(&self.key)
     }
 }

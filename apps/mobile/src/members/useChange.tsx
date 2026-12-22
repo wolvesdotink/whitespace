@@ -5,10 +5,11 @@ import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import type { Outcome } from "../session/controller";
 import {
+  type MemberRefusal,
   mayHaveArrived,
   messageOf,
-  type OrganisationRefusal,
   type Problem,
+  pageRefusal,
 } from "../session/problems";
 
 type Failed = {
@@ -22,25 +23,27 @@ type Failed = {
 };
 
 /** The refusals about a field of a form, which show under it. */
-export const NAME_REFUSALS: readonly OrganisationRefusal[] = [
+export const NAME_REFUSALS: readonly MemberRefusal[] = [
   "name_too_short",
   "name_too_long",
   "name_bad_characters",
 ];
-export const DESCRIPTION_REFUSALS: readonly OrganisationRefusal[] = [
+export const DESCRIPTION_REFUSALS: readonly MemberRefusal[] = [
   "description_too_long",
   "description_bad_characters",
   "too_many_line_breaks",
 ];
-export const HANDLE_REFUSALS: readonly OrganisationRefusal[] = [
+export const HANDLE_REFUSALS: readonly MemberRefusal[] = [
   "unknown_handle",
   "cannot_invite_account",
   "already_a_member",
 ];
 const FIELD_REFUSALS = [...NAME_REFUSALS, ...DESCRIPTION_REFUSALS, ...HANDLE_REFUSALS];
 
-const concerns = (failed: Failed | null, codes: readonly OrganisationRefusal[]) =>
-  failed?.problem.kind === "organisation" && codes.includes(failed.problem.code);
+const concerns = (failed: Failed | null, codes: readonly MemberRefusal[]) => {
+  const code = failed === null ? null : pageRefusal(failed.problem);
+  return codes.some((known) => known === code);
+};
 
 export type Change = ReturnType<typeof useChange>;
 
@@ -75,7 +78,7 @@ export function useChange(read: () => void) {
         return true;
       }
       const { problem } = answer;
-      const lost = mayHaveArrived(problem) || (unsure && problem.kind !== "organisation");
+      const lost = mayHaveArrived(problem) || (unsure && pageRefusal(problem) === null);
       setFailed({ problem, again: lost ? () => void run(send, done, true) : null });
       read();
       return false;
@@ -117,7 +120,7 @@ export function ChangeNotice({ change: { failed, busy } }: { change: Change }) {
 }
 
 /** The props of the field that `codes` concern: its ref, and the sentence once one refused it. */
-export function useRefusedField({ failed }: Change, codes: readonly OrganisationRefusal[]) {
+export function useRefusedField({ failed }: Change, codes: readonly MemberRefusal[]) {
   const intl = useIntl();
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const refused = concerns(failed, codes) ? failed : null;

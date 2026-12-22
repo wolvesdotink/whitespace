@@ -329,6 +329,18 @@ function Routes({
           name="new-organisation"
           options={{ title: intl.formatMessage({ id: "newOrganisation.title" }) }}
         />
+        <Stack.Screen
+          name="your-projects"
+          options={{ title: intl.formatMessage({ id: "projects.title" }) }}
+        />
+        <Stack.Screen
+          name="project/[project]"
+          options={{ title: intl.formatMessage({ id: "project.title" }) }}
+        />
+        <Stack.Screen
+          name="new-project"
+          options={{ title: intl.formatMessage({ id: "newProject.title" }) }}
+        />
       </Stack.Protected>
       <Stack.Protected guard={signedIn}>
         <Stack.Screen
@@ -338,6 +350,10 @@ function Routes({
         <Stack.Screen
           name="report/[post]"
           options={{ title: intl.formatMessage({ id: "report.title" }) }}
+        />
+        <Stack.Screen
+          name="report/story/[story]"
+          options={{ title: intl.formatMessage({ id: "report.storyTitle" }) }}
         />
         <Stack.Screen
           name="new-story"

@@ -488,7 +488,7 @@ where
     /// lease asks this at the reading it takes under its locks.
     fn signer_eligible(&self, signer: &KeyId, structure: StructureType, now: UnixTime) -> bool {
         let key = self.inner.keys.hub_grant_key(signer, structure, now);
-        KeyId::of(&key.key) == *signer && key.until.is_none_or(|until| now < until)
+        key.is_some()
     }
 
     /// Releases the reservations on the cleanup queue. Runs inside a task

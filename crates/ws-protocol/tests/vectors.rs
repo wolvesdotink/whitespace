@@ -1152,6 +1152,14 @@ fn cases() -> Vec<Case> {
             Some(Malformed),
         ),
         Case::new(
+            "grant-audio",
+            "Media type code 20, `audio/mp4`.",
+            G,
+            g(patch(grant.clone(), 138, &[0, 20])),
+            "hub-grant",
+            None,
+        ),
+        Case::new(
             "grant-unknown-media-type",
             "Media type code 200.",
             G,

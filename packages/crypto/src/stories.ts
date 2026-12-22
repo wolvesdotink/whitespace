@@ -14,6 +14,7 @@ import {
 } from "@whitespace/api-client";
 import { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 import type { DraftImage, SignedStory, UnixSeconds, VerifiedStory, ViewerState } from "./core.ts";
+import { addCertificates, pinAccount } from "./directory.ts";
 import { checkedHints, type HubHints } from "./download.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
 import { headerSize, withinScanLimit } from "./imageHeader.ts";
@@ -125,29 +126,11 @@ export async function readAccountStories(options: {
   if (!answer.ok) return { ok: false, error: answer.error };
   const list = answer.data;
   const account = fromHex(options.account);
-  for (const certificate of list.directory.hub_key_certificates) {
-    try {
-      viewer.addHubKeyCertificate(fromBase64(certificate));
-    } catch {
-      // A certificate that does not verify adds nothing; the stories it
-      // would have covered then fail on their own.
-    }
-  }
-  if (list.stories.length > 0 && viewer.pinnedRootKey(account) === null) {
-    const statement = await client.get("/directory/accounts/{account}/root-key", {
-      path: { account: options.account },
-      ...signal,
-    });
-    if (statement.ok) {
-      try {
-        viewer.pinRootKey(account, fromBase64(statement.data.statement));
-      } catch {
-        // Nothing pinned: the stories fail on their own.
-      }
-    } else if (statement.error.kind === "network" && statement.error.aborted) {
-      // An abort is the caller's answer, not stories that failed.
-      return { ok: false, error: statement.error };
-    }
+  addCertificates(viewer, list.directory.hub_key_certificates);
+  if (list.stories.length > 0) {
+    const error = await pinAccount(client, viewer, options.account, options.signal);
+    // An abort is the caller's answer, not stories that failed.
+    if (error?.kind === "network" && error.aborted) return { ok: false, error };
   }
   const stories: ShownStory[] = [];
   const seen = new Set<string>();

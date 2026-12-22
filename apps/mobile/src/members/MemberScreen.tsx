@@ -1,0 +1,327 @@
+import type { MessageId } from "@whitespace/i18n";
+import { IconButton, Panel, Text } from "@whitespace/ui";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useIntl } from "react-intl";
+import { View } from "react-native";
+import { ActionScreen } from "../components/ActionScreen";
+import { type FocusTarget, focus } from "../components/focus";
+import { PagedEntries } from "../components/PagedEntries";
+import { ProblemNotice } from "../components/ProblemNotice";
+import { isolate } from "../i18n/isolate";
+import { useLinkTo } from "../navigation/useLinkTo";
+import { PageHeader } from "../page/PageHeader";
+import { bylineOf } from "../people/PeopleList";
+import { pageHref } from "../people/routes";
+import { useLeave } from "../people/useLeave";
+import type { AccountApi, Outcome } from "../session/controller";
+import { type PageKind, pageRefusal } from "../session/problems";
+import { bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
+import { type ListSnapshot, type Page, PagedList } from "../state/pagedList";
+import { type AskedAction, AskedActions } from "./AskedActions";
+import type { Entry, Membership, PagesApi } from "./api";
+import { InvitationsPart, type Named } from "./InvitationsPart";
+import { type HandOver, MemberPanel } from "./MemberPanel";
+import type { Offers, RoleWords } from "./roles";
+import { Section } from "./Section";
+import { type Change, ChangeNotice, useChange } from "./useChange";
+
+const MEMBER_WORDS = {
+  loading: "people.loading",
+  // There is always a member, so no one reads this.
+  empty: "people.emptyTitle",
+  more: "organisation.moreMembers",
+  loadingMore: "people.loadingMore",
+} as const;
+
+/** Reads the profile of each account of a page for its row. */
+async function withNames<R extends string>(
+  api: AccountApi,
+  answer: Outcome<Page<Membership<R> & { readonly id?: string }>>,
+): Promise<Outcome<Page<Named<R>>>> {
+  if (!answer.ok) return answer;
+  const { items, nextCursor } = answer.value;
+  const bylines = await bylinesOf(
+    api,
+    items.map(({ account }) => account),
+  );
+  const named = items.map(({ id, account, role }): Named<R> => {
+    const byline = bylines.get(account) ?? { kind: "unknown" };
+    return { id: id ?? account, account, role, byline };
+  });
+  return { ok: true, value: { items: named, nextCursor } };
+}
+
+type Described = { readonly description: string };
+
+/** What an action of the bar can do to the screen. */
+export type Tools<E> = {
+  readonly change: Change;
+  /** Ends the person's own membership. */
+  readonly leave: () => void;
+  /** Shows what a change made of the page, here and in the account's list. */
+  readonly update: (edit: <T extends E>(current: T) => T) => void;
+  /** Move focus to the sentence of `note`, and to the heading of the members. */
+  readonly toNote: () => void;
+  readonly toMembers: () => void;
+};
+
+/**
+ * One organisation or project as its members see it: what it is, the
+ * account's own role, the members, and what that role may do. Everything
+ * is read when the page opens and again after a change that failed.
+ */
+export function MemberScreen<R extends string, E extends Entry<R>, P extends E & Described>({
+  api,
+  id,
+  kind,
+  requests,
+  entries,
+  words,
+  roles,
+  invites,
+  offers,
+  handOver,
+  note,
+  actions,
+}: {
+  api: AccountApi;
+  id: string;
+  kind: PageKind;
+  requests: PagesApi<R, E, P>;
+  /** The account's list, which `storesFor` owns: it follows what the page learns. */
+  entries: PagedList<E>;
+  /** `left` takes the name. */
+  words: Readonly<Record<"loading" | "gone" | "left", MessageId>>;
+  roles: RoleWords<R>;
+  /**
+   * The roles the person may invite with, lowest first; with none they do
+   * not see the invitations. The same function while the screen is open.
+   */
+  invites: (page: P) => readonly R[];
+  /** What the person may do to a member with a role, or to themselves. */
+  offers: (page: P, member: R, self: boolean) => Offers<R>;
+  handOver?: HandOver<R>;
+  /** Who sees the page, or null where there is nothing to say. */
+  note: (page: P) => MessageId | null;
+  actions: (page: P, tools: Tools<E>) => readonly AskedAction[];
+}) {
+  const intl = useIntl();
+  const linkTo = useLinkTo();
+  const back = useLeave();
+  const { announcer } = storesFor(api);
+  // A list of one: `PagedList` drops an answer that a newer read overtook,
+  // and keeps a role changed here through a read that was under way.
+  const [page] = useState(
+    () =>
+      new PagedList<P>(async () => {
+        const answer = await requests.read(id);
+        return answer.ok
+          ? { ok: true, value: { items: [answer.value], nextCursor: null } }
+          : answer;
+      }),
+  );
+  const [members] = useState(
+    () => new PagedList(async (cursor) => withNames(api, await requests.readMembers(id, cursor))),
+  );
+  const [invitations] = useState(
+    () =>
+      new PagedList(async (cursor) =>
+        withNames(api, await requests.readSentInvitations(id, cursor)),
+      ),
+  );
+  const [left, setLeft] = useState(false);
+  const { first, items } = useSnapshot(page);
+  const shown = items[0];
+  const noteStart = useRef<FocusTarget>(null);
+  const membersStart = useRef<FocusTarget>(null);
+
+  const read = useCallback(async () => {
+    await page.refresh();
+    const { first, items } = page.getSnapshot();
+    if (isGone(first)) entries.filter((entry) => entry.id !== id);
+    const now = items[0];
+    if (first.kind !== "ready" || now === undefined) return;
+    entries.update(id, () => now);
+    void members.refresh();
+    if (invites(now).length > 0) void invitations.refresh();
+  }, [id, page, entries, members, invitations, invites]);
+  useEffect(() => void read(), [read]);
+  const change = useChange(read);
+
+  // While a change stands as failed, its notice says why.
+  const failedRead = first.kind === "error" && change.failed === null && (
+    <ProblemNotice
+      problem={first.problem}
+      action={{ label: intl.formatMessage({ id: "common.tryAgain" }), onPress: () => void read() }}
+    />
+  );
+  const backButton = (
+    <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={back} />
+  );
+  if (left || isGone(first)) {
+    return (
+      <ActionScreen testID={kind}>
+        {backButton}
+        <Ended
+          testID={`${kind}-ended`}
+          text={
+            left && shown !== undefined
+              ? intl.formatMessage({ id: words.left }, { name: isolate(shown.name) })
+              : intl.formatMessage({ id: words.gone })
+          }
+        />
+      </ActionScreen>
+    );
+  }
+  if (shown === undefined) {
+    return (
+      <ActionScreen testID={kind}>
+        {backButton}
+        {failedRead || (
+          <Text tone="muted" aria-live="polite">
+            {intl.formatMessage({ id: words.loading })}
+          </Text>
+        )}
+      </ActionScreen>
+    );
+  }
+
+  const byline = (named: Named<R>) =>
+    bylineOf(named.byline, intl, (handle) => linkTo(pageHref(handle, named.account)));
+  const update: Tools<E>["update"] = (edit) => {
+    page.update(id, edit);
+    entries.update(id, edit);
+  };
+  const setRole = (member: Named<R>, role: R) =>
+    change.run(
+      () => requests.setMemberRole(id, member.account, role),
+      () => {
+        const to = (account: string, given: R) => {
+          members.update(account, (current) => ({ ...current, role: given }));
+          if (account === api.account) update((current) => ({ ...current, role: given }));
+        };
+        const label = roles.name(role, intl);
+        const name = isolate(byline(member).name);
+        to(member.account, role);
+        if (role === handOver?.role) {
+          to(api.account, handOver.leaves);
+          focus(membersStart.current);
+          announcer.say(handOver.done, { name });
+        } else if (member.account === api.account) {
+          // The menu may leave with the rights.
+          focus(membersStart.current);
+          announcer.say("organisation.ownRoleChanged", { role: label });
+        } else announcer.say("organisation.roleChanged", { name, role: label });
+      },
+    );
+  const remove = (member: Named<R>) =>
+    change.run(
+      () => requests.removeMember(id, member.account),
+      () => {
+        members.filter((item) => item.id !== member.id);
+        focus(membersStart.current);
+        announcer.say("organisation.removed", { name: isolate(byline(member).name) });
+      },
+    );
+  const leave = () =>
+    change.run(
+      () => requests.leave(id),
+      () => {
+        entries.filter((entry) => entry.id !== id);
+        setLeft(true);
+      },
+    );
+  const said = note(shown);
+  const offered = invites(shown);
+  return (
+    <ActionScreen
+      testID={kind}
+      actions={
+        <>
+          <ChangeNotice change={change} />
+          <AskedActions
+            change={change}
+            name={shown.name}
+            actions={actions(shown, {
+              change,
+              leave,
+              update,
+              toNote: () => focus(noteStart.current),
+              toMembers: () => focus(membersStart.current),
+            })}
+          />
+        </>
+      }
+    >
+      {backButton}
+      <PageHeader
+        name={shown.name}
+        identifier={intl.formatMessage(
+          { id: "organisations.ownRole" },
+          { role: roles.name(shown.role, intl) },
+        )}
+        description={shown.description}
+      />
+      {said !== null && (
+        <View ref={noteStart} tabIndex={-1} testID={`${kind}-note`}>
+          <Text tone="muted">{intl.formatMessage({ id: said })}</Text>
+        </View>
+      )}
+      {failedRead}
+      {offered.length > 0 && (
+        <InvitationsPart
+          api={api}
+          requests={requests}
+          kind={kind}
+          id={id}
+          offered={offered}
+          words={roles}
+          invitations={invitations}
+          change={change}
+          byline={byline}
+        />
+      )}
+      <Section title={intl.formatMessage({ id: "organisation.members" })} start={membersStart}>
+        <PagedEntries list={members} words={MEMBER_WORDS} testID="members">
+          {(member) => {
+            const self = member.account === api.account;
+            return (
+              <MemberPanel
+                key={member.id}
+                byline={byline(member)}
+                role={member.role}
+                own={shown.role}
+                self={self}
+                offered={offers(shown, member.role, self)}
+                words={roles}
+                from={shown.name}
+                handOver={handOver}
+                change={change}
+                setRole={(role) => setRole(member, role)}
+                remove={() => remove(member)}
+              />
+            );
+          }}
+        </PagedEntries>
+      </Section>
+    </ActionScreen>
+  );
+}
+
+/** Whether the hub answered that the page is none of this account's. */
+function isGone(first: ListSnapshot<never>["first"]): boolean {
+  return first.kind === "error" && pageRefusal(first.problem) === "not_found";
+}
+
+/** Why nothing of the page shows any more. It takes focus: what had it is gone. */
+function Ended({ text, testID }: { text: string; testID: string }) {
+  const sentence = useRef<FocusTarget>(null);
+  useEffect(() => focus(sentence.current), []);
+  return (
+    <View ref={sentence} tabIndex={-1} testID={testID}>
+      <Panel>
+        <Text>{text}</Text>
+      </Panel>
+    </View>
+  );
+}

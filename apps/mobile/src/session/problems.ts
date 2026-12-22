@@ -1,7 +1,7 @@
 // Turns what went wrong into something a person can read. Screens show a
 // problem through its message id and never a raw code, status or stack.
 
-import type { ApiError, OrganisationProblemCode } from "@whitespace/api-client";
+import type { ApiError, OrganisationProblemCode, ProjectProblemCode } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
 import { Platform } from "react-native";
 import type { PhotoFault } from "../compose/refusals";
@@ -71,36 +71,66 @@ const REPORT_FIELDS: Readonly<Record<string, ReportField>> = {
 };
 
 /**
- * The refusals of the organisations module the app has words for, by the
- * hub's code, and two the app finds itself: a handle no one has, and a
- * member who is gone by the time their role changes.
+ * The refusals about members and invitations the app has words for, by the
+ * code the organisations and the projects module share, and two the app
+ * finds itself: a handle no one has, and a member who is gone by the time
+ * their role changes.
  */
-const ORGANISATION_MESSAGES = {
+const MEMBER_MESSAGES = {
   name_too_short: "profileForm.error.nameEmpty",
   name_too_long: "profileForm.error.nameTooLong",
   name_bad_characters: "profileForm.error.nameCharacters",
   description_too_long: "organisations.error.descriptionTooLong",
   description_bad_characters: "organisations.error.descriptionCharacters",
   too_many_line_breaks: "organisations.error.descriptionLineBreaks",
-  organisation_limit_reached: "organisations.error.limit",
-  not_found: "organisations.error.gone",
   forbidden: "organisations.error.role",
   invalid_role: "organisations.error.role",
   cannot_invite_account: "organisations.error.cannotInvite",
   already_a_member: "organisations.error.alreadyMember",
   invitation_limit_reached: "organisations.error.invitationLimit",
   invitation_not_found: "organisations.error.invitationGone",
-  last_owner: "organisations.error.lastOwner",
   unknown_handle: "organisations.error.unknownHandle",
   member_not_found: "organisations.error.memberGone",
 } as const satisfies Partial<
-  Record<OrganisationProblemCode | "unknown_handle" | "member_not_found", MessageId>
+  Record<
+    (OrganisationProblemCode & ProjectProblemCode) | "unknown_handle" | "member_not_found",
+    MessageId
+  >
 >;
+/** The refusals of each of the two modules, with the words that name what it is about. */
+const PAGE_MESSAGES = {
+  organisation: {
+    ...MEMBER_MESSAGES,
+    organisation_limit_reached: "organisations.error.limit",
+    not_found: "organisations.error.gone",
+    last_owner: "organisations.error.lastOwner",
+  } as const satisfies Partial<
+    Record<OrganisationProblemCode | keyof typeof MEMBER_MESSAGES, MessageId>
+  >,
+  project: {
+    ...MEMBER_MESSAGES,
+    project_limit_reached: "projects.error.limit",
+    not_found: "projects.error.gone",
+    last_owner: "projects.error.lastOwner",
+    project_archived: "projects.error.archived",
+  } as const satisfies Partial<
+    Record<ProjectProblemCode | keyof typeof MEMBER_MESSAGES, MessageId>
+  >,
+};
 
-export type OrganisationRefusal = keyof typeof ORGANISATION_MESSAGES;
+/** What a page with members is. */
+export type PageKind = keyof typeof PAGE_MESSAGES;
+/** A refusal both modules have. */
+export type MemberRefusal = keyof typeof MEMBER_MESSAGES;
+export type OrganisationRefusal = keyof typeof PAGE_MESSAGES.organisation;
+export type ProjectRefusal = keyof typeof PAGE_MESSAGES.project;
 
-function isOrganisationRefusal(code: string): code is OrganisationRefusal {
-  return Object.hasOwn(ORGANISATION_MESSAGES, code);
+const has = <M extends object>(messages: M, code: PropertyKey): code is keyof M =>
+  Object.hasOwn(messages, code);
+
+/** The hub's code of a refusal about an organisation or a project, otherwise null. */
+export function pageRefusal(problem: Problem): OrganisationRefusal | ProjectRefusal | null {
+  return problem.kind === "organisation" || problem.kind === "project" ? problem.code : null;
 }
 
 export type Problem =
@@ -157,6 +187,12 @@ export type Problem =
    * account is gone, and the answer does not say which.
    */
   | { readonly kind: "comment_gone" }
+  /**
+   * The hub takes no report of the story a report named (404
+   * `story_not_found`): it ended, or it was deleted or removed, and the
+   * answer does not say which.
+   */
+  | { readonly kind: "story_gone" }
   /**
    * The comment can no longer be appealed (404 `comment_not_found`): it
    * was published, deleted or replaced. A repeat of an open or rejected
@@ -256,6 +292,8 @@ export type Problem =
   | { readonly kind: "footprint_unreadable" }
   /** The hub refused a request about an organisation, its members or its invitations. */
   | { readonly kind: "organisation"; readonly code: OrganisationRefusal }
+  /** The same about a project. */
+  | { readonly kind: "project"; readonly code: ProjectRefusal }
   /** Storage on this device failed. */
   | { readonly kind: "storage" }
   /** Anything else. The app has no better words for it. */
@@ -297,7 +335,7 @@ const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
  * - `story`: the publication of a story, `PUT /stories/{story_id}`, signed.
  * - `complaint`: a complaint, `POST /moderation/complaints`, signed.
  * - `report`: a report, `POST /moderation/reports`, signed.
- * - `organisation`: any request of the organisations module, signed.
+ * - `organisation`, `project`: any request of that module, signed.
  */
 export type ProblemContext =
   | "signed"
@@ -307,7 +345,8 @@ export type ProblemContext =
   | "story"
   | "complaint"
   | "report"
-  | "organisation";
+  | "organisation"
+  | "project";
 
 function isFieldCode(code: string): code is FieldCode {
   return FIELD_CODES.some((known) => known === code);
@@ -355,14 +394,18 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
         const field = data.pointer === null ? undefined : REPORT_FIELDS[data.pointer];
         if (field !== undefined) return { kind: "report_field", field };
       }
-      if (context === "organisation" && isOrganisationRefusal(code)) {
+      if (context === "organisation" && has(PAGE_MESSAGES.organisation, code)) {
         return { kind: "organisation", code };
+      }
+      if (context === "project" && has(PAGE_MESSAGES.project, code)) {
+        return { kind: "project", code };
       }
       if (
         (context === "signed" ||
           context === "complaint" ||
           context === "report" ||
-          context === "organisation") &&
+          context === "organisation" ||
+          context === "project") &&
         error.status === 401 &&
         code === "wrong_signer"
       ) {
@@ -413,6 +456,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (error.status === 404 && code === "post_not_found") return { kind: "post_gone" };
       if (context === "report" && error.status === 404 && code === "comment_not_found") {
         return { kind: "comment_gone" };
+      }
+      if (context === "report" && error.status === 404 && code === "story_not_found") {
+        return { kind: "story_gone" };
       }
       const field = data.pointer === null ? undefined : FIELDS[data.pointer];
       if (field !== undefined && isFieldCode(code)) {
@@ -521,6 +567,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.postGone" };
     case "comment_gone":
       return { id: "report.commentGone" };
+    case "story_gone":
+      return { id: "report.storyGone" };
     case "appeal_gone":
       return { id: "comments.appealGone" };
     case "export_busy":
@@ -573,7 +621,9 @@ export function messageOf(problem: Problem): {
     case "footprint_unreadable":
       return { id: Platform.OS === "web" ? "footprint.unreadableWeb" : "footprint.unreadableApp" };
     case "organisation":
-      return { id: ORGANISATION_MESSAGES[problem.code] };
+      return { id: PAGE_MESSAGES.organisation[problem.code] };
+    case "project":
+      return { id: PAGE_MESSAGES.project[problem.code] };
     case "storage":
       return { id: "problem.storage" };
     case "unexpected":

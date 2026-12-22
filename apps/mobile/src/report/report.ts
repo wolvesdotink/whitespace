@@ -1,5 +1,5 @@
-// A report of a post or of a comment under a post (moderation protocol
-// section 1): what the form holds, the body it sends, and what the hub's
+// A report of a post, of a comment under a post or of a story (moderation
+// protocol section 1): what the form holds, the body it sends, and what the hub's
 // answer makes of the form.
 
 import type { components } from "@whitespace/api-client";
@@ -34,12 +34,13 @@ function isCategory(value: string): value is Category {
 }
 
 /**
- * What the form reports: a post, or a comment, which the hub names together
- * with the post it stands under.
+ * What a report is about: a post, a comment, which the hub names together
+ * with the post it stands under, or a story.
  */
 export type Subject =
   | { readonly kind: "post"; readonly post: string }
-  | { readonly kind: "comment"; readonly post: string; readonly comment: string };
+  | { readonly kind: "comment"; readonly post: string; readonly comment: string }
+  | { readonly kind: "story"; readonly story: string };
 
 /** The sentences of the form that name what it reports. */
 export const SUBJECT_WORDS: Readonly<
@@ -56,6 +57,12 @@ export const SUBJECT_WORDS: Readonly<
     intro: "report.commentIntro",
     repeat: "report.commentRepeat",
     gone: "report.commentGone",
+  },
+  story: {
+    title: "report.storyTitle",
+    intro: "report.storyIntro",
+    repeat: "report.storyRepeat",
+    gone: "report.storyGone",
   },
 };
 
@@ -114,7 +121,7 @@ export function reportBody(subject: Subject, draft: ReportDraft): NewReport | nu
   const room = complaintRoomOf(explanation).kind;
   if (room === "empty" || room === "over") return null;
   const report = {
-    post_id: subject.post,
+    ...(subject.kind === "story" ? { story_id: subject.story } : { post_id: subject.post }),
     ...(subject.kind === "comment" && { comment_id: subject.comment }),
     category,
     ground,
@@ -138,8 +145,8 @@ export type ReportForm =
   /** The hub holds the report: the confirmation takes the form's place. */
   | { readonly kind: "received"; readonly receipt: ReportReceipt }
   /**
-   * The post, or the comment, is no longer there for everyone to see:
-   * nothing is left to report.
+   * The post, the comment or the story is no longer there for everyone to
+   * see: nothing is left to report.
    */
   | { readonly kind: "gone" };
 
@@ -147,6 +154,8 @@ export type ReportForm =
 export function formAfter(answer: Outcome<ReportReceipt>): ReportForm {
   if (answer.ok) return { kind: "received", receipt: answer.value };
   const { kind } = answer.problem;
-  if (kind === "post_gone" || kind === "comment_gone") return { kind: "gone" };
+  if (kind === "post_gone" || kind === "comment_gone" || kind === "story_gone") {
+    return { kind: "gone" };
+  }
   return { kind: "open", problem: answer.problem };
 }

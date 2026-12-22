@@ -46,7 +46,7 @@ The floor follows the rule of the time floor of storage section 13 or the provid
 
 The hub runs the directory. Four kinds of statement make it up:
 
-1. A hub key certificate (structure type 48). The hub root key states what one hub working key is for, until when the statement holds, and whether the key is active, retired or revoked. The hub root key ships with the app and with `ws-node`, and it is kept offline.
+1. A hub key certificate (structure type 48). The hub root key states what one hub working key is for, until when the statement holds, and whether the key is active, retired or revoked. The hub root key ships with the app, `ws-node` learns it by its key id (section 3), and it is kept offline.
 2. A key standing answer (structure type 49). The hub directory key states, at a time, that a device key acts for an account. It carries the device certificate exactly as the hub recorded it and, for a revoked key, the revocation or sign-out exactly as recorded, with R.
 3. A root key statement (structure type 50). The hub directory key states, at a time, which root key the hub recorded for an account.
 4. A provider entry (structure type 51). The hub directory key states, at a time, a provider's identity key and addresses.
@@ -59,7 +59,7 @@ What the hub signs is never the only evidence for a device key. A device key act
 
 ### Hub root key
 
-An ML-DSA-87 key that the hub operator keeps offline. Its key id is the audience of identity section 10.2. It signs hub key certificates and nothing else. It ships with the app and with `ws-node`, as storage section 12 requires, so that hub working keys can change without an app update.
+An ML-DSA-87 key that the hub operator keeps offline. Its key id is the audience of identity section 10.2. It signs hub key certificates and nothing else. It ships with the app, as storage section 12 requires, so that hub working keys can change without an app update. A `ws-node` serves whatever hub its operator chose, so it is built with no root key: its operator gives it the key id, the node reads the key from the hub, and it MUST refuse a key with another key id. The key needs no signature, because the key id is a hash of it (storage section 6.4).
 
 ### Hub working keys
 
@@ -75,7 +75,7 @@ Holds the account's root key. Only the root key makes a device key act for the a
 
 ### Verifier
 
-Any party that checks an answer: a viewer's app, the account's own devices, a storage provider, `ws-node`. A verifier trusts the hub root key it was built with, the root keys it has pinned, and its own clock. It checks everything else.
+Any party that checks an answer: a viewer's app, the account's own devices, a storage provider, `ws-node`. A verifier trusts the hub root key it was built with or knows by its key id, the root keys it has pinned, and its own clock. It checks everything else.
 
 ## 4. Threats
 
@@ -264,7 +264,7 @@ A leaked directory key is revoked at once instead, with no overlap. The hub sign
 
 ### 6.5 The keyring
 
-A verifier keeps a keyring: the hub root key it was built with, and, for each hub working key it learned, the role, the key, the state, the earliest issued at and the latest valid until. Adding a certificate:
+A verifier keeps a keyring: the hub root key of section 3, and, for each hub working key it learned, the role, the key, the state, the earliest issued at and the latest valid until. Adding a certificate:
 
 1. Verifies the certificate (section 11.1).
 2. If the keyring does not know the key, records it with the certificate's role, state, issued at and valid until.
@@ -517,7 +517,7 @@ The reference implementation has a type for this state, `DirectoryState`, next t
 
 ### 11.1 Verifying a hub key certificate
 
-The verifier has the hub root key it was built with. It MUST:
+The verifier has the hub root key of section 3. It MUST:
 
 1. Verify the envelope by storage section 6.2 as structure type 48 with the hub root key. A root key or signature that is not ML-DSA-87 gives `unsupported_algorithm`, another signer `wrong_signer`, a failed signature `bad_signature`.
 2. Parse the payload by section 6.2.
@@ -602,6 +602,7 @@ The hub MUST:
 
 A later HTTP binding MUST carry:
 
+- the hub root key, for a verifier that knows its key id only;
 - the hub's current hub key certificates, all of them, so that a verifier can refresh its keyring;
 - the key standing answer for a device key id, and the answers for every device key of an account;
 - the root key statement of an account;

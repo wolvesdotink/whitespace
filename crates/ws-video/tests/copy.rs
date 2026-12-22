@@ -45,6 +45,9 @@ fn a_copy_plays_what_its_source_plays() {
                     // x264 writes its settings before the first slice.
                     let slice = units(&source[0])[1].to_vec();
                     source[0] = slice;
+                } else {
+                    // The encoder of ffmpeg writes its name before the sound.
+                    source[0][2..17].fill(0);
                 }
                 assert!(samples(&copy, trak) == source, "{name}: {trak}");
             }
