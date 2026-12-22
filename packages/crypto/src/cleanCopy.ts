@@ -65,6 +65,7 @@ async function run<Facts extends CopyFacts>(
   { signal, onProgress }: CopyOptions,
 ): Promise<CopyResult<Facts>> {
   if (signal?.aborted) return { kind: "aborted" };
+  if (!("locks" in navigator)) return { kind: "refused", code: "not_written" };
   const name = globalThis.crypto.randomUUID();
   // The bundler finds the worker by this very form.
   const worker = new Worker(new URL("./cleanCopy.worker.ts", import.meta.url), { type: "module" });
@@ -77,14 +78,15 @@ async function run<Facts extends CopyFacts>(
     abort = () => resolve({ kind: "aborted" });
     signal?.addEventListener("abort", abort);
     worker.onerror = () => resolve({ kind: "refused", code: "unexpected" });
+    worker.onmessageerror = worker.onerror;
     worker.onmessage = ({ data }: MessageEvent<CopyAnswer<Facts>>) => {
       switch (data.kind) {
         case "progress":
           onProgress?.(data.share);
           break;
         case "copied":
-          onProgress?.(1);
           resolve({ kind: "copied", copy: { ...data.facts, file: data.file, release } });
+          onProgress?.(1);
           break;
         case "refused":
           resolve(data);

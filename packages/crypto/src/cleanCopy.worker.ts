@@ -44,7 +44,9 @@ async function work(job: CopyJob): Promise<CopyAnswer<CopyFacts | VideoFacts>> {
     if (file.size !== facts.size) return { kind: "refused", code: "not_written" };
     return { kind: "copied", file, facts };
   } catch (error: unknown) {
-    copy?.close();
+    // The browser gave no file system, or none a worker can write to.
+    if (copy === undefined) return { kind: "refused", code: "not_written" };
+    copy.close();
     return { kind: "refused", code: refusalOf(error) };
   }
 }
@@ -87,7 +89,7 @@ function factsOf({ contentIdText: contentId, size, durationMillis }: glue.CleanF
 }
 
 function refusalOf(error: unknown): CopyRefusal {
-  // The browser gave no room or no file system, as in some private windows.
+  // The browser gave no room.
   if (error instanceof DOMException) return "not_written";
   const message = error instanceof Error ? error.message : "";
   return copyRefusals.find((code) => code === message) ?? "unexpected";

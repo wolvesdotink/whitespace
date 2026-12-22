@@ -64,9 +64,12 @@ function copy(page: Page, way: Way) {
         : await copyVideo(crypto, source, 600, options);
     if (result.kind !== "copied") return { result, left: await copies() };
     const { file, release, ...facts } = result.copy;
+    // A copy of another tab leaves this one alone.
+    const other = await copySound(crypto, source);
     const bytes = new Uint8Array(await file.arrayBuffer());
     const during = (await copies()).length;
     await release();
+    if (other.kind === "copied") await other.copy.release();
     return {
       facts,
       right: crypto.contentIdText(bytes) === facts.contentId && bytes.length === facts.size,
@@ -86,7 +89,7 @@ test("a picked video becomes a clean copy on the disk, or says why not", async (
   const pick = (path: string) => page.setInputFiles("input", path);
 
   await pick(join(FIXTURES, "with_udta.mp4"));
-  const done = { right: true, named: false, progress: 1, during: 1, left: [] };
+  const done = { right: true, named: false, progress: 1, during: 2, left: [] };
   const picture = { width: 320, height: 240, hasSound: true };
   expect(await copy(page, "video")).toMatchObject({ ...done, facts: picture });
   const sound = await copy(page, "sound");

@@ -554,8 +554,8 @@ impl CleanFile {
 
     /// How long it plays, in milliseconds.
     #[wasm_bindgen(getter, js_name = durationMillis)]
-    pub fn duration_millis(&self) -> JsResult<f64> {
-        number(self.0.duration_millis)
+    pub fn duration_millis(&self) -> f64 {
+        byte_number(self.0.duration_millis)
     }
 }
 

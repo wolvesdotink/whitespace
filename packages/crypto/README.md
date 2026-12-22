@@ -441,13 +441,13 @@ The browser needs module workers, Web Locks and the origin private file system w
 
 Decision: the core asks its host for blocks of the source and hands out the copy piece by piece, in calls that block (`CopyHost`). The browser runs it in a worker with `FileReaderSync`, a phone will on a background thread. Rejected: fetching ahead what the parser will ask for, which only the parser knows; and a parser that yields, which would make `ws-video` asynchronous for the hub too and still share the page's thread.
 
-Decision: the core hashes each block of the source and refuses a source whose block differs when it is read again (`changed`). The parser reads the samples twice, and the second time trusts the first. A block that lies wholly within one picture is read once, so a change in it alone passes and is a part of that picture. Rejected: running `inspect` on the finished copy, which cannot tell a changed picture either and needs a host that reads the copy back.
+Decision: the core hashes each block of the source and refuses a source whose block differs when it is read again (`changed`). The parser reads the samples twice, and the second time trusts the first. A block that lies wholly within one slice of a picture is read once, so a change in it alone passes and is a part of that picture. Rejected: running `inspect` on the finished copy, which cannot tell a changed picture either and needs a host that reads the copy back.
 
 Decision: the copy is a file of the origin private file system. Rejected: a `Blob` of the pieces, which a browser may keep in memory; and a `Blob` of slices of the source, which is a view of the original that changes with it.
 
-Decision: the worker holds a Web Lock on its copy for as long as the page wants it, and each new copy first deletes those without a lock, which closed tabs left. Rejected: deleting by age, which would take the file from a slow upload in another tab.
+Decision: the worker holds a Web Lock on its copy for as long as the page wants it, and each new copy first deletes those without a lock, which closed tabs left. Rejected: deleting by age, which would take the file from a slow upload in another tab. So a copy that a closed tab left stays on the disk until the next copy, also after a sign-out; the app has to delete it at the sign-out once it uploads videos.
 
-Decision: the worker runs the module the page has compiled, in an instance of its own. So nothing is downloaded twice, and the parser of a stranger's file does not share its memory with the account's keys. Rejected: a second WebAssembly module for videos, because the parser adds 49 KB with gzip to the one there is, less than a second build is worth.
+Decision: the worker runs the module the page has compiled, in an instance of its own. So nothing is downloaded twice, and the parser of a stranger's file does not share its memory with the account's keys. Rejected: a second WebAssembly module for videos, because the parser adds 67 KB with gzip to what the app loads, less than a second build is worth.
 
 ## Comments
 

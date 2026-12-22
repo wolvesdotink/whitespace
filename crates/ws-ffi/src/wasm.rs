@@ -150,12 +150,12 @@ fn byte_count(value: f64) -> JsResult<u64> {
     }
 }
 
-/// A byte count for JavaScript. Object sizes are at most 4 GiB, far below
-/// 2^53, so the conversion is exact.
+/// A byte count or a duration for JavaScript. Object sizes and durations in
+/// seconds are at most 2^32, so also in milliseconds the conversion is exact.
 fn byte_number(value: u64) -> f64 {
     #[expect(
         clippy::cast_precision_loss,
-        reason = "object sizes are at most 2^32, exact in a double"
+        reason = "at most 2^32 thousands, exact in a double"
     )]
     let converted = value as f64;
     converted
