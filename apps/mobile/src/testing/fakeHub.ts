@@ -296,11 +296,14 @@ export function fakeHub(
       }
       case "GET /social/me":
         return answer(200, { follower_count: 3, following_count: 1, following_limit: 5000 });
-      // Nobody follows anybody here.
+      // Nobody follows or blocks anybody here.
       case "GET /social/following/{account}":
         return answer(200, { following: false });
+      case "GET /social/blocks/{account}":
+        return answer(200, { blocked: false });
       case "GET /social/followers":
       case "GET /social/following":
+      case "GET /social/blocks":
         return answer(200, { accounts: [], next_cursor: null });
       case "GET /posts/feed":
         return answer(200, pages.get("feed") ?? EMPTY_PAGE);

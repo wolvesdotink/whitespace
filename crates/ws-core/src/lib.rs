@@ -46,6 +46,8 @@
 //! - [`Task`]: a loop a module runs in the worker beside the dispatcher.
 //! - [`UsageRecorded`]: how a source of cost, such as the hub's storage
 //!   provider, reports usage to the costs module without depending on it.
+//! - [`text`]: validation and normalisation of names and descriptions,
+//!   shared by the modules that accept user-written text.
 //! - [`Event`], [`publish`] and [`Dispatcher`]: a transactional outbox.
 //!   Modules publish events in the same transaction as their domain change,
 //!   and the dispatcher delivers them to subscribed handlers.
@@ -131,6 +133,7 @@ mod records;
 mod review;
 mod staff;
 mod task;
+pub mod text;
 mod usage;
 
 pub use auth::{

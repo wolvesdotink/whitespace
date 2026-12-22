@@ -9,7 +9,8 @@
 //!   `ml-kem-768`, see [`KemAlgorithm`].
 //! - Signatures with ML-DSA-65 and ML-DSA-87 (FIPS 204), pure mode, hedged,
 //!   with a mandatory context: [`SigningKey`], [`VerifyingKey`],
-//!   [`Signature`], [`SigningContext`].
+//!   [`Signature`], [`SigningContext`]. The empty context is for MLS only
+//!   ([`SigningContext::mls`]).
 //! - Symmetric encryption with XChaCha20-Poly1305: [`SymmetricKey`].
 //! - Content hashing with BLAKE3: [`ContentHash`], [`ContentHasher`].
 //! - Key derivation from secret material with BLAKE3's key derivation

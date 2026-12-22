@@ -73,8 +73,8 @@ fn ws_crypto_verifies_provider_signatures() {
 /// A signature made with a nonempty context does not pass as an MLS
 /// signature over the same bytes, and the reverse. FIPS 204 mixes the
 /// context into what it signs, and MLS uses the empty context. The test
-/// checks one nonempty context. It says nothing about a purpose that also
-/// uses the empty context, which `ws-crypto` allows today.
+/// checks one nonempty context. No other purpose can use the empty
+/// context: `SigningContext::new` refuses it.
 #[test]
 fn nonempty_context_signatures_do_not_pass_as_mls_signatures() {
     const POST_MANIFEST: SigningContext = SigningContext::new(b"whitespace/post-manifest/v1");
