@@ -1556,6 +1556,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/open-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a post, a comment, a story or a profile without an account.
+         * @description Takes what `POST /moderation/reports` takes, by the same rules, with a
+         *     `request_id` the client chose, and not signed. The answer carries a code,
+         *     the only way to read what became of the report: the hub stores its digest,
+         *     sends no email and cannot give the code again. The same `request_id` again
+         *     answers the first report with the same code and changes nothing.
+         */
+        post: operations["post_open_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/open-reports/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read what became of a report without an account.
+         * @description The one report the code stands for, as `GET /moderation/reports` gives an
+         *     account its own, with `complaint` `by_contact` once decided. A `POST`, so
+         *     that the code stands in no address.
+         */
+        post: operations["read_open_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/reports": {
         parameters: {
             query?: never;
@@ -3649,6 +3695,9 @@ export interface components {
             state: "possible";
         } | {
             /** @enum {string} */
+            state: "by_contact";
+        } | {
+            /** @enum {string} */
             state: "not_available";
         } | {
             /**
@@ -5040,6 +5089,14 @@ export interface components {
             endpoint: string;
             /** @enum {string} */
             kind: "web";
+        } | {
+            /** @enum {string} */
+            kind: "apple";
+            /**
+             * @description The device token that Apple gave the app, its bytes in lowercase
+             *     hex.
+             */
+            token: string;
         };
         /**
          * @description The removal a reversal of a reporter's complaint against no action
@@ -5117,6 +5174,14 @@ export interface components {
              *     under.
              */
             post_id?: string | null;
+            /**
+             * @description For a report without an account only, and then required: 32 bytes the
+             *     client draws from a cryptographically secure random source for this
+             *     report, 64 lowercase hex digits. The code follows from it, so the
+             *     client keeps it secret, sends it again with a repeat after a lost
+             *     answer, and never uses it for another report.
+             */
+            request_id?: string | null;
             /**
              * @description For a report of a story: the story id, 66 lowercase hex digits, as
              *     the stories routes name a story.
@@ -5964,7 +6029,7 @@ export interface components {
              *     padding, or null when the hub does not take `web`.
              */
             application_server_key?: string | null;
-            /** @description The kinds of target the hub takes: `web`, or none. */
+            /** @description The kinds of target the hub takes, `web` and `apple`, or none. */
             kinds: string[];
             /**
              * @description The kind of the target of the device that signed, or null without
@@ -6124,11 +6189,22 @@ export interface components {
          * @enum {string}
          */
         ReportCategory: "violence_or_threat" | "harassment" | "hate" | "sexual_content" | "child_sexual_abuse" | "self_harm" | "fraud" | "intellectual_property" | "privacy" | "spam" | "other";
+        /** @description The code of a report without an account. */
+        ReportCode: {
+            /** @description The code, 32 lowercase hex digits, as the confirmation gave it. */
+            code: string;
+        };
         /**
          * @description The reporter's confirmation: the report's id and when the hub received
          *     it.
          */
         ReportReceived: {
+            /**
+             * @description Only for a report without an account: the code that reads what became
+             *     of it, 32 lowercase hex digits. The hub stores its digest alone and
+             *     cannot give it again.
+             */
+            code?: string | null;
             /**
              * Format: int64
              * @description When the hub received the report, in seconds since the Unix epoch.
@@ -6156,6 +6232,8 @@ export interface components {
             received_at: number;
             /** @description The report id, 32 lowercase hex digits. */
             report_id: string;
+            /** @description Whether the reporter sent it without an account. */
+            without_account: boolean;
         };
         /** @description An account id the hub handed out for a root key. */
         Reservation: {
@@ -11412,6 +11490,144 @@ export interface operations {
             };
             /** @description `busy`: the open case of the post or the comment changed on every attempt; ask again after `Retry-After`. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_open_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewReport"];
+            };
+        };
+        responses: {
+            /** @description The hub took a report with this `request_id` before: that report, unchanged, with its code. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReceived"];
+                };
+            };
+            /** @description The hub took the report now. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReceived"];
+                };
+            };
+            /** @description `malformed`: as for `POST /moderation/reports`, or `request_id` is missing or does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`, `comment_not_found`, `story_not_found` or `profile_not_found`, as for `POST /moderation/reports`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any valid report. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_report`, as for `POST /moderation/reports`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `open_report`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_open_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportCode"];
+            };
+        };
+        responses: {
+            /** @description The report, alone in the list of its kind. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnReportList"];
+                };
+            };
+            /** @description `malformed`: the body is not JSON of this shape, or the code does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `report_not_found`: no report has this code. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any with a code. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

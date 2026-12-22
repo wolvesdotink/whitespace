@@ -1,8 +1,9 @@
 //! The moderation module: reports of content, the cases moderators work
 //! on and their decisions, in the Postgres schema `moderation`.
 //!
-//! A signed-in person reports a published post, a comment others can see under
-//! one, a live story, or the words an account's profile shows. The report
+//! A person, with or without an account, reports a published post, a comment
+//! others can see under one, a live story, or the words an account's profile
+//! shows. The report
 //! opens a case for the content, or joins the open case it already has: one
 //! open case per piece of content. Staff who
 //! hold the permission `moderate` read the queue of open cases and each case
@@ -50,6 +51,8 @@
 //! | Route | What it does |
 //! |---|---|
 //! | `POST /moderation/reports` | The signed-in caller reports a post, a comment, a story or a profile |
+//! | `POST /moderation/open-reports` | The same without an account: the answer gives a code |
+//! | `POST /moderation/open-reports/state` | The report a code stands for, with its case's decision |
 //! | `GET /moderation/cases` | The open cases, `illegal` first, then oldest first |
 //! | `GET /moderation/cases/{case_id}` | One case with its reports and its decision |
 //! | `GET /moderation/cases/{case_id}/comment` | The comment a case names, in any state, or that it is gone |
@@ -104,8 +107,8 @@ pub use routes::{
     ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
     Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS, NewAppeal, NewComplaint,
     NewComplaintDecision, NewDecision, NewRemoval, NewReport, OwnProfileReport, OwnReport,
-    OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportReceived, ReportView,
-    Statement, StatementList,
+    OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived,
+    ReportView, Statement, StatementList,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -247,6 +250,10 @@ pub enum Complaint {
     /// The reader can lodge a complaint at `POST /moderation/complaints`.
     /// The hub takes it at any time.
     Possible,
+    /// The reader reported without an account and complains to the
+    /// operator's contact point, naming the report's id: no route takes a
+    /// complaint with a code.
+    ByContact,
     /// The platform does not take a complaint about this decision: an
     /// appeal's decision, which the appeal itself was the complaint
     /// against the reviewer's verdict.
@@ -413,6 +420,11 @@ impl Module for Moderation {
                 14,
                 "decisions that suspend",
                 include_str!("../migrations/0014_suspensions.sql"),
+            ),
+            Migration::new(
+                15,
+                "reports without an account",
+                include_str!("../migrations/0015_open_reports.sql"),
             ),
         ]
     }

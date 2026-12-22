@@ -405,8 +405,8 @@ impl Signed<Comment> {
     ///
     /// # Errors
     ///
-    /// [`Error::WrongStructureType`] and the payload errors of
-    /// [`verify`](Self::verify).
+    /// [`Error::WrongStructureType`], [`Error::UnsupportedAlgorithm`] and
+    /// the payload errors of [`verify`](Self::verify).
     pub fn read_stored(&self) -> Result<Comment, Error> {
         envelope::read_unverified(self)
     }

@@ -2,8 +2,8 @@
 //! vectors share. The payload builders follow the layout tables of
 //! `docs/protocol/directory.md` and do not use the crate's encoder.
 
-use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::{KeyId, StructureType};
+use ws_crypto::{ContentHash, SignatureAlgorithm, SigningKey};
+use ws_protocol::{KeyId, StructureType, identity::ROOT_KEY_ACCEPTANCE_CONTEXT};
 
 use super::{DAY, EnvelopeSpec, NOW, TestKey};
 
@@ -32,7 +32,7 @@ pub const NEW_ISSUED: u64 = NOW - 1000;
 
 /// Every key the directory tests and vectors use. Separate from the other
 /// key lists, so the other vector files stay as they are.
-pub const DIRECTORY_KEYS: [TestKey; 23] = [
+pub const DIRECTORY_KEYS: [TestKey; 26] = [
     k("hub-root", SignatureAlgorithm::MlDsa87, 0x71),
     k("other-hub-root", SignatureAlgorithm::MlDsa87, 0x72),
     k("hub-directory", SignatureAlgorithm::MlDsa65, 0x73),
@@ -53,8 +53,11 @@ pub const DIRECTORY_KEYS: [TestKey; 23] = [
     k("hub-directory-tie-5", SignatureAlgorithm::MlDsa65, 0x84),
     k("root", SignatureAlgorithm::MlDsa87, 0x81),
     k("other-root", SignatureAlgorithm::MlDsa87, 0x82),
+    k("second-root", SignatureAlgorithm::MlDsa87, 0x85),
+    k("third-root", SignatureAlgorithm::MlDsa87, 0x86),
     k("device", SignatureAlgorithm::MlDsa65, 0x91),
     k("other-device", SignatureAlgorithm::MlDsa65, 0x92),
+    k("new-device", SignatureAlgorithm::MlDsa65, 0x93),
     k("provider", SignatureAlgorithm::MlDsa65, 0xa1),
 ];
 
@@ -149,6 +152,41 @@ pub fn device_cert() -> Vec<u8> {
         device_cert_payload(ACCOUNT, "device", CERTIFIED_AT),
         "root",
     )
+}
+
+/// When the root key changes were signed: the first, and 1000 seconds later
+/// the second.
+pub const CHANGED: u64 = NOW - 2000;
+
+/// A root key change envelope by identity section 9.6, with no extensions:
+/// "account" goes from the root key `old` to `new` at the hub with the root
+/// key `hub`. State 1 of a device goes on, 2 ended.
+pub fn root_key_change(
+    [old, new]: [&str; 2],
+    previous: Option<&[u8]>,
+    signed: u64,
+    hub: &str,
+    devices: &[(&str, u8)],
+) -> Vec<u8> {
+    let mut p = vec![1];
+    p.extend(dkey_id(hub));
+    p.extend(ACCOUNT);
+    p.extend(dkey_bytes(old));
+    p.extend(dkey_bytes(new));
+    p.extend(previous.map_or([0; 32], |change| *ContentHash::of(change).as_bytes()));
+    p.extend(u64b(signed));
+    p.extend((devices.len() as u16).to_be_bytes());
+    let mut listed: Vec<_> = devices.iter().map(|(d, s)| (dkey_id(d), *s)).collect();
+    listed.sort_unstable();
+    for (key_id, state) in listed {
+        p.extend(key_id);
+        p.push(state);
+    }
+    let accepted = [p.as_slice(), &[0]].concat();
+    let acceptance = dkey(new).sign_deterministic(&ROOT_KEY_ACCEPTANCE_CONTEXT, &accepted);
+    p.extend(acceptance.unwrap().as_bytes());
+    p.push(0);
+    envelope(StructureType::RootKeyChange, p, old)
 }
 
 /// A key standing payload by section 7.2, with no extensions.

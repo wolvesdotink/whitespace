@@ -73,7 +73,8 @@ curl -s "$HUB/legal/terms/de" | sha256sum
   - A handle stays reserved for 30 days after a deletion.
   - Encrypted messages wait for a device for at most 30 days. The hub cannot read them, but it knows which accounts are in a group.
   - A story ends after 24 hours. One that somebody reported stays while its case is open, for 184 days after the decision, and while a complaint is open.
-  - Reports, complaints and decisions stay without a limit today, with the name and email address in a report of illegal content. So do the record about an account at the payment provider and the records of payments. The operator has to decide a limit.
+  - Reports, complaints and decisions stay without a limit today, with the name and email address in a report of illegal content, whether it came with an account or without. So do the record about an account at the payment provider and the records of payments. The operator has to decide a limit.
+- **Reports without an account.** Anyone can send one. The hub stores the report, the digest of the code that reads it, and for illegal content the name and email address; it stores no network address and sends no email. The statement says who reads them, why, and for how long, to people who never made an account.
 - **Network addresses.** The hub counts requests per address in memory and writes no address to its logs. What a proxy in front of it logs is the operator's to state.
 - **The comment review.** The text and the language of every comment go to a model, without the writer's name. The statement says who runs the model's server. This platform's promise is that the operator does, on their own servers: check that `WS_REVIEWER_URL` points there.
 - **Who else gets data:** the hosting company, the payment provider where payments are on, and the storage nodes people connect.
@@ -107,7 +108,7 @@ curl -s "$HUB/legal/terms/de" | sha256sum
 - **For users:** an electronic way to reach a person directly, not only a machine.
 - **For authorities,** the European Commission and the European Board for Digital Services: an electronic address, and the languages it takes, at least one of them an official language of the country where the operator sits.
 - For orders to remove terrorist content, which leave one hour: an address that somebody reads at any hour.
-- **For a report without an account.** The app takes a report only from an account today, while the law gives everyone the right to report illegal content. Until the app can do it, this page has to name an address for it and what a report has to contain.
+- **For a report without an account.** The app takes one at `/report-content`, and the contact page links there. The page still has to name an address for a complaint about the decision, for a story, which cannot be reported there yet, and for people who cannot use the app. It should ask for the reference of the report and never for its code.
 
 ## Questions for the lawyer
 
@@ -116,6 +117,8 @@ curl -s "$HUB/legal/terms/de" | sha256sum
 3. Is it enough to show a person the terms in a language other than the app's, with a sentence that says so?
 4. How long may or must reports, complaints and decisions be kept?
 5. Does the sentence beside the button point to the privacy statement clearly enough, given that the person does not accept it but is told of it?
+6. The hub sends no email. Somebody who reports illegal content without an account gets the confirmation and later the decision on a page, with a code shown once. Is that enough for article 16, paragraphs 4 and 5, given that they left an email address?
+7. How long may or must the name and address in such a report be kept, given that its sender cannot delete an account to end it?
 
 ## Decisions
 
