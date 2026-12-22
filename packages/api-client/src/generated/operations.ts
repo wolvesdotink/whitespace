@@ -272,6 +272,20 @@ export const operationTable = {
       }
     }
   },
+  "/media/scans/{media_type}/{content_id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/messaging/key-packages": {
     "get": {
       "signed": true,
