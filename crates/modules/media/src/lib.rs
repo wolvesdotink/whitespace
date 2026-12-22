@@ -26,6 +26,7 @@
 //! | `PUT /media/manifests/{manifest_id}` | yes | Registers a manifest of the caller |
 //! | `GET /media/manifests/{manifest_id}` | yes | Reads a manifest of the caller, its receipt and its objects |
 //! | `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller |
+//! | `GET /storage/v1/providers/{provider_id}/delistings` | no | A signed page of a storage provider's delist list |
 //!
 //! The hub authorizes `GET /media/manifests/{manifest_id}` only for the
 //! creating account. An observer who can read the application messages
@@ -37,7 +38,8 @@
 //!
 //! # Hosted storage off
 //!
-//! Without a [`HostedMedia`] in the app state, all four routes answer
+//! Without a [`HostedMedia`] in the app state, which holds the hub grant
+//! key too, every route answers
 //! `hosted_storage_off` (503) for otherwise valid requests, and the renewal
 //! renews nothing. The background task periodically removes grants that
 //! have expired by the hub clock plus the allowed skew, including while
@@ -247,11 +249,20 @@ impl Module for Media {
                 "derived objects",
                 include_str!("../migrations/0007_derived_objects.sql"),
             ),
+            Migration::new(
+                8,
+                "the delist list of each provider",
+                include_str!("../migrations/0008_delist_feeds.sql"),
+            ),
         ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
         routes::router(self.env.clone())
+    }
+
+    fn fixed_routes(&self) -> OpenApiRouter<AppState> {
+        routes::delist_router()
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {

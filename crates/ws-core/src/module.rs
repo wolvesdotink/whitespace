@@ -17,7 +17,7 @@ use crate::record_signer::{DerivationSigner, HubRecordSigner};
 use crate::records::{
     AccountStanding, BlockCheck, FollowGraph, HubDirectory, KeyDirectory, KeyRecords,
     ManifestRecords, ManifestUsers, MediaDelisting, PublishedComments, PublishedPosts,
-    PublishedStories, StoryCases,
+    PublishedProfiles, PublishedStories, StoryCases,
 };
 use crate::review::CommentReviewer;
 use crate::staff::{StaffLog, StaffRequestVerifier};
@@ -54,6 +54,7 @@ pub struct AppState {
     published_posts: Option<Arc<dyn PublishedPosts>>,
     published_comments: Option<Arc<dyn PublishedComments>>,
     published_stories: Option<Arc<dyn PublishedStories>>,
+    published_profiles: Option<Arc<dyn PublishedProfiles>>,
     story_cases: Option<Arc<dyn StoryCases>>,
     media_delisting: Option<Arc<dyn MediaDelisting>>,
     hub_directory: Option<Arc<dyn HubDirectory>>,
@@ -84,6 +85,7 @@ impl AppState {
             published_posts: None,
             published_comments: None,
             published_stories: None,
+            published_profiles: None,
             story_cases: None,
             media_delisting: None,
             hub_directory: None,
@@ -195,6 +197,12 @@ impl AppState {
     /// Sets the source of published stories and their accounts.
     pub fn with_published_stories(mut self, stories: impl PublishedStories) -> Self {
         self.published_stories = Some(Arc::new(stories));
+        self
+    }
+
+    /// Sets the source of the words of profiles.
+    pub fn with_published_profiles(mut self, profiles: impl PublishedProfiles) -> Self {
+        self.published_profiles = Some(Arc::new(profiles));
         self
     }
 
@@ -320,6 +328,11 @@ impl AppState {
         self.published_stories.as_deref()
     }
 
+    /// The source of the words of profiles, if one is set.
+    pub fn published_profiles(&self) -> Option<&dyn PublishedProfiles> {
+        self.published_profiles.as_deref()
+    }
+
     /// The source of which stories a moderation case needs, if one is set.
     pub fn story_cases(&self) -> Option<&dyn StoryCases> {
         self.story_cases.as_deref()
@@ -366,6 +379,7 @@ impl fmt::Debug for AppState {
             .field("published_posts", &self.published_posts.is_some())
             .field("published_comments", &self.published_comments.is_some())
             .field("published_stories", &self.published_stories.is_some())
+            .field("published_profiles", &self.published_profiles.is_some())
             .field("story_cases", &self.story_cases.is_some())
             .field("media_delisting", &self.media_delisting.is_some())
             .field("hub_directory", &self.hub_directory.is_some())
@@ -413,6 +427,13 @@ pub trait Module: Send + Sync + 'static {
         OpenApiRouter::default()
     }
 
+    /// Routes whose whole path a protocol fixes, which the registry mounts
+    /// as they stand. Defaults to none. Every other route belongs in
+    /// [`Module::routes`], where no two modules can claim one path.
+    fn fixed_routes(&self) -> OpenApiRouter<AppState> {
+        OpenApiRouter::default()
+    }
+
     /// The events the module handles. Defaults to none.
     ///
     /// A module that keeps data about accounts subscribes to
@@ -457,6 +478,7 @@ struct RegisteredModule {
     name: &'static str,
     migrations: Vec<Migration>,
     routes: OpenApiRouter<AppState>,
+    fixed_routes: OpenApiRouter<AppState>,
     account_export: Option<Arc<dyn AccountExport>>,
     tasks: Vec<Task>,
 }
@@ -508,6 +530,7 @@ impl ModuleRegistry {
             name,
             migrations,
             routes: module.routes(),
+            fixed_routes: module.fixed_routes(),
             account_export: module.account_export(),
             tasks: module.tasks(),
         });
@@ -567,12 +590,14 @@ impl ModuleRegistry {
     /// All module routes in one router, together with their OpenAPI paths
     /// and components. Each module's routes are nested under `/{name}`,
     /// in the router and in the description alike, so two modules can never
-    /// claim the same path.
+    /// claim the same path. Its [`Module::fixed_routes`] keep their paths.
     pub fn router(&self) -> OpenApiRouter<AppState> {
         self.modules
             .iter()
             .fold(OpenApiRouter::default(), |router, m| {
-                router.nest(&format!("/{}", m.name), m.routes.clone())
+                router
+                    .nest(&format!("/{}", m.name), m.routes.clone())
+                    .merge(m.fixed_routes.clone())
             })
     }
 

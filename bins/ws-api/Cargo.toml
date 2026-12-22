@@ -32,6 +32,7 @@ ws-identity.workspace = true
 ws-media.workspace = true
 ws-payments.workspace = true
 ws-posts.workspace = true
+ws-profiles.workspace = true
 ws-protocol.workspace = true
 ws-social.workspace = true
 ws-staff.workspace = true
@@ -57,7 +58,6 @@ ws-ffi.workspace = true
 ws-imaging.workspace = true
 ws-messaging.workspace = true
 ws-moderation.workspace = true
-ws-profiles.workspace = true
 
 [lints]
 workspace = true

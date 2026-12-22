@@ -35,7 +35,8 @@
 //!   key was revoked. [`PostDeleted`] tells the modules that keep records about
 //!   a post that its account deleted it, [`PostRemoved`] tells the
 //!   media module that a moderator withheld a post, [`CommentRemoved`]
-//!   tells the notifications module that a moderator withheld a comment,
+//!   and [`ProfileRemoved`] tell the notifications module that a moderator
+//!   withheld a comment or a profile,
 //!   [`ReportDecided`] that a report's case was decided, and
 //!   [`ComplaintDecided`] that a complaint was decided.
 //! - [`AccountExport`] and [`write_bundle`]: the account export, to which
@@ -182,7 +183,9 @@ pub use limit::{
     classify, limited, operation_class, operations,
 };
 pub use migrate::{Migration, migrate, migrate_core_through};
-pub use moderation::{CommentRemoved, ComplaintDecided, PostRemoved, ReportDecided, StoryRemoved};
+pub use moderation::{
+    CommentRemoved, ComplaintDecided, PostRemoved, ProfileRemoved, ReportDecided, StoryRemoved,
+};
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use page::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, page_query};
@@ -191,11 +194,12 @@ pub use problem::{PROBLEM_JSON, Problem};
 pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{
     AccountCount, AccountStanding, AnsweredStanding, BUSY, BlockCheck, CommentOf, CommentStanding,
-    DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment, HeldManifest, HeldStory,
-    HubDirectory, ImageHints, KeyDirectory, KeyRecords, LookupError, LookupFuture, ManifestReceipt,
-    ManifestRecords, ManifestUsers, MediaDelisting, ObjectHints, PublishedComments, PublishedPosts,
-    PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
-    StoryCases, StoryStanding, without_blocked,
+    DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment, HeldManifest, HeldProfile,
+    HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords, LookupError, LookupFuture,
+    ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting, ObjectHints, ProfileWords,
+    PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories, RecordedDevice,
+    RecordedRevocation, RecordedRootKey, SignedAnswers, Standing, StoryCases, StoryStanding,
+    without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
