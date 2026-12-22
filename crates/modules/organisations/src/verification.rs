@@ -39,12 +39,13 @@ const MAX_FILE: u16 = 1024;
 /// 21 that a fetch takes at most, so an organisation has one at a time.
 const CHECK_EVERY: i64 = 60;
 
-/// The most checks at once. Each holds a connection and [`MAX_FILE`] bytes
-/// for at most 21 seconds, and an account starts one a minute, so it takes
-/// many accounts with slow sites to fill them.
+/// The most checks at once in one hub process. Each holds a connection and
+/// [`MAX_FILE`] bytes for at most 21 seconds. The rate limit lets an account
+/// with ten organisations start ten at once, so four accounts with slow
+/// sites can fill them, for that long and once in ten minutes.
 const TOTAL_SLOTS: NonZeroU32 = NonZeroU32::MIN.saturating_add(31);
 
-/// The most checks of one website at once. Above 1, so that a check does
+/// The most checks of one website at once in one hub process. Above 1, so that a check does
 /// not wait for that of another organisation and tell of it by the delay.
 const SITE_SLOTS: NonZeroU32 = NonZeroU32::MIN.saturating_add(3);
 
@@ -147,8 +148,13 @@ fn proves(answer: Result<Answer, FetchError>, code: &str) -> Result<(), Failure>
             );
         }
     };
+    // Some editors begin a text file with a byte order mark.
+    let is_code = |body: &[u8]| {
+        let text = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body);
+        text.trim_ascii() == code.as_bytes()
+    };
     match (status, body) {
-        (200, Some(body)) if body.trim_ascii() == code.as_bytes() => Ok(()),
+        (200, Some(body)) if is_code(&body) => Ok(()),
         (200, Some(_)) => refuse(
             Code::WebsiteFileWrong,
             "The file holds something else than the code of this organisation and website.",

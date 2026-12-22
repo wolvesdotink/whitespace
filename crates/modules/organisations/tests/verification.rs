@@ -137,7 +137,7 @@ async fn the_page_is_public_from_the_verification_on(pool: PgPool) {
     check(&site, 1, &org).await;
     private("after a check that failed").await;
 
-    web.serve("example.org", Ok((200, &format!("{code}\r\n"))));
+    web.serve("example.org", Ok((200, &format!("\u{feff}{code}\r\n"))));
     let owner = check(&site, 1, &org).await;
     let owner = owner.assert_status(StatusCode::OK);
     assert_eq!(owner["role"], "owner");

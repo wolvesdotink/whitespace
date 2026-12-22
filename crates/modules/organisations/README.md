@@ -55,7 +55,7 @@ A member sees the organisations it belongs to, and every signed-in person the pa
 
 The members list is visible to every member. The invitations list is visible to admins and owners. A member below admin gets 403 `forbidden` on the invitations list, because the existing reads already tell them the organisation exists.
 
-Someone who is neither a member nor invited gets from every route the answer an organisation that does not exist gives, and never waits for an organisation's lock, which would tell of it by a late answer.
+Someone who is neither a member nor invited gets the answer an organisation that does not exist gives, from every route but the page of a verified one, and never waits for an organisation's lock, which would tell of it by a late answer.
 
 ## Roles
 
