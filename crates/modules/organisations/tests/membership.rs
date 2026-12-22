@@ -205,6 +205,10 @@ async fn a_stranger_learns_nothing(pool: PgPool) {
                 site.ask("DELETE", stranger, invitation).await,
                 site.ask("DELETE", stranger, &member(org, 1)).await,
                 site.ask("POST", stranger, &format!("/{org}/leave")).await,
+                site.set_notice(3, org).await,
+                site.set_website(3, org, "https://example.org").await,
+                site.ask("POST", stranger, &format!("/{org}/website/check"))
+                    .await,
             ]
         };
         tokio::time::timeout(std::time::Duration::from_secs(20), replies)
@@ -213,7 +217,7 @@ async fn a_stranger_learns_nothing(pool: PgPool) {
     };
     let real = ask(&org, &invitation).await;
     let statuses = real.each_ref().map(|reply| reply.status.as_u16());
-    assert_eq!(statuses, [404, 404, 404, 204, 204, 204]);
+    assert_eq!(statuses, [404, 404, 404, 204, 204, 204, 404, 404, 404]);
     assert_eq!(ask(&org, &missing(&org)).await, real);
     assert_eq!(ask(&nowhere, &missing(&nowhere)).await, real);
     held.rollback().await.unwrap();

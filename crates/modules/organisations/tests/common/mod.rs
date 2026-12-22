@@ -10,7 +10,7 @@
 mod site;
 
 use axum::http::StatusCode;
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::parse_hex;
 use ws_organisations::Organisations;
@@ -87,6 +87,28 @@ impl Site {
         self.tell("PUT", account(caller), &path, json!({"role": role}))
             .await
     }
+
+    /// `PUT /organisations/{id}/legal-notice` with [`notice`] as `caller`.
+    pub async fn set_notice(&self, caller: u8, org: &str) -> Reply {
+        let path = format!("/{org}/legal-notice");
+        self.tell("PUT", account(caller), &path, notice()).await
+    }
+
+    /// `PUT /organisations/{id}/website` as `caller`.
+    pub async fn set_website(&self, caller: u8, org: &str, website: &str) -> Reply {
+        let path = format!("/{org}/website");
+        self.tell("PUT", account(caller), &path, json!({"website": website}))
+            .await
+    }
+}
+
+/// A legal notice.
+pub fn notice() -> Value {
+    json!({
+        "entity": "Acme UG",
+        "address": "1 Example Street\nExample Town",
+        "contact": "office@example.org",
+    })
 }
 
 /// The path of the member of `seed`, below `/organisations`.

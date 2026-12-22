@@ -1,0 +1,382 @@
+//! What an owner and a stranger see while an organisation is verified by
+//! its website. The websites are a stand-in for the hub's fetcher.
+
+mod common;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use axum::http::StatusCode;
+use common::{Reply, Site, account, hex, notice};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tokio::sync::Semaphore;
+use ws_fetch::{Answer, CheckedAddress, FetchError};
+use ws_organisations::{Organisations, ReadFuture, WebsiteReader};
+
+/// The status and the body of a website, or how the fetch fails.
+type Served = Result<(u16, String), FetchError>;
+
+/// What the websites answer, by host name.
+#[derive(Clone)]
+struct Web {
+    answers: Arc<Mutex<HashMap<String, Served>>>,
+    /// Gets a permit when a fetch starts.
+    started: Arc<Semaphore>,
+    /// A fetch ends when it can take a permit.
+    finish: Arc<Semaphore>,
+}
+
+impl WebsiteReader for Web {
+    fn read<'a>(&'a self, website: &'a CheckedAddress) -> ReadFuture<'a> {
+        Box::pin(async move {
+            self.started.add_permits(1);
+            self.finish.acquire().await.unwrap().forget();
+            let answer = self.answers.lock().unwrap().get(website.name()).cloned();
+            let (status, body) = answer.unwrap_or(Err(FetchError::NameNotResolved))?;
+            Ok(Answer {
+                status,
+                content_type: None,
+                body: body.into(),
+            })
+        })
+    }
+}
+
+impl Web {
+    async fn start(pool: PgPool) -> (Site, Self) {
+        let web = Self {
+            answers: Arc::default(),
+            started: Arc::new(Semaphore::new(0)),
+            finish: Arc::new(Semaphore::new(1000)),
+        };
+        let site = Site::with(pool, Organisations::with_reader(web.clone())).await;
+        (site, web)
+    }
+
+    fn serve(&self, host: &str, answer: Result<(u16, &str), FetchError>) {
+        let answer = answer.map(|(status, body)| (status, body.to_owned()));
+        self.answers.lock().unwrap().insert(host.to_owned(), answer);
+    }
+
+    fn fetches(&self) -> usize {
+        self.started.available_permits()
+    }
+}
+
+/// The code of `website` for the organisation.
+async fn code(site: &Site, caller: u8, org: &str, website: &str) -> String {
+    let reply = site.set_website(caller, org, website).await;
+    let body = reply.assert_status(StatusCode::OK);
+    body["code"].as_str().unwrap().to_owned()
+}
+
+/// A check now, as if the last one were long ago.
+async fn check(site: &Site, caller: u8, org: &str) -> Reply {
+    site.run(&["UPDATE organisations.organisations SET website_checked_at = NULL"])
+        .await;
+    check_again(site, caller, org).await
+}
+
+async fn check_again(site: &Site, caller: u8, org: &str) -> Reply {
+    let path = format!("/{org}/website/check");
+    site.ask("POST", account(caller), &path).await
+}
+
+async fn get(site: &Site, caller: u8, org: &str) -> Reply {
+    site.ask("GET", account(caller), &format!("/{org}")).await
+}
+
+/// An organisation of the new account `owner`, verified for example.org.
+async fn verified(site: &Site, web: &Web, owner: u8) -> String {
+    let org = site.org_of(owner).await;
+    site.set_notice(owner, &org).await;
+    let code = code(site, owner, &org, "https://example.org").await;
+    web.serve("example.org", Ok((200, &code)));
+    let reply = check(site, owner, &org).await;
+    assert_eq!(reply.assert_status(StatusCode::OK)["verified"], true);
+    org
+}
+
+/// Until the check succeeds, a stranger gets the answer of an organisation
+/// that does not exist.
+#[sqlx::test]
+async fn the_page_is_public_from_the_verification_on(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    let org = site.org_of(1).await;
+    site.person(9).await;
+    let nothing = get(&site, 9, &hex(&[0xaa; 16])).await;
+    nothing.assert_refused(StatusCode::NOT_FOUND, "not_found");
+    let private = async |state: &str| {
+        let reply = get(&site, 9, &org).await;
+        assert_eq!(reply, nothing, "{state}");
+    };
+
+    check(&site, 1, &org)
+        .await
+        .assert_refused(StatusCode::CONFLICT, "legal_notice_missing");
+    site.set_notice(1, &org).await;
+    check(&site, 1, &org)
+        .await
+        .assert_refused(StatusCode::CONFLICT, "website_missing");
+    private("with a legal notice").await;
+
+    let named = site.set_website(1, &org, "https://example.org:443").await;
+    let named = named.assert_status(StatusCode::OK);
+    let code = named["code"].as_str().unwrap();
+    assert_eq!(
+        named,
+        &json!({
+            "website": "https://example.org",
+            "file": "https://example.org/.well-known/whitespace-verification.txt",
+            "code": code,
+        })
+    );
+    private("with a website").await;
+    web.serve("example.org", Ok((404, "")));
+    check(&site, 1, &org).await;
+    private("after a check that failed").await;
+
+    web.serve("example.org", Ok((200, &format!("{code}\r\n"))));
+    let owner = check(&site, 1, &org).await;
+    let owner = owner.assert_status(StatusCode::OK);
+    assert_eq!(owner["role"], "owner");
+    assert!(owner["verified_at"].as_i64().unwrap() > 0);
+    let page = get(&site, 9, &org).await;
+    assert_eq!(
+        page.assert_status(StatusCode::OK),
+        &json!({
+            "id": org,
+            "name": "Acme",
+            "description": "",
+            "verified": true,
+            "verified_at": owner["verified_at"],
+            "website": "https://example.org",
+            "legal_notice": notice(),
+        })
+    );
+    let members = site
+        .ask("GET", account(9), &format!("/{org}/members"))
+        .await;
+    members.assert_refused(StatusCode::NOT_FOUND, "not_found");
+
+    // A replayed creation is no way to the page for its former owner.
+    site.join(&org, 2, 3).await;
+    site.ask("POST", account(1), &format!("/{org}/leave")).await;
+    let replayed = site.create(account(1), "Acme", "", 1).await;
+    replayed.assert_refused(StatusCode::NOT_FOUND, "not_found");
+}
+
+#[sqlx::test]
+async fn a_failed_check_says_what_to_correct_and_nothing_of_the_network(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    let org = site.org_of(1).await;
+    site.set_notice(1, &org).await;
+    let code = code(&site, 1, &org, "https://example.org").await;
+    let twice = format!("{code}\n{code}");
+    for (answer, status, expected) in [
+        (Ok((404, code.as_str())), 422, "website_file_missing"),
+        (Err(FetchError::TooLarge(404)), 422, "website_file_missing"),
+        (
+            Err(FetchError::TooLarge(200)),
+            422,
+            "website_file_too_large",
+        ),
+        (Ok((301, code.as_str())), 422, "website_redirects"),
+        (Ok((200, "")), 422, "website_file_wrong"),
+        (Ok((200, &twice)), 422, "website_file_wrong"),
+        (Err(FetchError::Encoded), 422, "website_file_wrong"),
+        (Err(FetchError::NoSlot), 503, "website_check_busy"),
+    ] {
+        let label = format!("{answer:?}");
+        web.serve("example.org", answer);
+        let reply = check(&site, 1, &org).await;
+        assert_eq!(reply.status.as_u16(), status, "{label}");
+        assert_eq!(reply.body["code"], expected, "{label}");
+    }
+
+    web.serve("example.org", Err(FetchError::AddressNotGlobal));
+    let inside = check(&site, 1, &org).await;
+    inside.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "website_unreachable");
+    for error in [
+        FetchError::NameNotResolved,
+        FetchError::TooManyAddresses,
+        FetchError::ConnectTimeout,
+        FetchError::Tls,
+        FetchError::Unavailable,
+    ] {
+        web.serve("example.org", Err(error.clone()));
+        assert_eq!(check(&site, 1, &org).await.body, inside.body, "{error:?}");
+    }
+    assert_eq!(get(&site, 1, &org).await.body["verified"], false);
+}
+
+/// Two organisations name one website. Each code counts for its own, and
+/// the website is verified for the one whose code it held last.
+#[sqlx::test]
+async fn a_code_counts_for_one_organisation_and_one_website(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    let old = verified(&site, &web, 1).await;
+    let new = site.org_of(2).await;
+    site.set_notice(2, &new).await;
+    let code_of_new = code(&site, 2, &new, "https://example.org").await;
+    let reply = check(&site, 2, &new).await;
+    reply.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "website_file_wrong");
+
+    web.serve("example.org", Ok((200, &code_of_new)));
+    check(&site, 2, &new).await.assert_status(StatusCode::OK);
+    get(&site, 1, &new).await.assert_status(StatusCode::OK);
+    get(&site, 2, &old)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "not_found");
+    let reply = check(&site, 1, &old).await;
+    reply.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "website_file_wrong");
+
+    // The same website keeps the code and the verification.
+    let same = code(&site, 2, &new, "https://example.org").await;
+    assert_eq!(same, code_of_new);
+    assert_eq!(get(&site, 2, &new).await.body["verified"], true);
+    // Another one ends the verification, and the old code is no proof of it.
+    site.set_website(2, &new, "https://example.net").await;
+    get(&site, 1, &new)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "not_found");
+    web.serve("example.net", Ok((200, &code_of_new)));
+    let reply = check(&site, 2, &new).await;
+    reply.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "website_file_wrong");
+}
+
+/// The fetch holds no lock: the changes go through while it runs.
+#[sqlx::test]
+async fn a_change_during_the_check_ends_it(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    let org = site.org_of(1).await;
+    site.join(&org, 2, 3).await;
+    site.set_notice(1, &org).await;
+    web.finish.forget_permits(1000);
+    for (change, status, expected) in [
+        ("website", StatusCode::CONFLICT, "website_changed"),
+        ("role", StatusCode::FORBIDDEN, "forbidden"),
+    ] {
+        let code = code(&site, 1, &org, "https://example.org").await;
+        web.serve("example.org", Ok((200, &code)));
+        let running = tokio::spawn({
+            let (site, org) = (site.clone(), org.clone());
+            async move { check(&site, 1, &org).await }
+        });
+        web.started.acquire().await.unwrap().forget();
+        let changed = async {
+            if change == "website" {
+                site.set_website(1, &org, "https://example.net").await
+            } else {
+                site.set_role(2, &org, 1, "admin").await
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), changed)
+            .await
+            .expect("a change waits for the fetch")
+            .assert_status(StatusCode::OK);
+        web.finish.add_permits(1);
+        running.await.unwrap().assert_refused(status, expected);
+        assert_eq!(
+            get(&site, 2, &org).await.body["verified"],
+            false,
+            "{change}"
+        );
+    }
+}
+
+#[sqlx::test]
+async fn one_organisation_is_checked_once_a_minute(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    let org = site.org_of(1).await;
+    site.set_notice(1, &org).await;
+    site.set_website(1, &org, "https://example.org").await;
+    check(&site, 1, &org).await;
+    site.set_website(1, &org, "https://example.net").await;
+    let reply = check_again(&site, 1, &org).await;
+    reply.assert_refused(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+    let wait: u64 = reply.header("retry-after").unwrap().parse().unwrap();
+    assert!((1..=60).contains(&wait), "{wait}");
+    assert_eq!(web.fetches(), 1);
+
+    site.run(&["UPDATE organisations.organisations
+                SET website_checked_at = now() - interval '61 seconds'"])
+        .await;
+    check_again(&site, 1, &org).await;
+    assert_eq!(web.fetches(), 2);
+
+    // A verified one answers a repeat without a fetch.
+    let org = verified(&site, &web, 2).await;
+    let reply = check_again(&site, 2, &org).await;
+    assert_eq!(reply.assert_status(StatusCode::OK)["verified"], true);
+    assert_eq!(web.fetches(), 3);
+}
+
+#[sqlx::test]
+async fn only_an_owner_verifies_and_every_input_has_its_rule(pool: PgPool) {
+    let (site, _web) = Web::start(pool).await;
+    let org = site.org_of(1).await;
+    site.join(&org, 2, 2).await;
+    for reply in [
+        site.set_notice(2, &org).await,
+        site.set_website(2, &org, "https://example.org").await,
+        check(&site, 2, &org).await,
+    ] {
+        reply.assert_refused(StatusCode::FORBIDDEN, "forbidden");
+    }
+    let long = "a".repeat(301);
+    for (field, value, code) in [
+        ("entity", "Acme\nUG", "invalid_legal_entity"),
+        ("entity", " ", "invalid_legal_entity"),
+        ("address", &long, "invalid_legal_address"),
+        ("contact", "...", "invalid_legal_contact"),
+    ] {
+        let mut body = notice();
+        body[field] = json!(value);
+        let path = format!("/{org}/legal-notice");
+        let reply = site.tell("PUT", account(1), &path, body).await;
+        reply.assert_refused(StatusCode::BAD_REQUEST, code);
+    }
+    for website in [
+        "http://example.org",
+        "https://example.org/",
+        "https://example.org/shop",
+        "https://127.0.0.1",
+        "https://example.org:8443",
+    ] {
+        let reply = site.set_website(1, &org, website).await;
+        reply.assert_refused(StatusCode::BAD_REQUEST, "invalid_website");
+    }
+}
+
+/// The notice of a sole trader is in the owner's export and in no other
+/// member's, and goes with the last owner's account. A change of it keeps
+/// the verification.
+#[sqlx::test]
+async fn the_legal_notice_follows_its_owner(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    let org = verified(&site, &web, 1).await;
+    let changed = site.set_notice(1, &org).await;
+    assert_eq!(changed.assert_status(StatusCode::OK)["verified"], true);
+    let admin = site.join(&org, 2, 2).await;
+    for (caller, website, notice) in [
+        (account(1), json!("https://example.org"), notice()),
+        (admin, Value::Null, Value::Null),
+    ] {
+        let data = &site.export(caller).await[0]["data"];
+        assert_eq!(
+            (&data["website"], &data["legal_notice"]),
+            (&website, &notice)
+        );
+    }
+
+    site.erase(1).await;
+    let left = get(&site, 2, &org).await;
+    assert_eq!(left.body["role"], "owner");
+    assert_eq!(left.body["legal_notice"], Value::Null);
+    site.person(9).await;
+    get(&site, 9, &org)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "not_found");
+}

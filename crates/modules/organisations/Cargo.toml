@@ -15,10 +15,13 @@ serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 time.workspace = true
+# The deadline of a fetch is a tokio instant.
+tokio = { workspace = true, features = ["time"] }
 tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
 ws-core.workspace = true
+ws-fetch.workspace = true
 ws-protocol.workspace = true
 
 [dev-dependencies]

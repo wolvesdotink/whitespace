@@ -459,6 +459,14 @@ export const operationTable = {
       }
     }
   },
+  "/organisations/{id}/legal-notice": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/organisations/{id}/members": {
     "get": {
       "signed": true,
@@ -478,6 +486,22 @@ export const operationTable = {
       "signed": true,
       "success": {
         "204": "none"
+      }
+    }
+  },
+  "/organisations/{id}/website": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/organisations/{id}/website/check": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
       }
     }
   },
