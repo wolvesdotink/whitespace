@@ -144,27 +144,24 @@ describe("an image of another account's post", () => {
   });
 });
 
-it("leaves out a delisted story and one of an unknown kind, and counts neither as failed", async () => {
+it("gives a story its signed label, and says that another is of an unknown kind, not that it failed", async () => {
   const kept = {
     story: {
       storyIdText: "s1",
       accountText: AUTHOR,
       content: { kind: "text", text: "Morning." },
       language: "en",
+      paidPartnership: true,
       publishedAt: SIGNED_AT,
       expiresAt: SIGNED_AT + 86400,
     },
     displayHints: null,
   };
-  const newer = {
-    ...kept,
-    story: { ...kept.story, storyIdText: "s2", content: { kind: "video" } },
-  };
-  const readAccountStories = async () =>
-    ({ ok: true, stories: [newer, kept], failed: 0, delisted: 1 }) as unknown as core.StoryList;
+  const list = { ok: true, stories: [kept], failed: 0, delisted: 1, unsupported: 1 };
+  const readAccountStories = async () => list as unknown as core.StoryList;
   const { api } = await signedIn(OTHER, { readAccountStories });
   expect(await api.readStories(AUTHOR, new AbortController().signal)).toMatchObject({
     ok: true,
-    value: { stories: [{ id: "s1" }], failed: false },
+    value: { stories: [{ id: "s1", paidPartnership: true }], failed: false, unsupported: true },
   });
 });

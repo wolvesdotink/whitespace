@@ -37,6 +37,7 @@ type Read =
       /** Oldest first, as they verified when the screen read them. */
       readonly stories: readonly Story[];
       readonly failed: boolean;
+      readonly unsupported: boolean;
     };
 
 const NONE: readonly Story[] = [];
@@ -120,6 +121,8 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   // The first story becomes the chosen one, so its end is noticed too. A
   // story that stopped on screen gives way to the next, and says so.
   const shownId = story?.id;
+  const shownIsAd = story?.paidPartnership === true;
+  const advertising = intl.formatMessage({ id: "advertising.label" });
   // A story counts as opened once it is on screen: after the render that
   // drew it was committed. Only this device keeps that.
   useEffect(() => {
@@ -128,8 +131,10 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   useEffect(() => {
     if (!focused || shownId === undefined || shownId === chosen) return;
     setChosen(shownId);
-    if (chosen !== null) announcer.say("stories.endedNext");
-  }, [focused, shownId, chosen, announcer]);
+    if (chosen === null) return;
+    if (shownIsAd) announcer.say("stories.endedNextAdvertising", { label: advertising });
+    else announcer.say("stories.endedNext");
+  }, [focused, shownId, shownIsAd, chosen, announcer, advertising]);
   // The buttons left with the last story; its sentence and Close stay,
   // and the sentence is said.
   useEffect(() => {
@@ -147,7 +152,10 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
     setChosen(target.id);
     // At the first story Previous turns off, so its focus goes to Next.
     if (button && index + step === 0) focus(next.current);
-    announcer.say("stories.shown", { ago: agoOf(api, target, intl) });
+    const ago = agoOf(api, target, intl);
+    if (target.paidPartnership) {
+      announcer.say("stories.shownAdvertising", { ago, label: advertising });
+    } else announcer.say("stories.shown", { ago });
   };
 
   // Paused while reduced motion or a screen reader is on, or not reported
@@ -188,7 +196,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   };
 
   const name = read.kind === "ready" ? read.name : null;
-  let body: React.ReactElement;
+  let body: React.ReactElement | null;
   switch (read.kind) {
     case "loading":
       body = (
@@ -215,8 +223,10 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
       body = <Text aria-live="polite">{intl.formatMessage({ id: "stories.missing" })}</Text>;
       break;
     case "ready":
+      // The sentence for no story would be false beside a story that this
+      // version cannot show.
       body =
-        story === undefined ? (
+        story === undefined && !ended && read.unsupported ? null : story === undefined ? (
           // The sentence takes over the loading sentence's live region. After a
           // story ended, the frame was here, so the announcer says it.
           <Text aria-live={ended ? undefined : "polite"} testID="stories-none">
@@ -228,6 +238,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
         ) : (
           <StoryFrame
             content={story.content}
+            paidPartnership={story.paidPartnership}
             onStep={go}
             store={images}
             wanted={focused}
@@ -267,6 +278,12 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
         </View>
         {read.kind === "ready" && read.failed && (
           <Notice testID="stories-failed" text={intl.formatMessage({ id: "stories.failed" })} />
+        )}
+        {read.kind === "ready" && read.unsupported && (
+          <Notice
+            testID="stories-unsupported"
+            text={intl.formatMessage({ id: "stories.unsupported" })}
+          />
         )}
         {body}
         {account === api.account && story !== undefined && (

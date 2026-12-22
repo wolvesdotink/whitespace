@@ -141,6 +141,7 @@ fn image_story_signing_refuses_wrong_drafts() {
             image: image.clone(),
         }],
         language: None,
+        paid_partnership: false,
     };
     let provider = [0xaa; 32];
     let manifest = device
