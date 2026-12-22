@@ -5042,6 +5042,14 @@ export interface components {
              *     hex.
              */
             token: string;
+        } | {
+            /**
+             * @description The Firebase installation id that Firebase Cloud Messaging
+             *     registered the app with. A registration token is refused.
+             */
+            installation_id: string;
+            /** @enum {string} */
+            kind: "google";
         };
         /**
          * @description The removal a reversal of a reporter's complaint against no action
@@ -5966,7 +5974,7 @@ export interface components {
              *     padding, or null when the hub does not take `web`.
              */
             application_server_key?: string | null;
-            /** @description The kinds of target the hub takes, `web` and `apple`, or none. */
+            /** @description The kinds of target the hub takes, `web`, `apple` and `google`, or none. */
             kinds: string[];
             /**
              * @description The kind of the target of the device that signed, or null without
