@@ -61,6 +61,8 @@ export function Screen({ children, edges = ALL_EDGES, endSpace = 0, scroll, test
           // adding its own insets on top would move it twice, and the scroll
           // event would not report them to the tab bar.
           contentInsetAdjustmentBehavior="never"
+          // By default the first tap on a button only closes the keyboard.
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             flexGrow: 1,
             paddingTop: inset("top") + gutter,

@@ -38,8 +38,6 @@
   "problem.unknownAccount": "Whitespace hat geantwortet, dass es dieses Konto nicht hat.",
   "problem.storage": "Der Speicher dieses Browsers hat nicht funktioniert. Schließe andere Tabs dieser Seite, prüfe, ob die Seite Daten speichern darf, und versuche es dann noch einmal.",
   "problem.unexpected": "Etwas ist schiefgegangen. Versuche es noch einmal.",
-  "unavailable.nativeTitle": "Konten gibt es in dieser Version noch nicht",
-  "unavailable.nativeBody": "Diese Version für iPhone und Android kann noch kein Konto anlegen. Konten brauchen die eigene Kryptografie der App, die mit einer späteren Version kommt. Die Webversion kann schon eines anlegen.",
   "unavailable.wasmTitle": "Dieser Browser kann kein Konto nutzen",
   "unavailable.wasmBody": "Die Schlüssel deines Kontos brauchen WebAssembly, das dieser Browser nicht ausführt. Versuche es mit einer aktuellen Version eines anderen Browsers.",
   "unavailable.coreTitle": "Die App wurde nicht vollständig geladen",
