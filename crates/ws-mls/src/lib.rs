@@ -76,6 +76,7 @@
     )
 )]
 
+use openmls::group::LeafNodeLifetimePolicy;
 use openmls::prelude::{
     BasicCredential, Capabilities, Ciphersuite, CredentialType, CredentialWithKey, ExtensionType,
     LeafNode, MlsGroup, Sender, SignaturePublicKey, SignatureScheme, StagedCommit,
@@ -626,114 +627,87 @@ pub fn ensure_post_quantum(group: &MlsGroup) -> Result<(), Error> {
     Ok(())
 }
 
-/// Verifies a serialized key package for publication on the hub.
+/// Checks a serialized key package before the hub stores it (messaging
+/// section 6.1). `device` is the directory's answer for the device that
+/// publishes it, `now` the hub's time. Returns when the leaf's lifetime
+/// ends.
 ///
-/// Runs the seven checks of messaging section 6.1:
-///
-/// 1. The key package is well-formed MLS for the suite.
-/// 2. The credential is a basic credential with the publishing account's id.
-/// 3. The capabilities are exactly those of [`capabilities`].
-/// 4. The MLS signing key matches the certificate's MLS key.
-/// 5. The certificate's signer is the device that signed the request.
-/// 6. The certificate verifies with the device key the directory lists.
-/// 7. The device key is not revoked.
-///
-/// Checks 2, 4, 5, 6 and 7 are inside [`verify_leaf`]. Checks 1 and 3
-/// are here.
+/// The leaf's capabilities must equal those of [`capabilities`]. Decision:
+/// equality, not a superset. Rejected: accepting more than the hub asks
+/// for, which lets a package advertise the extensions and proposals the
+/// rule keeps out of groups.
 ///
 /// # Errors
 ///
 /// [`KeyPackageCheckError`] naming the first check that fails.
-pub fn verify_key_package<'a>(
+pub fn verify_key_package(
     provider: &Provider,
     bytes: &[u8],
-    account: AccountId,
-    lookup: &dyn Fn(&ws_protocol::KeyId) -> Option<DeviceKeyAnswer<'a>>,
+    device: &DeviceKeyAnswer<'_>,
     now: UnixTime,
-) -> Result<(), KeyPackageCheckError> {
+) -> Result<UnixTime, KeyPackageCheckError> {
     use openmls::prelude::tls_codec::Deserialize as _;
+    use openmls::prelude::{KeyPackageIn, KeyPackageVerifyError as Refused, ProtocolVersion};
     use openmls_traits::OpenMlsProvider as _;
-    // Check 1: well-formed MLS for the suite.
-    let key_package_in = openmls::prelude::KeyPackageIn::tls_deserialize_exact(bytes)
-        .map_err(|_| KeyPackageCheckError::Malformed)?;
-    let key_package = key_package_in
-        .validate(provider.crypto(), openmls::prelude::ProtocolVersion::Mls10)
-        .map_err(|_| KeyPackageCheckError::Malformed)?;
+
+    let key_package = KeyPackageIn::tls_deserialize_exact(bytes)
+        .map_err(|_| KeyPackageCheckError::Malformed)?
+        .validate_with_lifetime_policy(
+            provider.crypto(),
+            ProtocolVersion::Mls10,
+            LeafNodeLifetimePolicy::VerifyAt(now.as_secs()),
+        )
+        .map_err(|error| match error {
+            Refused::UnsupportedCiphersuite(_) => KeyPackageCheckError::WrongSuite,
+            Refused::InvalidSignature | Refused::InvalidLeafNodeSignature => {
+                KeyPackageCheckError::BadSignature
+            }
+            Refused::LifetimeError(_) => KeyPackageCheckError::Lifetime,
+            _ => KeyPackageCheckError::Malformed,
+        })?;
     if key_package.ciphersuite() != CIPHERSUITE {
         return Err(KeyPackageCheckError::WrongSuite);
     }
-    // Check 3: capabilities match.
     let leaf = key_package.leaf_node();
-    let caps = leaf.capabilities();
-    let expected = capabilities();
-    if !caps_match(caps, &expected) {
+    if leaf.capabilities() != &capabilities() {
         return Err(KeyPackageCheckError::WrongCapabilities);
     }
-    // Checks 2, 4, 5, 6, 7: credential and certificate through verify_leaf.
-    // The leaf index 0 is a placeholder; key packages have no index.
-    verify_leaf(leaf, 0, lookup, now).map_err(KeyPackageCheckError::Leaf)?;
-    // Verify the credential names the account.
-    let identity = leaf.credential().serialized_content();
-    if <[u8; 16]>::try_from(identity)
-        .map(AccountId::from_bytes)
-        .ok()
-        != Some(account)
-    {
-        return Err(KeyPackageCheckError::Leaf(Error::CertificateInvalid(
-            0,
-            ws_protocol::Error::WrongAccount,
-        )));
-    }
-    Ok(())
+    // Only the publishing device may have signed the certificate. A key
+    // package has no leaf index; 0 stands in for it.
+    let publisher = ws_protocol::KeyId::of(device.key);
+    let lookup = |signer: &ws_protocol::KeyId| {
+        (*signer == publisher).then_some(DeviceKeyAnswer {
+            key: device.key,
+            account: device.account,
+            status: device.status,
+        })
+    };
+    verify_leaf(leaf, 0, &lookup, now)?;
+    Ok(UnixTime::from_secs(key_package.life_time().not_after()))
 }
 
-/// What can go wrong verifying a key package for publication.
+/// Why [`verify_key_package`] refused a key package.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum KeyPackageCheckError {
-    /// The bytes do not parse as a valid MLS key package for the suite.
-    #[error("the key package is malformed")]
+    /// The bytes are not one valid MLS key package.
+    #[error("it is not a well-formed MLS key package")]
     Malformed,
     /// The key package is not for [`CIPHERSUITE`].
-    #[error("the key package is for the wrong suite")]
+    #[error("it is for the wrong cipher suite")]
     WrongSuite,
-    /// The capabilities do not match [`capabilities`].
-    #[error("the key package has wrong capabilities")]
+    /// The signature of the key package or of its leaf is not valid.
+    #[error("its MLS signature is not valid")]
+    BadSignature,
+    /// The leaf's lifetime is over or has not begun.
+    #[error("its lifetime does not hold the current time")]
+    Lifetime,
+    /// The capabilities are not those of [`capabilities`].
+    #[error("its capabilities are not the ones every client advertises")]
     WrongCapabilities,
-    /// A leaf check failed.
-    #[error("{0}")]
-    Leaf(Error),
-}
-
-/// Whether `caps` matches what [`capabilities`] returns: only
-/// [`CIPHERSUITE`], extension [`CERTIFICATE_EXTENSION_TYPE`], and basic
-/// credentials.
-fn caps_match(caps: &Capabilities, expected: &Capabilities) -> bool {
-    let suites_ok = {
-        let mut ok = true;
-        for suite in caps.ciphersuites() {
-            let value = suite.value();
-            if openmls_traits::grease::is_grease_value(value) {
-                continue;
-            }
-            if value != u16::from(CIPHERSUITE) {
-                ok = false;
-                break;
-            }
-        }
-        ok && caps
-            .ciphersuites()
-            .iter()
-            .any(|s| s.value() == u16::from(CIPHERSUITE))
-    };
-    let extensions_ok = caps.extensions().contains(&CERTIFICATE_EXTENSION_TYPE)
-        && expected.extensions().contains(&CERTIFICATE_EXTENSION_TYPE);
-    let credentials_ok = caps
-        .credentials()
-        .iter()
-        .all(|c| *c == CredentialType::Basic)
-        && caps.credentials().contains(&CredentialType::Basic);
-    suites_ok && extensions_ok && credentials_ok
+    /// The leaf's credential or certificate failed [`verify_leaf`].
+    #[error("its credential or certificate was refused: {0}")]
+    Leaf(#[from] Error),
 }
 
 /// The `ws-crypto` tag of an encoded ML-DSA-87 verifying key.
