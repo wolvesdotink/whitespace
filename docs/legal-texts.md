@@ -99,6 +99,7 @@ The app shows the texts at `/legal-texts/legal-notice`, `/legal-texts/privacy`, 
 3. Is it enough to show a person the terms in a language other than the app's, with a sentence that says so?
 4. How long may or must reports, complaints and decisions be kept?
 5. Does the sentence beside the button point to the privacy statement clearly enough, given that the person does not accept it but is told of it?
+6. **Is the reservation of text and data mining valid?** The hub and the app say it in `robots.txt`, in a header and in the page ([what the hub and the app ask of crawlers](../README.md#what-the-hub-and-the-app-ask-of-crawlers)). Article 4(3) of Directive (EU) 2019/790 asks for a reservation by the rightholders, who are the people who publish, not the operator. Do the terms have to let the operator reserve it for them, are these forms "appropriate" and machine-readable in the sense of the article, and does a photo that a storage node serves without the header need its own?
 
 ## Decisions
 

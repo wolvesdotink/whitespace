@@ -256,6 +256,7 @@ The API listens on `127.0.0.1:8080`:
 curl http://127.0.0.1:8080/healthz       # 200 while the process runs
 curl http://127.0.0.1:8080/readyz        # 200 if the database answered its last check, at most a second ago; 503 otherwise
 curl http://127.0.0.1:8080/openapi.json  # the API description
+curl http://127.0.0.1:8080/robots.txt    # what the hub asks of crawlers
 ```
 
 Every error response is an RFC 9457 problem details object (`application/problem+json`). An error that a module or the API builds as a problem keeps its `detail`. Any other error response, such as an unknown route or a body that does not parse, becomes a problem with only the status and its standard title. The API never sends the original error body. Every response carries an `x-request-id` header. The API keeps a valid incoming `x-request-id` and generates one otherwise. A response that sets no `Cache-Control` header gets `Cache-Control: no-store`, errors from the API's own limits and timeout included. A route that may be cached sets its own header, as the public profile reads do: `public, no-cache` for a profile found, so a cache asks again before each use, and `public, max-age=60` for not found. What a reading pass opened, and a read refused for want of one, is `no-store`.
@@ -331,6 +332,34 @@ The hosted storage routes under `/hosted-storage` are mounted outside these laye
 - **An explicit list of exposed headers**, not `Access-Control-Expose-Headers: *`, which also works without credentials. The list says what a client may rely on, and a test checks it against a list of the headers the app reads, kept by hand in `bins/ws-api/tests/cors.rs`.
 - **Own layers, not `tower-http`'s CORS layer.** The policy needs the matched route for the methods of a path, a 405 problem for other methods, and the rate limit class of preflights; a short layer of our own does that without a new feature of a dependency.
 
+### What the hub and the app ask of crawlers
+
+Whatever an account chose about who may read it, the hub and the app ask that nothing published here is used to train AI models. This asks and does not enforce: a program that ignores it reads whatever is open. What keeps content from programs without an account is the setting [who may read what an account publishes](crates/modules/identity/README.md#who-may-read-what-an-account-publishes). Search engines stay allowed: no rule names one, and there is no `User-agent: *`.
+
+- `/robots.txt`, one file for both, `apps/mobile/public/robots.txt`, in the form of [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309). A crawler reads it on each host, so the hub answers it too.
+- A reservation of text and data mining, as [article 4(3) of Directive (EU) 2019/790](https://eur-lex.europa.eu/eli/dir/2019/790/oj) provides for: the header `tdm-reservation: 1` on every answer of the API, and the same in a `meta` element of the app's page. The form is the [TDM Reservation Protocol](https://w3c-cg.github.io/tdm-reservation-protocol/spec/) of a W3C community group. The routes under `/hosted-storage` and the storage nodes of other people do not send it.
+
+The names in `robots.txt`, each from the page that says it is about training, read in December 2026:
+
+| Name | Source |
+|---|---|
+| `__usage_ai-training` | One token for all who take part: [the Internet-Draft](https://datatracker.ietf.org/doc/draft-kelley-aipref-training-preference-signal/), which [Anthropic](https://support.claude.com/en/articles/8896518) says it began to honour, and which [Google](https://developers.google.com/search/blog/2026/10/ai-training-control) plans to |
+| `AI2Bot` | [Ai2](https://allenai.org/crawler) |
+| `Amazonbot` | [Amazon](https://developer.amazon.com/amazonbot) |
+| `Applebot-Extended` | [Apple](https://support.apple.com/en-us/119829) |
+| `ClaudeBot` | [Anthropic](https://support.claude.com/en/articles/8896518) |
+| `Google-Extended` | [Google](https://developers.google.com/crawling/docs/crawlers-fetchers/google-common-crawlers) |
+| `GPTBot` | [OpenAI](https://developers.openai.com/api/docs/bots) |
+| `meta-externalagent` | [Meta](https://developers.facebook.com/documentation/sharing/webmasters/web-crawlers) |
+| `MistralAI-Training` | [Mistral](https://docs.mistral.ai/robots) |
+
+#### Decisions
+
+- **Only crawlers whose operator says that they collect for training.** Rejected: lists that others keep, whose entries we cannot check. So `CCBot` of Common Crawl is not in the file: its page speaks of an open archive, not of training, though others may train on that archive.
+- **The names beside the common token.** The draft can change, and only some operators have said that they read it. Rejected: the token alone.
+- **The header and the `meta` element, not `/.well-known/tdmrep.json`.** They travel with each answer and win over the file. Rejected: a third place that says the same.
+- **No `Content-Usage` line or header.** It is [a draft of the IETF](https://datatracker.ietf.org/doc/draft-ietf-aipref-attach/), and we found no crawler whose operator says that it reads it.
+
 ### Rate limits
 
 Every route of the hub belongs to a rate limit class, and the module declares the class next to the route by wrapping its `routes!` in `ws_core::limited`. That also writes the class into the OpenAPI document as `x-whitespace-limit-class` and documents the 429 answer. The API refuses to start when a documented route has no class, and a test in `bins/ws-api/tests/rate_limit.rs` checks every route of the production registry, so a new route cannot go unlimited by accident. Another test sends a request to every documented route and reads back the class that counted it, so the router's paths and the documented paths cannot drift apart. A third gives every class with an account budget one request an hour and checks that every route whose 429 names the account refuses the second signed request of an account, so no route can take `UnspentSignedRequest` and forget to spend. The OpenAPI document, paths no route matches, methods a route does not have (405), a plain `OPTIONS` and undocumented routes count as the class `other`. A CORS preflight, `OPTIONS` with `Access-Control-Request-Method`, counts as the class `preflight` when its path matches a route, and as `other` when none does, so it never spends the budget of the route it asks about, and never an account's: a preflight carries no signature. A `HEAD` request counts as the `GET` it runs.
@@ -347,7 +376,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | Class | Routes | Per client | Per account | Why |
 |---|---|---|---|---|
 | `health` | `GET /healthz`, `GET /readyz` | off | | Probes come from the load balancer or orchestrator, often from the proxy's own address or without `X-Forwarded-For`. A client budget for them could be spent by other clients that count under the same key, and a refused probe takes the hub out of rotation. `healthz` does no work. `readyz` answers from a readiness check that ended at most one second ago and runs at most one `SELECT 1` at a time, in a task that a probe going away does not cancel, so a flood of probes costs at most one `SELECT 1` at a time, about one a second. Expose the probe paths only to the orchestrator, or set a budget if they must be public |
-| `other` | `/openapi.json`, unmatched paths, 405, `OPTIONS` | 600/60 | | Cheap answers. 10 a second per address leaves room for many users of one address and caps scanners |
+| `other` | `/openapi.json`, `/robots.txt`, unmatched paths, 405, `OPTIONS` | 600/60 | | Cheap answers. 10 a second per address leaves room for many users of one address and caps scanners |
 | `preflight` | CORS preflights to a route's path | 6000/60 | | A browser sends one before each request with a signature, a JSON body or the method `PUT` or `DELETE`, to each URL it has not asked about in the last two hours, and a page that scrolls through posts and profiles asks about many URLs, so the budget matches the signed routes'. A preflight answer is as cheap as a 404. A flood of preflights from one address can use up this budget for everyone behind that address, which stops their browsers' cross-origin requests that need a new preflight, for at most a minute after the flood ends; the budgets of the routes, the accounts, native apps and pages served from the hub's own origin are untouched |
 | `account_creation` | `POST /identity/reservations`, `POST /identity/accounts` | 100/600 | | Each reservation is a row for 600 seconds and an ML-DSA-87 check follows. No account exists yet, so only the address counts. 100 per 10 minutes lets a carrier address sign up 10 users a minute. One IPv6 /48 gets 16 times that, not 65536 times. An attacker with many IPv4 addresses gets 100 per address |
 | `device_keys` | `POST /identity/accounts/{account}/certificates`, `/revocations`, `/sign-outs` | 6000/60 | 10/3600 | Each verifies an ML-DSA signature. An enrolment of a device key the account does not have yet spends the account budget, 10 new devices an hour; a replayed enrolment spends nothing. Revocations and sign-outs are signed in the body and spend no account budget, so no budget can delay revoking a lost device |
