@@ -244,78 +244,11 @@ fn hex_digit(c: u8) -> Option<u8> {
 
 /// Parses a base64url-encoded ML-DSA-65 verifying key.
 fn parse_verifying_key(text: &str) -> Option<VerifyingKey> {
-    let bytes = base64url_decode(text)?;
+    use base64::engine::{Engine, general_purpose::URL_SAFE_NO_PAD};
+    let bytes = URL_SAFE_NO_PAD.decode(text).ok()?;
     VerifyingKey::from_bytes(&bytes)
         .ok()
         .filter(|key| key.algorithm() == SignatureAlgorithm::MlDsa65)
-}
-
-/// Strict base64url decoding without padding.
-fn base64url_decode(input: &str) -> Option<Vec<u8>> {
-    if input.is_empty() {
-        return Some(Vec::new());
-    }
-    let len = input.len();
-    let rem = len % 4;
-    if rem == 1 {
-        return None;
-    }
-    let out_len = len / 4 * 3
-        + match rem {
-            2 => 1,
-            3 => 2,
-            _ => 0,
-        };
-    let mut out = Vec::with_capacity(out_len);
-    let bytes = input.as_bytes();
-    let full_chunks = len / 4;
-    for i in 0..full_chunks {
-        let base = i * 4;
-        let a = b64_val(bytes[base])?;
-        let b = b64_val(bytes[base + 1])?;
-        let c = b64_val(bytes[base + 2])?;
-        let d = b64_val(bytes[base + 3])?;
-        let n = (u32::from(a) << 18) | (u32::from(b) << 12) | (u32::from(c) << 6) | u32::from(d);
-        out.push((n >> 16) as u8);
-        out.push((n >> 8) as u8);
-        out.push(n as u8);
-    }
-    let tail = &bytes[full_chunks * 4..];
-    match tail.len() {
-        2 => {
-            let a = b64_val(tail[0])?;
-            let b = b64_val(tail[1])?;
-            if b & 0x0F != 0 {
-                return None;
-            }
-            out.push((u16::from(a) << 2 | u16::from(b) >> 4) as u8);
-        }
-        3 => {
-            let a = b64_val(tail[0])?;
-            let b = b64_val(tail[1])?;
-            let c = b64_val(tail[2])?;
-            if c & 0x03 != 0 {
-                return None;
-            }
-            let n = (u32::from(a) << 10) | (u32::from(b) << 4) | (u32::from(c) >> 2);
-            out.push((n >> 8) as u8);
-            out.push(n as u8);
-        }
-        0 => {}
-        _ => return None,
-    }
-    Some(out)
-}
-
-fn b64_val(c: u8) -> Option<u8> {
-    match c {
-        b'A'..=b'Z' => Some(c - b'A'),
-        b'a'..=b'z' => Some(c - b'a' + 26),
-        b'0'..=b'9' => Some(c - b'0' + 52),
-        b'-' => Some(62),
-        b'_' => Some(63),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
