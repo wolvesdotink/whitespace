@@ -15,16 +15,18 @@ import { pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { PostMenu } from "../profile/PostMenu";
 import { ReportLink } from "../report/ReportLink";
-import type { AccountApi, CommentsPage, Outcome, PostComment } from "../session/controller";
+import type { AccountApi, CommentsPage, Outcome, Post, PostComment } from "../session/controller";
 import {
   authorOf,
   type Byline,
   bylinesOf,
   type FeedEntry,
   storesFor,
+  useLeaveOut,
   useSnapshot,
 } from "../state/accountStores";
-import { PagedList } from "../state/pagedList";
+import type { BlockStore } from "../state/blocks";
+import { PagedList, type PageReader } from "../state/pagedList";
 import { AuthorControls } from "./AuthorControls";
 import { CommentAction } from "./CommentAction";
 import { CommentWriter, useCommentMode } from "./CommentWriter";
@@ -43,14 +45,12 @@ import { PostAbove } from "./PostAbove";
  * comments. The list owns both, so a refresh that replaces the comments
  * replaces the marks too.
  */
-type Entry =
-  | {
-      readonly id: string;
-      readonly kind: "comment";
-      readonly comment: PostComment;
-      readonly byline: Byline;
-    }
-  | { readonly id: string; readonly kind: "failed" };
+type Entry = (CommentRow & { readonly byline: Byline }) | FailedRow;
+type CommentRow = { readonly id: string; readonly kind: "comment"; readonly comment: PostComment };
+type FailedRow = { readonly id: string; readonly kind: "failed" };
+
+const writerOf = (entry: CommentRow | FailedRow) =>
+  entry.kind === "comment" ? entry.comment.writer : null;
 
 export const LABELS = {
   loading: "comments.loading",
@@ -58,8 +58,11 @@ export const LABELS = {
   loadMore: "comments.loadMore",
 } as const;
 
-/** Metadata the list carries from each accepted page, with the post the comments stand under. */
-type CommentsMeta = { readonly closed: boolean; readonly above?: FeedEntry };
+/**
+ * Metadata the list carries from each accepted page, with the post the
+ * comments stand under, or `null` where the reader blocks its author.
+ */
+type CommentsMeta = { readonly closed: boolean; readonly above?: FeedEntry | null };
 
 /**
  * A post's comments in pages, as `read` answers them, each with its
@@ -67,21 +70,44 @@ type CommentsMeta = { readonly closed: boolean; readonly above?: FeedEntry };
  * The page's `closed` flag is stored in the list's metadata, so only
  * accepted pages can set it. With `post`, the first page reads that post
  * too, so what the screen shows of both loads, fails and refreshes as one.
+ * With `blocks` it leaves out what blocked accounts wrote, that post included.
  */
 export function commentList(
   api: Pick<AccountApi, "readPost" | "readProfileOf">,
   read: (cursor: string | null) => Promise<Outcome<CommentsPage | null>>,
   post?: { readonly id: string; readonly signal: AbortSignal },
+  blocks?: BlockStore,
 ) {
-  const list: PagedList<Entry, CommentsMeta> = new PagedList(async (cursor) => {
-    const [above, answer] = await Promise.all([
-      cursor === null && post !== undefined ? api.readPost(post.id, post.signal) : null,
-      read(cursor),
-    ]);
-    if (above?.ok === false) return above;
+  const readRows: PageReader<CommentRow | FailedRow, CommentsMeta> = async (cursor) => {
+    const answer = await read(cursor);
     if (!answer.ok) return answer;
     if (answer.value === null) return { ok: false, problem: { kind: "post_gone" } };
     const { comments, failed, nextCursor, closed } = answer.value;
+    const rows = comments.map((comment) => ({ id: comment.id, kind: "comment", comment }) as const);
+    return {
+      ok: true,
+      value: {
+        items: failed ? [{ id: `failed:${cursor ?? ""}`, kind: "failed" }, ...rows] : rows,
+        nextCursor,
+        meta: { closed: closed === true },
+      },
+    };
+  };
+  const readPost = async ({ id, signal }: NonNullable<typeof post>) => {
+    const one: PageReader<Post> = async () => {
+      const answer = await api.readPost(id, signal);
+      return answer.ok ? { ok: true, value: { items: [answer.value], nextCursor: null } } : answer;
+    };
+    return (blocks?.leaveOut(authorOf, one) ?? one)(null);
+  };
+  const readShown = blocks?.leaveOut(writerOf, readRows) ?? readRows;
+  const list: PagedList<Entry, CommentsMeta> = new PagedList(async (cursor) => {
+    const [top, answer] = await Promise.all([
+      cursor === null && post !== undefined ? readPost(post) : null,
+      readShown(cursor),
+    ]);
+    if (top?.ok === false) return top;
+    if (!answer.ok) return answer;
     // A next page names a writer the list already shows without a request.
     const known = new Map<string, Byline>();
     if (cursor !== null) {
@@ -89,36 +115,35 @@ export function commentList(
         if (entry.kind === "comment") known.set(entry.comment.writer, entry.byline);
       }
     }
-    const shown = above?.value;
+    const shown = top?.value.items[0];
     const author = shown === undefined ? null : authorOf(shown);
     const bylines = await bylinesOf(
       api,
-      [...(author === null ? [] : [author]), ...comments.map((comment) => comment.writer)],
+      [author, ...answer.value.items.map(writerOf)].filter((account) => account !== null),
       known,
     );
-    const entry: FeedEntry | undefined =
-      shown === undefined
+    const above =
+      top === null
         ? list.getSnapshot().meta?.above
-        : { id: shown.id, post: shown, byline: bylines.get(author ?? "") ?? { kind: "unknown" } };
-    const items = comments.map(
-      (comment): Entry => ({
-        id: comment.id,
-        kind: "comment",
-        comment,
-        byline: bylines.get(comment.writer) ?? { kind: "unknown" },
-      }),
+        : shown === undefined
+          ? null
+          : { id: shown.id, post: shown, byline: bylines.get(author ?? "") ?? UNKNOWN };
+    const items = answer.value.items.map(
+      (row): Entry =>
+        row.kind === "failed"
+          ? row
+          : { ...row, byline: bylines.get(row.comment.writer) ?? UNKNOWN },
     );
+    const closed = answer.value.meta?.closed === true;
     return {
       ok: true,
-      value: {
-        items: failed ? [{ id: `failed:${cursor ?? ""}`, kind: "failed" }, ...items] : items,
-        nextCursor,
-        meta: { closed: closed === true, ...(entry !== undefined && { above: entry }) },
-      },
+      value: { ...answer.value, items, meta: { closed, ...(above !== undefined && { above }) } },
     };
   });
   return list;
 }
+
+const UNKNOWN: Byline = { kind: "unknown" };
 
 /** What a list offers for one comment, given its writer's name. */
 type RowAction = (comment: PostComment, writer: string) => ReactNode;
@@ -213,20 +238,36 @@ export function CommentsScreen({
   const intl = useIntl();
   const theme = useTheme();
   const leave = useLeave();
-  const { announcer, images } = storesFor(api);
+  const { announcer, images, blockStore } = storesFor(api);
   const [stop] = useState(() => new AbortController());
   useEffect(() => () => stop.abort(), [stop]);
   const own = useOwnComments(api, post, stop.signal);
   const start = useRef<FocusTarget>(null);
   const [list] = useState(() =>
-    commentList(api, (cursor) => api.readComments(post, cursor, stop.signal), {
-      id: post,
-      signal: stop.signal,
-    }),
+    commentList(
+      api,
+      (cursor) => api.readComments(post, cursor, stop.signal),
+      { id: post, signal: stop.signal },
+      blockStore,
+    ),
   );
+  useLeaveOut(blockStore, list, writerOf);
   const snapshot = useSnapshot(list);
   const closed = snapshot.meta?.closed ?? false;
   const above = snapshot.meta?.above;
+  // A block made on a page opened from here takes the post away too. Its
+  // lift reads it again once this screen is back in view.
+  useEffect(
+    () =>
+      blockStore.onChange((account, on) => {
+        const { meta } = list.getSnapshot();
+        if (!on && meta?.above === null) list.markStale();
+        if (on && meta?.above && authorOf(meta.above.post) === account) {
+          list.setMeta({ ...meta, above: null });
+        }
+      }),
+    [blockStore, list],
+  );
   // Not `useFocusEffect`: after a sign-in this screen takes the visitor's
   // place in the moment it comes into view, and would miss that event.
   const focused = useIsFocused();
@@ -296,8 +337,7 @@ export function CommentsScreen({
     [api, markAppealed, tryReload, announcer],
   );
   // A shared address names no author, so the post does once it is there.
-  const authored =
-    (above === undefined ? author : (authorOf(above.post) ?? author)) === api.account;
+  const authored = (above ? (authorOf(above.post) ?? author) : author) === api.account;
 
   const setClosed = useCallback(
     (next: boolean) => list.setMeta({ ...list.getSnapshot().meta, closed: next }),
@@ -352,14 +392,15 @@ export function CommentsScreen({
     };
   }, [own.state, snapshot.items]);
   // Replacing ends when its comment can no longer be replaced, and when
-  // comments go off, which takes the field and its "Cancel" away.
+  // comments go off or the post leaves, which takes the field and its
+  // "Cancel" away.
   useEffect(() => {
     if (replacing === null) return;
     const found =
       ownShown.kind !== "ready" ||
       ownShown.comments.some((comment) => comment.id === replacing && canReplace(comment));
-    if (closed || !found) endReplace(replacing);
-  }, [ownShown, replacing, endReplace, closed]);
+    if (closed || above === null || !found) endReplace(replacing);
+  }, [ownShown, replacing, endReplace, closed, above]);
   const title = intl.formatMessage({ id: "comments.title" });
   return (
     <View style={{ flex: 1 }} testID="comments">
@@ -393,7 +434,7 @@ export function CommentsScreen({
                 </Text>
               </View>
             )}
-            {settled && !gone && !closed && <CommentWriter mode={mode} />}
+            {settled && !gone && !closed && above !== null && <CommentWriter mode={mode} />}
             {settled && (
               <OwnComments
                 state={ownShown}
@@ -404,7 +445,7 @@ export function CommentsScreen({
                 replacing={replacing}
                 sending={mode.sending.kind === "sending"}
                 closed={closed}
-                gone={gone}
+                gone={gone || above === null}
               />
             )}
           </View>

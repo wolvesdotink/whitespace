@@ -2,14 +2,15 @@
 
 use sqlx::{PgConnection, PgPool};
 use ws_core::{
-    AccountStanding, DeviceKeyRecord, HubDirectory, HubRecordSigner, KeyDirectory, PublishedPosts,
-    Standing,
+    AccountStanding, BlockCheck, DeviceKeyRecord, HubDirectory, HubRecordSigner, KeyDirectory,
+    PublishedPosts, Standing,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::comment::{CommentRecord, SignedComment};
 use ws_protocol::post::{DirectoryAnswers, KeyStatus};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
+use super::accounts::ERASE_BATCH;
 use super::{
     Own, State, account_deleted, begin, comment_not_found, is_closed, lock_standing, lock_switch,
     lock_switch_shared, own_of, post_not_found,
@@ -99,6 +100,7 @@ pub(crate) struct Collaborators<'a> {
     pub(crate) hub: &'a dyn HubDirectory,
     pub(crate) posts: &'a dyn PublishedPosts,
     pub(crate) standing: &'a dyn AccountStanding,
+    pub(crate) blocks: &'a dyn BlockCheck,
     pub(crate) media_key: &'a dyn HubRecordSigner,
 }
 
@@ -114,7 +116,8 @@ pub(crate) struct Collaborators<'a> {
 ///    it.
 /// 2. Lock the standing of the writer and the post's account:
 ///    `account_deleted` for the writer, `post_not_found` for the author.
-///    Then take the post's switch lock, shared ([`lock_switch_shared`]).
+///    Then lock whether a block stands between the two, and take the
+///    post's switch lock, shared ([`lock_switch_shared`]).
 /// 3. Check the hub key configuration, and take the writer's sending
 ///    lock ([`lock_writer`]).
 /// 4. With `replaces`, lock that comment's row.
@@ -125,7 +128,8 @@ pub(crate) struct Collaborators<'a> {
 /// 7. No extension: `unreviewed_extension`. The reviewer reads only the
 ///    text and its language, so the hub publishes nothing else.
 ///    Then the publish rule. Then `comments_closed` if the post's author
-///    turned comments off. Then the writer's waiting comments: with
+///    turned comments off, and `comment_not_allowed` if a block stands.
+///    Then the writer's waiting comments: with
 ///    [`MAX_WAITING`](crate::review::MAX_WAITING) of them,
 ///    `too_many_waiting`.
 /// 8. With `replaces`: that comment must be the caller's
@@ -159,10 +163,15 @@ pub(crate) async fn send(
         if lock_standing(&mut tx, with.standing, account, &author).await? {
             return Err(post_not_found());
         }
-        // The switch lock here, at its place in the order of `# Locking`,
-        // though the switch is read only after the comment verified.
+        // The block and the switch lock here, at their place in the order of
+        // `# Locking`, though both count only after the comment verified.
+        let blocked = with
+            .blocks
+            .lock_blocked_between(&mut tx, account, &author)
+            .await?
+            .contains(&true);
         lock_switch_shared(&mut tx, &comment.post()).await?;
-        post = Some((comment.post(), author));
+        post = Some((comment.post(), author, blocked));
     }
     with.hub.check_configuration(&mut tx).await?;
     lock_writer(&mut tx, account).await?;
@@ -182,7 +191,7 @@ pub(crate) async fn send(
         _ => with.directory.peek_hub_clock(&mut tx).await?,
     };
     let verified = verify(signed, standing.as_ref(), account, received_at)?;
-    let Some((post_id, author)) = post else {
+    let Some((post_id, author, blocked)) = post else {
         return Err(Failure::Internal(
             "a comment verified whose payload did not parse",
         ));
@@ -216,6 +225,12 @@ pub(crate) async fn send(
         return Err(Failure::refuse(
             Code::CommentsClosed,
             "The post's author turned comments off for this post.",
+        ));
+    }
+    if blocked {
+        return Err(Failure::refuse(
+            Code::CommentNotAllowed,
+            "This account cannot comment on this post.",
         ));
     }
     if waiting_of(&mut tx, account).await? >= crate::review::MAX_WAITING {
@@ -454,6 +469,52 @@ pub(crate) async fn set_hidden(
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// Hides every published comment of `writer` under the posts of `author`
+/// while `author` blocks `writer`, as [`set_hidden`] does one. A withheld
+/// one is hidden once its withholding is lifted. Each batch asks for the
+/// block again, under the lock that a lift waits for.
+pub(crate) async fn hide_blocked(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    blocks: &dyn BlockCheck,
+    author: &AccountId,
+    writer: &AccountId,
+) -> Result<(), Failure> {
+    loop {
+        let mut tx = begin(pool).await?;
+        let standings = standing.lock_standing(&mut tx, &[*author, *writer]).await?;
+        // The erasure removes the comments of a deleted account.
+        if standings.contains(&Standing::Deleted) {
+            return Ok(());
+        }
+        let [blocks_writer, _] = blocks.lock_blocked_between(&mut tx, author, writer).await?;
+        if !blocks_writer {
+            return Ok(());
+        }
+        let hidden = sqlx::query(
+            "WITH batch AS (
+                 SELECT comment_id FROM comments.comments
+                 WHERE post_account = $1 AND account = $2
+                   AND (state = 'published' OR state = 'withheld' AND NOT withheld_hidden)
+                 ORDER BY comment_id LIMIT $3 FOR UPDATE)
+             UPDATE comments.comments
+             SET state = CASE state WHEN 'published' THEN 'hidden' ELSE state END,
+                 withheld_hidden = CASE state WHEN 'withheld' THEN true END
+             WHERE comment_id IN (SELECT comment_id FROM batch)",
+        )
+        .bind(&author.as_bytes()[..])
+        .bind(&writer.as_bytes()[..])
+        .bind(ERASE_BATCH)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        if hidden == 0 {
+            return Ok(());
+        }
+    }
 }
 
 /// Locks `post_id` and the standing of `author`, in that order, for a

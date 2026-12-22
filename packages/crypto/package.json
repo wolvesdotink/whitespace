@@ -6,9 +6,13 @@
   "license": "AGPL-3.0-only",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
+  "react-native": {
+    "./src/load.ts": "./src/load.native.ts"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./clean-copy": "./src/cleanCopy.ts",
+    "./device-store": "./src/deviceStore.ts",
     "./image-header": "./src/imageHeader.ts",
     "./image-ratio": "./src/imageRatio.ts",
     "./web-decoder": "./src/webDecoder.ts",
@@ -21,9 +25,12 @@
     "build:wasm": "scripts/build-wasm.sh",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.worker.json",
     "test": "jest",
-    "test:hub": "jest --config jest.hub.config.cjs"
+    "test:hub": "jest --config jest.hub.config.cjs",
+    "test:native": "cargo build --locked -p ws-native --example node_library && jest --config jest.native.config.cjs --testNamePattern '^(?!a moderator)'"
   },
   "dependencies": {
+    "@ubjs/core": "0.31.0-8",
+    "@ubjs/react-native": "0.31.0-8",
     "@whitespace/api-client": "workspace:*"
   },
   "devDependencies": {
@@ -32,6 +39,7 @@
     "@babel/preset-typescript": "7.29.17",
     "@types/jest": "30.0.0",
     "@types/node": "24.19.5",
+    "@ubjs/node": "0.31.0-8",
     "babel-jest": "30.5.2",
     "jest": "30.5.2",
     "typescript": "6.0.3"

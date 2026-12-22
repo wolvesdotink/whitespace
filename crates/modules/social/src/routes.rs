@@ -926,6 +926,13 @@ const POST_NOT_FOUND: &str = "`post_not_found`: the hub never published the post
             content_type = "application/problem+json",
         ),
         (
+            status = 409,
+            description = "`like_not_allowed`: a block between the caller and the post's \
+                           account prevents the like.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 410,
             description = "`account_deleted`: the hub deleted the caller's account.",
             body = Problem,
