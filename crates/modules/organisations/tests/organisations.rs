@@ -259,6 +259,20 @@ async fn a_get_with_a_body_is_refused(pool: PgPool) {
     }
 }
 
+#[sqlx::test]
+async fn an_owner_replaces_only_the_words_they_read(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let org = site.org_of(1).await;
+    site.join(&org, 2, 3).await;
+    let first = site.set_words(1, &org, "Acme", "Boats").await;
+    first.assert_status(StatusCode::OK);
+    let late = site.set_words(2, &org, "Acme South", "").await;
+    late.assert_refused(StatusCode::CONFLICT, "words_changed");
+    // The same again, as after a lost answer.
+    let again = site.set_words(1, &org, "Acme", "Boats").await;
+    assert_eq!(again.assert_status(StatusCode::OK), &first.body);
+}
+
 /// The rules are those of `ws_core::text`: here each gets its code.
 #[sqlx::test]
 async fn a_refused_text_names_its_rule(pool: PgPool) {

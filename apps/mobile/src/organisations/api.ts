@@ -61,8 +61,8 @@ export interface OrganisationsApi extends PagesApi<Role, OrganisationEntry, Orga
    * verification first. Unsigned: the hub does not learn who searched.
    */
   search(query: string, cursor: string | null): Promise<Outcome<Page<FoundOrganisation>>>;
-  /** Replaces the name and the description. A public page stays public. */
-  setWords(id: string, words: Words): Promise<Outcome<Organisation>>;
+  /** Sets the name and the description, unless others than `replaced` stand. A public page stays public. */
+  setWords(id: string, words: Words, replaced: Words): Promise<Outcome<Organisation>>;
   /** Ends the organisation for everyone. Doing it twice is safe. */
   delete(id: string): Promise<Outcome<null>>;
   setLegalNotice(id: string, notice: LegalNotice): Promise<Outcome<Organisation>>;
@@ -76,6 +76,8 @@ export interface OrganisationsApi extends PagesApi<Role, OrganisationEntry, Orga
 const WEBSITE = /^https:\/\/([a-z0-9-]+\.)+[a-z][a-z0-9-]*$/;
 
 const failed = (problem: Problem) => ({ ok: false, problem }) as const;
+
+const wordsOf = ({ name, description }: Words): Words => ({ name, description });
 
 const pageOf = (sent: SentPage & SentEntry, role: Role): Organisation => ({
   id: sent.id,
@@ -118,8 +120,13 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
       const { organisations: items, next_cursor } = answer.data;
       return { ok: true, value: { items, nextCursor: next_cursor ?? null } };
     },
-    setWords: async (id, { name, description }) =>
-      changed(await hub.put("/organisations/{id}", { path: { id }, body: { name, description } })),
+    setWords: async (id, words, replaced) =>
+      changed(
+        await hub.put("/organisations/{id}", {
+          path: { id },
+          body: { ...wordsOf(words), replaces: wordsOf(replaced) },
+        }),
+      ),
     delete: async (id) => {
       const answer = await hub.delete("/organisations/{id}", { path: { id } });
       return answer.ok

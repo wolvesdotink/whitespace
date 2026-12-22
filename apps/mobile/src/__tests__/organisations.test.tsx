@@ -217,6 +217,22 @@ describe("a refusal", () => {
     expect(await screen.findByRole("heading", { name: "Studio South" })).toBeOnTheScreen();
   });
 
+  it("of a name that would replace another owner's shows theirs before it does", async () => {
+    const memory = hubWith("owner");
+    await openOrganisation(memory);
+    await press(en["organisation.changeWords"]);
+    await fireEvent.changeText(screen.getByTestId("organisation-name"), "Studio South");
+    stored(memory).name = "Studio West";
+    // The screen reads the page again when another change fails, and the person may miss it.
+    memory.queue("invite", LOST);
+    await inviteNoa();
+    expect(await screen.findByRole("heading", { name: "Studio West" })).toBeOnTheScreen();
+    await press(en["organisation.saveWords"]);
+    expect(await screen.findByText(en["organisations.error.wordsChanged"])).toBeOnTheScreen();
+    await press(en["organisation.saveWords"]);
+    expect(await screen.findByRole("heading", { name: "Studio South" })).toBeOnTheScreen();
+  });
+
   it("tells the last owner why they cannot leave, and they stay", async () => {
     const memory = hubWith("owner");
     memory.queue("leaveOrganisation", refused({ kind: "organisation", code: "last_owner" }));

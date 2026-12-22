@@ -254,7 +254,8 @@ async fn get_one(
 /// Change the name and the description.
 ///
 /// An owner replaces both, by the rules of a new organisation. A verified
-/// one stays verified, and its page shows the new words at once.
+/// one stays verified, and its page shows the new words at once. If neither
+/// the words named in `replaces` nor the new ones stand, nothing changes.
 #[utoipa::path(
     put, path = "/{id}", tag = "organisations",
     params(("id" = String, Path, description = "The organisation, 32 hex digits.")),
@@ -271,6 +272,8 @@ async fn get_one(
             body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.",
             body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`words_changed`.",
+            body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.",
             body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.",
@@ -284,8 +287,9 @@ async fn set_words(
 ) -> Result<Json<OrganisationView>, Failure> {
     let org = org_id(path)?;
     no_query::<Code>(&signed)?;
-    let input: WordsInput = serde_json::from_slice(signed.body())
-        .map_err(|_| malformed("The body is not a valid JSON object with name and description."))?;
+    let input: WordsInput = serde_json::from_slice(signed.body()).map_err(|_| {
+        malformed("The body is not a valid JSON object with name, description and replaces.")
+    })?;
     let name = text::name(&input.name)?;
     let description = text::description(&input.description)?;
     let caller = signed.caller().account();
@@ -294,8 +298,8 @@ async fn set_words(
         standing(&state)?,
         &caller,
         &org,
-        &name,
-        &description,
+        (&name, &description),
+        (&input.replaces.name, &input.replaces.description),
     )
     .await?;
     Ok(Json(view(changed)))

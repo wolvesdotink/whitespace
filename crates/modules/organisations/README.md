@@ -12,7 +12,7 @@ Every route but the search is signed, and the account that acts or reads is alwa
 |---|---|---|
 | `POST /organisations` | The caller creates an organisation and becomes its owner. A retry with the same `creation_key` returns the existing one with the caller's current role and compares nothing of the body. A caller who is no longer a member gets 404 | 201 created, 200 already exists, 400, 401, 404, 409, 410, 413 |
 | `GET /organisations/{id}` | One organisation the caller is a member of, or the public page of a verified one that no moderator removed | 200, 400, 401, 404, 410, 413 |
-| `PUT /organisations/{id}` | An owner changes the name and the description | 200, 400, 401, 403, 404, 410, 413 |
+| `PUT /organisations/{id}` | An owner changes the name and the description | 200, 400, 401, 403, 404, 409, 410, 413 |
 | `DELETE /organisations/{id}` | An owner closes the organisation, for its other owners and members too. A non-member always gets 204, a member below owner 403 | 204, 400, 401, 403, 410, 413 |
 | `GET /organisations/search` | The public pages whose name matches, in pages, for anyone with a reading pass | 200, 400, 401 |
 | `GET /organisations` | The organisations the caller is a member of, newest membership first, in pages | 200, 400, 401, 410, 413 |
@@ -35,7 +35,7 @@ Bodies:
 
 - `POST /organisations`: `{"name": "...", "description": "...", "creation_key": "<32 hex digits>"}`. A 201 also has `Location: /organisations/{id}`.
 - `GET /organisations/{id}`: `{"id": "<32 hex digits>", "name": "...", "description": "...", "verified": true, "verified_at": <epoch>|null, "website": "https://example.org"|null, "legal_notice": {"entity", "address", "contact"}|null, "created_at": <epoch>, "role": "owner"}`. The public page leaves out `created_at` and `role`. While a moderator's decision removes the page, a member also gets `removed_by_cases`, the case ids; an owner reads the reasons in the statement of each case.
-- `PUT /organisations/{id}`: `{"name": "...", "description": "..."}`, both by the rules of a new organisation. Answers as `GET /organisations/{id}`.
+- `PUT /organisations/{id}`: `{"name": "...", "description": "...", "replaces": {"name": "...", "description": "..."}}`, the new words by the rules of a new organisation, and those the caller read. If neither pair stands, 409 `words_changed`. Answers as `GET /organisations/{id}`.
 - `DELETE /organisations/{id}`: no body. Answers 204.
 - `GET /organisations/search?q=<query>`: `{"organisations": [{"id", "name", "website"}], "next_cursor": "..."|null}`, with `cursor` and `limit` as below.
 - `GET /organisations`: `{"organisations": [{"id": "...", "name": "...", "role": "..."}], "next_cursor": "..."|null}`. Pages take a `cursor` and a `limit` of 1 to 100, 50 by default.
@@ -126,6 +126,7 @@ The `organisations` section of the account export lists the account's membership
 - **The last owner gets 409 `last_owner`.** The same code for all three routes: set-role, remove and leave. An owner whose account the hub deleted does not count, also before the erasure ran: the erasure would then find no owner and could close the organisation with its members. The sentence says to make another member owner first. Rejected: separate codes per route, which adds codes for the same rule.
 - **A new legal notice does not end the verification.** The mark says that the website was verified, and the hub never checked the text of the notice. Rejected: ending it, which takes the page down over a corrected address and makes an owner leave an outdated one.
 - **A new name does not end the verification either, for the owner to confirm.** The mark speaks of the website alone, and the public page says that nobody checked the name: an owner can choose any name before the first check too, and the same file would pass the next one. A name that misleads is for a report, whose case keeps the words it was made about. Rejected: ending the verification, which takes the page down over a corrected typo and stops nobody.
+- **A change of the words names those it replaces.** So no owner undoes unseen what another one just wrote, and a repeat after a lost answer still succeeds. Rejected: the last one wins; a version number, one more column that says no more than the words do.
 - **Any owner deletes the organisation, also while it has others, for the owner to confirm.** The plan gives each owner every right, closing included. Rejected: refusing while another owner remains, which the same owner gets around by removing the others first.
 - **The search is unsigned and needs a reading pass.** The hub does not learn who searched, and a visitor finds no more than they can open. Rejected: signing it, which would link a person to what they look for; answering without a pass, which would list pages to people who may not read them.
 - **A search does not look into the description.** A name beside its website is what a person can judge; a description could hold the names of others. Rejected: matching both.

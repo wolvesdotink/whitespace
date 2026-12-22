@@ -7587,7 +7587,7 @@
           "organisations"
         ],
         "summary": "Change the name and the description.",
-        "description": "An owner replaces both, by the rules of a new organisation. A verified\none stays verified, and its page shows the new words at once.",
+        "description": "An owner replaces both, by the rules of a new organisation. A verified\none stays verified, and its page shows the new words at once. If neither\nthe words named in `replaces` nor the new ones stand, nothing changes.",
         "operationId": "set_words",
         "parameters": [
           {
@@ -7653,6 +7653,16 @@
           },
           "404": {
             "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`words_changed`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20918,6 +20928,24 @@
           }
         }
       },
+      "ReplacedWords": {
+        "type": "object",
+        "description": "The name and the description as the caller last read them.",
+        "required": [
+          "name",
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "The description."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name."
+          }
+        }
+      },
       "ReplacingRemoval": {
         "type": "object",
         "description": "The removal that holds in place of a reversed decision of no action.",
@@ -21976,7 +22004,8 @@
         "description": "The body of `PUT /organisations/{id}`.",
         "required": [
           "name",
-          "description"
+          "description",
+          "replaces"
         ],
         "properties": {
           "description": {
@@ -21986,6 +22015,10 @@
           "name": {
             "type": "string",
             "description": "The new name, by the rules of a new organisation."
+          },
+          "replaces": {
+            "$ref": "#/components/schemas/ReplacedWords",
+            "description": "The words that the new ones replace."
           }
         }
       }
