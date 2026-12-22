@@ -41,6 +41,7 @@ fn draft(blocks: Vec<DraftBlock>) -> PostDraft {
     PostDraft {
         blocks,
         language: None,
+        paid_partnership: false,
     }
 }
 
@@ -276,7 +277,7 @@ fn signing_runs_the_same_checks() {
 }
 
 #[test]
-fn a_signed_post_names_its_signed_manifest() {
+fn a_signed_post_names_its_signed_manifest_and_carries_the_label() {
     let account = [0xac; 16];
     let device = session(account);
     let mut post_draft = draft(vec![
@@ -293,6 +294,7 @@ fn a_signed_post_names_its_signed_manifest() {
         image(square(b"third")),
     ]);
     post_draft.language = Some("en".into());
+    post_draft.paid_partnership = true;
     let manifest = device.sign_manifest(&post_draft, &PROVIDER, NOW).unwrap();
     let post = device
         .sign_post(&post_draft, Some(&manifest.envelope), NOW + 5)
@@ -320,6 +322,7 @@ fn a_signed_post_names_its_signed_manifest() {
             now,
         )
         .unwrap();
+    assert!(verified.contents().paid_partnership());
     verified
         .contents()
         .check_publishable(verified_manifest.as_ref().map(|m| m.contents()))

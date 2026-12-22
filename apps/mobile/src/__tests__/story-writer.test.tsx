@@ -51,6 +51,7 @@ async function write(words = WORDS) {
 
 const publishButton = (name: string) => screen.getByRole("button", { name });
 const field = () => screen.getByLabelText(en["storyWriter.label"]);
+const advertising = () => screen.getByRole("checkbox", { name: en["storyWriter.advertising"] });
 
 /** Leaves the writer for another screen, which unmounts it, and comes back. */
 async function leave() {
@@ -146,7 +147,7 @@ it("says it short once this device published a story, and in full on request", a
   expect(screen.getByText(en["storyWriter.expiry.screenshot"])).toBeOnTheScreen();
 });
 
-it("keeps the text and the language while the person is elsewhere, and empties once the hub took the story, also when it answers after the person left", async () => {
+it("keeps the text, the language and the label while the person is elsewhere, and empties once the hub took the story, also when it answers after the person left", async () => {
   const memory = memoryApi();
   const answer = deferred<Outcome<null>>();
   memory.queue("publishStory", answer.promise);
@@ -154,22 +155,27 @@ it("keeps the text and the language while the person is elsewhere, and empties o
   await write();
   await fireEvent.press(publishButton(en["compose.changeLanguage"]));
   await fireEvent.press(publishButton(en["compose.languageNone"]));
+  await fireEvent.press(advertising());
   await leave();
   await comeBack();
   expect(field()).toHaveDisplayValue(WORDS);
+  expect(advertising()).toBeChecked();
+  expect(screen.getByTestId("story-preview-advertising")).toBeOnTheScreen();
   await fireEvent.press(publishButton(en["storyWriter.publish"]));
   await leave();
   await act(async () => answer.resolve({ ok: true, value: null }));
   expect(screen.getByTestId("announcements")).toHaveTextContent(en["storyWriter.published"]);
   expect(screen).toHavePathname("/profile");
   expect(
-    memory.world.stories.get(OWN)?.map(({ content, language }) => ({
+    memory.world.stories.get(OWN)?.map(({ content, language, paidPartnership }) => ({
       text: content.kind === "text" ? content.text : null,
       language,
+      paidPartnership,
     })),
-  ).toEqual([{ text: WORDS, language: null }]);
+  ).toEqual([{ text: WORDS, language: null, paidPartnership: true }]);
   await comeBack();
   expect(field()).toHaveDisplayValue("");
+  expect(advertising()).not.toBeChecked();
 });
 
 it("after a lost answer, says the story may be published also after leaving, sends the same story on Try again, and warns before a changed story is signed anew", async () => {

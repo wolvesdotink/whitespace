@@ -40,13 +40,18 @@ export interface ShownStory {
   readonly delisted: readonly string[];
 }
 
-/** An account's live stories that passed, newest first as the hub sent them, and how many failed and how many delisted. */
+/**
+ * An account's live stories that passed, newest first as the hub sent them,
+ * and how many failed, were delisted, or are of a kind this version cannot
+ * show.
+ */
 export type StoryList =
   | {
       readonly ok: true;
       readonly stories: readonly ShownStory[];
       readonly failed: number;
       readonly delisted: number;
+      readonly unsupported: number;
     }
   | { readonly ok: false; readonly error: ApiError };
 
@@ -110,6 +115,9 @@ function isHexString(id: unknown): id is string {
  *
  * A delisted image story is withheld and counted in `delisted`, not in
  * `failed`: the caller can tell "taken down" from "could not be checked".
+ * So is a story whose one block this version cannot show, in `unsupported`:
+ * the client core reads the block only after the signature verified
+ * (section 9, steps 6 and 7).
  */
 export async function readAccountStories(options: {
   readonly client: ApiClient;
@@ -136,6 +144,7 @@ export async function readAccountStories(options: {
   const seen = new Set<string>();
   let failed = 0;
   let delistedCount = 0;
+  let unsupported = 0;
   let standings: Uint8Array[] | undefined;
   for (const entry of list.stories) {
     try {
@@ -184,10 +193,18 @@ export async function readAccountStories(options: {
         }),
       );
     } catch (error: unknown) {
-      if (!(error instanceof CryptoError && error.code === "expired")) failed++;
+      const code = error instanceof CryptoError ? error.code : null;
+      if (code === "unsupported_block") unsupported++;
+      else if (code !== "expired") failed++;
     }
   }
-  return { ok: true, stories: Object.freeze(stories), failed, delisted: delistedCount };
+  return {
+    ok: true,
+    stories: Object.freeze(stories),
+    failed,
+    delisted: delistedCount,
+    unsupported,
+  };
 }
 
 /** A followed account with a live story, as the hub names it (stories protocol section 15). */
