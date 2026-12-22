@@ -3960,7 +3960,7 @@
           "messaging"
         ],
         "summary": "Read your queue.",
-        "description": "Returns the oldest entries of the calling device's queue, at most 100 and\nabout 2 MiB. They stay until the device acknowledges them. The hub does not record that the device asked.",
+        "description": "Returns the oldest entries of the calling device's queue, at most 100 and\nabout 2 MiB. They stay until the device acknowledges them or 30 days\npassed. The hub does not record that the device asked.",
         "operationId": "read_queue",
         "responses": {
           "200": {
@@ -15554,7 +15554,8 @@
         "type": "object",
         "description": "The response of `GET /messaging/queue`.",
         "required": [
-          "entries"
+          "entries",
+          "fell_behind"
         ],
         "properties": {
           "entries": {
@@ -15563,6 +15564,13 @@
               "$ref": "#/components/schemas/QueueEntry"
             },
             "description": "The oldest entries, in order. Empty when nothing waits."
+          },
+          "fell_behind": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The groups for which the hub dropped entries of this device, 64 hex\ndigits each. The device has to be added to them again (messaging\nsection 7.7)."
           }
         }
       },

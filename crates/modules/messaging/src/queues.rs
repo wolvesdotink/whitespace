@@ -10,8 +10,10 @@ use ws_protocol::{AccountId, KeyId};
 
 use crate::error::Failure;
 use crate::groups::columns;
-use crate::store;
+use crate::store::{self, Tx};
 
+/// How long an entry waits (messaging section 8.5).
+const RETENTION_SECS: i64 = 30 * 24 * 3600;
 /// Most entries of one answer, and the bytes after which it takes no more.
 const PAGE_ENTRIES: i64 = 100;
 const PAGE_BYTES: i64 = 2 * 1024 * 1024;
@@ -172,12 +174,13 @@ pub struct Entry {
     pub received_at: i64,
 }
 
-/// The oldest entries of the queue of `device`.
+/// The oldest entries of the queue of `device`, and the groups in which it
+/// fell behind.
 pub async fn read(
     state: &AppState,
     account: AccountId,
     device: KeyId,
-) -> Result<Vec<Entry>, Failure> {
+) -> Result<(Vec<Entry>, Vec<Vec<u8>>), Failure> {
     let (mut tx, _) = store::begin(state, &[account]).await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT number, kind = 'welcome', group_id, data, received_at FROM (
@@ -192,6 +195,13 @@ pub async fn read(
     .bind(PAGE_BYTES)
     .fetch_all(&mut *tx)
     .await?;
+    let behind = sqlx::query_scalar(
+        "SELECT group_id FROM messaging.members WHERE device_key_id = $1 AND fell_behind \
+         ORDER BY group_id",
+    )
+    .bind(&device.as_bytes()[..])
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
     let entry = |(number, welcome, group_id, data, received_at)| Entry {
         number,
@@ -204,7 +214,7 @@ pub async fn read(
         data,
         received_at,
     };
-    Ok(rows.into_iter().map(entry).collect())
+    Ok((rows.into_iter().map(entry).collect(), behind))
 }
 
 /// Removes the entries of `device` up to the number `up_to`.
@@ -219,4 +229,50 @@ pub async fn acknowledge(
     lock(&mut tx, &device).await?;
     remove(&mut tx, &[device], up_to, None).await?;
     Ok(tx.commit().await?)
+}
+
+/// Removes every entry that waited 30 days by the hub clock. Its device
+/// falls behind in the group of the entry, unless a later welcome waits that
+/// brings it back. One transaction per device, so a crash loses nothing.
+pub async fn expire(state: &AppState) -> Result<(), Failure> {
+    let mut tx: Tx = ws_core::begin_write(state.pool()).await?;
+    let now = store::directory(state)?.hub_clock(&mut tx).await?;
+    tx.commit().await?;
+    let now = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
+    loop {
+        let due: Vec<(Vec<u8>, i64)> = sqlx::query_as(
+            "SELECT e.device_key_id, max(e.number) \
+             FROM messaging.messages m JOIN messaging.entries e ON e.message_id = m.id \
+             WHERE m.received_at <= $1 GROUP BY e.device_key_id LIMIT 100",
+        )
+        .bind(now.saturating_sub(RETENTION_SECS))
+        .fetch_all(state.pool())
+        .await?;
+        if due.is_empty() {
+            return Ok(());
+        }
+        for (device, up_to) in due {
+            let mut tx: Tx = ws_core::begin_write(state.pool()).await?;
+            lock(&mut tx, &device).await?;
+            sqlx::query(
+                "WITH waiting AS (
+                     SELECT e.number, m.group_id, m.kind
+                     FROM messaging.entries e JOIN messaging.messages m ON m.id = e.message_id
+                     WHERE e.device_key_id = $1
+                 )
+                 UPDATE messaging.members SET fell_behind = TRUE
+                 WHERE device_key_id = $1 AND group_id IN (
+                     SELECT group_id FROM waiting
+                     WHERE number <= $2
+                     EXCEPT
+                     SELECT group_id FROM waiting WHERE number > $2 AND kind = 'welcome')",
+            )
+            .bind(&device)
+            .bind(up_to)
+            .execute(&mut *tx)
+            .await?;
+            remove(&mut tx, std::slice::from_ref(&device), up_to, None).await?;
+            tx.commit().await?;
+        }
+    }
 }

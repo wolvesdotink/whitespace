@@ -679,7 +679,7 @@ The messaging module in `crates/modules/messaging` keeps MLS key packages, the e
 | `DELETE /messaging/key-packages` | yes | The calling device deletes its key packages, all or by id |
 | `POST /messaging/groups` | yes | Creates a group from its epoch 0, its first commit and the welcome |
 | `POST /messaging/groups/{group}/commits` | yes | A member device changes the group, with a welcome for each device it adds |
-| `GET /messaging/queue` | yes | The oldest entries of the calling device's queue |
+| `GET /messaging/queue` | yes | The oldest entries of the calling device's queue, and the groups in which it fell behind |
 | `DELETE /messaging/queue/{number}` | yes | The calling device acknowledges its entries up to this number, and the hub deletes them |
 
 A fetch answers the same when either side blocks the other and when the account is deleted, does not exist or has no key packages. The hub does not store who fetched whose. `crates/modules/messaging/README.md` lists the limits, the codes and the decisions.

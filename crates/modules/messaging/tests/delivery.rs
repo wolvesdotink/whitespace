@@ -11,8 +11,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_protocol::UnixTime;
 
-/// The hub clock of the tests.
+/// The hub clock of the tests, and the 30 days an entry waits.
 const START: u64 = 1_800_000_000;
+const RETENTION: u64 = 30 * 24 * 3600;
 
 async fn site(pool: PgPool) -> Site {
     let site = Site::start(pool).await;
@@ -297,4 +298,61 @@ async fn a_revoked_device_and_a_deleted_account_neither_commit_nor_join(pool: Pg
     let update = change(&mut bob, &[], &[]);
     let refused = commit(&site, &bob, 7, &update).await;
     refused.assert_refused(403, "not_a_member");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_device_away_for_30_days_falls_behind_until_it_is_added_again(pool: PgPool) {
+    let site = site(pool).await;
+    let [mut alice, mut bob] = [1, 2].map(|n| site.device(account(n)));
+    group(&site, &mut alice, 7, &mut [&mut bob]).await;
+    let expire = async |at: u64| {
+        site.others.world().clock = at;
+        let expired = ws_messaging::expire_entries_now(&site.state).await;
+        expired.expect("expire");
+    };
+    let update = change(&mut alice, &[], &[]);
+    commit(&site, &alice, 7, &update)
+        .await
+        .assert(StatusCode::OK);
+    merge(&mut alice);
+    expire(START + RETENTION - 1).await;
+    assert_eq!(waiting(&site, &bob).await, entries(&[(2, "commit")]));
+    expire(START + RETENTION).await;
+    assert_eq!(site.number(BODIES).await, 0);
+    let behind = json!({"entries": [], "fell_behind": [hex(&[7; 32])]});
+    assert_eq!(queue(&site, &bob).await, behind);
+
+    // Nothing more comes, until a commit that adds the device again brings a
+    // welcome alone. A second one overtakes the first.
+    let update = change(&mut alice, &[], &[]);
+    commit(&site, &alice, 7, &update)
+        .await
+        .assert(StatusCode::OK);
+    merge(&mut alice);
+    assert_eq!(queue(&site, &bob).await, behind);
+    for _ in 0..2 {
+        let returning = change(&mut alice, &[&bob], &[&bob]);
+        commit(&site, &alice, 7, &returning)
+            .await
+            .assert(StatusCode::OK);
+        merge(&mut alice);
+    }
+    assert_eq!(queue(&site, &bob).await["fell_behind"], json!([]));
+    assert_eq!(waiting(&site, &bob).await, entries(&[(4, "welcome")]));
+
+    // A welcome that waits brings the device back, so the older entries that
+    // expire do not count.
+    let update = change(&mut alice, &[], &[]);
+    commit(&site, &alice, 7, &update)
+        .await
+        .assert(StatusCode::OK);
+    merge(&mut alice);
+    site.others.world().clock = START + 2 * RETENTION - 1;
+    let returning = change(&mut alice, &[&bob], &[&bob]);
+    commit(&site, &alice, 7, &returning)
+        .await
+        .assert(StatusCode::OK);
+    expire(START + 2 * RETENTION).await;
+    assert_eq!(queue(&site, &bob).await["fell_behind"], json!([]));
+    assert_eq!(waiting(&site, &bob).await, entries(&[(6, "welcome")]));
 }

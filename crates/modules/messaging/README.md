@@ -18,7 +18,7 @@ Every route is signed. Every answer carries `Cache-Control: no-store`.
 | `DELETE /messaging/key-packages` | Deletes the calling device's packages: the ids in the body, at most 100, or all of them without a body | 204, 400, 401, 410, 413, 429 |
 | `POST /messaging/groups` | Creates a group from its epoch 0, its first commit and the welcome, all or nothing | 201, 400, 401, 403, 409, 410, 413, 422, 429 |
 | `POST /messaging/groups/{group}/commits` | Takes a commit with its welcome as the step to the next epoch | 200, 400, 401, 403, 409, 410, 413, 422, 429 |
-| `GET /messaging/queue` | The oldest entries of the calling device's queue, at most 100 and about 2 MiB | 200, 400, 401, 410, 413, 429 |
+| `GET /messaging/queue` | The oldest entries of the calling device's queue, at most 100 and about 2 MiB, and the groups in which it fell behind | 200, 400, 401, 410, 413, 429 |
 | `DELETE /messaging/queue/{number}` | Deletes the entries of the calling device's queue up to and including this number | 204, 400, 401, 410, 413, 429 |
 
 Publishing and deleting key packages have the rate limit class `key_package_publish`, the fetch has `key_package_fetch`, the count `account_read`, a new group `group_create`, a commit `group_commit`, and both queue routes `message_queue`. No route names another device's queue: the device is the one that signed the request.
@@ -75,7 +75,7 @@ A creation or a commit loads the stored group, parses it and checks the commit b
 5. Entries and messages, the messages in the order of their ids.
 6. The hub clock, for the time of the entries.
 
-An acknowledgement takes its own queue and then step 5.
+An acknowledgement takes its own queue and then step 5. The expiry does the same for one device per transaction.
 
 - **Two commits.** The second waits for the row of the group and finds another epoch.
 - **A commit and a block.** The check for blocks runs in the transaction of the commit and locks nothing. It either sees the block and refuses, or the commit came first, and a later block changes nothing for a member (section 7.2). The block reads nothing here, so no third outcome exists.
@@ -85,7 +85,7 @@ An acknowledgement takes its own queue and then step 5.
 
 Somebody who reads the database sees which device of which account is in which group, which two accounts share a direct chat, the epoch of a group, and for each queue what waits in it, for which group, how large it is and when the hub received it. A commit names its sender in clear. This is what section 3 of the protocol admits. No table says when a device fetched or acknowledged.
 
-A message goes with the last entry that points to it: when every device acknowledged it or, for a welcome, when a later commit overtakes it. What remains of a queue is how many entries it ever had, because its numbers must not start again.
+A message goes with the last entry that points to it: when every device acknowledged it, after 30 days, or, for a welcome, when a later commit overtakes it. What remains of a queue is how many entries it ever had, because its numbers must not start again.
 
 ## Who learns what
 
@@ -105,6 +105,7 @@ The account export leaves key packages out: they are public keys for others to f
 - **A commit is checked without a lock and stored only if the epoch is still the one it was checked at.** The loser of two commits did its work for nothing. Rejected: parsing under the lock of the group, which makes each queue the commit touches wait for a check of tens of milliseconds.
 - **What several devices get is stored once, and each queue points to it.** Rejected: a copy for each device, which writes a commit of 1 MiB up to 100 times.
 - **An acknowledgement covers every entry up to its number.** A device processes its queue in order, so it never has a gap to report. Rejected: a list of numbers, which leaves holes the hub has to keep.
+- **A device falls behind in one group, not as a whole.** The mark sits with its membership, stays until a commit adds the device again, and stops the entries of that group, which it could not decrypt. Rejected: a mark that the next fetch clears, which a lost answer would lose.
 - **A device that a commit removes and adds again gets the welcome alone.** Rejected: the commit as well, which it cannot process.
 - **The limits of 10 commits a minute and of the queue count by account.** Section 13.1 says per group and per device. The hub's limiter counts by account, and this is the stricter reading. Rejected: a second limiter keyed by account and group.
 - **An epoch 0 may be as large as a key package.** The protocol names no limit for it, and it holds one leaf. Rejected: the limit of the body alone, which lets the hub parse a megabyte for a group of one.
@@ -119,8 +120,8 @@ The account export leaves key packages out: they are public keys for others to f
 
 - The limit of 2 fetches per source account per target device per day (section 6.4). It needs a design that works across hub processes and does not record who asks for whom. Until then one account can fetch 50 times at once and then once every 72 seconds, and each fetch takes one regular package of every device of the target. It empties a device with 10 packages in 10 requests and one with 100 in about an hour. Every add after that uses the last-resort package, whose key does not change between uses, until the device publishes again.
 - The setting of who may start a conversation (section 7.2).
-- What the deletion of an account and the revocation of a device mean for groups and queues (section 5.5). Until then the rows of a deleted account stay, its devices stay members, and entries for them wait. The account export does not list the groups either.
+- What the deletion of an account and the revocation of a device mean for groups and queues (section 5.5). Until then the rows of a deleted account stay, its devices stay members, and entries for them wait 30 days. The account export does not list the groups either.
 - The ratchet tree for a welcome (section 8.6). Until then a device has no way to join with a welcome.
 - Application messages (sections 8.3 and 8.4) and leaving a group (section 7.8).
-- The 30 days after which an entry goes (section 8.5), and the limit of 10,000 entries or 100 MiB for one queue (section 13.2). Until then the rate limits alone bound it.
+- The limit of 10,000 entries or 100 MiB for one queue (section 13.2). Until then the rate limits and the 30 days bound it.
 - The exception to the block check for an account whose last device was removed after its revocation (section 7.7).

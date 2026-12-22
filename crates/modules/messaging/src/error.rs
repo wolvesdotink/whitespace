@@ -78,6 +78,15 @@ impl Failure {
     pub fn refuse(code: Code, detail: impl Into<String>) -> Self {
         Self::Refuse(code, detail.into())
     }
+
+    /// The failure of a task, without a value of the database.
+    pub fn loggable(&self) -> String {
+        match self {
+            Self::Database(err) => ws_core::loggable_database_error(err).to_string(),
+            Self::Internal(what) => (*what).to_owned(),
+            Self::Refuse(..) | Self::Entry(..) | Self::Group(_) => "a refusal".to_owned(),
+        }
+    }
 }
 
 /// The status and the sentence for a refusal of `ws-mls`.

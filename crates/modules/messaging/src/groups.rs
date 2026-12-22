@@ -279,7 +279,8 @@ async fn add_members(
     sqlx::query(
         "INSERT INTO messaging.members (group_id, device_key_id, account) \
          SELECT DISTINCT $1::bytea, d.* FROM unnest($2::bytea[], $3::bytea[]) AS d \
-         ON CONFLICT DO NOTHING",
+         ON CONFLICT (group_id, device_key_id) \
+         DO UPDATE SET fell_behind = FALSE",
     )
     .bind(&group[..])
     .bind(&keys)
@@ -334,7 +335,7 @@ async fn deliver_commit(
     // A device that comes back starts from its welcome.
     let to: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT device_key_id FROM messaging.members \
-         WHERE group_id = $1 AND NOT device_key_id = ANY($2)",
+         WHERE group_id = $1 AND NOT fell_behind AND NOT device_key_id = ANY($2)",
     )
     .bind(&group[..])
     .bind(&added_keys)

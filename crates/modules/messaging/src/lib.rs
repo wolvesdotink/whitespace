@@ -38,8 +38,13 @@ mod queues;
 mod routes;
 mod store;
 
+use std::time::Duration;
+
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AccountDeleted, AppState, Delivery, Migration, Module, Subscription};
+use ws_core::{
+    AccountDeleted, AppState, CancellationToken, Delivery, Migration, Module, Subscription, Task,
+    TaskExit,
+};
 
 pub use error::Code;
 pub use store::{
@@ -84,6 +89,40 @@ impl Module for Messaging {
 
     fn subscriptions(&self) -> Vec<Subscription> {
         vec![erase_on_deletion()]
+    }
+
+    fn tasks(&self) -> Vec<Task> {
+        vec![Task::new("expire_entries", expire_entries)]
+    }
+}
+
+/// How often the worker looks for entries that waited too long. An hour is
+/// short beside the 30 days they wait.
+const EXPIRY_INTERVAL: Duration = Duration::from_secs(3600);
+
+/// One round of the task: removes every queue entry that waited 30 days by
+/// the hub clock. The worker runs it every hour.
+///
+/// # Errors
+///
+/// A description fit for a log, which names no account and no group.
+pub async fn expire_entries_now(state: &AppState) -> Result<(), String> {
+    let expired = queues::expire(state).await;
+    expired.map_err(|failure| failure.loggable())
+}
+
+async fn expire_entries(state: AppState, shutdown: CancellationToken) -> TaskExit {
+    loop {
+        let round = async {
+            if let Err(why) = expire_entries_now(&state).await {
+                tracing::warn!(why, "messaging: removing expired entries failed");
+            }
+            tokio::time::sleep(EXPIRY_INTERVAL).await;
+        };
+        tokio::select! {
+            () = shutdown.cancelled() => return TaskExit::ShutDown,
+            () = round => {}
+        }
     }
 }
 

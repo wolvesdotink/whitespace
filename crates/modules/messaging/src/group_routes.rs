@@ -132,6 +132,10 @@ pub struct QueueEntry {
 pub struct QueuePage {
     /// The oldest entries, in order. Empty when nothing waits.
     pub entries: Vec<QueueEntry>,
+    /// The groups for which the hub dropped entries of this device, 64 hex
+    /// digits each. The device has to be added to them again (messaging
+    /// section 7.7).
+    pub fell_behind: Vec<String>,
 }
 
 /// Create a group.
@@ -222,7 +226,8 @@ async fn commit_to_group(
 /// Read your queue.
 ///
 /// Returns the oldest entries of the calling device's queue, at most 100 and
-/// about 2 MiB. They stay until the device acknowledges them. The hub does not record that the device asked.
+/// about 2 MiB. They stay until the device acknowledges them or 30 days
+/// passed. The hub does not record that the device asked.
 #[utoipa::path(
     get, path = "/queue", tag = "messaging",
     security(("whitespace_signature" = [])),
@@ -244,7 +249,7 @@ async fn read_queue(
 ) -> Result<Json<QueuePage>, Failure> {
     no_query(&signed)?;
     let caller = signed.caller();
-    let entries = queues::read(&state, caller.account(), caller.key_id()).await?;
+    let (entries, behind) = queues::read(&state, caller.account(), caller.key_id()).await?;
     let entries = entries.into_iter().map(|entry| QueueEntry {
         number: entry.number,
         kind: entry.kind,
@@ -254,6 +259,7 @@ async fn read_queue(
     });
     Ok(Json(QueuePage {
         entries: entries.collect(),
+        fell_behind: behind.iter().map(|group| hex(group)).collect(),
     }))
 }
 

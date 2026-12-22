@@ -1027,7 +1027,8 @@ export interface paths {
         /**
          * Read your queue.
          * @description Returns the oldest entries of the calling device's queue, at most 100 and
-         *     about 2 MiB. They stay until the device acknowledges them. The hub does not record that the device asked.
+         *     about 2 MiB. They stay until the device acknowledges them or 30 days
+         *     passed. The hub does not record that the device asked.
          */
         get: operations["read_queue"];
         put?: never;
@@ -4900,6 +4901,12 @@ export interface components {
         QueuePage: {
             /** @description The oldest entries, in order. Empty when nothing waits. */
             entries: components["schemas"]["QueueEntry"][];
+            /**
+             * @description The groups for which the hub dropped entries of this device, 64 hex
+             *     digits each. The device has to be added to them again (messaging
+             *     section 7.7).
+             */
+            fell_behind: string[];
         };
         /**
          * @description How far a decision reaches.

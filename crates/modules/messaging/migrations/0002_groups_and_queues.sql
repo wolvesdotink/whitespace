@@ -20,6 +20,8 @@ CREATE TABLE messaging.members (
     group_id      BYTEA NOT NULL REFERENCES messaging.groups ON DELETE CASCADE,
     device_key_id BYTEA NOT NULL,
     account       BYTEA NOT NULL,
+    -- The hub dropped an entry of this group that the device did not fetch.
+    fell_behind   BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (group_id, device_key_id),
     CONSTRAINT members_device_key_id_len CHECK (length(device_key_id) = 32),
     CONSTRAINT members_account_len CHECK (length(account) = 16)
@@ -45,6 +47,7 @@ CREATE TABLE messaging.messages (
     received_at BIGINT
 );
 ALTER TABLE messaging.messages ALTER COLUMN data SET STORAGE EXTERNAL;
+CREATE INDEX messages_received ON messaging.messages (received_at);
 
 CREATE TABLE messaging.entries (
     device_key_id BYTEA NOT NULL REFERENCES messaging.queues ON DELETE CASCADE,
