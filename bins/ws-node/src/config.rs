@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ws_process::config::{CommonConfig, ConfigError, Vars};
-use ws_protocol::{ProviderId, UnixTime};
+use ws_protocol::UnixTime;
 use ws_storage::{
     Cutoffs, DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, HubKeys, parse_grant_verifying_key,
 };
@@ -14,7 +14,7 @@ use ws_storage_http::{HubConfig, Limits, PollTimings};
 
 const ADDR: &str = "WS_NODE_ADDR";
 const DIR: &str = "WS_NODE_DIR";
-const PROVIDER_ID: &str = "WS_NODE_PROVIDER_ID";
+const REMOVED_PROVIDER_ID: &str = "WS_NODE_PROVIDER_ID";
 const HUB_BASE: &str = "WS_NODE_HUB_BASE";
 const HUB_GRANT_KEY: &str = "WS_NODE_HUB_GRANT_KEY";
 const RETIRED_GRANT_KEY: &str = "WS_NODE_RETIRED_GRANT_KEY";
@@ -25,7 +25,7 @@ const MAX_UPLOADS: &str = "WS_NODE_MAX_UPLOADS";
 const POLL_INTERVAL: &str = "WS_NODE_POLL_INTERVAL_SECS";
 
 /// Names of every required setting, for error messages.
-const REQUIRED: [&str; 4] = [DIR, PROVIDER_ID, HUB_BASE, HUB_GRANT_KEY];
+const REQUIRED: [&str; 3] = [DIR, HUB_BASE, HUB_GRANT_KEY];
 
 /// The settings.
 #[derive(Debug, Clone)]
@@ -36,8 +36,6 @@ pub struct Config {
     pub addr: SocketAddr,
     /// `WS_NODE_DIR`: the directory the filesystem backend uses.
     pub dir: PathBuf,
-    /// `WS_NODE_PROVIDER_ID`: this provider's id, 64 lowercase hex digits.
-    pub provider_id: ProviderId,
     /// The hub grant keys the provider verifies with.
     pub hub_keys: HubKeys,
     /// The hub to poll for delist pages.
@@ -64,13 +62,20 @@ impl Config {
     /// The first setting that is missing or wrong. No error holds a secret.
     pub fn from_vars(vars: &Vars<'_>) -> Result<Self, ConfigError> {
         let common = CommonConfig::from_vars(vars)?;
+        if vars.get(REMOVED_PROVIDER_ID).is_some() {
+            return Err(ConfigError {
+                var: REMOVED_PROVIDER_ID,
+                reason: "was removed. The provider id now follows from the node's identity key. \
+                         Use ws-node --print-provider-id to see it"
+                    .to_owned(),
+            });
+        }
         let addr = vars.parse(ADDR, Self::DEFAULT_ADDR, |value| {
             value
                 .parse()
                 .map_err(|_| "is not a socket address such as 127.0.0.1:8070".to_owned())
         })?;
         let dir = PathBuf::from(required(vars, DIR)?);
-        let provider_id = parse_provider_id(vars)?;
         let hub_base = parse_hub_base(vars)?;
         let hub_keys = parse_hub_keys(vars)?;
         let sweep_interval = Duration::from_secs(vars.integer(SWEEP_INTERVAL, 300, 1..=600)?);
@@ -89,7 +94,6 @@ impl Config {
             common,
             addr,
             dir,
-            provider_id,
             hub_keys,
             hub,
             sweep_interval,
@@ -105,16 +109,6 @@ fn required(vars: &Vars<'_>, name: &'static str) -> Result<String, ConfigError> 
         var: name,
         reason: format!("is not set. The node needs {}", REQUIRED.join(", ")),
     })
-}
-
-fn parse_provider_id(vars: &Vars<'_>) -> Result<ProviderId, ConfigError> {
-    let text = required(vars, PROVIDER_ID)?;
-    parse_hex_id(&text)
-        .map(ProviderId::from_bytes)
-        .ok_or_else(|| ConfigError {
-            var: PROVIDER_ID,
-            reason: "is not 64 lowercase hex digits".to_owned(),
-        })
 }
 
 /// Validates the hub base URL: it must be a plain `http://` URL with a host,
@@ -178,39 +172,5 @@ fn parse_hub_keys(vars: &Vars<'_>) -> Result<HubKeys, ConfigError> {
                     reason: format!("is the same key as {HUB_GRANT_KEY}. Use a different key"),
                 })
         }
-    }
-}
-
-/// Parses 64 lowercase hex digits into 32 bytes.
-fn parse_hex_id(text: &str) -> Option<[u8; 32]> {
-    if text.len() != 64 {
-        return None;
-    }
-    let mut bytes = [0u8; 32];
-    for (i, pair) in text.as_bytes().as_chunks::<2>().0.iter().enumerate() {
-        let hi = hex_digit(pair[0])?;
-        let lo = hex_digit(pair[1])?;
-        bytes[i] = hi << 4 | lo;
-    }
-    Some(bytes)
-}
-
-fn hex_digit(c: u8) -> Option<u8> {
-    match c {
-        b'0'..=b'9' => Some(c - b'0'),
-        b'a'..=b'f' => Some(c - b'a' + 10),
-        _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hex_id_parsing() {
-        assert!(parse_hex_id(&"0f".repeat(32)).is_some());
-        assert!(parse_hex_id(&"0f".repeat(16)).is_none());
-        assert!(parse_hex_id(&"0F".repeat(32)).is_none());
     }
 }
