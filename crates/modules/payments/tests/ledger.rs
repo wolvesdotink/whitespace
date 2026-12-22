@@ -312,6 +312,18 @@ impl<'a> Story<'a> {
         }
         let story = format!("{:?}", self.log);
         self.site.check_balance(&story).await;
+        // While a claim is open no transfer leaves, and while a dispute has
+        // the money nobody owes the supporter a refund as well.
+        let refund = self.last_refund().await;
+        let waits = refund.is_some_and(|refund| refund.status == RefundStatus::Pending);
+        let dispute = self.dispute_status().await;
+        if waits || matches!(dispute, Some(DisputeStatus::Inquiry | DisputeStatus::Open)) {
+            assert_eq!(self.intent("scheduled").await, None, "{story}");
+        }
+        if let Some(DisputeStatus::Open | DisputeStatus::Lost) = dispute {
+            let owed = self.site.sum("refunds_owed", Some(self.id)).await;
+            assert!(owed <= 0, "{owed} owed after {story}");
+        }
     }
 
     /// Everything the hub stores about the payment, but for the entry times.
@@ -597,6 +609,17 @@ async fn every_order_of_events_leads_to_a_ledger_that_agrees_with_the_provider(p
     for seed in 0..120 {
         site.platform_payout_fails().await;
         let mut story = Story::begin(&mut site, seed, seed % 5 != 0).await;
+        // Some hear of a transfer after its charge was lost and won again.
+        let late = [
+            Op::Deliver,
+            Op::Transfer,
+            Op::Dispute(1000),
+            Op::Lose,
+            Op::Win,
+        ];
+        for op in late.into_iter().filter(|_| seed % 4 == 1) {
+            story.run(op).await;
+        }
         for _ in 0..14 {
             let op = OPS[story.dice.below(OPS.len())];
             story.run(op).await;
@@ -615,6 +638,23 @@ async fn every_order_of_events_leads_to_a_ledger_that_agrees_with_the_provider(p
         .await
         .unwrap();
     assert_eq!(kinds, 21);
+    let apart: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT concat_ws(' ', kind, debit_account, credit_account) AS moved \
+         FROM payments.entries WHERE payment_id IS NULL ORDER BY moved",
+    )
+    .fetch_all(&site.pool)
+    .await
+    .unwrap();
+    let expected = [
+        "negative_balance losses provider_balance",
+        "platform_payout platform_bank provider_balance",
+        "platform_payout_failed provider_balance platform_bank",
+        "provider_fee fees_platform provider_balance",
+        // A fee the provider gives back.
+        "provider_fee provider_balance fees_platform",
+        "top_up provider_balance platform_bank",
+    ];
+    assert_eq!(apart, expected);
 }
 
 /// The decision's example: the platform's balance after each story, and what
