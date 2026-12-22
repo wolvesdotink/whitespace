@@ -81,7 +81,8 @@ pub async fn lock_all(
     Ok(())
 }
 
-/// The devices that get what `group` receives, without those in `except`.
+/// The devices that get what `group` receives, without those in `except`. A
+/// revoked one among them loses its queue in the end.
 pub async fn recipients(
     conn: &mut PgConnection,
     group: &[u8],
@@ -89,7 +90,7 @@ pub async fn recipients(
 ) -> Result<Vec<Vec<u8>>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT device_key_id FROM messaging.members \
-         WHERE group_id = $1 AND NOT fell_behind AND NOT revoked AND NOT device_key_id = ANY($2)",
+         WHERE group_id = $1 AND NOT fell_behind AND NOT device_key_id = ANY($2)",
     )
     .bind(group)
     .bind(except)
@@ -98,17 +99,20 @@ pub async fn recipients(
 }
 
 /// Puts `data`, an MLS message or the id a notice names, into the queue of
-/// each device in `to`, whose rows the caller holds. Returns the id of the message, for [`stamp`].
+/// each device in `to`, whose rows the caller holds. A welcome brings the
+/// `tree` of its epoch, which goes with it (messaging section 8.6). Returns the id of the message, for [`stamp`].
 pub async fn put(
     conn: &mut PgConnection,
     group: &[u8],
     kind: EntryKind,
     data: &[u8],
+    tree: Option<&[u8]>,
     to: &[Vec<u8>],
 ) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
         "WITH message AS (
-             INSERT INTO messaging.messages (group_id, kind, data) VALUES ($1, $2, $3) RETURNING id
+             INSERT INTO messaging.messages (group_id, kind, data, tree)
+             VALUES ($1, $2, $3, $5) RETURNING id
          ), taken AS (
              UPDATE messaging.queues SET last_number = last_number + 1
              WHERE device_key_id = ANY($4) RETURNING device_key_id, last_number
@@ -122,6 +126,7 @@ pub async fn put(
     .bind(kind.as_str())
     .bind(data)
     .bind(to)
+    .bind(tree)
     .fetch_one(conn)
     .await
 }
@@ -247,6 +252,27 @@ pub async fn read(
         .map(entry)
         .collect::<Result<_, Failure>>()?;
     Ok((entries, behind))
+}
+
+/// The tree for the welcome with this number in the queue of `device`, if
+/// it waits there.
+pub async fn tree(
+    state: &AppState,
+    account: AccountId,
+    device: KeyId,
+    number: i64,
+) -> Result<Option<Vec<u8>>, Failure> {
+    let (mut tx, _) = store::begin(state, &[account]).await?;
+    let tree = sqlx::query_scalar(
+        "SELECT m.tree FROM messaging.entries e JOIN messaging.messages m ON m.id = e.message_id \
+         WHERE e.device_key_id = $1 AND e.number = $2 AND m.tree IS NOT NULL",
+    )
+    .bind(&device.as_bytes()[..])
+    .bind(number)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(tree)
 }
 
 /// Removes the entries of `device` up to the number `up_to`.

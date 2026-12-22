@@ -250,7 +250,7 @@ Decision: the notice is plain, and the member fetches the signed answer itself. 
 
 Decision: the hub issues nothing in MLS. Only a member can sign a Remove. Rejected alternative: the hub as an external sender. It would need an ML-DSA-87 key in the group context, and `ensure_post_quantum` refuses external senders because OpenMLS does not check their credentials (decision 0002).
 
-When the hub deletes an account (identity section 9.5), it tells each member device of every group that holds a leaf of the account, also when the hub told it of the revocation of that leaf before: the directory serves no answer for a deleted account, so a member that did not ask in time cannot verify the revocation any more. The notice names the account, and no signed answer can stand behind it. A hostile hub can forge it and so cause a removal, which is no more than the denial of service it has anyway. Member devices mark the account's leaves and remove them as above. The hub deletes the account's key packages, queues and pending welcomes at once. The account id stays in two places for a time (identity section 9.5): in each group's tree until a member commits the Remove, and in what waits in other devices' queues, each entry for 30 days at most. Such an entry is the notice, a commit that adds the account, or a commit or a message it sent. A group in which no device is left that could commit goes at once, with its tree. If the devices that are left never commit again, the tree stays.
+When the hub deletes an account (identity section 9.5), it tells each member device of every group that holds a leaf of the account, also when the hub told it of the revocation of that leaf before: the directory serves no answer for a deleted account, so a member that did not ask in time cannot verify the revocation any more. The notice names the account, and no signed answer can stand behind it. A hostile hub can forge it and so cause a removal, which is no more than the denial of service it has anyway. Member devices mark the account's leaves and remove them as above. The hub deletes the account's key packages, queues and pending welcomes at once. The account id stays in two places for a time (identity section 9.5): in each group's tree until a member commits the Remove, and in what waits in other devices' queues, each entry for 30 days at most. Such an entry is the notice, a commit that adds the account, a commit or a message it sent, or a welcome with the tree of an epoch in which the account still had a leaf. A group in which no device is left that could commit goes at once, with its tree. If the devices that are left never commit again, the tree stays.
 
 A device to which the hub dropped such a notice after 30 days has fallen behind in the group, as with any other entry (section 8.5).
 
@@ -425,7 +425,7 @@ The device that creates a group uploads the tree of epoch 0, which is its own le
 
 The hub keeps the tree of an epoch while a welcome of that epoch waits: not acknowledged, not expired (section 8.5), and not overtaken. A later commit that removes the welcomed device, or a later welcome for it into the same group, ends the wait, and the hub drops the old welcome. So a group never keeps more trees than it has leaves, however often a member adds and removes the same device.
 
-The joiner fetches the tree of the welcome's epoch and compares its hash with the one in the welcome's group info (RFC 9420, section 7.8) before it acknowledges the welcome. Another hash: `tree_hash_mismatch`. At 100 leaves the tree is 1,493,535 bytes (decision 0002, answer 6), within the limit of 2 MiB.
+The joiner names the welcome by its number in the queue, fetches the tree of the welcome's epoch and compares its hash with the one in the welcome's group info (RFC 9420, section 7.8) before it acknowledges the welcome. Another hash: `tree_hash_mismatch`. At 100 leaves the tree is 1,493,535 bytes (decision 0002, answer 6), within the limit of 2 MiB.
 
 ### 8.7 What the hub checks on a message
 
@@ -772,6 +772,7 @@ The plaintext format has its own version byte (section 9.1). The suite is fixed 
 | `direct_chat_full` | An add commit that would bring a direct chat above two accounts |
 | `too_many_devices` | An 11th device tried to publish key packages |
 | `rate_limited` | The request exceeds a rate limit of section 13 |
+| `welcome_not_found` | The device asks for the tree of a welcome that does not wait in its queue any more: it reads its queue again |
 | `tree_hash_mismatch` | A ratchet tree whose hash does not match the welcome's group info |
 | `commitment_mismatch` | A message whose franking commitment does not open |
 | `post_quantum_guard` | The post-quantum guard of section 5.4 failed |
@@ -852,7 +853,7 @@ Each step is small enough for one change and states what it needs from the ones 
 5. **Delivery, commit ordering and the hub-served tree.** Needs: step 3. In two halves:
 
    1. **The group as the hub sees it.** Done. `ws_mls::HubGroup` holds the public state of one group and makes the checks of sections 7.8, 8.6 and 8.7 that need no database, on epoch 0, a commit with its welcome, a leave and an application message. It gives the ratchet tree with its hash, the devices of the group, and what a commit adds and removes. It is one value to store for each group. Not done: the hub does not look again at leaves that are already in the tree.
-   2. **The routes and the queues.** Done: per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, blocks and direct chats on an Add. Not built: leaving, what a revocation and a deletion do to groups and queues (section 5.5), the check that the sender of an application message has a leaf and has not left, the tree's per-epoch retention for welcomes, the limits in section 13.
+   2. **The routes and the queues.** Done: per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, blocks and direct chats on an Add, what a revocation and a deletion do to groups and queues (section 5.5), and the tree for a welcome. Not built: leaving, the check that the sender of an application message has a leaf and has not left, the limits in section 13.
 
 6. **A conversation of two.** Create a group, add one other account's devices, send and receive one application message. The plaintext format, the franking commitment and the hub's tag. Add keyed BLAKE3 to `crates/ws-crypto` for the commitment. No attachments, no groups larger than two. Needs: steps 4 and 5.
 

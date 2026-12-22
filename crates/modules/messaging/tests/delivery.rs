@@ -98,23 +98,29 @@ async fn acknowledge(site: &Site, device: &Device, number: i64) {
     reply.assert(StatusCode::NO_CONTENT);
 }
 
-fn bytes(entry: &Value) -> Vec<u8> {
+async fn tree(site: &Site, device: &Device, number: i64) -> Reply {
+    let path = format!("/queue/{number}/tree");
+    site.request("GET", &path, device.id, String::new()).await
+}
+
+fn bytes(value: &Value) -> Vec<u8> {
     use base64::Engine as _;
-    let text = entry["data"].as_str().expect("data");
+    let text = value.as_str().expect("a text");
     let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
     engine.decode(text).expect("base64url")
 }
 
-/// Joins with the welcome that ends the queue of `device`. The tree comes
-/// from `member`, who is at the epoch of the welcome.
-async fn join(site: &Site, device: &mut Device, member: &Device) {
+/// Joins with the welcome that ends the queue of `device`, and with the tree
+/// the hub has for it.
+async fn join(site: &Site, device: &mut Device) {
     let page = queue(site, device).await;
     let welcome = page["entries"].as_array().and_then(|e| e.last());
     let welcome = welcome.expect("an entry");
     assert_eq!(welcome["kind"], "welcome");
-    let tree = hub::tree(&member.client);
-    hub::join(&mut device.client, &bytes(welcome), &tree);
     let number = welcome["number"].as_i64().expect("a number");
+    let tree = tree(site, device, number).await;
+    let tree = bytes(&tree.assert(StatusCode::OK).body["tree"]);
+    hub::join(&mut device.client, &bytes(&welcome["data"]), &tree);
     acknowledge(site, device, number).await;
 }
 
@@ -129,7 +135,7 @@ async fn group(site: &Site, creator: &mut Device, id: u8, others: &mut [&mut Dev
     let own = waiting(site, creator).await;
     acknowledge(site, creator, own.last().expect("the commit").0).await;
     for device in others {
-        join(site, device, creator).await;
+        join(site, device).await;
     }
 }
 
@@ -146,7 +152,7 @@ async fn notices(site: &Site, device: &Device) -> Vec<(String, Option<String>)> 
     let entry = |e: &Value| {
         let kind = e["kind"].as_str().expect("a kind").to_owned();
         let about = !["commit", "welcome"].contains(&&*kind);
-        (kind, about.then(|| hex(&bytes(e))))
+        (kind, about.then(|| hex(&bytes(&e["data"]))))
     };
     entries.map(entry).collect()
 }
@@ -181,7 +187,12 @@ async fn a_commit_and_its_welcome_wait_until_each_device_acknowledged_them(pool:
     assert_eq!(page["entries"][0]["data"], body["commit"]);
     assert_eq!(page["entries"][0]["received_at"], START);
     merge(&mut alice);
-    join(&site, &mut bob, &alice).await;
+    // The tree is for the device whose welcome waits.
+    let refused = tree(&site, &alice, 1).await;
+    refused.assert_refused(404, "welcome_not_found");
+    join(&site, &mut bob).await;
+    let refused = tree(&site, &bob, 1).await;
+    refused.assert_refused(404, "welcome_not_found");
     assert_eq!(waiting(&site, &tablet).await, entries(&[(1, "welcome")]));
 
     // The next commit goes to every member, in order, and Bob can apply it.
@@ -193,10 +204,13 @@ async fn a_commit_and_its_welcome_wait_until_each_device_acknowledged_them(pool:
     let page = queue(&site, &bob).await;
     assert_eq!(page["entries"][0]["received_at"], START + 60);
     bob.client
-        .receive(&bytes(&page["entries"][0]))
+        .receive(&bytes(&page["entries"][0]["data"]))
         .expect("a commit");
     let both = entries(&[(1, "welcome"), (2, "commit")]);
     assert_eq!(waiting(&site, &tablet).await, both);
+    // The group went on, and the welcome still has the tree of its epoch.
+    let kept = tree(&site, &tablet, 1).await;
+    assert_eq!(bytes(&kept.body["tree"]), hub::tree(&alice.client));
 
     // An acknowledgement ends the entries of its own device, up to it, and
     // its numbers go on.

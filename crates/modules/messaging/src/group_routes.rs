@@ -16,7 +16,7 @@ use utoipa_axum::routes;
 use ws_core::{AppState, LimitClass, Problem, SignedRequest, hex, limited, parse_hex};
 use ws_protocol::UnixTime;
 
-use crate::error::Failure;
+use crate::error::{Code, Failure};
 use crate::groups::{self, Commit, GroupId};
 use crate::queues::{self, EntryKind};
 use crate::routes::{READ_BODY_LIMIT, malformed, no_query, now};
@@ -35,6 +35,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
     let queue = OpenApiRouter::default()
         .routes(limited(LimitClass::MessageQueue, routes!(read_queue)))
         .routes(limited(LimitClass::MessageQueue, routes!(acknowledge)))
+        .routes(limited(LimitClass::MessageQueue, routes!(welcome_tree)))
         .layer(DefaultBodyLimit::max(READ_BODY_LIMIT));
     writes.merge(queue)
 }
@@ -138,6 +139,14 @@ pub struct QueuePage {
     /// digits each. The device has to be added to them again (messaging
     /// section 7.7).
     pub fell_behind: Vec<String>,
+}
+
+/// The response of `GET /messaging/queue/{number}/tree`.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct WelcomeTree {
+    /// The ratchet tree in the form of RFC 9420, section 12.4.3.3, in
+    /// base64url without padding.
+    pub tree: String,
 }
 
 /// Create a group.
@@ -297,4 +306,45 @@ async fn acknowledge(
     let caller = signed.caller();
     queues::acknowledge(&state, caller.account(), caller.key_id(), number).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Read the tree for a welcome.
+///
+/// Returns the ratchet tree of the epoch that the welcome with this number in
+/// the calling device's queue leads to. It is there as long as the welcome
+/// waits. The device compares its hash with the one in the welcome before it
+/// acknowledges the welcome (messaging section 8.6).
+#[utoipa::path(
+    get, path = "/queue/{number}/tree", tag = "messaging",
+    params(("number" = i64, Path, description = "The number of the welcome.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The tree.", body = WelcomeTree),
+        (status = 400, description = "`malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`welcome_not_found`: the device acknowledged the welcome, a later commit overtook it, or the entry is none.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn welcome_tree(
+    State(state): State<AppState>,
+    path: PathText,
+    signed: SignedRequest,
+) -> Result<Json<WelcomeTree>, Failure> {
+    let number = entry_number(path)?;
+    no_query(&signed)?;
+    let caller = signed.caller();
+    let tree = queues::tree(&state, caller.account(), caller.key_id(), number).await?;
+    let tree = tree.ok_or_else(|| {
+        let why = "No welcome with this number waits. Read the queue again.";
+        Failure::refuse(Code::WelcomeNotFound, why)
+    })?;
+    let tree = URL_SAFE_NO_PAD.encode(tree);
+    Ok(Json(WelcomeTree { tree }))
 }

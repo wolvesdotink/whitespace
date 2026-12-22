@@ -1062,6 +1062,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/messaging/queue/{number}/tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the tree for a welcome.
+         * @description Returns the ratchet tree of the epoch that the welcome with this number in
+         *     the calling device's queue leads to. It is there as long as the welcome
+         *     waits. The device compares its hash with the one in the welcome before it
+         *     acknowledges the welcome (messaging section 8.6).
+         */
+        get: operations["welcome_tree"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/appeals": {
         parameters: {
             query?: never;
@@ -5404,6 +5427,14 @@ export interface components {
             /** @description The `before` of the next page, or null on the last page. */
             next_before?: string | null;
         };
+        /** @description The response of `GET /messaging/queue/{number}/tree`. */
+        WelcomeTree: {
+            /**
+             * @description The ratchet tree in the form of RFC 9420, section 12.4.3.3, in
+             *     base64url without padding.
+             */
+            tree: string;
+        };
         /**
          * @description One of the caller's comments that a moderator removed, as only its
          *     writer reads it.
@@ -8590,6 +8621,83 @@ export interface operations {
             };
             /** @description The signature is missing or was refused. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `message_queue`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    welcome_tree: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The number of the welcome. */
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tree. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WelcomeTree"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `welcome_not_found`: the device acknowledged the welcome, a later commit overtook it, or the entry is none. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

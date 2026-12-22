@@ -27,6 +27,8 @@ pub enum Code {
     DirectChatFull,
     /// An account cannot be brought into the group.
     NotReachable,
+    /// No welcome with this number waits in the queue of the device.
+    WelcomeNotFound,
 }
 
 impl Code {
@@ -41,6 +43,7 @@ impl Code {
             Self::TooManyDevices => "too_many_devices",
             Self::DirectChatFull => "direct_chat_full",
             Self::NotReachable => "not_reachable",
+            Self::WelcomeNotFound => "welcome_not_found",
         }
     }
 
@@ -51,6 +54,7 @@ impl Code {
             Self::AccountDeleted => StatusCode::GONE,
             Self::InvalidKeyPackage => StatusCode::UNPROCESSABLE_ENTITY,
             Self::NotReachable => StatusCode::FORBIDDEN,
+            Self::WelcomeNotFound => StatusCode::NOT_FOUND,
             Self::DevicePackageLimitReached | Self::TooManyDevices | Self::DirectChatFull => {
                 StatusCode::CONFLICT
             }

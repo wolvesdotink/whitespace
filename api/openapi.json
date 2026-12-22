@@ -4115,6 +4115,106 @@
         "x-whitespace-limit-class": "message_queue"
       }
     },
+    "/messaging/queue/{number}/tree": {
+      "get": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Read the tree for a welcome.",
+        "description": "Returns the ratchet tree of the epoch that the welcome with this number in\nthe calling device's queue leads to. It is there as long as the welcome\nwaits. The device compares its hash with the one in the welcome before it\nacknowledges the welcome (messaging section 8.6).",
+        "operationId": "welcome_tree",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "description": "The number of the welcome.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tree.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WelcomeTree"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`welcome_not_found`: the device acknowledged the welcome, a later commit overtook it, or the entry is none.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `message_queue`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "message_queue"
+      }
+    },
     "/moderation/appeals": {
       "post": {
         "tags": [
@@ -16732,6 +16832,19 @@
               "null"
             ],
             "description": "The `before` of the next page, or null on the last page."
+          }
+        }
+      },
+      "WelcomeTree": {
+        "type": "object",
+        "description": "The response of `GET /messaging/queue/{number}/tree`.",
+        "required": [
+          "tree"
+        ],
+        "properties": {
+          "tree": {
+            "type": "string",
+            "description": "The ratchet tree in the form of RFC 9420, section 12.4.3.3, in\nbase64url without padding."
           }
         }
       },

@@ -160,7 +160,8 @@ classes! {
     GroupCreate = "group_create",
     /// Commits to an MLS group.
     GroupCommit = "group_commit",
-    /// Reading and acknowledging a device's queue.
+    /// Reading and acknowledging a device's queue, and the tree for a welcome
+    /// in it.
     MessageQueue = "message_queue",
 }
 

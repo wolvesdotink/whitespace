@@ -85,6 +85,7 @@ impl Module for Messaging {
                 "revoked devices",
                 include_str!("../migrations/0003_revoked_devices.sql"),
             ),
+            Migration::new(4, "trees", include_str!("../migrations/0004_trees.sql")),
         ]
     }
 

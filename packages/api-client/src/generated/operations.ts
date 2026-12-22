@@ -324,6 +324,14 @@ export const operationTable = {
       }
     }
   },
+  "/messaging/queue/{number}/tree": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/moderation/appeals": {
     "post": {
       "signed": true,

@@ -104,6 +104,8 @@ struct Checked {
     /// The devices without a leaf after it.
     gone: Vec<Vec<u8>>,
     change: CommitChange,
+    /// The tree after it, if it adds a device.
+    tree: Option<Vec<u8>>,
     sent: Commit,
 }
 
@@ -146,6 +148,10 @@ async fn check(
                 .filter(|id| !kept(*id))
                 .map(|id| id.as_bytes().to_vec())
                 .collect(),
+            tree: match change.added[..] {
+                [] => None,
+                _ => Some(next.tree()?),
+            },
             change,
             sent,
         })
@@ -345,9 +351,10 @@ async fn deliver_commit(
     let overtaken = [&checked.gone[..], &added_keys[..]].concat();
     queues::remove(&mut tx, &overtaken, i64::MAX, Some(&group[..])).await?;
     let commit = &checked.sent.commit;
-    let mut ids = vec![queues::put(&mut tx, group, EntryKind::Commit, commit, &to).await?];
+    let mut ids = vec![queues::put(&mut tx, group, EntryKind::Commit, commit, None, &to).await?];
     if let Some(welcome) = &checked.sent.welcome {
-        ids.push(queues::put(&mut tx, group, EntryKind::Welcome, welcome, &added_keys).await?);
+        let (kind, tree) = (EntryKind::Welcome, checked.tree.as_deref());
+        ids.push(queues::put(&mut tx, group, kind, welcome, tree, &added_keys).await?);
     }
     queues::stamp(&mut tx, store::directory(state)?, &ids).await?;
     Ok(tx.commit().await?)
@@ -412,7 +419,7 @@ pub async fn end_delivery(
         let ended = sqlx::query(end).bind(&group).bind(named).execute(&mut *tx);
         if ended.await?.rows_affected() > 0 {
             let to = queues::recipients(&mut tx, &group, &[]).await?;
-            let notice = queues::put(&mut tx, &group, kind, named, &to).await?;
+            let notice = queues::put(&mut tx, &group, kind, named, None, &to).await?;
             drop_abandoned(&mut tx, &group).await?;
             queues::stamp(&mut tx, store::directory(state)?, &[notice]).await?;
         }
