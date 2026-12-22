@@ -50,6 +50,13 @@
 //! the bound's deadline, every answer in place 3 has expired. Place 4
 //! needs nothing.
 //!
+//! A root key change that the verifier takes is the one exception. It can
+//! end what a device revocation proves (section 11.3), so that B in place 2
+//! stops passing while an A with a sign-out would pass. Only a hub that
+//! signed two revocations for one key gets there. The key then stays left
+//! out until an answer with a revocation comes, whose R can be later than
+//! that of A.
+//!
 //! Each operation that touches candidates keeps every answer in one of
 //! the places:
 //!
@@ -76,7 +83,8 @@
 //! - Pruning at use: only a gone candidate is removed, which is place 4.
 //!   Gone is for good: the floor never goes back and an answer stops
 //!   passing when the floor reaches its freshness deadline; a key the
-//!   keyring holds as retired or revoked stays so; the pins never change;
+//!   keyring holds as retired or revoked stays so; a pinned chain only gets
+//!   more changes, and an answer that one of them refuses stays refused;
 //!   device certificates and revocations have no end; and a key's role
 //!   and earliest issued at only change in a way that lets more answers
 //!   pass. If a covering B goes, the answers it covers go with it: they
@@ -127,21 +135,25 @@ use crate::{
 ///
 /// - the hub key certificates it added, which it adds again to a new
 ///   [`HubKeyring`] after a restart;
-/// - the pins, as account id and root key, which it inserts again with
-///   [`RootKeyPins::insert`];
+/// - the pins, each as account id, root key and root key changes, which it
+///   inserts again with [`RootKeyPins::insert_chain`];
 /// - the clock floor of [`clock_floor`](Self::clock_floor), which it
 ///   restores with [`with_clock_floor`](Self::with_clock_floor);
 /// - the revocation evidence of [`revocation_evidence`](Self::revocation_evidence),
 ///   which it restores with [`restore_revocation`](Self::restore_revocation).
 ///
+/// [`pin`](Self::pin) can change a pin and the evidence together, so the
+/// caller stores both in one write.
+///
 /// Evidence is kept per account and device key. A device key whose
 /// revocation the state knows for an account is never treated as active
 /// for that account again: not on the strength of a later answer that
 /// shows it active, and not when the answers that carried the revocation
-/// stop counting. While no fresh answer with a revocation counts for it,
-/// the key is left out, and what it signed is refused at the signer
-/// lookup. Evidence for one account never changes the standing of the
-/// same key for another account.
+/// stop counting. Only a root key change can end what a device revocation
+/// proves (section 11.3). While no fresh answer with a revocation counts
+/// for it, the key is left out, and what it signed is refused at the
+/// signer lookup. Evidence for one account never changes the standing of
+/// the same key for another account.
 ///
 /// The clock floor (section 1 of the specification):
 ///
@@ -151,10 +163,9 @@ use crate::{
 ///   `now` for every check of the call.
 /// - Only a `now` raises the floor. The answered at of an answer, or any
 ///   other time an answer or certificate carries, never does.
-/// - The keyring and the pins that [`keyring_mut`](Self::keyring_mut) and
-///   [`pins_mut`](Self::pins_mut) give out do not check the floor: the
-///   caller passes them the reading of the same nondecreasing directory
-///   floor.
+/// - The keyring that [`keyring_mut`](Self::keyring_mut) gives out does not
+///   check the floor: the caller passes it the reading of the same
+///   nondecreasing directory floor.
 /// - A state built with [`new`](Self::new) starts from a floor of 0. A
 ///   caller that builds it again from a stored keyring, pins and evidence
 ///   supplies the highest floor it trusts with
@@ -268,7 +279,7 @@ impl<'a> EvidenceRecord<'a> {
 ///
 /// The fact of the revocation and the hub's R are kept apart. The fact
 /// rests on the certificate and revocation envelopes inside `proof`,
-/// checked against the pinned root key, and never expires. R counts only
+/// checked against the pinned chain, and never expires. R counts only
 /// from a candidate that passes section 11.3 at the time of use, and
 /// never later than `dropped` allows.
 #[derive(Debug, Clone)]
@@ -361,6 +372,23 @@ impl Revoked {
         if answer.as_bytes() < self.proof.as_bytes() {
             self.proof = answer.clone();
         }
+    }
+
+    /// Checks the evidence again after the account's pin changed (step 7 of
+    /// section 8.6), and drops what fails. Returns whether an answer still
+    /// proves the revocation.
+    fn recheck(&mut self, keyring: &HubKeyring, pins: &RootKeyPins, now: UnixTime) -> bool {
+        self.prune(keyring, pins, now);
+        let proof = envelope::read_unverified(&self.proof);
+        if proof.is_ok_and(|standing| check_embedded(&standing, pins, now).is_ok()) {
+            return true;
+        }
+        let candidates = self.candidates.iter().map(VerifiedKeyStanding::signed);
+        let Some(next) = candidates.min_by_key(|c| c.as_bytes()) else {
+            return false;
+        };
+        self.proof = next.clone();
+        true
     }
 
     /// Drops what can never count again at `now` or later: gone
@@ -554,14 +582,21 @@ impl DirectoryState {
         &self.pins
     }
 
-    /// The pinned root keys, to insert a pin the verifier knows from
-    /// elsewhere with [`RootKeyPins::insert`].
-    pub fn pins_mut(&mut self) -> &mut RootKeyPins {
-        &mut self.pins
+    /// Pins a root key the verifier knows from elsewhere, by
+    /// [`RootKeyPins::insert`].
+    ///
+    /// # Errors
+    ///
+    /// As for [`RootKeyPins::insert`].
+    pub fn insert_pin(&mut self, account: AccountId, root_key: &VerifyingKey) -> Result<(), Error> {
+        self.pins.insert(account, root_key)
     }
 
-    /// Pins the root key that `statement` names for `account`, against
-    /// the state's keyring at `now`. See [`RootKeyPins::pin`].
+    /// Pins the root key that `statement` names for `account`, or follows
+    /// `changes` to it, against the state's keyring at `now`. See
+    /// [`RootKeyPins::pin`]. Then checks the revocation evidence for the
+    /// account against the pin and drops what fails. Store the pin and the
+    /// evidence in one write before using the new root key.
     ///
     /// # Errors
     ///
@@ -571,10 +606,19 @@ impl DirectoryState {
         &mut self,
         account: &AccountId,
         statement: &SignedRootKeyStatement,
+        changes: &[&[u8]],
         now: UnixTime,
     ) -> Result<VerifiedRootKeyStatement, Error> {
         self.advance(now)?;
-        self.pins.pin(account, statement, &self.keyring, now)
+        let Self {
+            keyring,
+            pins,
+            revocations,
+            ..
+        } = self;
+        let verified = pins.pin(account, statement, changes, keyring, now)?;
+        revocations.retain(|(of, _), revoked| of != account || revoked.recheck(keyring, pins, now));
+        Ok(verified)
     }
 
     /// Verifies a key standing answer by section 11.3 at `now`, and keeps
@@ -670,10 +714,9 @@ impl DirectoryState {
     /// different snapshots, or restored at different times, carry no such
     /// guarantee beyond the invariant of the module documentation.
     ///
-    /// The fact of the revocation rests on the certificate signed by the
-    /// account's root key and on the revocation signed by that root key or
-    /// by the device key, which are checked against the pinned root key
-    /// at `now`. It holds for the answer's account and the certificate's
+    /// The fact of the revocation rests on the certificate and the
+    /// revocation inside the answer, which are checked against the pinned
+    /// chain at `now`. It holds for the answer's account and the certificate's
     /// device key only. Every record establishes the fact, and its answer
     /// is offered as the proof. The answer becomes a candidate for R only
     /// if it was stored as one, and then only if it passes section 11.3 at

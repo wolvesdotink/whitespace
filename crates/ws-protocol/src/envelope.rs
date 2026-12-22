@@ -484,8 +484,10 @@ pub(crate) fn open_parsed<T: Structure + Codec, E: From<Error>>(
 /// checking the signature. Only for stored evidence whose meaning rests on
 /// other signatures inside the payload, which the caller verifies: the
 /// device certificate and revocation inside a key standing answer that a
-/// verifier kept as proof of a revocation. And the manifest id of a post,
-/// which a hub reads only to choose a lock before it verifies the post.
+/// verifier kept as proof of a revocation. The old root key of a root key
+/// change, which a verifier needs to verify it. And the manifest id of a
+/// post, which a hub reads only to choose a lock before it verifies the
+/// post.
 pub(crate) fn read_unverified<T: Structure + Codec>(signed: &Signed<T>) -> Result<T, Error> {
     if signed.structure_type_code() != T::STRUCTURE_TYPE.code() {
         return Err(Error::WrongStructureType);

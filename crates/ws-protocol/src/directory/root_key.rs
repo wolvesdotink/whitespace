@@ -1,16 +1,19 @@
 //! Root key statements and the root keys a verifier pins.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use ws_crypto::{SigningKey, VerifyingKey};
+use ws_crypto::{ContentHash, SigningKey, VerifyingKey};
 
 use crate::{
     AccountId, Error, KeyId, UnixTime,
     codec::{Reader, Writer},
     directory::{HubKeyRole, HubKeyring, check_fresh},
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
-    identity::ROOT_KEY_ALGORITHM,
+    identity::{
+        Audience, DeviceState, ROOT_KEY_ALGORITHM, SignedRootKeyChange, VerifiedRootKeyChange,
+    },
     ids::check_not_future,
+    limits::MAX_ROOT_KEY_CHANGES,
     object::{Extension, normalize_extensions, read_extensions, write_extensions},
 };
 
@@ -204,16 +207,165 @@ impl Signed<RootKeyStatement> {
     }
 }
 
-/// The root keys a verifier has pinned, one per account. Section 8.2 of
-/// the specification.
+/// The root keys an account had, in order, and the root key changes
+/// between them: the value of a pin. Section 8.6 of the specification.
 ///
-/// A pin never changes: version 1 has no root key rotation, so a
-/// statement that names another root key for a pinned account is refused
-/// with [`Error::RootKeyChanged`] and the pin stays. The verifier stores
-/// its pins durably.
+/// Its last key is the current one. Each change is signed by the root key
+/// it replaces and by the new one, and names the change before it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootKeyChain {
+    root_key: VerifyingKey,
+    /// Oldest first. The last one leads to `root_key`.
+    changes: Vec<VerifiedRootKeyChange>,
+}
+
+impl RootKeyChain {
+    /// The chain of an account of which the verifier knows only the
+    /// current root key.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::UnsupportedAlgorithm`] if `root_key` is not ML-DSA-87.
+    pub fn new(root_key: &VerifyingKey) -> Result<Self, Error> {
+        if root_key.algorithm() != ROOT_KEY_ALGORITHM {
+            return Err(Error::UnsupportedAlgorithm);
+        }
+        Ok(Self {
+            root_key: root_key.clone(),
+            changes: Vec::new(),
+        })
+    }
+
+    /// Verifies `changes`, root key change envelopes from the oldest on, as
+    /// the ones of `account` that lead to its current root key `root_key`.
+    /// `audience` is that of the hub that recorded them. Steps 3 to 5 of
+    /// section 8.6 of the specification.
+    ///
+    /// The result is worth what `root_key` is worth: it shows that the
+    /// holders of the keys handed the account on, not that the last one is
+    /// the account's.
+    ///
+    /// # Errors
+    ///
+    /// In this order: [`Error::OverLimit`] for more than
+    /// [`MAX_ROOT_KEY_CHANGES`] changes, the error of [`new`](Self::new),
+    /// the errors of [`SignedRootKeyChange::verify`] for each change with
+    /// the old root key it names itself, and [`Error::BrokenChain`] if a
+    /// change does not follow the one before it, a root key appears twice,
+    /// or the last change does not lead to `root_key`.
+    pub fn verify(
+        account: &AccountId,
+        root_key: &VerifyingKey,
+        changes: &[&[u8]],
+        audience: &Audience,
+        now: UnixTime,
+    ) -> Result<Self, Error> {
+        if changes.len() > MAX_ROOT_KEY_CHANGES {
+            return Err(Error::OverLimit);
+        }
+        let mut chain = Self::new(root_key)?;
+        for bytes in changes {
+            let signed = SignedRootKeyChange::from_bytes(bytes)?;
+            let unverified = envelope::read_unverified(&signed)?;
+            let change = signed.verify(unverified.old_root_key(), account, audience, now)?;
+            chain.changes.push(change);
+        }
+        let mut before: Option<&VerifiedRootKeyChange> = None;
+        for change in &chain.changes {
+            let named = change.contents().fields().previous_change;
+            let follows = match before {
+                None => named.is_none(),
+                Some(before) => {
+                    change.contents().old_root_key() == before.contents().new_root_key()
+                        && named == Some(ContentHash::of(before.as_bytes()))
+                }
+            };
+            if !follows {
+                return Err(Error::BrokenChain);
+            }
+            before = Some(change);
+        }
+        let ends_here = before.is_none_or(|last| last.contents().new_root_key() == root_key);
+        let mut seen = BTreeSet::new();
+        if !ends_here || !chain.keys().all(|key| seen.insert(KeyId::of(key))) {
+            return Err(Error::BrokenChain);
+        }
+        Ok(chain)
+    }
+
+    /// The account's current root key.
+    pub fn root_key(&self) -> &VerifyingKey {
+        &self.root_key
+    }
+
+    /// The root key changes, oldest first, to store with the current root
+    /// key.
+    pub fn changes(&self) -> &[VerifiedRootKeyChange] {
+        &self.changes
+    }
+
+    /// Every root key of the chain, oldest first.
+    fn keys(&self) -> impl Iterator<Item = &VerifyingKey> {
+        let replaced = self.changes.iter().map(|c| c.contents().old_root_key());
+        replaced.chain([&self.root_key])
+    }
+
+    /// Whether this chain leads on from `pinned`. Step 6 of section 8.6.
+    fn leads_on_from(&self, pinned: &Self) -> bool {
+        if pinned.changes.is_empty() {
+            self.keys().any(|key| *key == pinned.root_key)
+        } else {
+            self.changes.starts_with(&pinned.changes)
+        }
+    }
+
+    /// The root key with key id `id`, current or replaced, and the changes
+    /// from the one that replaced it on.
+    pub(crate) fn since_key(
+        &self,
+        id: &KeyId,
+    ) -> Option<(&VerifyingKey, &[VerifiedRootKeyChange])> {
+        let (at, key) = self.keys().enumerate().find(|(_, k)| KeyId::of(k) == *id)?;
+        Some((key, self.changes.get(at..)?))
+    }
+}
+
+/// Goes through `changes`, those after the root key `certifier` certified
+/// the device key `device`, up to the first that does not list it as going
+/// on. Gives the only root key whose device revocation counts for the device
+/// key, the one that was current last while it acted, and the change that
+/// ended it, if one did. Section 11.3 of the specification.
+///
+/// # Errors
+///
+/// [`Error::WrongSigner`] if a change does not list the device key.
+pub(crate) fn follow_device<'a>(
+    device: &KeyId,
+    certifier: &'a VerifyingKey,
+    changes: &'a [VerifiedRootKeyChange],
+) -> Result<(&'a VerifyingKey, Option<&'a VerifiedRootKeyChange>), Error> {
+    let mut revoker = certifier;
+    for change in changes {
+        let listed = &change.contents().fields().devices;
+        match listed.iter().find(|(id, _)| id == device) {
+            None => return Err(Error::WrongSigner),
+            Some((_, DeviceState::Ended)) => return Ok((revoker, Some(change))),
+            Some((_, DeviceState::GoesOn)) => revoker = change.contents().new_root_key(),
+        }
+    }
+    Ok((revoker, None))
+}
+
+/// The root keys a verifier has pinned, one [`RootKeyChain`] per account.
+/// Sections 8.2 and 8.6 of the specification.
+///
+/// Only root key changes that lead on from a pin replace it. A statement
+/// that names another root key without them is refused with
+/// [`Error::RootKeyChanged`], and the pin stays. The verifier stores its
+/// pins durably, each with its changes.
 #[derive(Debug, Clone, Default)]
 pub struct RootKeyPins {
-    pins: BTreeMap<AccountId, VerifyingKey>,
+    pins: BTreeMap<AccountId, RootKeyChain>,
 }
 
 impl RootKeyPins {
@@ -222,50 +374,67 @@ impl RootKeyPins {
         Self::default()
     }
 
-    /// Pins `root_key` for `account` without a statement, for a root key
-    /// the verifier knows from elsewhere, such as the account's own device
-    /// that holds it, or a pin it stored earlier.
+    /// Pins `root_key` for `account` without a statement and without
+    /// changes, for a root key the verifier knows from elsewhere, such as
+    /// the account's own device that was given it.
     ///
     /// # Errors
     ///
     /// [`Error::UnsupportedAlgorithm`] if `root_key` is not ML-DSA-87, and
+    /// as for [`insert_chain`](Self::insert_chain).
+    pub fn insert(&mut self, account: AccountId, root_key: &VerifyingKey) -> Result<(), Error> {
+        self.insert_chain(account, RootKeyChain::new(root_key)?)
+    }
+
+    /// Pins `chain` for `account` without a statement, for a pin the
+    /// verifier stored earlier. A pin with the same current root key stays
+    /// as it is.
+    ///
+    /// # Errors
+    ///
     /// [`Error::RootKeyChanged`] if another root key is pinned for
     /// `account`.
-    pub fn insert(&mut self, account: AccountId, root_key: &VerifyingKey) -> Result<(), Error> {
-        if root_key.algorithm() != ROOT_KEY_ALGORITHM {
-            return Err(Error::UnsupportedAlgorithm);
-        }
+    pub fn insert_chain(&mut self, account: AccountId, chain: RootKeyChain) -> Result<(), Error> {
         match self.pins.get(&account) {
-            Some(pinned) if pinned == root_key => Ok(()),
+            Some(pinned) if pinned.root_key == chain.root_key => Ok(()),
             Some(_) => Err(Error::RootKeyChanged),
             None => {
-                self.pins.insert(account, root_key.clone());
+                self.pins.insert(account, chain);
                 Ok(())
             }
         }
     }
 
-    /// Pins the root key that `statement` names for `account`, or checks
-    /// it against the pin. Section 8.2 of the specification.
+    /// Pins the root key that `statement` names for `account`, or follows
+    /// `changes` to it from the pin. Sections 8.2 and 8.6 of the
+    /// specification.
     ///
-    /// `account` is the account the verifier asked about. The statement
-    /// is verified again here against `keyring` at `now`, so a statement
-    /// that was verified and kept before its signer was retired or
-    /// revoked pins nothing afterwards. Only a statement for `account`
-    /// changes a pin: a valid statement for another account, given in
-    /// reply to a lookup for `account`, is refused.
+    /// `account` is the account the verifier asked about, and `changes` are
+    /// the root key change envelopes the hub served with the statement,
+    /// oldest first. The statement is verified again here against `keyring`
+    /// at `now`, so a statement that was verified and kept before its signer
+    /// was retired or revoked pins nothing afterwards. Only a statement for
+    /// `account` changes a pin: a valid statement for another account, given
+    /// in reply to a lookup for `account`, is refused.
+    ///
+    /// A pin without changes whose root key the statement names takes
+    /// `changes` if they verify, and stays without them if they do not.
     ///
     /// # Errors
     ///
     /// In this order: the envelope and payload errors and the errors of
     /// [`SignedRootKeyStatement::verify`] at `now`, then
-    /// [`Error::WrongAccount`] if the statement is for another account
-    /// than `account`, then [`Error::RootKeyChanged`] if another root key
-    /// is pinned for `account`. On an error no pin changes.
+    /// [`Error::WrongAccount`] if the statement is for another account than
+    /// `account`, then [`Error::Expired`] if it names a root key that the
+    /// pinned chain shows as replaced, then [`Error::RootKeyChanged`] if
+    /// another root key is pinned and there are no changes, then the errors
+    /// of [`RootKeyChain::verify`], then [`Error::RootKeyChanged`] if the
+    /// changes do not lead on from the pin. On an error no pin changes.
     pub fn pin(
         &mut self,
         account: &AccountId,
         statement: &SignedRootKeyStatement,
+        changes: &[&[u8]],
         keyring: &HubKeyring,
         now: UnixTime,
     ) -> Result<VerifiedRootKeyStatement, Error> {
@@ -274,12 +443,42 @@ impl RootKeyPins {
         if s.account != *account {
             return Err(Error::WrongAccount);
         }
-        self.insert(s.account, &s.root_key)?;
+        let audience = Audience::of(keyring.root_key());
+        let served = || RootKeyChain::verify(account, &s.root_key, changes, &audience, now);
+        let chain = match self.pins.get(account) {
+            None => served()?,
+            Some(pinned) if pinned.root_key == s.root_key => {
+                if !pinned.changes.is_empty() {
+                    return Ok(verified);
+                }
+                match served() {
+                    Ok(chain) => chain,
+                    Err(_) => return Ok(verified),
+                }
+            }
+            Some(pinned) if pinned.keys().any(|key| *key == s.root_key) => {
+                return Err(Error::Expired);
+            }
+            Some(_) if changes.is_empty() => return Err(Error::RootKeyChanged),
+            Some(pinned) => {
+                let chain = served()?;
+                if !chain.leads_on_from(pinned) {
+                    return Err(Error::RootKeyChanged);
+                }
+                chain
+            }
+        };
+        self.pins.insert(*account, chain);
         Ok(verified)
     }
 
-    /// The pinned root key of `account`.
+    /// The pinned root key of `account`: the current one of its chain.
     pub fn root_key(&self, account: &AccountId) -> Option<&VerifyingKey> {
+        self.chain(account).map(RootKeyChain::root_key)
+    }
+
+    /// The pinned chain of `account`, to store.
+    pub fn chain(&self, account: &AccountId) -> Option<&RootKeyChain> {
         self.pins.get(account)
     }
 }

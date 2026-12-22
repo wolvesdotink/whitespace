@@ -9,14 +9,14 @@ use support::{DAY, NOW};
 use ws_crypto::SigningKey;
 use ws_protocol::comment::{Comment, CommentRecord};
 use ws_protocol::{
-    AccountId, ContentId, Error, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId,
-    StructureType, UnixTime,
+    AccountId, ContentId, Error, Extension, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole,
+    ProviderId, StructureType, UnixTime,
     directory::{
         DirectoryState, HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring, KeyStanding,
-        ProviderEntry, Revocation, RootKeyPins, RootKeyStatement, SignedKeyStanding,
+        ProviderEntry, Revocation, RootKeyChain, RootKeyPins, RootKeyStatement, SignedKeyStanding,
         SignedRootKeyStatement,
     },
-    identity::{DeviceCertificate, DeviceRevocation, SignOut, SignedDeviceCertificate},
+    identity::{Audience, DeviceCertificate, DeviceRevocation, SignOut, SignedDeviceCertificate},
     post::{
         AspectRatio, Block, DirectoryAnswers, ImageBlock, KeyStatus, Post, Publication, Receipts,
         SignedPost, TextBlock,
@@ -775,12 +775,12 @@ fn root_key_pin_on_first_use_then_refuse_a_change() {
     let keyring = base_keyring();
     let statement = |root: &str| root_statement(account(), root, NOW - 60);
     let mut pins = RootKeyPins::new();
-    pins.pin(&account(), &statement("root"), &keyring, t(NOW))
+    pins.pin(&account(), &statement("root"), &[], &keyring, t(NOW))
         .unwrap();
-    pins.pin(&account(), &statement("root"), &keyring, t(NOW))
+    pins.pin(&account(), &statement("root"), &[], &keyring, t(NOW))
         .unwrap();
     assert_eq!(
-        pins.pin(&account(), &statement("other-root"), &keyring, t(NOW))
+        pins.pin(&account(), &statement("other-root"), &[], &keyring, t(NOW))
             .map(|_| ()),
         Err(Error::RootKeyChanged)
     );
@@ -795,6 +795,7 @@ fn root_key_pin_on_first_use_then_refuse_a_change() {
             .pin(
                 &account(),
                 &statement("root"),
+                &[],
                 &keyring,
                 t(NOW - 60 + FRESH)
             )
@@ -804,6 +805,68 @@ fn root_key_pin_on_first_use_then_refuse_a_change() {
     assert_eq!(fresh_pins.root_key(&account()), None);
 }
 
+/// A change can end what a device revocation of the replaced root key proves.
+/// It ends nothing else, and the state is the same after a restart.
+#[test]
+fn a_followed_change_checks_the_evidence_again() {
+    // The hub signed two revocations for new-device. The one that a change
+    // can end is the proof, because the other answer is longer.
+    let padding = [1, 3].map(|kind| Extension::new(kind, &[0; 1024]).unwrap());
+    let signed_out = KeyStanding::new(
+        account(),
+        t(NOW - 50),
+        t(CERTIFIED_AT),
+        device_certificate("new-device"),
+        Some((t(R), sign_out("new-device"))),
+    )
+    .and_then(|answer| answer.with_extensions(padding.to_vec()))
+    .and_then(|answer| answer.sign(&dkey("hub-directory")))
+    .unwrap();
+    let revoked = |device| standing(device, NOW - 60, Some((R, device_revocation(device))));
+    let evidence = [
+        revoked("device"),
+        revoked("other-device"),
+        revoked("new-device"),
+        signed_out.as_bytes().to_vec(),
+    ];
+    let known = |state: &DirectoryState| {
+        ["device", "other-device", "new-device"]
+            .map(|device| state.knows_revocation(&account(), &device_id(device)))
+    };
+    let mut state = state();
+    for answer in &evidence {
+        state.verify_standing(answer, t(NOW)).unwrap();
+    }
+    assert_eq!(known(&state), [true; 3]);
+
+    let devices = [("device", 1), ("other-device", 2), ("new-device", 1)];
+    let change = root_key_change(["root", "second-root"], None, CHANGED, "hub-root", &devices);
+    let statement = root_statement(account(), "second-root", NOW - 60);
+    state
+        .pin(&account(), &statement, &[&change], t(NOW))
+        .unwrap();
+    assert_eq!(known(&state), [false, true, true]);
+    let active = standing("device", NOW - 60, None);
+    let status = |state: &mut DirectoryState| {
+        let resolved = state.resolve([active.as_slice()], t(NOW)).unwrap();
+        resolved.device_key(&device_id("device"))
+    };
+    assert_eq!(status(&mut state), Some((account(), KeyStatus::Active)));
+
+    let stored = state.pins().chain(&account()).unwrap();
+    let changes: Vec<&[u8]> = stored.changes().iter().map(|c| c.as_bytes()).collect();
+    let audience = Audience::of(dkey("hub-root").verifying_key());
+    let chain = RootKeyChain::verify(&account(), stored.root_key(), &changes, &audience, t(NOW));
+    let mut pins = RootKeyPins::new();
+    pins.insert_chain(account(), chain.unwrap()).unwrap();
+    let mut restarted = DirectoryState::new(base_keyring(), pins);
+    for record in state.revocation_evidence() {
+        restarted.restore_revocation(&record, t(NOW)).unwrap();
+    }
+    assert_eq!(known(&restarted), [false, true, true]);
+    assert_eq!(status(&mut restarted), Some((account(), KeyStatus::Active)));
+}
+
 #[test]
 fn a_statement_for_another_account_pins_nothing() {
     let keyring = base_keyring();
@@ -811,14 +874,14 @@ fn a_statement_for_another_account_pins_nothing() {
     let statement = root_statement(other, "other-root", NOW - 60);
     let mut pins = RootKeyPins::new();
     assert_eq!(
-        pins.pin(&account(), &statement, &keyring, t(NOW))
+        pins.pin(&account(), &statement, &[], &keyring, t(NOW))
             .map(|_| ()),
         Err(Error::WrongAccount)
     );
     assert_eq!(pins.root_key(&account()), None);
     assert_eq!(pins.root_key(&other), None);
     // Asked for the other account, the same statement pins it.
-    pins.pin(&other, &statement, &keyring, t(NOW)).unwrap();
+    pins.pin(&other, &statement, &[], &keyring, t(NOW)).unwrap();
     assert_eq!(
         pins.root_key(&other),
         Some(dkey("other-root").verifying_key())
@@ -844,7 +907,7 @@ fn a_statement_verified_before_its_signer_was_revoked_pins_nothing() {
         .unwrap();
     let mut pins = RootKeyPins::new();
     assert_eq!(
-        pins.pin(&account(), &statement, &keyring, t(NOW))
+        pins.pin(&account(), &statement, &[], &keyring, t(NOW))
             .map(|_| ()),
         Err(Error::WrongSigner)
     );
@@ -1900,7 +1963,7 @@ fn the_state_refuses_a_clock_that_went_back() {
     );
     let statement = root_statement(account(), "root", NOW - 60);
     assert_eq!(
-        state.pin(&account(), &statement, t(NOW)).map(|_| ()),
+        state.pin(&account(), &statement, &[], t(NOW)).map(|_| ()),
         Err(Error::ClockWentBack)
     );
     // The same after a restart with the stored floor.
