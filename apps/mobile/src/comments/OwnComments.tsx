@@ -3,14 +3,14 @@ import { excerptOf, Notice, Panel, PillButton, Text, useTheme } from "@whitespac
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
-import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
+import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useLinkTo } from "../navigation/useLinkTo";
-import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { PostMenu } from "../profile/PostMenu";
 import type { AccountApi, OwnComments as Own, OwnComment } from "../session/controller";
 import type { Problem } from "../session/problems";
+import { type ActionResult, CommentAction } from "./CommentAction";
 
 /** The account's own comments under a post that are not published, as the hub last listed them. */
 export type OwnCommentsState =
@@ -35,9 +35,9 @@ const REASONS: Record<NonNullable<OwnComment["reason"]>, MessageId> = {
   sexual_remark: "comments.reason.sexual_remark",
 };
 
-/** The start of a comment's text, for a screen reader name. */
-function commentLabel(text: string): string {
-  return excerptOf(text.replace(/\s+/g, " "), 40);
+/** The start of a comment's text, for the names of its buttons. */
+function namedBy(comment: OwnComment) {
+  return { text: isolate(excerptOf(comment.text.replace(/\s+/g, " "), 40)) };
 }
 
 /** Whether an own comment offers the appeal: held or sent back, and never appealed. */
@@ -50,26 +50,16 @@ export function canReplace(comment: OwnComment): boolean {
   return comment.state === "rephrase" || comment.state === "unreviewable";
 }
 
-/** Whether a refusal allows another try (a transient failure, not a permanent one). */
-function canRetry(problem: Problem): boolean {
-  return (
-    problem.kind !== "appeal_gone" &&
-    problem.kind !== "account_deleted" &&
-    problem.kind !== "device_not_accepted"
-  );
-}
-
 /**
  * The own comments under `post` that are not published. The screen owns
  * them for as long as it is open: read when it opens and by `reload`, as
  * after a send; `remove` takes out one the hub deleted, also from the
  * answer of every read, so a read that was under way does not bring it
  * back. An answer to a read that a newer read replaced is dropped.
- * `mark` sets a field on one comment without a read, so the screen can
- * show an accepted appeal before the read returns. `tryReload` reads
- * again but keeps the list as it was if the read fails; it resolves with
- * the comments it read, or `null` when the read failed or a newer read
- * replaced it.
+ * `markAppealed` shows an accepted appeal before a read returns.
+ * `tryReload` reads again but keeps the list as it was if the read fails;
+ * it resolves with the comments it read, or `null` when the read failed or
+ * a newer read replaced it.
  */
 export function useOwnComments(api: AccountApi, post: string, signal: AbortSignal) {
   const [state, setState] = useState<OwnCommentsState>({ kind: "loading" });
@@ -106,116 +96,25 @@ export function useOwnComments(api: AccountApi, post: string, signal: AbortSigna
         : current,
     );
   }, []);
-  const mark = useCallback((id: string, appeal: OwnComment["appeal"]) => {
+  const markAppealed = useCallback((id: string) => {
     setState((current) =>
       current.kind === "ready"
         ? {
             ...current,
-            comments: current.comments.map((c) => (c.id === id ? { ...c, appeal } : c)),
+            comments: current.comments.map((c) => (c.id === id ? { ...c, appeal: "open" } : c)),
           }
         : current,
     );
   }, []);
-  return { state, reload, tryReload, remove, mark };
-}
-
-/**
- * The appeal control for one own comment: a button that asks first, sends
- * to the hub, and shows the result. Unlike `CommentAction`, the
- * confirmation says what still works for this comment, permanent refusals
- * offer no retry, and the screen handles the announcement and focus.
- */
-function AppealControl({
-  commentId,
-  label,
-  canReplace,
-  onAppeal,
-}: {
-  commentId: string;
-  label: string;
-  canReplace: boolean;
-  onAppeal: (id: string) => Promise<{ ok: true } | { ok: false; problem: Problem }>;
-}) {
-  const intl = useIntl();
-  const { confirming, ask, cancel, trigger } = useConfirmation();
-  const [state, setState] = useState<
-    { kind: "idle" } | { kind: "running" } | { kind: "failed"; problem: Problem }
-  >({ kind: "idle" });
-  const retry = useRef<FocusTarget>(null);
-  const notice = useRef<FocusTarget>(null);
-  const failed = state.kind === "failed";
-  useEffect(() => {
-    if (!failed) return;
-    if (canRetry(state.problem)) refocus(retry.current);
-    else refocus(notice.current);
-  }, [failed, state]);
-  const act = async () => {
-    setState({ kind: "running" });
-    const result = await onAppeal(commentId);
-    if (!result.ok) setState({ kind: "failed", problem: result.problem });
-  };
-  if (state.kind === "failed") {
-    const retriable = canRetry(state.problem);
-    return (
-      <View
-        ref={retriable ? undefined : notice}
-        tabIndex={retriable ? undefined : -1}
-        style={{ width: "100%" }}
-      >
-        <ProblemNotice
-          testID="appeal-problem"
-          problem={state.problem}
-          {...(retriable && {
-            action: {
-              label: intl.formatMessage({ id: "common.tryAgain" }),
-              onPress: () => void act(),
-              ref: retry,
-            },
-          })}
-        />
-      </View>
-    );
-  }
-  if (confirming) {
-    return (
-      <View style={{ width: "100%" }}>
-        <Confirm
-          question={intl.formatMessage({
-            id: canReplace ? "comments.appealConfirmReplace" : "comments.appealConfirmDelete",
-          })}
-          confirmLabel={intl.formatMessage({ id: "comments.appeal" })}
-          cancelLabel={intl.formatMessage({ id: "common.cancel" })}
-          onConfirm={() => void act()}
-          onCancel={cancel}
-          busy={state.kind === "running"}
-        />
-      </View>
-    );
-  }
-  return (
-    <PillButton
-      ref={trigger}
-      testID="appeal-comment"
-      label={intl.formatMessage({ id: "comments.appeal" })}
-      {...(label !== "" && {
-        name: intl.formatMessage({ id: "comments.appealName" }, { text: isolate(label) }),
-      })}
-      disabled={state.kind === "running"}
-      onPress={ask}
-    />
-  );
+  return { state, reload, tryReload, remove, markAppealed };
 }
 
 /**
  * The own comments that others do not see, under a heading, each with its
- * state in words and, for one sent back or held, the reason's sentence.
- * Each has the menu that deletes it. A comment in the state `rephrase` or
- * `unreviewable` offers a control beside its menu to write it in other
- * words or send it again; the comment being replaced shows a sentence in
- * place of that control. A comment in the state `held` or `rephrase`
- * without an appeal offers a control to ask a person to look again. When
+ * state and reason in words, its text, the menu that deletes it, and what
+ * its state allows: to replace it, or to ask a person to look again. When
  * the hub listed own comments that did not open on this device, a sentence
- * says so, without a number.
+ * says so, without a number. Drawn again only when its props change.
  */
 export const OwnComments = memo(function OwnComments({
   state,
@@ -230,8 +129,8 @@ export const OwnComments = memo(function OwnComments({
 }: {
   state: OwnCommentsState;
   retry: () => void;
-  onDelete: (id: string) => Promise<{ ok: true } | { ok: false; problem: Problem }>;
-  onAppeal: (id: string) => Promise<{ ok: true } | { ok: false; problem: Problem }>;
+  onDelete: (id: string) => Promise<ActionResult>;
+  onAppeal: (id: string) => Promise<ActionResult>;
   onReplace: (comment: OwnComment) => void;
   /** The id of the comment being replaced. */
   replacing: string | null;
@@ -272,6 +171,10 @@ export const OwnComments = memo(function OwnComments({
           {state.comments.map((comment) => {
             const isReplacing = replacing === comment.id;
             const offersReplace = canWrite && !isReplacing && canReplace(comment);
+            const replaceWords =
+              comment.state === "rephrase"
+                ? NAMED_LABELS.rephraseComment
+                : NAMED_LABELS.resendComment;
             return (
               <Panel key={comment.id} gap="sm" testID="own-comment">
                 <View
@@ -297,30 +200,23 @@ export const OwnComments = memo(function OwnComments({
                   {offersReplace && (
                     <PillButton
                       testID="replace-comment"
-                      label={intl.formatMessage({
-                        id: comment.state === "rephrase" ? "comments.rephrase" : "comments.resend",
-                      })}
-                      {...(commentLabel(comment.text) !== "" && {
-                        name: intl.formatMessage(
-                          {
-                            id:
-                              comment.state === "rephrase"
-                                ? "comments.rephraseName"
-                                : "comments.resendName",
-                          },
-                          { text: isolate(commentLabel(comment.text)) },
-                        ),
-                      })}
+                      label={intl.formatMessage({ id: replaceWords.label })}
+                      name={intl.formatMessage({ id: replaceWords.name }, namedBy(comment))}
                       disabled={sending}
                       onPress={() => onReplace(comment)}
                     />
                   )}
                   {canAppeal(comment) && (
-                    <AppealControl
-                      commentId={comment.id}
-                      label={commentLabel(comment.text)}
-                      canReplace={comment.state === "rephrase" && canWrite}
-                      onAppeal={onAppeal}
+                    <CommentAction
+                      testID="appeal-comment"
+                      labels={NAMED_LABELS.appealComment}
+                      values={namedBy(comment)}
+                      question={
+                        canWrite && comment.state === "rephrase"
+                          ? "comments.appealConfirmReplace"
+                          : "comments.appealConfirmDelete"
+                      }
+                      run={() => onAppeal(comment.id)}
                     />
                   )}
                   <PostMenu subject="comment" onDelete={() => onDelete(comment.id)} />

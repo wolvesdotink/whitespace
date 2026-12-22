@@ -4,21 +4,21 @@ import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
-import { type FocusTarget, focus, refocus } from "../components/focus";
-import { ProblemNotice } from "../components/ProblemNotice";
+import { type FocusTarget, focus } from "../components/focus";
+import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { listMore, listStatus } from "../page/lists";
 import { BylineView, Timeline, type TimelineStatus } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
-import { hiddenCommentsHref, pageHref } from "../people/routes";
+import { pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { PostMenu } from "../profile/PostMenu";
 import { ReportLink } from "../report/ReportLink";
 import type { AccountApi, CommentsPage, Outcome, PostComment } from "../session/controller";
-import type { Problem } from "../session/problems";
 import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
+import { AuthorControls } from "./AuthorControls";
 import { CommentAction } from "./CommentAction";
 import { CommentWriter, useCommentMode } from "./CommentWriter";
 import {
@@ -168,33 +168,18 @@ export function useCommentRows(entries: readonly Entry[], action: RowAction) {
 }
 
 /**
- * Where the author's switch stands. `failed` holds what the request asked
- * for, so "Try again" asks for the same.
- */
-type Switching =
-  | { readonly kind: "idle" | "running" | "done" | "gone" }
-  | { readonly kind: "failed"; readonly problem: Problem; readonly closed: boolean };
-
-/**
  * The published comments under one post, oldest first as the hub orders
  * them, in pages. Each shows only once the client core verified it, so the
  * hub cannot put words in a writer's mouth; a comment that fails is left
  * out, and the screen says that some were. Leaving the screen stops what it
  * reads.
  *
- * Above the list, the account writes a comment, and sees its own comments
- * under the post that others do not see, with what became of each. It can
- * delete each of its own comments, published or not, after a question, as
- * it deletes a post: focus then goes to the start of the list, and the
- * announcements say that the comment is deleted. A comment in `rephrase`
- * or `unreviewable` offers a control to write it in other words or send it
- * again: pressing it enters replacing mode and puts its text into an empty
- * field.
- *
- * For the post's `author`, when it is this account, each comment of
- * another account offers "Hide" beside "Report", after a question, with
- * the same focus and announcement as a deletion; and a link leads to the
- * comments it hid.
+ * Above the list, the account writes a comment (`CommentWriter`) and sees
+ * its own comments that others do not (`OwnComments`). For the post's
+ * `author`, when it is this account, each comment of another account
+ * offers "Hide" beside "Report", and `AuthorControls` stands above. After
+ * an action that takes a comment or its control off the screen, focus goes
+ * to the start of the list and the announcements say what happened.
  */
 export function CommentsScreen({
   api,
@@ -207,7 +192,6 @@ export function CommentsScreen({
 }) {
   const intl = useIntl();
   const theme = useTheme();
-  const linkTo = useLinkTo();
   const leave = useLeave();
   const { announcer } = storesFor(api);
   const [stop] = useState(() => new AbortController());
@@ -247,7 +231,7 @@ export function CommentsScreen({
     }
   }, [sendProblem, list]);
 
-  const { remove, mark, reload, tryReload } = own;
+  const { remove, markAppealed, reload, tryReload } = own;
   const { replacing, endReplace } = mode;
   const deleteComment = useCallback(
     async (id: string) => {
@@ -267,7 +251,7 @@ export function CommentsScreen({
     async (id: string) => {
       const answer = await api.appealComment(id);
       if (answer.ok) {
-        mark(id, "open");
+        markAppealed(id);
         announcer.say("comments.appealOpen");
         focus(start.current);
         void tryReload();
@@ -284,38 +268,11 @@ export function CommentsScreen({
       announcer.say("comments.appealGone");
       return { ok: true } as const;
     },
-    [api, mark, tryReload, announcer],
+    [api, markAppealed, tryReload, announcer],
   );
   const authored = author === api.account;
 
-  const [switching, setSwitching] = useState<Switching>({ kind: "idle" });
-  const toggle = useRef<FocusTarget>(null);
-  // The browser drops the focus of a disabled button, and that of "Try
-  // again" when its notice leaves: it goes back to the switch.
-  useEffect(() => {
-    if (switching.kind !== "idle" && switching.kind !== "running") refocus(toggle.current);
-  }, [switching]);
-  const setClosed = useCallback(
-    async (next: boolean) => {
-      setSwitching({ kind: "running" });
-      const answer = await api.setCommentsClosed(post, next);
-      if (stop.signal.aborted) return;
-      if (!answer.ok) {
-        setSwitching({ kind: "failed", problem: answer.problem, closed: next });
-        return;
-      }
-      setSwitching({ kind: answer.value });
-      if (answer.value === "gone") return;
-      list.setMeta({ closed: next });
-      announcer.say(next ? "comments.turnedOff" : "comments.turnedOn");
-    },
-    [api, post, stop.signal, list, announcer],
-  );
-  // A request whose answer was lost may have reached the hub: once the
-  // list says what it asked for, nothing is left to try again.
-  const failedSwitch =
-    switching.kind === "failed" && switching.closed !== closed ? switching : null;
-
+  const setClosed = useCallback((next: boolean) => list.setMeta({ closed: next }), [list]);
   const hideComment = useCallback(
     async (id: string) => {
       const answer = await api.setCommentHidden(id, true);
@@ -340,7 +297,7 @@ export function CommentsScreen({
             {authored && (
               <CommentAction
                 labels={NAMED_LABELS.hideComment}
-                writer={writer}
+                values={{ name: isolate(writer) }}
                 question="comments.hideConfirm"
                 run={() => hideComment(comment.id)}
               />
@@ -386,38 +343,12 @@ export function CommentsScreen({
               {title}
             </Text>
             {authored && !gone && (
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-                <PillButton
-                  testID="hidden-comments-link"
-                  label={intl.formatMessage({ id: "comments.hiddenTitle" })}
-                  {...linkTo(hiddenCommentsHref(post))}
-                />
-                <PillButton
-                  ref={toggle}
-                  testID="toggle-closed"
-                  label={intl.formatMessage({
-                    id: closed ? "comments.turnOn" : "comments.turnOff",
-                  })}
-                  active={closed}
-                  disabled={switching.kind === "running"}
-                  onPress={() => void setClosed(!closed)}
-                />
-              </View>
-            )}
-            {failedSwitch !== null && (
-              <ProblemNotice
-                testID="toggle-problem"
-                problem={failedSwitch.problem}
-                action={{
-                  label: intl.formatMessage({ id: "common.tryAgain" }),
-                  onPress: () => void setClosed(failedSwitch.closed),
-                }}
-              />
-            )}
-            {switching.kind === "gone" && (
-              <Notice
-                testID="toggle-problem"
-                text={intl.formatMessage({ id: "comments.hiddenPostGone" })}
+              <AuthorControls
+                api={api}
+                post={post}
+                closed={closed}
+                onClosed={setClosed}
+                signal={stop.signal}
               />
             )}
             {closed && !gone && (
