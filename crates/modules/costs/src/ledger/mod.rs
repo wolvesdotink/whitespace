@@ -22,6 +22,7 @@
 //! operator's file of manual entries, [`ManualFile`].
 
 mod manual;
+mod new_entry;
 pub(crate) mod plan;
 pub(crate) mod store;
 pub(crate) mod totals;
@@ -33,6 +34,7 @@ use std::pin::Pin;
 use time::Date;
 
 pub use manual::{MAX_FILE_BYTES, ManualFile};
+pub(crate) use new_entry::NewEntry;
 
 /// The largest amount of one entry, in minor units, either way: 10^12, ten
 /// billion units of the currency. It keeps every sum of the ledger far

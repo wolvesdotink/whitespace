@@ -106,16 +106,11 @@ export function caseOutcomesFor(startedBy: string, kind: string | null = null): 
   return [];
 }
 
-/** Whether `outcome` is an appeal outcome, which takes only an explanation. */
-function isAppealOutcome(outcome: string): boolean {
-  return outcome === "appeal_upheld" || outcome === "appeal_rejected";
-}
-
 /** The hint that says what an appeal outcome does, as a message id, or `null` for a report outcome. */
 export function outcomeHintOf(outcome: Outcome): AdminMessageId | null {
-  if (outcome === "appeal_upheld") return "decide.outcome_appeal_upheld_hint";
-  if (outcome === "appeal_rejected") return "decide.outcome_appeal_rejected_hint";
-  return null;
+  return outcome === "appeal_upheld" || outcome === "appeal_rejected"
+    ? `decide.outcome_${outcome}_hint`
+    : null;
 }
 
 /**
@@ -140,8 +135,7 @@ export function bodyOf(
   if (outcome === "removed" && ground === "guideline" && rule === null) fields.push("rule");
   if (!explanationFits(explanation)) fields.push("explanation");
   if (fields.length > 0 || outcome === null) return { ok: false, fields };
-  if (isAppealOutcome(outcome)) return { ok: true, body: { outcome, explanation } };
-  if (outcome === "no_action") return { ok: true, body: { outcome, explanation } };
+  if (outcome !== "removed") return { ok: true, body: { outcome, explanation } };
   if (ground === "illegal") {
     const delist = kind === "post" ? { delist_media: draft.delist } : {};
     return { ok: true, body: { outcome, ground, law, ...delist, explanation } };
@@ -172,31 +166,18 @@ export type Format = (id: AdminMessageId, values?: Record<string, string | numbe
 
 /** What the question before the decision on content of `kind` says: the decision in words, then that it is final. */
 export function questionOf(t: Format, body: NewDecision, kind: Kind): string {
-  const { outcome } = body;
-  let decision: string;
-  if (outcome === "appeal_upheld") {
-    decision = t("decide.question_appeal_upheld", { kind });
-  } else if (outcome === "appeal_rejected") {
-    decision = t("decide.question_appeal_rejected", { kind });
-  } else if (outcome === "no_action") {
-    decision = t("decide.question_no_action", { kind });
-  } else if (body.ground === "guideline") {
-    decision = t("decide.question_guideline", {
-      kind,
-      rule: t(`category.${body.rule ?? "other"}`),
-    });
-  } else {
-    decision = t(
-      body.delist_media === true ? "decide.question_delist" : "decide.question_illegal",
-      {
-        kind,
-      },
-    );
-  }
+  const decision =
+    body.outcome !== "removed"
+      ? t(`decide.question_${body.outcome}`, { kind })
+      : body.ground === "guideline"
+        ? t("decide.question_guideline", { kind, rule: t(`category.${body.rule ?? "other"}`) })
+        : t(body.delist_media === true ? "decide.question_delist" : "decide.question_illegal", {
+            kind,
+          });
   return `${decision} ${t("decide.question_once")}`;
 }
 
-/** What the hub's answer to a decision means for its form, whose fields are `F`. */
+/** What the hub's answer means for a form that sends once, whose fields are `F`. */
 export type Sent<F> =
   /** No answer, or one that is not the hub's: the hub may hold the decision, so a retry sends the same body. */
   | { readonly kind: "lost" }

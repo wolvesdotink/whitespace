@@ -244,8 +244,22 @@ async fn day(tx: &mut Transaction<'static, Postgres>) -> Result<Date, Failure> {
     .await?)
 }
 
-/// Checks and stores entries on a transaction that already holds the
-/// ledger's lock. The caller commits.
+/// A transaction at `READ COMMITTED` that holds the ledger's lock.
+pub(crate) async fn begin_take_in(
+    pool: &PgPool,
+) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("LOCK TABLE costs.ledger_entries IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+/// Checks and stores entries on a transaction of [`begin_take_in`]. The
+/// caller commits.
 pub(crate) async fn take_in_on(
     tx: &mut Transaction<'static, Postgres>,
     source_kind: Source,
@@ -282,13 +296,7 @@ pub(crate) async fn take_in(
     source: &dyn CostSource,
 ) -> Result<TakenIn, TakeInError> {
     let entries = source.entries().await.map_err(TakeInError::Refused)?;
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("LOCK TABLE costs.ledger_entries IN SHARE ROW EXCLUSIVE MODE")
-        .execute(&mut *tx)
-        .await?;
+    let mut tx = begin_take_in(pool).await?;
     let result = take_in_on(&mut tx, source.source(), &entries).await?;
     tx.commit().await?;
     Ok(result)

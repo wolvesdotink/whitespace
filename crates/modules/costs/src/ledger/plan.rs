@@ -75,10 +75,6 @@ pub(crate) struct Plan {
     pub(crate) already: usize,
 }
 
-fn refusal(kind: RefusalKind, place: &str, reason: String) -> Refusal {
-    Refusal::of(kind, place, reason)
-}
-
 /// What a take-in reads of the ledger for one source: not every entry, only
 /// what the rules look at.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -136,7 +132,7 @@ pub(crate) fn plan(
     for sourced in entries {
         let entry = &sourced.entry;
         if entry.currency() != currency {
-            refusals.push(refusal(
+            refusals.push(Refusal::of(
                 RefusalKind::WrongCurrency,
                 &sourced.place,
                 format!(
@@ -155,7 +151,7 @@ pub(crate) fn plan(
             }
             btree_map::Entry::Occupied(first) => {
                 if first.get().entry != *entry {
-                    refusals.push(refusal(
+                    refusals.push(Refusal::of(
                         RefusalKind::DuplicateId,
                         &sourced.place,
                         format!(
@@ -183,7 +179,7 @@ pub(crate) fn plan(
                 amount,
             } => {
                 if *month > current {
-                    refusals.push(refusal(
+                    refusals.push(Refusal::of(
                         RefusalKind::FutureMonth,
                         &sourced.place,
                         format!(
@@ -211,7 +207,7 @@ pub(crate) fn plan(
                     });
                 match target {
                     None => {
-                        refusals.push(refusal(
+                        refusals.push(Refusal::of(
                             RefusalKind::UnknownCorrects,
                             &sourced.place,
                             format!(
@@ -223,7 +219,7 @@ pub(crate) fn plan(
                         continue;
                     }
                     Some((_, _, true)) => {
-                        refusals.push(refusal(
+                        refusals.push(Refusal::of(
                             RefusalKind::CorrectsCorrection,
                             &sourced.place,
                             format!(
@@ -247,7 +243,7 @@ pub(crate) fn plan(
         };
         match stored_by_id.get(entry.id()) {
             Some(existing) if existing.same_as(&booked) => already += 1,
-            Some(_) => refusals.push(refusal(
+            Some(_) => refusals.push(Refusal::of(
                 RefusalKind::Conflict,
                 &sourced.place,
                 format!(
@@ -277,7 +273,7 @@ pub(crate) fn plan(
         };
         let sum = sums.get(target).copied().unwrap_or_default();
         if sum < 0 {
-            refusals.push(refusal(
+            refusals.push(Refusal::of(
                 RefusalKind::SumBelowZero,
                 &sourced.place,
                 format!(

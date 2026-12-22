@@ -172,13 +172,7 @@ pub async fn platform_totals(
 ) -> Result<Vec<(Date, UsageKind, u128)>, sqlx::Error> {
     store::platform_days(pool, from, to)
         .await
-        .map_err(|failure| match failure {
-            error::Failure::Database(err) => err,
-            error::Failure::Internal(what) => sqlx::Error::Protocol(what.to_owned()),
-            error::Failure::Refused { detail, .. } => sqlx::Error::Protocol(detail.to_owned()),
-            error::Failure::RefusedEntry { detail, .. } => sqlx::Error::Protocol(detail),
-            error::Failure::Problem(_) => sqlx::Error::Protocol("a problem".to_owned()),
-        })
+        .map_err(sqlx::Error::from)
 }
 
 /// Takes in the entries of `source`, all of them or none: the ledger keeps
@@ -210,11 +204,5 @@ pub async fn close_month(
 ) -> Result<Closing, sqlx::Error> {
     ledger::store::close_month(pool, counter, ws_core::day_of(now))
         .await
-        .map_err(|failure| match failure {
-            error::Failure::Database(err) => err,
-            error::Failure::Internal(what) => sqlx::Error::Protocol(what.to_owned()),
-            error::Failure::Refused { detail, .. } => sqlx::Error::Protocol(detail.to_owned()),
-            error::Failure::RefusedEntry { detail, .. } => sqlx::Error::Protocol(detail),
-            error::Failure::Problem(_) => sqlx::Error::Protocol("a problem".to_owned()),
-        })
+        .map_err(sqlx::Error::from)
 }

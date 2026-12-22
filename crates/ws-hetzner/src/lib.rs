@@ -11,8 +11,8 @@
 //! One `GET {base}/servers?sort=id:asc&page={n}&per_page=50` or
 //! `GET {base}/volumes?sort=id:asc&page={n}&per_page=50` per page,
 //! one `POST {base}/servers/{id}/actions/reboot` without a body, or one
-//! `GET {base}/actions/{id}`, on a new connection, with the [`Token`] in the `Authorization` header and nothing
-//! else of ours. The client follows no redirect, so the token reaches only
+//! `GET {base}/actions/{id}`, on a new connection, with the [`Token`] in
+//! the `Authorization` header and nothing else of ours. The client follows no redirect, so the token reaches only
 //! the host of the base it was built with. With an `https` base it speaks
 //! TLS 1.3 only, checks the certificate against the system's roots, and
 //! offers the hybrid key exchange X25519MLKEM768 first. The provider's
@@ -53,11 +53,13 @@
     )
 )]
 
-use std::collections::BTreeMap;
+mod model;
+mod wire;
+
 use std::fmt;
 use std::num::NonZeroU64;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Limited};
@@ -65,13 +67,16 @@ use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, Request, Uri};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
-use serde::Deserialize;
 use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
+
+pub use crate::model::{
+    Action, ActionStatus, Location, Reboot, Server, ServerType, Status, Volume, VolumeStatus,
+};
+use crate::wire::{Paged, refusal};
 
 /// The Cloud API that [`Hetzner::new`] asks.
 pub const API: &str = "https://api.hetzner.cloud/v1";
@@ -95,7 +100,7 @@ pub const MAX_ACTION_LEN: usize = 64 * 1024;
 /// API reference names, such as `action_failed`, take under 30 bytes.
 pub const MAX_CODE_LEN: usize = 64;
 
-/// Servers per page: the most the API allows (`per_page`, at most 50).
+/// Servers or volumes per page: the most the API allows (`per_page`, at most 50).
 const PER_PAGE: u32 = 50;
 
 /// The time limit on the TCP connection, and again on the TLS handshake.
@@ -106,15 +111,6 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// reboot: an operator waits on a screen for the answer, and gets an error
 /// instead.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// Bounds far above any cloud server type Hetzner sells, which has tens of
-/// cores and hundreds of GB. A value past one is a broken answer.
-const MAX_CORES: u16 = 1024;
-const MAX_MEMORY_GB: f64 = 65_536.0;
-const MAX_DISK_GB: u32 = 1_000_000;
-
-/// Far above the largest volume the provider sells (10 TB = 10240 GB).
-const MAX_VOLUME_SIZE_GB: u32 = 1_000_000;
 
 /// The API token of a Hetzner Cloud project. It never prints: its `Debug`
 /// says `Token(<redacted>)`, and it has no `Display`.
@@ -226,151 +222,6 @@ pub enum Error {
     UnexpectedStatus(u16),
 }
 
-/// What runs at the provider, as the operators' first view needs it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Server {
-    /// The provider's id of the server.
-    pub id: NonZeroU64,
-    /// Its name, unique in the project.
-    pub name: String,
-    /// What it is doing.
-    pub status: Status,
-    /// Its type, which says what it has.
-    pub server_type: ServerType,
-    /// Where it runs.
-    pub location: Location,
-    /// When it was created.
-    pub created: OffsetDateTime,
-    /// Its labels. `infra/servers.tf` sets `service` and `role`. Keys and
-    /// values are text from strangers, bounded only by [`MAX_PAGE_LEN`]:
-    /// the screen that shows them escapes and shortens them.
-    pub labels: BTreeMap<String, String>,
-}
-
-/// An action the provider accepted. It runs on after the answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Action {
-    /// The provider's id of the action.
-    pub id: NonZeroU64,
-    /// How far it got when the provider answered.
-    pub status: ActionStatus,
-}
-
-/// A reboot of one server, read again by its action's id.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Reboot {
-    /// The server it reboots.
-    pub server: NonZeroU64,
-    /// How far it got.
-    pub status: ActionStatus,
-    /// For an action that ended in [`ActionStatus::Error`], the provider's
-    /// fixed code for machines, such as `action_failed`, if it is 1 to
-    /// [`MAX_CODE_LEN`] bytes of `a` to `z`, `0` to `9` and `_`. The
-    /// provider's message for humans is not read.
-    pub error_code: Option<String>,
-}
-
-/// The status of an action, by the API's list, and one for a status this
-/// version does not know.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActionStatus {
-    /// `running`.
-    Running,
-    /// `success`.
-    Success,
-    /// `error`.
-    Error,
-    /// A status the API reference did not list when this version was made.
-    Unrecognised,
-}
-
-/// The status of a server, by the API's list, and one for a status this
-/// version does not know.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
-    /// `running`.
-    Running,
-    /// `initializing`.
-    Initializing,
-    /// `starting`.
-    Starting,
-    /// `stopping`.
-    Stopping,
-    /// `off`.
-    Off,
-    /// `deleting`.
-    Deleting,
-    /// `migrating`.
-    Migrating,
-    /// `rebuilding`.
-    Rebuilding,
-    /// `unknown`: the provider does not know.
-    Unknown,
-    /// A status the API reference did not list when this version was made.
-    Unrecognised,
-}
-
-/// A server type and what a server of it has.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ServerType {
-    /// Its name, such as `cpx22`.
-    pub name: String,
-    /// CPU cores.
-    pub cores: u16,
-    /// Memory in GB, as the API gives it: a number that need not be whole.
-    pub memory_gb: f64,
-    /// Disk in GB.
-    pub disk_gb: u32,
-}
-
-/// A location of the provider.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Location {
-    /// Its name, such as `fsn1`.
-    pub name: String,
-    /// Its country, as an ISO 3166-1 alpha-2 code.
-    pub country: String,
-}
-
-/// A volume of the project, as an operator needs it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Volume {
-    /// The provider's id of the volume.
-    pub id: NonZeroU64,
-    /// Its name, unique in the project.
-    pub name: String,
-    /// What it is doing.
-    pub status: VolumeStatus,
-    /// Size in GB.
-    pub size_gb: u32,
-    /// Where it is.
-    pub location: Location,
-    /// When it was created.
-    pub created: OffsetDateTime,
-    /// The server it is attached to, if it is attached to one. Read from
-    /// `assignee` where the type is `server`. An assignee of another type
-    /// is treated as not attached: the volume is attached to a resource
-    /// the code does not model. The deprecated `server` field is not read.
-    pub server: Option<NonZeroU64>,
-    /// Whether the provider refuses to delete it.
-    pub protection_delete: bool,
-    /// Its labels. `infra/servers.tf` sets `service` and `role` on the
-    /// volume it declares.
-    pub labels: BTreeMap<String, String>,
-}
-
-/// The status of a volume, by the API's list, and one for a status this
-/// version does not know.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VolumeStatus {
-    /// `available`.
-    Available,
-    /// `creating`.
-    Creating,
-    /// A status the API reference did not list when this version was made.
-    Unrecognised,
-}
-
 /// Reads the servers and volumes of one project, reboots a server, and
 /// reads a reboot again.
 pub struct Hetzner {
@@ -466,50 +317,39 @@ impl Hetzner {
     /// An [`Error`] if any page fails or the pages do not fit together; no
     /// part of a list is returned.
     pub async fn servers(&self) -> Result<Vec<Server>, Error> {
-        let prefix = &self.prefix;
-        self.paged(
-            |page| format!("{prefix}/servers?sort=id:asc&page={page}&per_page={PER_PAGE}"),
-            parse_servers_page,
-            |s| s.id,
-        )
-        .await
+        self.paged("servers", wire::parse_servers_page, |s| s.id)
+            .await
     }
 
     /// The volumes of the project, by rising id, page by page.
     ///
-    /// The paging care is the same as for [`Hetzner::servers`]: ids rise
-    /// across pages, the total stays the same, and a list that fails
-    /// either check is [`Error::Changed`].
+    /// The pages are checked as for [`Hetzner::servers`], with the same gaps.
     ///
     /// # Errors
     ///
     /// An [`Error`] if any page fails or the pages do not fit together; no
     /// part of a list is returned.
     pub async fn volumes(&self) -> Result<Vec<Volume>, Error> {
-        let prefix = &self.prefix;
-        self.paged(
-            |page| format!("{prefix}/volumes?sort=id:asc&page={page}&per_page={PER_PAGE}"),
-            parse_volumes_page,
-            |v| v.id,
-        )
-        .await
+        self.paged("volumes", wire::parse_volumes_page, |v| v.id)
+            .await
     }
 
-    /// Pages through one list, checking that ids rise across pages and
-    /// that every page that gives `total_entries` gives the same number.
-    /// Both [`Hetzner::servers`] and [`Hetzner::volumes`] go through here.
+    /// The whole `list`, with the checks [`Hetzner::servers`] describes.
     async fn paged<T>(
         &self,
-        make_path: impl Fn(u32) -> String,
-        parse: impl Fn(&[u8], u32) -> Result<Paged<T>, Error>,
-        id_of: impl Fn(&T) -> NonZeroU64,
+        list: &str,
+        parse: fn(&[u8], u32) -> Result<Paged<T>, Error>,
+        id_of: fn(&T) -> NonZeroU64,
     ) -> Result<Vec<T>, Error> {
-        let pages = async {
+        in_time(async {
             let mut items: Vec<T> = Vec::new();
             let mut total = None;
             let mut page = 1;
             loop {
-                let path = make_path(page);
+                let path = format!(
+                    "{}/{list}?sort=id:asc&page={page}&per_page={PER_PAGE}",
+                    self.prefix
+                );
                 let (status, headers, body) = self.call(Method::GET, &path, MAX_PAGE_LEN).await?;
                 let found = match status {
                     200 => parse(&body, page)?,
@@ -536,10 +376,8 @@ impl Hetzner {
                     Some(next) => page = next,
                 }
             }
-        };
-        timeout(CALL_TIMEOUT, pages)
-            .await
-            .unwrap_or(Err(Error::TimedOut))
+        })
+        .await
     }
 
     /// Asks the provider to reboot `server` gracefully: an ACPI request
@@ -555,18 +393,16 @@ impl Hetzner {
     /// accept it.
     pub async fn reboot(&self, server: NonZeroU64) -> Result<Action, Error> {
         let path = format!("{}/servers/{server}/actions/reboot", self.prefix);
-        let call = async {
+        in_time(async {
             let (status, headers, body) = self.call(Method::POST, &path, MAX_ACTION_LEN).await?;
             match status {
-                201 => parse_action(&body, server),
+                201 => wire::parse_action(&body, server),
                 404 => Err(Error::NotFound),
                 409 | 412 | 423 => Err(Error::Busy),
                 other => Err(refusal(other, &headers, &body)),
             }
-        };
-        timeout(CALL_TIMEOUT, call)
-            .await
-            .unwrap_or(Err(Error::TimedOut))
+        })
+        .await
     }
 
     /// How the reboot with the action id `action` stands now. An action
@@ -582,17 +418,15 @@ impl Hetzner {
     /// [`Error::Malformed`].
     pub async fn read_reboot(&self, action: NonZeroU64) -> Result<Reboot, Error> {
         let path = format!("{}/actions/{action}", self.prefix);
-        let call = async {
+        in_time(async {
             let (status, headers, body) = self.call(Method::GET, &path, MAX_ACTION_LEN).await?;
             match status {
-                200 => parse_reboot(&body, action),
+                200 => wire::parse_reboot(&body, action),
                 404 => Err(Error::NotFound),
                 other => Err(refusal(other, &headers, &body)),
             }
-        };
-        timeout(CALL_TIMEOUT, call)
-            .await
-            .unwrap_or(Err(Error::TimedOut))
+        })
+        .await
     }
 
     /// One request on a new connection: the status, the headers and the
@@ -683,6 +517,13 @@ impl fmt::Debug for Hetzner {
     }
 }
 
+/// The outcome of `call`, or [`Error::TimedOut`] after [`CALL_TIMEOUT`].
+async fn in_time<T>(call: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+    timeout(CALL_TIMEOUT, call)
+        .await
+        .unwrap_or(Err(Error::TimedOut))
+}
+
 /// TLS 1.3 with aws-lc-rs, against the system's roots. rustls's
 /// `prefer-post-quantum` feature puts X25519MLKEM768 first.
 fn connector() -> Result<TlsConnector, SetupError> {
@@ -700,358 +541,6 @@ fn connector() -> Result<TlsConnector, SetupError> {
     .with_root_certificates(roots)
     .with_no_client_auth();
     Ok(TlsConnector::from(Arc::new(config)))
-}
-
-/// Pagination, shared by every paged list of the API.
-///
-/// Where the reference requires a member and lets it be null, as here and in
-/// [`WireVolume`], `deserialize_with` refuses an answer without it: serde
-/// alone would read a missing member as null.
-#[derive(Deserialize)]
-struct Meta {
-    pagination: Pagination,
-}
-
-#[derive(Deserialize)]
-struct Pagination {
-    page: u32,
-    #[serde(deserialize_with = "Option::deserialize")]
-    next_page: Option<u32>,
-    total_entries: Option<u64>,
-}
-
-/// A page of items, read and checked on its own.
-struct Paged<T> {
-    items: Vec<T>,
-    /// The number of the next page, if any.
-    next: Option<u32>,
-    /// `total_entries`, if the provider gave it.
-    total: Option<u64>,
-}
-
-/// The fields of a servers page; serde ignores the others.
-#[derive(Deserialize)]
-struct ServersPage {
-    servers: Vec<WireServer>,
-    meta: Meta,
-}
-
-#[derive(Deserialize)]
-struct WireServer {
-    id: NonZeroU64,
-    name: String,
-    status: String,
-    created: String,
-    server_type: WireType,
-    location: WireLocation,
-    labels: BTreeMap<String, String>,
-}
-
-#[derive(Deserialize)]
-struct WireType {
-    name: String,
-    // The API documents these as numbers, not integers.
-    cores: serde_json::Number,
-    memory: f64,
-    disk: serde_json::Number,
-}
-
-#[derive(Deserialize)]
-struct WireLocation {
-    name: String,
-    country: String,
-}
-
-/// Checks pagination fields and within-page id ordering, shared by every
-/// paged list. The next page must be the one after, so a provider cannot
-/// send the client back or keep it on one page.
-fn checked_page<T>(
-    meta: Meta,
-    items: Option<Vec<T>>,
-    page: u32,
-    id_of: impl Fn(&T) -> NonZeroU64,
-) -> Result<Paged<T>, Error> {
-    let items = items.ok_or(Error::Malformed)?;
-    let after = page.checked_add(1);
-    if meta.pagination.page != page || meta.pagination.next_page.is_some_and(|n| Some(n) != after) {
-        return Err(Error::Malformed);
-    }
-    if items
-        .iter()
-        .zip(items.iter().skip(1))
-        .any(|(a, b)| id_of(b) <= id_of(a))
-    {
-        return Err(Error::Malformed);
-    }
-    Ok(Paged {
-        items,
-        next: meta.pagination.next_page,
-        total: meta.pagination.total_entries,
-    })
-}
-
-fn parse_servers_page(body: &[u8], page: u32) -> Result<Paged<Server>, Error> {
-    let parsed: ServersPage = serde_json::from_slice(body).map_err(|_| Error::Malformed)?;
-    let items = parsed
-        .servers
-        .into_iter()
-        .map(server)
-        .collect::<Option<Vec<_>>>();
-    checked_page(parsed.meta, items, page, |s| s.id)
-}
-
-/// A server of ours from the wire, if its numbers and time are in range.
-fn server(wire: WireServer) -> Option<Server> {
-    let cores = wire.server_type.cores.as_u64()?;
-    let cores = u16::try_from(cores)
-        .ok()
-        .filter(|c| (1..=MAX_CORES).contains(c))?;
-    let disk_gb = u32::try_from(wire.server_type.disk.as_u64()?)
-        .ok()
-        .filter(|d| (1..=MAX_DISK_GB).contains(d))?;
-    let memory_gb = wire.server_type.memory;
-    if !(f64::MIN_POSITIVE..=MAX_MEMORY_GB).contains(&memory_gb) {
-        return None;
-    }
-    Some(Server {
-        id: wire.id,
-        name: wire.name,
-        status: status(&wire.status),
-        server_type: ServerType {
-            name: wire.server_type.name,
-            cores,
-            memory_gb,
-            disk_gb,
-        },
-        location: Location {
-            name: wire.location.name,
-            country: wire.location.country,
-        },
-        created: OffsetDateTime::parse(&wire.created, &Rfc3339).ok()?,
-        labels: wire.labels,
-    })
-}
-
-/// The fields of a volumes page; serde ignores the others.
-#[derive(Deserialize)]
-struct VolumesPage {
-    volumes: Vec<WireVolume>,
-    meta: Meta,
-}
-
-#[derive(Deserialize)]
-struct WireVolume {
-    id: NonZeroU64,
-    name: String,
-    status: String,
-    size: serde_json::Number,
-    created: String,
-    location: WireLocation,
-    #[serde(deserialize_with = "Option::deserialize")]
-    assignee: Option<WireAssignee>,
-    protection: WireProtection,
-    labels: BTreeMap<String, String>,
-}
-
-#[derive(Deserialize)]
-struct WireAssignee {
-    id: u64,
-    #[serde(rename = "type")]
-    kind: String,
-}
-
-#[derive(Deserialize)]
-struct WireProtection {
-    delete: bool,
-}
-
-fn parse_volumes_page(body: &[u8], page: u32) -> Result<Paged<Volume>, Error> {
-    let parsed: VolumesPage = serde_json::from_slice(body).map_err(|_| Error::Malformed)?;
-    let items = parsed
-        .volumes
-        .into_iter()
-        .map(volume)
-        .collect::<Option<Vec<_>>>();
-    checked_page(parsed.meta, items, page, |v| v.id)
-}
-
-/// A volume from the wire, if its numbers and time are in range.
-fn volume(wire: WireVolume) -> Option<Volume> {
-    let size_gb = u32::try_from(wire.size.as_u64()?)
-        .ok()
-        .filter(|s| (1..=MAX_VOLUME_SIZE_GB).contains(s))?;
-    let server = match wire.assignee {
-        Some(ref a) if a.kind == "server" => Some(NonZeroU64::new(a.id)?),
-        _ => None,
-    };
-    Some(Volume {
-        id: wire.id,
-        name: wire.name,
-        status: volume_status(&wire.status),
-        size_gb,
-        location: Location {
-            name: wire.location.name,
-            country: wire.location.country,
-        },
-        created: OffsetDateTime::parse(&wire.created, &Rfc3339).ok()?,
-        server,
-        protection_delete: wire.protection.delete,
-        labels: wire.labels,
-    })
-}
-
-fn volume_status(wire: &str) -> VolumeStatus {
-    match wire {
-        "available" => VolumeStatus::Available,
-        "creating" => VolumeStatus::Creating,
-        _ => VolumeStatus::Unrecognised,
-    }
-}
-
-fn status(wire: &str) -> Status {
-    match wire {
-        "running" => Status::Running,
-        "initializing" => Status::Initializing,
-        "starting" => Status::Starting,
-        "stopping" => Status::Stopping,
-        "off" => Status::Off,
-        "deleting" => Status::Deleting,
-        "migrating" => Status::Migrating,
-        "rebuilding" => Status::Rebuilding,
-        "unknown" => Status::Unknown,
-        _ => Status::Unrecognised,
-    }
-}
-
-/// The error of a status that every call maps alike.
-fn refusal(status: u16, headers: &HeaderMap, body: &[u8]) -> Error {
-    match status {
-        401 => Error::TokenRefused,
-        403 if in_maintenance(body) => Error::Unavailable,
-        403 => Error::Forbidden,
-        429 => Error::RateLimited {
-            reset: rate_limit_reset(headers),
-        },
-        500 | 502 | 503 | 504 => Error::Unavailable,
-        other => Error::UnexpectedStatus(other),
-    }
-}
-
-/// The fields of an action's answer the client reads.
-#[derive(Deserialize)]
-struct WireAnswer {
-    action: WireAction,
-}
-
-#[derive(Deserialize)]
-struct WireAction {
-    id: NonZeroU64,
-    command: String,
-    status: String,
-    resources: Vec<WireResource>,
-    error: Option<WireActionError>,
-}
-
-#[derive(Deserialize)]
-struct WireActionError {
-    code: String,
-}
-
-#[derive(Deserialize)]
-struct WireResource {
-    id: u64,
-    #[serde(rename = "type")]
-    kind: String,
-}
-
-/// The action of a `201`, if it is a reboot of `server`.
-fn parse_action(body: &[u8], server: NonZeroU64) -> Result<Action, Error> {
-    let answer: WireAnswer = serde_json::from_slice(body).map_err(|_| Error::Malformed)?;
-    let action = answer.action;
-    let names_server = action
-        .resources
-        .iter()
-        .any(|r| r.kind == "server" && r.id == server.get());
-    if action.command != "reboot_server" || !names_server {
-        return Err(Error::Malformed);
-    }
-    Ok(Action {
-        id: action.id,
-        status: action_status(&action.status),
-    })
-}
-
-/// The reboot of a `200` to a read of `id`. Not a reboot of one server is
-/// [`Error::NotFound`].
-fn parse_reboot(body: &[u8], id: NonZeroU64) -> Result<Reboot, Error> {
-    let answer: WireAnswer = serde_json::from_slice(body).map_err(|_| Error::Malformed)?;
-    let action = answer.action;
-    if action.id != id {
-        return Err(Error::Malformed);
-    }
-    let server = match action.resources.as_slice() {
-        [only] if only.kind == "server" && action.command == "reboot_server" => {
-            NonZeroU64::new(only.id).ok_or(Error::Malformed)?
-        }
-        _ => return Err(Error::NotFound),
-    };
-    let status = action_status(&action.status);
-    let error_code = action.error.map(|e| e.code).filter(|code| {
-        status == ActionStatus::Error
-            && (1..=MAX_CODE_LEN).contains(&code.len())
-            && code
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-    });
-    Ok(Reboot {
-        server,
-        status,
-        error_code,
-    })
-}
-
-fn action_status(wire: &str) -> ActionStatus {
-    match wire {
-        "running" => ActionStatus::Running,
-        "success" => ActionStatus::Success,
-        "error" => ActionStatus::Error,
-        _ => ActionStatus::Unrecognised,
-    }
-}
-
-/// Whether an error body is `{"error": {"code": "maintenance", ...}}`.
-fn in_maintenance(body: &[u8]) -> bool {
-    #[derive(Deserialize)]
-    struct Body {
-        error: Code,
-    }
-    #[derive(Deserialize)]
-    struct Code {
-        code: String,
-    }
-    serde_json::from_slice::<Body>(body).is_ok_and(|b| b.error.code == "maintenance")
-}
-
-/// The furthest ahead, in seconds, a reset time the client hands on may
-/// lie. The API's budget is a number of requests per hour that refills
-/// evenly, so it is full again within an hour; a later time is not one a
-/// screen should show.
-const MAX_RESET_AHEAD: i64 = 3600;
-
-/// The time `RateLimit-Reset` names, a UNIX time in seconds, if it is at
-/// most [`MAX_RESET_AHEAD`] after the system clock's time.
-fn rate_limit_reset(headers: &HeaderMap) -> Option<OffsetDateTime> {
-    let seconds: i64 = headers
-        .get("ratelimit-reset")?
-        .to_str()
-        .ok()?
-        .parse()
-        .ok()?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    if seconds > i64::try_from(now).ok()?.checked_add(MAX_RESET_AHEAD)? {
-        return None;
-    }
-    OffsetDateTime::from_unix_timestamp(seconds).ok()
 }
 
 /// Aborts a task when dropped. A dropped [`tokio::task::JoinHandle`]

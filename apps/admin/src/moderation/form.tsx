@@ -1,7 +1,7 @@
-// What the two decision forms of the Moderation section share: the case's
-// and a complaint's. Each sends one decision once, after a question, keeps
+// What the forms that send something final once share: a case's decision, a
+// complaint's and a cost entry. Each sends one body, after a question, keeps
 // the body as sent after a lost answer so "Try again" sends the same body,
-// and tells a decision made first by someone else from a refusal.
+// and tells what the hub holds already from a refusal.
 
 import type { ApiError, ApiFailure } from "@whitespace/api-client";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
@@ -47,7 +47,7 @@ export function useSending<B, F, D>(
   meaning: (error: ApiError, body: B, signal: AbortSignal) => Sent<F> | Promise<Sent<F>>,
   on: {
     readonly done: (data: D) => void;
-    /** Someone decided first: `case_closed` or `complaint_decided`. */
+    /** The hub holds another: `case_closed`, `complaint_decided` or `entry_conflict`. */
     readonly first: () => void;
     readonly field: (field: F) => void;
   },
@@ -115,6 +115,7 @@ export function useSending<B, F, D>(
 export interface SendWords {
   readonly submit: AdminMessageId;
   readonly confirm: AdminMessageId;
+  readonly sending: AdminMessageId;
   readonly lost: AdminMessageId;
 }
 
@@ -164,7 +165,7 @@ export function SendControls<B>({
             />
             <PillButton
               variant="primary"
-              {...button(t(stage.kind === "sending" ? "decide.sending" : words.confirm))}
+              {...button(t(stage.kind === "sending" ? words.sending : words.confirm))}
               disabled={stage.kind === "sending"}
               onPress={() => void sending.send(stage.body, true)}
             />
@@ -176,7 +177,7 @@ export function SendControls<B>({
             ref={sending.button}
             variant="primary"
             {...button(
-              t(stage.kind === "sending" ? "decide.sending" : kept ? "decide.retry" : words.submit),
+              t(stage.kind === "sending" ? words.sending : kept ? "decide.retry" : words.submit),
             )}
             disabled={stage.kind === "sending"}
             onPress={() =>

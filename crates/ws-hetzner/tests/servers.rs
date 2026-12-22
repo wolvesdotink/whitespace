@@ -61,9 +61,16 @@ fn recorded(change: impl FnOnce(&mut Value)) -> Value {
     server
 }
 
-fn page(page: u32, next: Option<u32>, total: Option<u64>, servers: Vec<Value>) -> Vec<u8> {
+/// A page of the list `name`.
+fn listed(
+    name: &str,
+    page: u32,
+    next: Option<u32>,
+    total: Option<u64>,
+    items: Vec<Value>,
+) -> Vec<u8> {
     let body = json!({
-        "servers": servers,
+        name: items,
         "meta": { "pagination": {
             "page": page, "per_page": 50, "previous_page": null,
             "next_page": next, "last_page": null, "total_entries": total,
@@ -74,6 +81,10 @@ fn page(page: u32, next: Option<u32>, total: Option<u64>, servers: Vec<Value>) -
         "content-type: application/json\r\n",
         body.to_string().as_bytes(),
     )
+}
+
+fn page(page: u32, next: Option<u32>, total: Option<u64>, servers: Vec<Value>) -> Vec<u8> {
+    listed("servers", page, next, total, servers)
 }
 
 /// The recorded volume, with `change` applied.
@@ -93,23 +104,20 @@ fn recorded_volume(change: impl FnOnce(&mut Value)) -> Value {
     vol
 }
 
-fn volume_page(page: u32, next: Option<u32>, total: Option<u64>, volumes: Vec<Value>) -> Vec<u8> {
-    let body = json!({
-        "volumes": volumes,
-        "meta": { "pagination": {
-            "page": page, "per_page": 50, "previous_page": null,
-            "next_page": next, "last_page": null, "total_entries": total,
-        }},
-    });
-    answer(
-        200,
-        "content-type: application/json\r\n",
-        body.to_string().as_bytes(),
-    )
-}
-
 fn client(base: &str) -> Hetzner {
     Hetzner::with_base(base, Token::new(SECRET).unwrap()).unwrap()
+}
+
+/// Asserts that the stub was asked for page after page of `list`, each time
+/// with the token.
+fn assert_pages_asked(list: &str, heads: &[String]) {
+    for (n, head) in heads.iter().enumerate() {
+        let page = n + 1;
+        let line = format!("GET /v1/{list}?sort=id:asc&page={page}&per_page=50 HTTP/1.1\r\n");
+        assert!(head.starts_with(&line), "{head}");
+        let token = format!("authorization: bearer {SECRET}\r\n");
+        assert!(head.to_lowercase().contains(&token), "{head}");
+    }
 }
 
 #[tokio::test]
@@ -130,7 +138,7 @@ async fn two_pages_become_one_list_in_order_whatever_else_they_hold() {
     let servers = client(&base).servers().await.unwrap();
 
     let server = |id, name: &str, status, role: &str| Server {
-        id: std::num::NonZeroU64::new(id).unwrap(),
+        id: NonZeroU64::new(id).unwrap(),
         name: name.to_owned(),
         status,
         server_type: ServerType {
@@ -156,21 +164,7 @@ async fn two_pages_become_one_list_in_order_whatever_else_they_hold() {
             server(4712, "example-worker-1", Status::Unrecognised, "worker"),
         ]
     );
-    let heads = served.await.unwrap();
-    for (n, head) in heads.iter().enumerate() {
-        let page = n + 1;
-        assert!(
-            head.starts_with(&format!(
-                "GET /v1/servers?sort=id:asc&page={page}&per_page=50 HTTP/1.1\r\n"
-            )),
-            "{head}"
-        );
-        assert!(
-            head.to_lowercase()
-                .contains(&format!("authorization: bearer {SECRET}\r\n")),
-            "{head}"
-        );
-    }
+    assert_pages_asked("servers", &served.await.unwrap());
 }
 
 #[tokio::test]
@@ -197,8 +191,14 @@ async fn a_volume_holds_its_fields_and_reads_assignee_not_server() {
         v["status"] = json!("resizing");
     });
     let (base, served) = stub(vec![
-        volume_page(1, Some(2), Some(4), vec![attached, detached]),
-        volume_page(2, None, Some(4), vec![non_server_assignee, unknown_status]),
+        listed("volumes", 1, Some(2), Some(4), vec![attached, detached]),
+        listed(
+            "volumes",
+            2,
+            None,
+            Some(4),
+            vec![non_server_assignee, unknown_status],
+        ),
     ])
     .await;
 
@@ -233,21 +233,7 @@ async fn a_volume_holds_its_fields_and_reads_assignee_not_server() {
         "a non-server assignee is treated as not attached"
     );
     assert_eq!(volumes[3].status, VolumeStatus::Unrecognised);
-    let heads = served.await.unwrap();
-    for (n, head) in heads.iter().enumerate() {
-        let page = n + 1;
-        assert!(
-            head.starts_with(&format!(
-                "GET /v1/volumes?sort=id:asc&page={page}&per_page=50 HTTP/1.1\r\n"
-            )),
-            "{head}"
-        );
-        assert!(
-            head.to_lowercase()
-                .contains(&format!("authorization: bearer {SECRET}\r\n")),
-            "{head}"
-        );
-    }
+    assert_pages_asked("volumes", &served.await.unwrap());
 }
 
 /// How a stub fails the client.
@@ -438,78 +424,37 @@ fn each_failure_has_its_error() {
 }
 
 #[tokio::test]
-async fn volumes_share_the_paging_errors_of_servers() {
-    let vol_id = |id: u64| recorded_volume(|v| v["id"] = json!(id));
+async fn a_volumes_page_with_a_broken_member_is_malformed() {
     let vol_page =
-        |change: fn(&mut Value)| vec![volume_page(1, None, Some(1), vec![recorded_volume(change)])];
-    let vol_endless: Vec<_> = (1..=MAX_PAGES)
-        .map(|n| volume_page(n, Some(n + 1), None, vec![vol_id(n.into())]))
-        .collect();
-    let cases: Vec<(&str, Vec<Vec<u8>>, Error)> = vec![
-        (
-            "pages without end (volumes)",
-            vol_endless,
-            Error::TooManyPages,
-        ),
-        (
-            "total changes between pages (volumes)",
-            vec![
-                volume_page(1, Some(2), Some(3), vec![vol_id(1)]),
-                volume_page(2, None, Some(2), vec![vol_id(3)]),
-            ],
-            Error::Changed,
-        ),
-        (
-            "ids out of order on one page (volumes)",
-            vec![volume_page(1, None, Some(2), vec![vol_id(2), vol_id(1)])],
-            Error::Malformed,
-        ),
-        (
-            "size zero",
-            vol_page(|v| v["size"] = json!(0)),
-            Error::Malformed,
-        ),
+        |change: fn(&mut Value)| listed("volumes", 1, None, Some(1), vec![recorded_volume(change)]);
+    let no_next_page = json!({
+        "volumes": [recorded_volume(|_| {})],
+        "meta": {"pagination": {"page": 1}},
+    });
+    for (label, page) in [
+        ("size zero", vol_page(|v| v["size"] = json!(0))),
         (
             "size too large",
             vol_page(|v| v["size"] = json!(1u64 << 40)),
-            Error::Malformed,
         ),
-        (
-            "id zero (volume)",
-            vol_page(|v| v["id"] = json!(0)),
-            Error::Malformed,
-        ),
-        (
-            "bad time (volume)",
-            vol_page(|v| v["created"] = json!("yesterday")),
-            Error::Malformed,
-        ),
+        ("id zero", vol_page(|v| v["id"] = json!(0))),
+        ("bad time", vol_page(|v| v["created"] = json!("yesterday"))),
         (
             "no assignee member",
             vol_page(|v| drop(v.as_object_mut().unwrap().remove("assignee"))),
-            Error::Malformed,
-        ),
-        (
-            "no next_page member",
-            vec![answer(
-                200,
-                "",
-                json!({"volumes": [vol_id(1)], "meta": {"pagination": {"page": 1}}})
-                    .to_string()
-                    .as_bytes(),
-            )],
-            Error::Malformed,
         ),
         (
             "assignee id zero",
             vol_page(|v| v["assignee"] = json!({"id": 0, "type": "server"})),
-            Error::Malformed,
         ),
-    ];
-    for (label, answers, expected) in cases {
-        let (base, _served) = stub(answers).await;
+        (
+            "no next_page member",
+            answer(200, "", no_next_page.to_string().as_bytes()),
+        ),
+    ] {
+        let (base, _served) = stub(vec![page]).await;
         let got = client(&base).volumes().await;
-        assert_eq!(got, Err(expected), "{label}");
+        assert_eq!(got, Err(Error::Malformed), "{label}");
     }
 }
 
@@ -529,7 +474,7 @@ async fn a_reboot_answers_the_accepted_action_or_why_not() {
     };
     let accepted = |status| {
         Ok(Action {
-            id: std::num::NonZeroU64::new(13).unwrap(),
+            id: NonZeroU64::new(13).unwrap(),
             status,
         })
     };
@@ -593,7 +538,7 @@ async fn a_reboot_answers_the_accepted_action_or_why_not() {
     ];
     for (label, reply, expected) in cases {
         let (base, served) = stub(vec![reply]).await;
-        let server = std::num::NonZeroU64::new(4711).unwrap();
+        let server = NonZeroU64::new(4711).unwrap();
         assert_eq!(client(&base).reboot(server).await, expected, "{label}");
         let head = served.await.unwrap().join("").to_lowercase();
         assert!(
@@ -623,7 +568,7 @@ async fn a_read_of_a_reboot_answers_how_it_stands_or_that_there_is_none() {
     };
     let reboot = |status, error_code: Option<&str>| {
         Ok(Reboot {
-            server: std::num::NonZeroU64::new(4711).unwrap(),
+            server: NonZeroU64::new(4711).unwrap(),
             status,
             error_code: error_code.map(str::to_owned),
         })
@@ -686,7 +631,7 @@ async fn a_read_of_a_reboot_answers_how_it_stands_or_that_there_is_none() {
     ];
     for (label, reply, expected) in cases {
         let (base, served) = stub(vec![reply]).await;
-        let id = std::num::NonZeroU64::new(13).unwrap();
+        let id = NonZeroU64::new(13).unwrap();
         assert_eq!(client(&base).read_reboot(id).await, expected, "{label}");
         let head = served.await.unwrap().join("").to_lowercase();
         assert!(
