@@ -144,6 +144,8 @@ classes! {
     Staff = "staff",
     /// Reporting content to moderation.
     Report = "report",
+    /// Profile search, more costly than a single lookup.
+    ProfileSearch = "profile_search",
 }
 
 impl LimitClass {
@@ -186,7 +188,8 @@ impl LimitClass {
             | LimitClass::PostRead
             | LimitClass::KeyDirectory
             | LimitClass::CostRead
-            | LimitClass::Staff => false,
+            | LimitClass::Staff
+            | LimitClass::ProfileSearch => false,
         }
     }
 }
