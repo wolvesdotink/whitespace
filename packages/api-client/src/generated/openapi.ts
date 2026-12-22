@@ -285,9 +285,14 @@ export interface paths {
          *     12 by default and 120 at most. Pass `next_before` as `before` for the
          *     next page.
          *
-         *     Revenue from commissions, support given to the platform, the difference
-         *     and the share of media served from self-hosted nodes are not served
-         *     yet: the costs module README says why.
+         *     On a hub that takes payments each month also has its commission, the
+         *     support given to the platform, what the platform bore itself and the
+         *     difference, and the answer has the commission rate with the numbers that
+         *     produced it. An amount that could show what one person gave or got waits
+         *     for a later month.
+         *
+         *     The share of media served from self-hosted nodes is not served yet: the
+         *     costs module README says why.
          */
         get: operations["get_months"];
         put?: never;
@@ -3435,6 +3440,26 @@ export interface components {
          * @enum {string}
          */
         CommentState: "waiting" | "published" | "rephrase" | "held" | "unreviewable" | "hidden";
+        /** @description The commission rate in force. */
+        CommissionInForce: {
+            calculation?: components["schemas"]["RateCalculation"] | null;
+            /**
+             * Format: int32
+             * @description The highest rate possible.
+             */
+            ceiling_basis_points: number;
+            next?: components["schemas"]["NextRate"] | null;
+            /**
+             * Format: int32
+             * @description The rate in hundredths of a percent.
+             */
+            rate_basis_points: number;
+            /**
+             * Format: int32
+             * @description How many months of costs the reserve is to hold.
+             */
+            reserve_months: number;
+        };
         /** @description A commit with its welcome. */
         CommitInput: {
             /** @description The commit, an MLS `PublicMessage` in base64url without padding. */
@@ -3711,6 +3736,7 @@ export interface components {
              * @example 2026-11
              */
             month: string;
+            payments?: components["schemas"]["CostMonthPayments"] | null;
             /**
              * @description The sum of every entry of the month, corrections included, in minor
              *     units of `currency`, as decimal digits. It is the sum of
@@ -3720,6 +3746,42 @@ export interface components {
             total_cost_minor: string;
         };
         /**
+         * @description The payments of a month that is over. All but the difference, which follows
+         *     a late cost, never change: a refund, a dispute or a win counts in the month
+         *     it happens in, so an amount can fall below zero. An amount is null while it
+         *     waits, because it could show what one person gave or got: then the first
+         *     later month that can show it holds it too.
+         */
+        CostMonthPayments: {
+            /**
+             * @description What the platform bore itself: fees, losses and disputes.
+             * @example 2300
+             */
+            borne_minor?: string | null;
+            /**
+             * @description The commission earned, less what was given back.
+             * @example 120000
+             */
+            commission_minor?: string | null;
+            /**
+             * @description `commission_minor` plus `support_minor`, less `borne_minor` and
+             *     `total_cost_minor`, without the amounts that wait.
+             * @example -390540
+             */
+            difference_minor: string;
+            /**
+             * @description Support given to the platform, before fees.
+             * @example 30000
+             */
+            support_minor?: string | null;
+            /**
+             * @description The charges that carry the commission. Null exactly when
+             *     `commission_minor` is.
+             * @example 1200000
+             */
+            volume_minor?: string | null;
+        };
+        /**
          * @description A page of the platform's costs per finished month, newest first.
          *
          *     Every amount is a string of decimal digits in minor units, with a `-`
@@ -3727,6 +3789,7 @@ export interface components {
          *     client parses the strings as big integers.
          */
         CostMonths: {
+            commission?: components["schemas"]["CommissionInForce"] | null;
             /**
              * @description The ISO 4217 code of every amount of the ledger. Null while the
              *     ledger holds no entry.
@@ -4825,6 +4888,23 @@ export interface components {
              */
             story: string;
         };
+        /** @description The rate after the one in force. */
+        NextRate: {
+            /**
+             * @description The UTC day since when it applies, `YYYY-MM-DD`: the first of a month.
+             *     While `rate_basis_points` is null, the earliest day possible.
+             * @example 2027-05-01
+             */
+            from: string;
+            /** @description The first of the three months it comes from, `YYYY-MM`. */
+            quarter: string;
+            /**
+             * Format: int32
+             * @description The rate. Null until it is calculated, which waits for a cost in each
+             *     month of the quarter.
+             */
+            rate_basis_points?: number | null;
+        };
         /** @description One notification of the caller. */
         Notification: {
             /** @description What it points to. */
@@ -5625,6 +5705,69 @@ export interface components {
              *     section 7.7).
              */
             fell_behind: string[];
+        };
+        /**
+         * @description The numbers that produced a rate, from one finished quarter. They never
+         *     change. An amount that waits in a month is not in them.
+         */
+        RateCalculation: {
+            /** @description What the platform bore itself in the quarter. */
+            borne_minor: string;
+            /**
+             * @description The UTC day of the calculation, `YYYY-MM-DD`.
+             * @example 2027-01-15
+             */
+            calculated_on: string;
+            /** @description The commission of the quarter. */
+            commission_minor: string;
+            /** @description The costs of the quarter, as entered by the day of the calculation. */
+            costs_minor: string;
+            /**
+             * @description What the founders paid, because the income and the reserve did not
+             *     cover the costs.
+             */
+            founders_minor: string;
+            /** @description What entries for earlier quarters changed after their rate was set. */
+            late_costs_minor: string;
+            /**
+             * @description What the commission has to bring: `costs_minor`, `borne_minor` and
+             *     `reserve_top_up_minor`, less `support_minor`.
+             */
+            needed_minor: string;
+            /** @description The first of the quarter's three months, `YYYY-MM`. */
+            quarter: string;
+            /** @description The reserve at the start of the quarter. */
+            reserve_before_minor: string;
+            /**
+             * @description The reserve at the end: `reserve_before_minor`, `commission_minor`,
+             *     `support_minor` and `founders_minor`, less `costs_minor`,
+             *     `borne_minor` and `late_costs_minor`.
+             */
+            reserve_minor: string;
+            /**
+             * @description What the reserve is to hold: `reserve_months` months of the quarter's
+             *     `costs_minor` and `borne_minor`, rounded down.
+             */
+            reserve_target_minor: string;
+            /**
+             * @description A fourth of what `reserve_minor` lacks to `reserve_target_minor`,
+             *     rounded up. Below zero, all that the reserve holds beyond it, which
+             *     lowers the rate.
+             */
+            reserve_top_up_minor: string;
+            /**
+             * @description The UTC day since when the rate applies: the first of the next month.
+             * @example 2027-02-01
+             */
+            since: string;
+            /** @description Support given to the platform in the quarter. */
+            support_minor: string;
+            /**
+             * @description The charges of the quarter that carry the commission. The rate is
+             *     `needed_minor` divided by it, rounded down to a hundredth of a
+             *     percent, at least zero and at most the ceiling.
+             */
+            volume_minor: string;
         };
         /**
          * @description How far a decision reaches.

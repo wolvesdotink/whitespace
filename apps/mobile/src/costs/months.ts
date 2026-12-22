@@ -74,6 +74,58 @@ export type Entered = {
 };
 
 /**
+ * The payments of a finished month. An amount is null while it waits for a
+ * later month, because it could show what one person gave or got.
+ */
+export type MonthPayments = {
+  readonly commission: Money | null;
+  /** Support given to the platform. */
+  readonly support: Money | null;
+  /** The fees and losses the platform bore itself. */
+  readonly borne: Money | null;
+  /** What came in less what was spent, without the amounts that wait. */
+  readonly difference: Money;
+};
+
+/** The commission rate in force. Rates are hundredths of a percent. */
+export type Commission = {
+  readonly rate: number;
+  readonly ceiling: number;
+  /** How many months of costs the reserve is to hold. */
+  readonly reserveMonths: number;
+  /**
+   * The first month the next rate comes from and the day it applies from, the
+   * earliest possible while `rate` is null. Null before the first calculation.
+   */
+  readonly next: {
+    readonly quarter: CalendarMonth;
+    readonly from: CalendarDay;
+    readonly rate: number | null;
+  } | null;
+  /** What produced the rate, or null for the ceiling it starts at. */
+  readonly calculation: Calculation | null;
+};
+
+/** The numbers of one quarter that produced a rate, as the hub calculated them. */
+export type Calculation = {
+  readonly quarter: CalendarMonth;
+  /** The day since when the rate applies. */
+  readonly since: CalendarDay;
+  readonly costs: Money;
+  readonly borne: Money;
+  /** The part of what the reserve lacks that this rate asks for, or below zero what it holds beyond its target. */
+  readonly topUp: Money;
+  readonly support: Money;
+  /** The costs, `borne` and `topUp` less the support: what the commission has to bring. */
+  readonly needed: Money;
+  readonly volume: Money;
+  readonly reserve: Money;
+  readonly reserveTarget: Money;
+  readonly founders: Money;
+  readonly lateCosts: Money;
+};
+
+/**
  * One finished month. Every number is one the hub served, the cost per
  * account included: the hub divides once, from the exact sum.
  */
@@ -98,6 +150,8 @@ export type CostMonth = {
     readonly countedOn: CalendarDay;
     readonly perAccount: Money | null;
   } | null;
+  /** Null when the hub did not take payments by then. */
+  readonly payments: MonthPayments | null;
 };
 
 /** One page of months, newest first. */
@@ -111,6 +165,8 @@ export type CostPage = {
   readonly months: readonly CostMonth[];
   /** The month to pass as `before` for the next page, or null after the last. */
   readonly next: string | null;
+  /** Null on a hub that takes no payments. */
+  readonly commission: Commission | null;
 };
 
 /**
@@ -197,13 +253,13 @@ export function parseCostPage(wire: Wire, before: string | null = null): CostPag
     if (currency !== null || digits !== null || wire.months.length > 0 || next !== null) {
       return null;
     }
-    return { ledger: "empty", months: [], next: null };
+    return { ledger: "empty", months: [], next: null, commission: null };
   }
   if (!CURRENCY.test(currency) || !Number.isInteger(digits) || digits < 0 || digits > MAX_DIGITS) {
     return null;
   }
   // A number in JSON was already read as a double, which rounds above 2^53.
-  const money = (text: string): Money | null =>
+  const money: Read = (text) =>
     typeof text === "string" && AMOUNT.test(text)
       ? { minor: BigInt(text), currency, digits }
       : null;
@@ -218,13 +274,86 @@ export function parseCostPage(wire: Wire, before: string | null = null): CostPag
     months.push(parsed);
   }
   if (next !== null && next !== months.at(-1)?.id) return null;
-  return { ledger: "open", months, next };
+  // A hub from before the payments leaves the field out.
+  const rate = wire.commission ?? null;
+  const commission = rate === null ? null : parseCommission(rate, money);
+  if (rate !== null && commission === null) return null;
+  return { ledger: "open", months, next, commission };
 }
 
-function parseMonth(
-  wire: Wire["months"][number],
-  money: (text: string) => Money | null,
-): CostMonth | null {
+type Read = (text: string) => Money | null;
+
+/** What `read` makes of the amounts it reads, or null when one is unreadable. */
+function readAll<T>(money: Read, read: (amount: (text: string) => Money) => T): T | null {
+  let readable = true;
+  const value = read((text) => {
+    const amount = money(text);
+    if (amount === null) readable = false;
+    return amount ?? { minor: 0n, currency: "", digits: 0 };
+  });
+  return readable ? value : null;
+}
+
+function parseCommission(wire: NonNullable<Wire["commission"]>, money: Read): Commission | null {
+  const rate = wire.rate_basis_points;
+  const ceiling = wire.ceiling_basis_points;
+  const reserveMonths = wire.reserve_months;
+  if (![rate, ceiling, reserveMonths].every((n) => Number.isInteger(n) && n >= 0)) return null;
+  const after = wire.next ?? null;
+  const next = after === null ? null : parseNext(after);
+  if (after !== null && next === null) return null;
+  const force = { rate, ceiling, reserveMonths, next };
+  const numbers = wire.calculation ?? null;
+  if (numbers === null) return { ...force, calculation: null };
+  const quarter = monthOf(numbers.quarter);
+  const since = dayOf(numbers.since);
+  if (quarter === null || since === null) return null;
+  const calculation = readAll(money, (amount) => ({
+    quarter,
+    since,
+    costs: amount(numbers.costs_minor),
+    borne: amount(numbers.borne_minor),
+    topUp: amount(numbers.reserve_top_up_minor),
+    support: amount(numbers.support_minor),
+    needed: amount(numbers.needed_minor),
+    volume: amount(numbers.volume_minor),
+    reserve: amount(numbers.reserve_minor),
+    reserveTarget: amount(numbers.reserve_target_minor),
+    founders: amount(numbers.founders_minor),
+    lateCosts: amount(numbers.late_costs_minor),
+  }));
+  return calculation && { ...force, calculation };
+}
+
+function parseNext(wire: components["schemas"]["NextRate"]): Commission["next"] {
+  const quarter = monthOf(wire.quarter);
+  const from = dayOf(wire.from);
+  const rate = wire.rate_basis_points ?? null;
+  if (
+    quarter === null ||
+    from === null ||
+    (rate !== null && !(Number.isInteger(rate) && rate >= 0))
+  )
+    return null;
+  return { quarter, from, rate };
+}
+
+function parsePayments(
+  wire: NonNullable<Wire["months"][number]["payments"]>,
+  money: Read,
+): MonthPayments | null {
+  return readAll(money, (amount) => {
+    const waiting = (text: string | null = null) => (text === null ? null : amount(text));
+    return {
+      commission: waiting(wire.commission_minor),
+      support: waiting(wire.support_minor),
+      borne: waiting(wire.borne_minor),
+      difference: amount(wire.difference_minor),
+    };
+  });
+}
+
+function parseMonth(wire: Wire["months"][number], money: Read): CostMonth | null {
   const month = monthOf(wire.month);
   const cost = money(wire.total_cost_minor);
   const lastEnteredOn = dayOf(wire.last_entered_on);
@@ -263,7 +392,10 @@ function parseMonth(
   } else if (perAccount !== null) {
     return null;
   }
-  return { id: wire.month, month, cost, categories, entered, lastEnteredOn, accounts };
+  const paid = wire.payments ?? null;
+  const payments = paid === null ? null : parsePayments(paid, money);
+  if (paid !== null && payments === null) return null;
+  return { id: wire.month, month, cost, categories, entered, lastEnteredOn, accounts, payments };
 }
 
 function isObject(value: unknown): boolean {

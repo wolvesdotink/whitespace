@@ -1,6 +1,6 @@
 # 0006: How money flows through the platform
 
-Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, steps 6 and 7, the totals of the ledger and the commission rate, step 10, the webhooks, and of step 11 the transfer worker. No live provider exists yet and nothing opens a payment, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
+Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 10, the webhooks, and of step 11 the transfer worker. No live provider exists yet and nothing opens a payment, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
 
 ## Decision
 
@@ -327,7 +327,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 5 | Onboarding: create an account, read its state, the adult statement and the legal-notice prompt (built for people, without a screen; organisations come with step 22) | Steps 1, 4 | Nothing |
 | 6 | The `PaymentCosts` implementation (built) | Steps 3, 4 | Nothing |
 | 7 | The commission rate computed and stored in the costs module (built) | Step 6 | Nothing |
-| 8 | The revenue, support, platform-borne costs and difference lines on the cost page | Steps 6, 7 | Nothing |
+| 8 | The revenue, support, platform-borne costs and difference lines on the cost page, and the rate with its numbers (built) | Steps 6, 7 | Nothing |
 | 9 | The support page on the web build and the signed-request flow for the phone | Steps 4, 5 | The owner's answer on the amount (section 3) |
 | 10 | Webhooks: signature, repeats, the charge into the ledger (built) | Step 4 | Nothing |
 | 11 | The transfer worker, with the reversals (built), and the job that pays the platform's share to its bank | Steps 4, 10 | Nothing |

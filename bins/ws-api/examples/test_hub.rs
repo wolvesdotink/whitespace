@@ -27,6 +27,9 @@
 //! the ledger refuses them. Without it the ledger is empty. The hub does
 //! not close cost months, so every month it serves has no number of
 //! accounts.
+//! `WS_TEST_HUB_COST_PAYMENTS` holds what a hub that takes payments would
+//! have stored beside those costs: a JSON object with the rows of
+//! `costs.month_payments` in `months` and those of `costs.rates` in `rates`.
 //! `WS_TEST_HUB_REVIEWER` hands the hub's state a stand-in
 //! `CommentReviewer` and runs the comments module's review task in this
 //! process, as `ws-worker` runs it beside `ws-api`, so a test can see what
@@ -561,6 +564,17 @@ async fn take_in_costs(pool: &sqlx::PgPool) -> Result<(), Error> {
     };
     let file = ws_costs::ManualFile::new(lines.into_bytes());
     ws_costs::take_in(pool, &file).await?;
+    let Ok(rows) = std::env::var("WS_TEST_HUB_COST_PAYMENTS") else {
+        return Ok(());
+    };
+    for insert in [
+        "INSERT INTO costs.month_payments SELECT rows.* FROM \
+         jsonb_populate_recordset(NULL::costs.month_payments, $1::jsonb -> 'months') AS rows",
+        "INSERT INTO costs.rates SELECT rows.* FROM \
+         jsonb_populate_recordset(NULL::costs.rates, $1::jsonb -> 'rates') AS rows",
+    ] {
+        sqlx::query(insert).bind(&rows).execute(pool).await?;
+    }
     Ok(())
 }
 
