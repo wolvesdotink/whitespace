@@ -529,7 +529,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const stops = await checkStep(page, "decision form", shoot);
   // The walk starts where focus was: its stops in a ring, from the first control of the form.
   const first = stops.indexOf(`button "${en["decide.outcome_no_action"]}"`);
-  expect([...stops.slice(first), ...stops.slice(0, first)].slice(0, 10)).toEqual([
+  expect([...stops.slice(first), ...stops.slice(0, first)].slice(0, 11)).toEqual([
     `button "${en["decide.outcome_no_action"]}"`,
     `button "${of("post", "decide.outcome_removed")}"`,
     `button "${en["decide.ground_illegal"]}"`,
@@ -537,6 +537,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     `textbox "${of("post", "decide.law")}"`,
     `checkbox "${of("post", "decide.delist")}"`,
     `checkbox "${of("post", "decide.suspend")}"`,
+    `checkbox "${of("post", "decide.close")}"`,
     `textbox "${en["decide.explanation"]}"`,
     `button "${en["decide.submit"]}"`,
     `button "${en["forget.ask"]}"`,
@@ -1247,7 +1248,7 @@ test("an answer that arrives after the device was forgotten signs nobody in and 
   await expect(heading(page, en["key.title"])).toBeVisible();
 });
 
-test("a moderator suspends the author of a second illegal post, once, also when the hub's answer is lost", async ({
+test("a moderator suspends the author of a second illegal post, once, also when the hub's answer is lost, and closes the account for a grave one", async ({
   page,
   admin,
   shoot,
@@ -1266,12 +1267,13 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   const lawField = page.getByRole("textbox", { name: of("post", "decide.law") });
   const why = page.getByRole("textbox", { name: en["decide.explanation"] });
   const suspend = page.getByRole("checkbox", { name: of("post", "decide.suspend") });
+  const close = page.getByRole("checkbox", { name: of("post", "decide.close") });
   const days = page.getByRole("textbox", { name: en["decide.suspend_number"] });
   const decide = page.getByRole("button", { name: en["decide.submit"] });
   const confirm = page.getByRole("button", { name: en["decide.confirm"] });
   const question = page.getByText(en["decide.question_once"], { exact: false });
-  /** Opens the case and fills in a removal as illegal with a suspension, but for its days. */
-  const fillRemoval = async (caseId: string, text: string) => {
+  /** Opens the case and fills in a removal as illegal with `sanction` turned on, and nothing more of it. */
+  const fillRemoval = async (caseId: string, text: string, sanction = suspend) => {
     await page.goto(`/moderation/${caseId}`);
     await expect(page.getByTestId("post-text")).toHaveText(text);
     await page.getByRole("button", { name: of("post", "decide.outcome_removed") }).click();
@@ -1280,7 +1282,10 @@ test("a moderator suspends the author of a second illegal post, once, also when 
     await lawField.fill("Section 130");
     await why.fill("The post calls for violence.");
     await expect(suspend).not.toBeChecked();
-    await suspend.click();
+    await expect(close).not.toBeChecked();
+    await sanction.click();
+    // The two are never on offer together.
+    await expect(suspend.or(close)).toHaveCount(1);
   };
 
   // The author has no warning yet: the hub refuses, and the form keeps what it holds.
@@ -1306,7 +1311,9 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   await expectAnnounced(page, "announcement", en["decide.done"]);
 
   // The second post's removal suspends. The hub records it, and its answer is lost.
+  // The third post's case opens before that, so the suspension does not count for it.
   const second = await first.again("A second illegal post.");
+  const third = await first.again("A third illegal post.");
   await fillRemoval(second.caseId, "A second illegal post.");
   await days.fill("9");
   await decide.click();
@@ -1325,8 +1332,40 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   const suspended = intl.formatMessage({ id: "case.suspended" }, { kind: "post", until });
   await expect(page.getByText(suspended)).toBeVisible();
   await checkStep(page, "suspended author's case", shoot);
+
+  // Closing the account takes a reason, which nothing chooses, and the hub's word on the first one.
+  const sent = requestsTo(page, admin.stack.hubUrl);
+  const confirmClosing = page.getByRole("button", { name: en["decide.confirm_close"] });
+  const grave = page.getByRole("button", { name: en["decide.closing_grave"] });
+  await fillRemoval(third.caseId, "A third illegal post.", close);
+  await decide.click();
+  await expect(page.getByText(of("post", "decide.error.close_account"))).toBeVisible();
+  await page.getByRole("button", { name: en["decide.closing_after_suspension"] }).click();
+  await decide.click();
+  await confirmClosing.click();
+  await expect(page.getByText(of("post", "decide.no_prior_suspension"))).toBeVisible();
+  await expect(page.getByRole("button", { name: en["decide.without_closing"] })).toBeFocused();
+  await checkStep(page, "closing without a suspension", shoot);
+  await grave.click();
+  await checkStep(page, "closing form", shoot);
+  // Enter opens the question and gets no further.
+  sent.length = 0;
+  await decide.focus();
+  for (let press = 0; press < 3; press++) await page.keyboard.press("Enter");
+  await expect(question).toContainText("This does not end by itself.");
+  await expect(question.locator("..")).toBeFocused();
+  await checkStep(page, "closing question", shoot);
+  expect(sent).toEqual([]);
+  await confirmClosing.click();
+  const closedNote = { kind: "post", basis: "grave" };
+  await expect(
+    page.getByText(intl.formatMessage({ id: "case.account_closed" }, closedNote)),
+  ).toBeVisible();
+  await checkStep(page, "closed author's case", shoot);
   const log = await admin.owner.log();
   if (!log.ok) throw new Error(log.error.message);
   const suspensions = log.data.entries.filter(({ action }) => action === "account_suspend");
   expect(suspensions).toMatchObject([{ actor: enrolled.data.staff, resource: second.caseId }]);
+  const closings = log.data.entries.filter(({ action }) => action === "account_close_grave");
+  expect(closings).toMatchObject([{ actor: enrolled.data.staff, resource: third.caseId }]);
 });
