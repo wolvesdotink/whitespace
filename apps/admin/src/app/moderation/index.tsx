@@ -21,7 +21,7 @@ export default function Queue() {
   const intl = useIntl();
   const theme = useTheme();
   const { step } = useDevice();
-  const { queue, reload, more, takeLeft } = useQueue();
+  const { queue, reload, more, skipUrgent, takeLeft } = useQueue();
   const rows = useRef(new Map<string, ComponentRef<typeof Pressable>>());
   // Back from a case, focus goes to its row, after the heading took it.
   useEffect(() => {
@@ -49,6 +49,15 @@ export default function Queue() {
         />
       )}
       {queue.kind === "ready" && queue.cases.length === 0 && <Text>{t("moderation.empty")}</Text>}
+      {queue.kind === "ready" && queue.cases.length > 0 && (
+        <Text>{t("moderation.total", { open: queue.open, urgent: queue.urgent })}</Text>
+      )}
+      {queue.kind === "ready" && queue.urgent > 0 && queue.urgent < queue.open && (
+        <View style={{ alignItems: "flex-start" }}>
+          {/* Never disabled: that would drop the focus, and a press during a read does nothing. */}
+          <PillButton label={t("moderation.skip_urgent")} onPress={skipUrgent} />
+        </View>
+      )}
       {queue.kind === "ready" && queue.cases.length > 0 && (
         <Panel>
           <View role="list" testID="cases" style={{ gap: theme.space.sm }}>

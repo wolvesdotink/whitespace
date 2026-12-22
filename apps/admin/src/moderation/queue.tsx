@@ -17,7 +17,7 @@ import {
   useState,
 } from "react";
 import { type Refusal, refusalOf } from "../staff/refusal";
-import type { CaseSummary } from "./words";
+import type { CaseList, CaseSummary } from "./words";
 
 export type Queue =
   | { readonly kind: "loading" }
@@ -27,7 +27,11 @@ export type Queue =
       readonly cases: readonly CaseSummary[];
       /** The cursor of the next page, or `null` after the last. */
       readonly next: string | null;
-      /** The read of the next page: under way, refused, or neither. */
+      /** What the last page said of the whole queue: how many cases are open, how many of them urgent, and the cursor after these. */
+      readonly open: number;
+      readonly urgent: number;
+      readonly afterUrgent: string | null;
+      /** The read of another page: under way, refused, or neither. */
       readonly more: "idle" | "loading" | Refusal;
     };
 
@@ -37,6 +41,8 @@ interface QueueContext {
   reload(): void;
   /** Reads the next page and adds it. */
   more(): void;
+  /** Reads the first page after the urgent cases and shows it in place of the rows. */
+  skipUrgent(): void;
   /** Notes the case a moderator opened, for the focus on the way back. */
   leave(caseId: string): void;
   /** The case noted by `leave`, once: the queue takes it when it appears. */
@@ -53,6 +59,19 @@ export function useQueue(): QueueContext {
   return queue;
 }
 
+/** The queue after the page `list`, whose rows follow `kept`. */
+function ready(kept: readonly CaseSummary[], list: CaseList): Queue {
+  return {
+    kind: "ready",
+    cases: [...kept, ...list.cases],
+    next: list.next_cursor ?? null,
+    open: list.open_count,
+    urgent: list.urgent_count,
+    afterUrgent: list.after_urgent ?? null,
+    more: "idle",
+  };
+}
+
 export function QueueProvider({ client, children }: { client: StaffClient; children: ReactNode }) {
   const [queue, setQueue] = useState<Queue>({ kind: "loading" });
   const left = useRef<string | null>(null);
@@ -67,37 +86,24 @@ export function QueueProvider({ client, children }: { client: StaffClient; child
     void client.cases().then((answer) => {
       if (read !== reads.current) return;
       setQueue(
-        answer.ok
-          ? {
-              kind: "ready",
-              cases: answer.data.cases,
-              next: answer.data.next_cursor ?? null,
-              more: "idle",
-            }
-          : { kind: "refused", refusal: refusalOf(answer.error) },
+        answer.ok ? ready([], answer.data) : { kind: "refused", refusal: refusalOf(answer.error) },
       );
     });
   }, [client]);
 
-  const more = useCallback(() => {
-    if (queue.kind !== "ready" || queue.next === null || queue.more === "loading") return;
+  /** Reads the next page and adds it, or the first one after the urgent cases and shows it alone. */
+  const page = (cursor: "next" | "afterUrgent") => {
+    if (queue.kind !== "ready" || queue[cursor] === null || queue.more === "loading") return;
     const read = reads.current;
-    const { cases, next } = queue;
+    const kept = cursor === "next" ? queue.cases : [];
     setQueue({ ...queue, more: "loading" });
-    void client.cases(next).then((answer) => {
+    void client.cases(queue[cursor]).then((answer) => {
       if (read !== reads.current) return;
-      setQueue(
-        answer.ok
-          ? {
-              kind: "ready",
-              cases: [...cases, ...answer.data.cases],
-              next: answer.data.next_cursor ?? null,
-              more: "idle",
-            }
-          : { kind: "ready", cases, next, more: refusalOf(answer.error) },
-      );
+      setQueue(answer.ok ? ready(kept, answer.data) : { ...queue, more: refusalOf(answer.error) });
     });
-  }, [client, queue]);
+  };
+  const more = () => page("next");
+  const skipUrgent = () => page("afterUrgent");
 
   const leave = useCallback((caseId: string) => {
     left.current = caseId;
@@ -119,7 +125,7 @@ export function QueueProvider({ client, children }: { client: StaffClient; child
   useEffect(reload, [reload]);
 
   return (
-    <Context.Provider value={{ queue, reload, more, leave, takeLeft, drop }}>
+    <Context.Provider value={{ queue, reload, more, skipUrgent, leave, takeLeft, drop }}>
       {children}
     </Context.Provider>
   );

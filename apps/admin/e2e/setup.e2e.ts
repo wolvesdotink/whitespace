@@ -435,7 +435,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     "data-testid",
     `case-${caseId}`,
   );
-  await expect(row).toHaveAccessibleName(/^Post\. Opened .+\. 1 report, which says illegal\.$/);
+  await expect(row).toHaveAccessibleName(
+    /^Post\. Opened .+\. 1 report, which says illegal\. Reported as: other\.$/,
+  );
   await checkStep(page, "moderation queue", shoot);
   const rootKeyRead = page.waitForRequest((request) =>
     new URL(request.url()).pathname.endsWith("/root-key"),
@@ -772,7 +774,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   // The queue keeps the pages it read while the section is open.
   await page.getByRole("button", { name: en["moderation.reload"] }).click();
   const commentRow = page.getByTestId(`case-${commented.caseId}`);
-  await expect(commentRow).toHaveAccessibleName(/^Comment\. Opened .+\. 1 report\.$/);
+  await expect(commentRow).toHaveAccessibleName(
+    /^Comment\. Opened .+\. 1 report\. Reported as: harassment\.$/,
+  );
   await commentRow.click();
   await expect(heading(page, en["case.title"])).toBeVisible();
   await expect(page.getByText(`Writer's account: ${commented.writer}`)).toBeVisible();
@@ -848,7 +852,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await page.getByRole("link", { name: en["case.back"] }).click();
   await page.getByRole("button", { name: en["moderation.reload"] }).click();
   const storyRow = page.getByTestId(`case-${storied.caseId}`);
-  await expect(storyRow).toHaveAccessibleName(/^Story\. Opened .+\. 1 report\.$/);
+  await expect(storyRow).toHaveAccessibleName(
+    /^Story\. Opened .+\. 1 report\. Reported as: harassment\.$/,
+  );
   const beforeStory = sent.length;
   await storyRow.click();
   await expect(heading(page, en["case.title"])).toBeVisible();
@@ -909,13 +915,29 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     display_name: "Not Quill",
     bio: `I am Quill. <b>Bold</b> https://example.org ${"x".repeat(200)}`,
   };
+  const waiting = await admin.report("An older case.", notice);
   const profiled = await admin.reportProfile(reported);
   await profiled.save({ ...reported, bio: "I like maps." });
   await page.getByRole("link", { name: en["case.back"] }).click();
   await page.getByRole("button", { name: en["moderation.reload"] }).click();
   const profileRow = page.getByTestId(`case-${profiled.caseId}`);
-  await expect(profileRow).toHaveAccessibleName(/^Profile\. Opened .+\. 1 report\.$/);
+  await expect(profileRow).toHaveAccessibleName(
+    /^Profile\. Opened .+\. 1 report\. Reported as: violence or a threat\.$/,
+  );
+  // The profile is urgent, so it stands before an older case until the
+  // member skips it. Another member has it open.
+  const rows = page.getByTestId("cases").getByRole("link");
+  await expect(rows.first()).toHaveAttribute("data-testid", `case-${profiled.caseId}`);
+  await checkStep(page, "queue with an urgent case", shoot);
+  const skip = page.getByRole("button", { name: en["moderation.skip_urgent"] });
+  await skip.click();
+  await expect(rows.first()).toHaveAttribute("data-testid", `case-${waiting.caseId}`);
+  await expect(profileRow).toHaveCount(0);
+  await expect(skip).toBeFocused();
+  await page.getByRole("button", { name: en["moderation.reload"] }).click();
+  await admin.owner.readCase(profiled.caseId);
   await profileRow.click();
+  await expect(page.getByText(`Another moderator, staff id ${admin.ownerId}, `)).toBeVisible();
   await expect(heading(page, en["case.title"])).toBeVisible();
   await expect(page.getByText(`Account: ${profiled.account}`)).toBeVisible();
   await expect(page.getByText(reported.bio, { exact: true })).toBeVisible();

@@ -44,6 +44,7 @@ import {
   decisionNotes,
   type Kind,
   kindOf,
+  otherReader,
   plain,
   reversedOf,
   type Shown,
@@ -239,6 +240,7 @@ function CaseBody({
   const t = useText();
   const intl = useIntl();
   const reversed = reversedOf(view);
+  const other = otherReader(view);
   const startedBy: string = view.started_by;
   // A case this version knows no decision for shows nothing of its content
   // and reads none of it: it is treated as a kind this version does not know.
@@ -284,6 +286,7 @@ function CaseBody({
       <Text>
         {t(closed(view) ? "case.closed" : "case.open", { opened: when(intl, view.opened_at) })}
       </Text>
+      {other !== null && <Notice text={t("case.read_by_other", other)} />}
       {view.reports.length > 0 && (
         <Text variant="title" level={2}>
           {t("case.reports")}
