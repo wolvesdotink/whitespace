@@ -2114,6 +2114,7 @@ pub(crate) async fn appeal(
     };
     lock_active(&mut tx, standing, appellant, &[]).await?;
     let now = db_now(&mut tx).await?;
+    let new_id = random_id()?;
     let case_id: Vec<u8> = sqlx::query_scalar(
         "INSERT INTO moderation.cases
              (case_id, kind, author, content_id, post_id, state, opened_at, started_by, appellant)
@@ -2122,7 +2123,7 @@ pub(crate) async fn appeal(
          DO UPDATE SET state = moderation.cases.state
          RETURNING case_id",
     )
-    .bind(&random_id()?[..])
+    .bind(&new_id[..])
     .bind(&appellant.as_bytes()[..])
     .bind(&comment_id.to_bytes()[..])
     .bind(&info.post_id.to_bytes()[..])
@@ -2131,12 +2132,25 @@ pub(crate) async fn appeal(
     .fetch_one(&mut *tx)
     .await?;
     let case_id = id16(case_id)?;
-    comments.set_appeal_open(&mut tx, comment_id).await?;
-    tx.commit().await?;
-    Ok(Written::New(AppealReceived {
-        case_id,
-        received_at: now,
-    }))
+    if case_id == new_id {
+        comments.set_appeal_open(&mut tx, comment_id).await?;
+        tx.commit().await?;
+        Ok(Written::New(AppealReceived {
+            case_id,
+            received_at: now,
+        }))
+    } else {
+        let opened_at: i64 = sqlx::query_scalar(
+            "SELECT opened_at FROM moderation.cases WHERE case_id = $1",
+        )
+        .bind(&case_id[..])
+        .fetch_one(&mut *tx)
+        .await?;
+        Ok(Written::Existing(AppealReceived {
+            case_id,
+            received_at: opened_at,
+        }))
+    }
 }
 
 /// An appeal the hub accepted: the case id and when.
