@@ -9,7 +9,7 @@ use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::directory::SignedProviderEntry;
 use ws_protocol::directory::{DirectoryState, HubKeyring, RootKeyPins, SignedRootKeyStatement};
 use ws_protocol::post::Block;
-use ws_protocol::story::StoryContent;
+use ws_protocol::story::{PublishedStory, StoryContent};
 use ws_protocol::{
     AccountId, ContentId, KeyId, Manifest, ObjectEntry, ProviderId, TimeFloor, UnixTime,
 };
@@ -459,43 +459,52 @@ impl ViewerState {
             Some(&requested_account),
             now,
         )?;
-        let record = published.publication().contents();
-        let contents = published.story();
-        let manifest = published.manifest().map(|m| m.contents());
-        let content = match contents.content() {
-            StoryContent::Text(text) => VerifiedStoryContent::Text {
-                text: text.text().to_owned(),
-            },
-            StoryContent::Image { image, .. } => {
-                let entry = manifest
-                    .and_then(|m| m.object(&image.original()))
-                    .ok_or(ErrorCode::Unexpected)?;
-                let fields = image_fields(entry);
-                VerifiedStoryContent::Image(StoryImage {
-                    manifest_id_text: contents
-                        .manifest()
-                        .map(|id| id.to_text())
-                        .ok_or(ErrorCode::Unexpected)?,
-                    image_original: image.original().to_text(),
-                    aspect_ratio: image.aspect_ratio().code(),
-                    alt_text: image.alt_text().map(str::to_owned),
-                    image_size: fields.size,
-                    image_media_type: fields.media_type_code,
-                    image_locations: fields.locations,
-                })
-            }
-        };
-        Ok(VerifiedStory {
-            story_id_text: published.id().to_text(),
-            account_text: hex(contents.account().as_bytes()),
-            created_at: contents.created_at().as_secs(),
-            received_at: record.received_at().as_secs(),
-            published_at: record.published_at().as_secs(),
-            expires_at: published.expires_at().as_secs(),
-            language: contents.language().map(|l| l.as_str().to_owned()),
-            paid_partnership: contents.paid_partnership(),
-            content,
-        })
+        story_view(&published)
+    }
+
+    /// Verifies the story `requested_story`, 33 bytes, that a moderation
+    /// case names, for its moderator: as
+    /// [`verify_story`](Self::verify_story), but also after the story's
+    /// end, with the record's publication time in place of the clock for
+    /// the end and the manifest's times (moderation section 3.2). Never
+    /// for a reader: what it returns may have ended.
+    ///
+    /// # Errors
+    ///
+    /// As [`verify_story`](Self::verify_story), with
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for a story id that does
+    /// not parse too, [`PublicationMismatch`](ErrorCode::PublicationMismatch)
+    /// for another story than the case's, and no
+    /// [`Expired`](ErrorCode::Expired) for a story that ended.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of stories section 9, one by one"
+    )]
+    pub fn verify_story_for_case(
+        &self,
+        record: &[u8],
+        story: &[u8],
+        manifest: Option<Vec<u8>>,
+        standings: Vec<Vec<u8>>,
+        requested_story: &[u8],
+        requested_account: &[u8],
+        system_time: u64,
+    ) -> Result<VerifiedStory> {
+        let requested_story =
+            ContentId::from_bytes(requested_story).map_err(|_| ErrorCode::InvalidInput)?;
+        let requested_account = encoding::account(requested_account)?;
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        let published = inner.state.verify_story_for_case(
+            record,
+            story,
+            manifest.as_deref(),
+            standings.iter().map(Vec::as_slice),
+            Some(&requested_story),
+            Some(&requested_account),
+            now,
+        )?;
+        story_view(&published)
     }
 
     /// Verifies the provider entry `envelope` the hub's directory served
@@ -528,6 +537,47 @@ impl ViewerState {
         let verified = signed.verify(inner.state.keyring(), &provider, now)?;
         Ok(verified.contents().addresses().to_vec())
     }
+}
+
+/// What a client shows of a verified story.
+fn story_view(published: &PublishedStory) -> Result<VerifiedStory> {
+    let record = published.publication().contents();
+    let contents = published.story();
+    let manifest = published.manifest().map(|m| m.contents());
+    let content = match contents.content() {
+        StoryContent::Text(text) => VerifiedStoryContent::Text {
+            text: text.text().to_owned(),
+        },
+        StoryContent::Image { image, .. } => {
+            let entry = manifest
+                .and_then(|m| m.object(&image.original()))
+                .ok_or(ErrorCode::Unexpected)?;
+            let fields = image_fields(entry);
+            VerifiedStoryContent::Image(StoryImage {
+                manifest_id_text: contents
+                    .manifest()
+                    .map(|id| id.to_text())
+                    .ok_or(ErrorCode::Unexpected)?,
+                image_original: image.original().to_text(),
+                aspect_ratio: image.aspect_ratio().code(),
+                alt_text: image.alt_text().map(str::to_owned),
+                image_size: fields.size,
+                image_media_type: fields.media_type_code,
+                image_locations: fields.locations,
+            })
+        }
+    };
+    Ok(VerifiedStory {
+        story_id_text: published.id().to_text(),
+        account_text: hex(contents.account().as_bytes()),
+        created_at: contents.created_at().as_secs(),
+        received_at: record.received_at().as_secs(),
+        published_at: record.published_at().as_secs(),
+        expires_at: published.expires_at().as_secs(),
+        language: contents.language().map(|l| l.as_str().to_owned()),
+        paid_partnership: contents.paid_partnership(),
+        content,
+    })
 }
 
 /// What a client shows of a verified comment, with the receipt time of its

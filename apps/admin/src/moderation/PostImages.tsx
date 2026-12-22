@@ -1,4 +1,4 @@
-// The images of a reported post, each covered until the moderator shows it
+// The images of a reported post or story, each covered until the moderator shows it
 // by its own press. This screen's hook is the one owner of the frames and
 // of the object addresses of shown images: it revokes an address when its
 // image is covered again, delisted, or the case is left.
@@ -150,7 +150,7 @@ function ImageFrame({
   const t = useText();
   const theme = useTheme();
   const at = { position, count };
-  const alt = image.altText === null || image.altText === "" ? null : plain(image.altText);
+  const alt = altOf(image.altText);
   const shown = frame.kind === "shown" ? frame.image : null;
   const label =
     shown === null
@@ -183,16 +183,7 @@ function ImageFrame({
         testID={`image-${position}-frame`}
       />
       <Text aria-live="polite">{status}</Text>
-      {alt === null ? (
-        <Text>{t("case.image_no_alt")}</Text>
-      ) : (
-        <View>
-          <Text variant="caption" tone="muted">
-            {t("case.image_alt")}
-          </Text>
-          <Text>{alt}</Text>
-        </View>
-      )}
+      <AltText text={image.altText} />
       {!delisted && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
           <PillButton
@@ -204,6 +195,25 @@ function ImageFrame({
           )}
         </View>
       )}
+    </View>
+  );
+}
+
+function altOf(text: string | null): string | null {
+  return text === null || text === "" ? null : plain(text);
+}
+
+/** The author's alt text beside an image, or that they gave none. */
+export function AltText({ text }: { text: string | null }) {
+  const t = useText();
+  const alt = altOf(text);
+  if (alt === null) return <Text>{t("case.image_no_alt")}</Text>;
+  return (
+    <View>
+      <Text variant="caption" tone="muted">
+        {t("case.image_alt")}
+      </Text>
+      <Text>{alt}</Text>
     </View>
   );
 }
