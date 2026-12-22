@@ -55,7 +55,7 @@
 //!
 //! Every refusal is an RFC 9457 problem whose `code` member is the error
 //! code of section 16 of the identity protocol, or one of the API codes
-//! `key_in_use`, `revoked`, `unknown_account`, `account_exists`,
+//! `key_in_use`, `root_key_in_use`, `revoked`, `unknown_account`, `account_exists`,
 //! `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`,
 //! `export_busy`, `export_unavailable` and `terms_not_current`. The status
 //! depends on the code and on where the check failed, see [`status`]:
@@ -69,7 +69,7 @@
 //! | `wrong_audience`, `device_too_new` | | 403 |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
-//! | `broken_chain`, `key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress` | | 409 |
+//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress` | | 409 |
 //! | `unknown_account`, `not_deleted` | | 404 |
 //! | `account_deleted` | | 410 |
 //! | `export_busy` | | 429 |
@@ -293,6 +293,11 @@ impl Module for Identity {
                 8,
                 "device keys that a root key change leaves out",
                 include_str!("../migrations/0008_left_out_keys.sql"),
+            ),
+            Migration::new(
+                9,
+                "root keys that a change replaced",
+                include_str!("../migrations/0009_replaced_root_keys.sql"),
             ),
         ]
     }

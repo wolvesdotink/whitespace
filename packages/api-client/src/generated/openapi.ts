@@ -8606,7 +8606,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account. `terms_not_current`: the request accepts no text of the terms that the hub serves now, and the reservation is closed. */
+            /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account or had one. `terms_not_current`: the request accepts no text of the terms that the hub serves now, and the reservation is closed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9186,7 +9186,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `broken_chain`: the change does not name the account's last change, or the account had the new root key before. `revoked`: a device key that the change keeps was revoked. */
+            /** @description `broken_chain`: the change does not name the account's last change. `root_key_in_use`: the new root key is the root key of another account or one that a change replaced. `revoked`: a device key that the change keeps was revoked. */
             409: {
                 headers: {
                     [name: string]: unknown;

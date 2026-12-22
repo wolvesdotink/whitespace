@@ -49,13 +49,16 @@ pub enum Code {
     /// `key_in_use`: the device key is certified for another account, or
     /// under another certificate.
     KeyInUse,
+    /// `root_key_in_use`: the new root key of a change is the root key of
+    /// another account, or one that a change replaced.
+    RootKeyInUse,
     /// `revoked`: the device key has a recorded revocation or sign-out.
     Revoked,
     /// `unknown_account`: no account and no open reservation has this id,
     /// or no account has this root key.
     UnknownAccount,
     /// `account_exists`: the account was already created, with another
-    /// first certificate, or the root key has another account.
+    /// first certificate, or the root key has another account or had one.
     AccountExists,
     /// `terms_not_current`: the request that creates an account does not
     /// accept a text of the terms the hub serves now.
@@ -81,7 +84,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -99,6 +102,7 @@ impl Code {
         Self::MissingSignature,
         Self::Replayed,
         Self::KeyInUse,
+        Self::RootKeyInUse,
         Self::Revoked,
         Self::UnknownAccount,
         Self::AccountExists,
@@ -131,6 +135,7 @@ impl Code {
             Self::MissingSignature => "missing_signature",
             Self::Replayed => "replayed",
             Self::KeyInUse => "key_in_use",
+            Self::RootKeyInUse => "root_key_in_use",
             Self::Revoked => "revoked",
             Self::UnknownAccount => "unknown_account",
             Self::AccountExists => "account_exists",
@@ -219,6 +224,7 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
         (
             Code::BrokenChain
             | Code::KeyInUse
+            | Code::RootKeyInUse
             | Code::Revoked
             | Code::AccountExists
             | Code::TermsNotCurrent

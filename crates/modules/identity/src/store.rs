@@ -31,7 +31,7 @@
 //! clock after it holds them, because a reading taken before a wait is
 //! stale once the wait ends. It then decides, with that reading, whether to
 //! create, change or delete rows. Locks are taken in one order:
-//! reservation rows, then account rows, then device key rows, then the
+//! reservation rows, then the lock of [`lock_root_key`], then account rows, then device key rows, then the
 //! clock row, which [`hub_clock`] locks when it moves the clock forward.
 //! A creation inserts the text of the accepted terms after all of them, and
 //! waits there at most for another creation that needs no further lock.
@@ -129,9 +129,7 @@ use std::collections::HashMap;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{ExportHeaderSigner, LookupError, RecordedRootKey};
 use ws_crypto::ContentHash;
-use ws_protocol::identity::{
-    DeviceState, RootKeyChange, SignedRootKeyChange, VerifiedRequest, VerifiedRootKeyChange,
-};
+use ws_protocol::identity::{DeviceState, RootKeyChange, VerifiedRequest, VerifiedRootKeyChange};
 use ws_protocol::limits::{
     MAX_CLOCK_SKEW_SECS, MAX_ROOT_KEY_CHANGE_AGE_SECS, MAX_ROOT_KEY_CHANGES, NEW_DEVICE_SECS,
 };
@@ -432,15 +430,15 @@ pub(crate) async fn root_key<'e>(
 
 /// The account whose current root key is `root_key`, if there is one. The
 /// unique index `accounts_root_key` lets there be no second.
-pub(crate) async fn account_of_root_key(
-    pool: &PgPool,
+pub(crate) async fn account_of_root_key<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
     root_key: &[u8],
 ) -> Result<Option<AccountId>, Failure> {
     let account: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT account FROM identity.accounts WHERE sha256(root_key) = sha256($1)",
     )
     .bind(root_key)
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await?;
     account
         .map(|bytes| {
@@ -449,6 +447,33 @@ pub(crate) async fn account_of_root_key(
                 .map_err(|_| Failure::Internal("account id of the wrong length in the database"))
         })
         .transpose()
+}
+
+/// The advisory lock class of a root key that becomes an account's.
+const ROOT_KEY_LOCK_CLASS: i32 = 0x6964_726b;
+
+/// Takes the lock on `root_key` becoming the root key of an account, for the
+/// rest of the transaction. Without it a change could wait for a creation at
+/// the index `accounts_root_key` while it holds the clock row, which the
+/// creation needs.
+async fn lock_root_key(conn: &mut PgConnection, root_key: &[u8]) -> Result<(), Failure> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext(encode(sha256($2), 'hex')))")
+        .bind(ROOT_KEY_LOCK_CLASS)
+        .bind(root_key)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Whether a recorded change of any account replaced `root_key`.
+async fn was_replaced(conn: &mut PgConnection, root_key: &[u8]) -> Result<bool, Failure> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM identity.root_key_changes
+                        WHERE replaced_root_key = sha256($1))",
+    )
+    .bind(root_key)
+    .fetch_one(conn)
+    .await?)
 }
 
 /// What happened to a device key that could not be inserted.
@@ -671,7 +696,7 @@ pub(crate) enum Creation {
 /// the person accepted, closes the reservation and accepts `request`, the
 /// enrolment request of section 10.8 signed by that device key, all in one
 /// transaction. Refuses with `account_exists` if the root key has another
-/// account. A refusal leaves no account, device key or replay record of
+/// account or a change replaced it. A refusal leaves no account, device key or replay record of
 /// the request. A refusal after the hub clock reading commits that reading,
 /// as section 11 asks. If `accepted` is the refusal of the terms, that
 /// closes the reservation too: an earlier copy of the request has finished
@@ -705,8 +730,9 @@ pub(crate) async fn create_account(
     };
     let expires_at = UnixTime::from_secs(from_db(expires_at)?);
 
-    // Waits for a creation or deletion of another account with this root
-    // key to end. Neither ever needs the reservation held here.
+    lock_root_key(&mut tx, root_key).await?;
+    // Waits for a deletion or a root key change of another account with this
+    // root key to end. Neither ever needs what is held here.
     let inserted = sqlx::query(
         "INSERT INTO identity.accounts (account, root_key, recorded_at, creation_key_id)
          VALUES ($1, $2, 0, $3)
@@ -718,11 +744,11 @@ pub(crate) async fn create_account(
     .execute(&mut *tx)
     .await?
     .rows_affected();
-    if inserted == 0 {
+    if inserted == 0 || was_replaced(&mut tx, root_key).await? {
         return Err(Failure::refuse(
             Code::AccountExists,
             Place::Content,
-            "This root key already has an account.",
+            "This root key already has an account, or had one.",
         ));
     }
     if let Err(conflict) = insert_device(&mut tx, account, device).await? {
@@ -1366,7 +1392,8 @@ pub(crate) async fn refuse_new_signer(
 /// not go on to answer for it once the change left it out. So the enrolments,
 /// revocations, deletions, requests and changes of the account each come
 /// before all of this or after it. Then reads the hub clock for C. A refusal
-/// commits that reading.
+/// commits that reading. The new root key is locked first, see
+/// [`lock_root_key`].
 ///
 /// Publishes [`ws_core::DeviceRevoked`] for each key that the change revokes,
 /// and [`ws_core::AccountKeysChanged`] once.
@@ -1381,6 +1408,7 @@ pub(crate) async fn record_root_key_change(
     let hash = ContentHash::of(change.as_bytes());
     hook!(env, ChangeVerified);
     let mut tx = begin(pool).await?;
+    lock_root_key(&mut tx, change.contents().new_root_key().as_bytes()).await?;
     let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
         "SELECT root_key, creation_key_id FROM identity.accounts WHERE account = $1
          FOR NO KEY UPDATE",
@@ -1420,14 +1448,16 @@ pub(crate) async fn record_root_key_change(
     };
     let kept = listed(DeviceState::GoesOn);
     sqlx::query(
-        "INSERT INTO identity.root_key_changes (account, number, envelope, hash, recorded_at)
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO identity.root_key_changes
+             (account, number, envelope, hash, recorded_at, replaced_root_key)
+         VALUES ($1, $2, $3, $4, $5, sha256($6))",
     )
     .bind(bytes)
     .bind(number)
     .bind(change.as_bytes())
     .bind(&hash.as_bytes()[..])
     .bind(at)
+    .bind(root_key)
     .execute(&mut *tx)
     .await?;
     sqlx::query("UPDATE identity.accounts SET root_key = $2, recorded_at = $3 WHERE account = $1")
@@ -1494,29 +1524,29 @@ async fn check_change(
 ) -> Result<Result<i32, Failure>, Failure> {
     let refuse = |code, detail: &str| Ok(Err(Failure::refuse(code, Place::Content, detail)));
     let fields = change.fields();
-    let before: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "SELECT envelope, hash FROM identity.root_key_changes WHERE account = $1 ORDER BY number",
+    let before: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT hash FROM identity.root_key_changes WHERE account = $1 ORDER BY number",
     )
     .bind(&account.as_bytes()[..])
     .fetch_all(&mut *conn)
     .await?;
     let previous = fields.previous_change.as_ref().map(|h| &h.as_bytes()[..]);
-    if previous != before.last().map(|(_, hash)| hash.as_slice()) {
+    if previous != before.last().map(Vec::as_slice) {
         return refuse(
             Code::BrokenChain,
             "The change does not name the account's last root key change.",
         );
     }
-    let new_root_key = KeyId::of(change.new_root_key());
-    for (envelope, _) in &before {
-        let earlier = SignedRootKeyChange::from_bytes(envelope)
-            .map_err(|_| Failure::Internal("a stored root key change does not parse"))?;
-        if earlier.signer_key_id() == new_root_key {
-            return refuse(
-                Code::BrokenChain,
-                "The new root key was the account's root key before.",
-            );
-        }
+    let new_root_key = change.new_root_key().as_bytes();
+    if account_of_root_key(&mut *conn, new_root_key)
+        .await?
+        .is_some()
+        || was_replaced(conn, new_root_key).await?
+    {
+        return refuse(
+            Code::RootKeyInUse,
+            "The new root key has an account already, or had one.",
+        );
     }
     if before.len() >= MAX_ROOT_KEY_CHANGES {
         return refuse(

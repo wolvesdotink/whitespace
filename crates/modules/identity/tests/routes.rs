@@ -1647,14 +1647,18 @@ async fn a_root_key_change_refuses_what_section_9_6_refuses(pool: PgPool) {
     // The next change follows it and brings a root key of its own.
     let first_root = std::mem::replace(&mut account.root, root);
     let next = |root: &_, previous| hub.root_key_change(&account, root, previous, &[device], &[]);
-    for envelope in [next(&root_key(), None), next(&first_root, Some(&good))] {
+    for (code, envelope) in [
+        ("broken_chain", next(&root_key(), None)),
+        ("root_key_in_use", next(&first_root, Some(&good))),
+        ("root_key_in_use", next(&other.root, Some(&good))),
+    ] {
         let reply = hub.change_root_key(&account, &envelope, device).await;
-        reply.assert_refused(CONFLICT, "broken_chain");
+        reply.assert_refused(CONFLICT, code);
     }
     // 31 more, each a copy of it, so that the last one is named alike.
     sqlx::query(
         "INSERT INTO identity.root_key_changes
-         SELECT account, n, envelope, hash, recorded_at
+         SELECT account, n, envelope, hash, recorded_at, sha256(n::text::bytea)
          FROM identity.root_key_changes, generate_series(2, 32) n WHERE account = $1",
     )
     .bind(&account.id.as_bytes()[..])

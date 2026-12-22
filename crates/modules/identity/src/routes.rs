@@ -641,7 +641,7 @@ async fn find_account(
             description = "`key_in_use`: the device key is certified for another account. \
                            `revoked`: the device key was revoked. `account_exists`: the account \
                            was created with another certificate, or the root key has another \
-                           account. `terms_not_current`: the request accepts no text of the \
+                           account or had one. `terms_not_current`: the request accepts no text of the \
                            terms that the hub serves now, and the reservation is closed.",
             body = Problem,
             content_type = "application/problem+json",
@@ -1243,9 +1243,10 @@ async fn sign_out(
         ),
         (
             status = 409,
-            description = "`broken_chain`: the change does not name the account's last change, or \
-                           the account had the new root key before. `revoked`: a device key that \
-                           the change keeps was revoked.",
+            description = "`broken_chain`: the change does not name the account's last change. \
+                           `root_key_in_use`: the new root key is the root key of another account \
+                           or one that a change replaced. `revoked`: a device key that the change \
+                           keeps was revoked.",
             body = Problem,
             content_type = "application/problem+json",
         ),

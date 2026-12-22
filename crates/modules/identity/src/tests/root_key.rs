@@ -139,6 +139,38 @@ async fn a_copy_of_a_change_gets_its_receipt_and_another_change_is_refused(pool:
     }
 }
 
+/// While a change is recorded, another account asks for the same new root
+/// key, and two new accounts for it and for the replaced one.
+#[sqlx::test(migrations = false)]
+async fn a_root_key_that_a_change_brings_or_replaces_opens_no_other_account(pool: PgPool) {
+    let (hub, gates) = gated_hub(pool).await;
+    let (account, other) = (hub.create_account().await, hub.create_account().await);
+    let new_root = root_key();
+    let envelope = hub.root_key_change(&account, &new_root, None, &[&account.device], &[]);
+    let recorded = gates.arm(Point::ChangeRecorded);
+    let change = spawn_change(&hub, &account, &envelope);
+    recorded.reached().await;
+
+    let envelope = hub.root_key_change(&other, &new_root, None, &[&other.device], &[]);
+    let mut waiting = vec![("root_key_in_use", spawn_change(&hub, &other, &envelope))];
+    for root in [&new_root, &account.root] {
+        let (id, device) = (hub.reserve(root).await, device_key());
+        let certified = certificate(root, id, &device, T0);
+        let hub = hub.clone();
+        let reply = tokio::spawn(async move { hub.complete(id, &certified, &device).await });
+        waiting.push(("account_exists", reply));
+    }
+    hub.wait_for_lock_waiters(3).await;
+    recorded.release();
+
+    joined(change).await.assert_status(StatusCode::CREATED);
+    for (code, reply) in waiting {
+        joined(reply)
+            .await
+            .assert_refused(StatusCode::CONFLICT, code);
+    }
+}
+
 /// A change passed its verification when something else about the account
 /// commits first.
 #[sqlx::test(migrations = false)]
