@@ -608,9 +608,9 @@ async function uploadOriginal(
     if (response.status === 200) return true;
     if (response.status === 404) return false;
     if (response.status === 429)
-      return retry("rate_limited", retryAfter(response.headers)) as never;
+      throw new StoryStop(retry("rate_limited", retryAfter(response.headers)));
     if (response.status === 503)
-      return retry("unavailable", retryAfter(response.headers)) as never;
+      throw new StoryStop(retry("unavailable", retryAfter(response.headers)));
     return null;
   };
 
