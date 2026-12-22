@@ -4,7 +4,6 @@
 mod support;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use openmls::prelude::{
@@ -14,32 +13,12 @@ use openmls::prelude::{
 use openmls_traits::OpenMlsProvider as _;
 use openmls_traits::storage::StorageProvider as _;
 use serde_json::Value;
+use support::disk::Disk;
 use support::{CertifiedClient, account, serialize};
 use ws_crypto::{SymmetricKey, derive_key};
-use ws_mls::{Changes, DeviceState, RecordName, Records, StateError};
-
-/// The platform's store: a map in place of a database, whose write is one
-/// step.
-#[derive(Clone, Default)]
-struct Disk(Rc<RefCell<BTreeMap<RecordName, Vec<u8>>>>);
-
-impl Records for Disk {
-    fn read(&self, name: &RecordName) -> Result<Option<Vec<u8>>, StateError> {
-        Ok(self.0.borrow().get(name).cloned())
-    }
-}
+use ws_mls::{DeviceState, StateError};
 
 impl Disk {
-    fn write(&self, changes: &Changes) {
-        let mut records = self.0.borrow_mut();
-        for (name, value) in changes.iter() {
-            match value {
-                Some(value) => records.insert(*name, value.to_vec()),
-                None => records.remove(name),
-            };
-        }
-    }
-
     /// Every value, opened with the format written out again: a change to it
     /// would lock people out of the stores they have.
     fn values(&self) -> Vec<Value> {
