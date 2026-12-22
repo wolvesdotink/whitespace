@@ -1,10 +1,12 @@
-// Account creation from start to end: the flow of identity protocol
-// sections 5 and 6 over the typed client, with one account record that
-// keeps the keys from before the creation request is sent.
+// Account creation from start to end, and signing in with the recovery
+// phrase: the flows of identity protocol sections 5 and 6 over the typed
+// client, with one account record that keeps the keys from before the
+// request that enrols the device is sent.
 
 import {
   type ApiClient,
   type ApiError,
+  ApiProblem,
   createApiClient,
   type FetchFunction,
 } from "@whitespace/api-client";
@@ -13,12 +15,16 @@ import {
   type Clock,
   maxUnixSeconds,
   type NewAccountBody,
+  type NewCertificateBody,
+  type PhraseFault,
   type RootKey,
   type Session,
   systemClock,
+  type UnixSeconds,
   unixSeconds,
   type WhitespaceCrypto,
 } from "./core.ts";
+import { addCertificates } from "./directory.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
 import type { SecretStore } from "./store.ts";
 
@@ -139,6 +145,16 @@ export type CreateAccountResult =
     }
   | {
       readonly ok: false;
+      /**
+       * The hub answered that it deleted the account this device was signing
+       * in to. The record is gone: the person has the phrase, so it held
+       * nothing that is lost with it.
+       */
+      readonly step: "deleted";
+      readonly error: ApiError;
+    }
+  | {
+      readonly ok: false;
       readonly step: "account";
       /**
        * `createAccount` could not build or sign the creation request, so
@@ -168,7 +184,41 @@ export type CreateAccountResult =
       readonly error: ApiError | AcknowledgementError;
     };
 
-/** `createAccount` found an account record in the store, or lost the claim to another call. */
+export interface SignInOptions extends CreateAccountOptions {
+  /** The account's handle, in any case and without an `@`. */
+  readonly handle: string;
+  /** The recovery phrase as the person typed it. */
+  readonly phrase: string;
+}
+
+/** The results after the request that enrols the device was built. */
+type EnrolmentResult = Exclude<CreateAccountResult, { readonly step: "reservation" }>;
+
+/** With any of the results below `EnrolmentResult`, the device sent no enrolment and stored nothing. */
+export type SignInResult =
+  | EnrolmentResult
+  /** The text is no recovery phrase. No request was sent. */
+  | { readonly ok: false; readonly step: "phrase"; readonly fault: PhraseFault }
+  /** The hub did not say which account the handle or which root key the account has. */
+  | { readonly ok: false; readonly step: "lookup"; readonly error: ApiError }
+  /**
+   * The hub shows no account under this handle. A deleted account looks the
+   * same, because the hub never says that a handle was used.
+   */
+  | { readonly ok: false; readonly step: "no_account" }
+  /**
+   * The phrase is not the one of the account with this handle at this hub:
+   * it belongs to another account, to an account of another hub, or to a
+   * wallet.
+   */
+  | { readonly ok: false; readonly step: "other_root_key" }
+  /**
+   * The answer does not verify with `hubRootKey`: another hub answers at
+   * `baseUrl`, or the device clock is wrong. `code` is what failed.
+   */
+  | { readonly ok: false; readonly step: "unverified"; readonly code: ErrorCode };
+
+/** `createAccount` or `signInWithPhrase` found an account record in the store, or lost the claim to another call. */
 export class StoreOccupiedError extends Error {
   constructor() {
     super("the store already holds an account record");
@@ -259,17 +309,10 @@ export async function createAccount(
   options: CreateAccountOptions,
 ): Promise<CreateAccountResult> {
   checkHubKey(crypto, options.hubRootKey);
-  const existing = await options.store.get("account");
-  if (existing !== null) {
-    existing.fill(0);
-    throw new StoreOccupiedError();
-  }
-  const clock = options.clock ?? systemClock;
+  await checkSlotFree(options.store);
   const unsigned = createApiClient({ baseUrl: options.baseUrl, ...transportOf(options) });
 
   const rootKey = crypto.generateRootKey();
-  let session: Session | undefined;
-  let record: Uint8Array | undefined;
   let handedOut = false;
   try {
     const reserved = await unsigned.post("/identity/reservations", {
@@ -278,13 +321,124 @@ export async function createAccount(
     if (!reserved.ok) return { ok: false, step: "reservation", error: reserved.error };
 
     const account = fromHex(reserved.data.account);
-    session = crypto.generateSession(account, options.hubRootKey);
+    const result = await enrol(crypto, options, rootKey, account, (session, certificate, now) =>
+      session.createAccountBody(certificate, rootKey.verifyingKey, now),
+    );
+    handedOut = result.ok;
+    return result;
+  } finally {
+    if (!handedOut) rootKey.dispose();
+  }
+}
+
+/**
+ * Signs this device in to an existing account with its recovery phrase, as
+ * identity protocol section 6.3 says: it finds the account by its handle,
+ * checks that the phrase's root key is the one the hub's directory states
+ * for it, and only then makes a device key, certifies it and enrols it.
+ * Other devices of the account stay as they are.
+ *
+ * The record it stores is the one `createAccount` stores, written before
+ * the enrolment is sent and with the root key in it, and goes the same way:
+ * `resumeAccount` sends an enrolment again whose answer was lost, with the
+ * same device key, and `finalizeAccount` ends it. One result differs: when
+ * the hub answers that it deleted the account, the record goes.
+ *
+ * Throws `StoreOccupiedError` if the store holds a record.
+ */
+export async function signInWithPhrase(
+  crypto: WhitespaceCrypto,
+  options: SignInOptions,
+): Promise<SignInResult> {
+  checkHubKey(crypto, options.hubRootKey);
+  await checkSlotFree(options.store);
+  const reading = crypto.readPhrase(options.phrase);
+  if (!reading.ok) return { ok: false, step: "phrase", fault: reading.fault };
+  const { rootKey } = reading;
+  let handedOut = false;
+  try {
+    const found = await findAccount(crypto, options, rootKey);
+    if (!(found instanceof Uint8Array)) return found;
+    const result = await enrol(crypto, options, rootKey, found, (session, certificate, now) =>
+      session.addDeviceBody(certificate, rootKey.verifyingKey, now),
+    );
+    handedOut = result.ok;
+    return result;
+  } finally {
+    if (!handedOut) rootKey.dispose();
+  }
+}
+
+/**
+ * The account id of the handle, once the hub's signed root key statement
+ * names `rootKey` for it, or why this device cannot sign in.
+ */
+async function findAccount(
+  crypto: WhitespaceCrypto,
+  options: SignInOptions,
+  rootKey: RootKey,
+): Promise<Uint8Array | Exclude<SignInResult, { readonly ok: true }>> {
+  const client = createApiClient({ baseUrl: options.baseUrl, ...transportOf(options) });
+  const lookup = (error: ApiError) => ({ ok: false, step: "lookup", error }) as const;
+  const profile = await client.get("/profiles/{handle}", { path: { handle: options.handle } });
+  if (!profile.ok) {
+    const { error } = profile;
+    if (!(error instanceof ApiProblem && error.is("profile_not_found"))) return lookup(error);
+    return { ok: false, step: "no_account" };
+  }
+  const { account } = profile.data;
+  const keys = await client.get("/directory/hub-keys");
+  if (!keys.ok) return lookup(keys.error);
+  const statement = await client.get("/directory/accounts/{account}/root-key", {
+    path: { account },
+  });
+  if (!statement.ok) return lookup(statement.error);
+
+  const id = fromHex(account);
+  const viewer = crypto.createViewerState(options.hubRootKey, options.clock);
+  try {
+    addCertificates(viewer, keys.data.certificates);
+    viewer.pinOwnRootKey(id, rootKey.verifyingKey);
+    viewer.pinRootKey(id, fromBase64(statement.data.statement));
+    return id;
+  } catch (error: unknown) {
+    if (!(error instanceof CryptoError)) throw error;
+    if (error.code === "root_key_changed") return { ok: false, step: "other_root_key" };
+    return { ok: false, step: "unverified", code: error.code };
+  } finally {
+    viewer.dispose();
+  }
+}
+
+async function checkSlotFree(store: SecretStore): Promise<void> {
+  const existing = await store.get("account");
+  if (existing === null) return;
+  existing.fill(0);
+  throw new StoreOccupiedError();
+}
+
+/**
+ * Makes a device key for `account`, certifies it with `rootKey`, stores both
+ * keys with the body `bodyOf` builds, and sends it.
+ */
+async function enrol(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  rootKey: RootKey,
+  account: Uint8Array,
+  bodyOf: (session: Session, certificate: Uint8Array, now: UnixSeconds) => EnrolmentBody,
+): Promise<EnrolmentResult> {
+  const clock = options.clock ?? systemClock;
+  const session = crypto.generateSession(account, options.hubRootKey);
+  let record: Uint8Array | undefined;
+  let handedOut = false;
+  try {
     const certificate = rootKey.certifyDevice(account, session.deviceKey, clock());
-    const body = session.createAccountBody(certificate, rootKey.verifyingKey, clock());
+    const body = bodyOf(session, certificate, clock());
 
     // Nothing irreversible has happened yet. From the next step on the hub
-    // can create the account, so the record is created first, and only if
-    // no record exists.
+    // can record the device key, so the record is created first, and only
+    // if no record exists.
     const id = globalThis.crypto.getRandomValues(new Uint8Array(16));
     const header = { id, revision: 0, attempts: 0, state: "pending", account } as const;
     record = encodeRecord(header, rootKey, session, body);
@@ -296,10 +450,7 @@ export async function createAccount(
     return result;
   } finally {
     record?.fill(0);
-    if (!handedOut) {
-      rootKey.dispose();
-      session?.dispose();
-    }
+    if (!handedOut) session.dispose();
   }
 }
 
@@ -333,7 +484,7 @@ export async function createAccount(
 export async function resumeAccount(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions,
-): Promise<CreateAccountResult | null> {
+): Promise<EnrolmentResult | null> {
   checkHubKey(crypto, options.hubRootKey);
   const bytes = await options.store.get("account");
   if (bytes === null) return null;
@@ -652,15 +803,13 @@ function openKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Pars
       // The certificate check is only that it is not from the future, so
       // the latest time leaves the signature, account and key checks. A
       // certificate from after that time is damaged.
-      const rebuilt = fromRecord(
-        () =>
-          own.createAccountBody(
-            fromBase64(body.certificate),
-            rootKey.verifyingKey,
-            unixSeconds(maxUnixSeconds),
-          ),
-        "not_yet_valid",
-      );
+      const rebuilt = fromRecord(() => {
+        const certificate = fromBase64(body.certificate);
+        const latest = unixSeconds(maxUnixSeconds);
+        return "account" in body
+          ? own.createAccountBody(certificate, rootKey.verifyingKey, latest)
+          : own.addDeviceBody(certificate, rootKey.verifyingKey, latest);
+      }, "not_yet_valid");
       if (JSON.stringify(rebuilt) !== JSON.stringify(body)) throw new AccountRecordDamagedError();
     }
     return { rootKey, session };
@@ -678,11 +827,19 @@ function checkKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Par
   keys.session?.dispose();
 }
 
+/**
+ * The body that enrols the device key, which also says at which route: an
+ * account's first device names the account in it (`POST
+ * /identity/accounts`), and a device that signs in to an existing account
+ * does not (`POST /identity/accounts/{account}/certificates`).
+ */
+type EnrolmentBody = NewAccountBody | NewCertificateBody;
+
 /** The keys, the body and the parsed bytes of the record a call works on. */
 interface Held {
   readonly rootKey: RootKey;
   readonly session: Session;
-  readonly body: NewAccountBody;
+  readonly body: EnrolmentBody;
   /** The record as the call read or wrote it. Views into bytes the caller wipes. */
   readonly parsed: Parsed;
 }
@@ -695,8 +852,9 @@ async function submit(
   options: CreateAccountOptions,
   held: Held,
   firstAttempt: boolean,
-): Promise<CreateAccountResult> {
+): Promise<EnrolmentResult> {
   const { store } = options;
+  const { body } = held;
   const send: FetchFunction = options.fetch ?? ((input, init) => fetch(input, init));
   // The client builds and signs the request before it calls fetch, and
   // calls it once. So the attempt is recorded only for a request that is
@@ -722,13 +880,24 @@ async function submit(
     allowCleartextSigning: options.allowCleartextSigning === true,
   };
   const creating = createApiClient({ ...config, fetch: guarded });
-  const created = await creating.post("/identity/accounts", { body: held.body });
+  const created =
+    "account" in body
+      ? await creating.post("/identity/accounts", { body })
+      : await creating.post("/identity/accounts/{account}/certificates", {
+          path: { account: held.session.accountText },
+          body,
+        });
   if (seen.refusal !== undefined) throw seen.refusal.error;
 
   if (!created.ok) {
     const record = await currentRecord(store, held.parsed.info.id);
+    const { error } = created;
+    if (!("account" in body) && error instanceof ApiProblem && error.is("account_deleted")) {
+      await discardPendingAccount(store, record);
+      return { ok: false, step: "deleted", error };
+    }
     const outcome = firstAttempt && !seen.reachedFetch ? "not_sent" : "unknown";
-    return { ok: false, step: "account", outcome, record, error: created.error };
+    return { ok: false, step: "account", outcome, record, error };
   }
 
   const mismatch = acknowledgementMismatch(created.data, held);
@@ -846,12 +1015,24 @@ async function currentRecord(store: SecretStore, id: string): Promise<AccountRec
  */
 function acknowledgementMismatch(data: unknown, held: Held): AcknowledgementReason | null {
   if (typeof data !== "object" || data === null) return "invalid_shape";
-  const fields = data as {
+  const answer = data as {
     account?: unknown;
     root_key_id?: unknown;
     device_key_id?: unknown;
+    key_id?: unknown;
     recorded_at?: unknown;
   };
+  // The answer to a new device of an existing account names only the device
+  // key, and a key id names at most one account (identity section 6).
+  const fields =
+    "account" in held.body
+      ? answer
+      : {
+          account: held.parsed.info.account,
+          root_key_id: toHex(held.rootKey.keyId),
+          device_key_id: answer.key_id,
+          recorded_at: answer.recorded_at,
+        };
   const hex = (value: unknown, length: number) =>
     typeof value === "string" && value.length === length && /^[0-9a-f]*$/.test(value);
   if (
@@ -883,7 +1064,7 @@ function acknowledgementMismatch(data: unknown, held: Held): AcknowledgementReas
 // | 16 | account id |
 // | 4 + n | the root key's stored form |
 // | 4 + n | the session's stored form; empty once signed out |
-// | 4 + n | the enrolment body, UTF-8 JSON; empty once finalized |
+// | 4 + n | the enrolment body (`EnrolmentBody`), UTF-8 JSON; empty once finalized |
 // | 4 | CRC-32 of every byte before it |
 //
 // Lengths, the revision, the attempts and the checksum are big-endian
@@ -968,7 +1149,7 @@ function encodeRecord(
   header: Header,
   rootKey: RootKey,
   session: Session,
-  body: NewAccountBody,
+  body: EnrolmentBody,
 ): Uint8Array {
   let root: Uint8Array | undefined;
   let device: Uint8Array | undefined;
@@ -990,7 +1171,7 @@ interface Parsed {
   readonly device: Uint8Array;
   readonly json: Uint8Array;
   /** The enrolment body, or `null` once finalized. */
-  readonly body: NewAccountBody | null;
+  readonly body: EnrolmentBody | null;
 }
 
 function partsOf(parsed: Parsed): Uint8Array[] {
@@ -1089,15 +1270,16 @@ function parseRecord(bytes: Uint8Array): Parsed {
   }
   if (root.length === 0 || (device.length === 0) !== (state === "signed_out")) throw damaged();
   const account = toHex(header.account);
-  let body: NewAccountBody | null = null;
+  let body: EnrolmentBody | null = null;
   if (state === "finalized" || state === "signed_out") {
     if (json.length !== 0) throw damaged();
   } else {
     const value = parseJson(json);
     if (typeof value !== "object" || value === null) throw damaged();
     const fields = value as { account?: unknown; certificate?: unknown };
-    if (typeof fields.certificate !== "string" || fields.account !== account) throw damaged();
-    body = value as NewAccountBody;
+    if (typeof fields.certificate !== "string") throw damaged();
+    if ("account" in fields && fields.account !== account) throw damaged();
+    body = value as EnrolmentBody;
   }
   const info: AccountRecord = Object.freeze({
     id: toHex(header.id),

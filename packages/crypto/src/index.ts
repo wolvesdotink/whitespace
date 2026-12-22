@@ -16,7 +16,10 @@ export {
   markSignedOut,
   readAccountRecord,
   resumeAccount,
+  type SignInOptions,
+  type SignInResult,
   StoreOccupiedError,
+  signInWithPhrase,
 } from "./account.ts";
 export { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 export {
@@ -54,6 +57,8 @@ export {
   type NewRevocationBody,
   type NewSignOutBody,
   type NewStoryBody,
+  type PhraseFault,
+  type PhraseReading,
   type PostBlock,
   type PostDraft,
   type PostToVerify,

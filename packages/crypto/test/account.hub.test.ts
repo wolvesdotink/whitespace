@@ -17,11 +17,13 @@ import {
   readAccountRecord,
   resumeAccount,
   type SecretStore,
+  signInWithPhrase,
   systemClock,
   toHex,
   unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
+import { contains } from "./helpers.ts";
 import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
 
 let hub: TestHub | undefined;
@@ -318,4 +320,147 @@ test("the hub verifies signatures over percent-encoded queries, empty and JSON b
     path: { account: b.session.accountText },
   });
   expect(!f.ok && f.error.kind === "problem" && f.error.is("bad_signature")).toBe(true);
+});
+
+/** An account with a profile, and what a person needs to sign in to it. */
+async function accountWithHandle(handle: string) {
+  const created = await newAccount();
+  if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
+  const profile = await created.client.put("/profiles/me", {
+    body: { handle, display_name: "Someone" },
+  });
+  if (!profile.ok) throw new Error(profile.error.message);
+  return { created, handle, phrase: created.rootKey.phrase() };
+}
+
+async function deviceKeyIds(created: Extract<CreateAccountResult, { ok: true }>) {
+  const keys = await created.client.get("/identity/accounts/{account}/keys", {
+    path: { account: created.session.accountText },
+  });
+  if (!keys.ok) throw new Error(keys.error.message);
+  return keys.data.devices.map((device) => device.key_id).sort();
+}
+
+/** A transport that keeps what it sent: the method and address, then the body. */
+function recording(sent: string[]): FetchFunction {
+  return (url, init) => {
+    const body = init.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
+    sent.push(`${init.method} ${url} ${body}`);
+    return fetch(url, init);
+  };
+}
+
+/** A transport that fails the enrolment of a new device, before or after the hub got it. */
+function losingEnrolment(reachesHub: boolean): FetchFunction {
+  return async (url, init) => {
+    const enrols = String(url).endsWith("/certificates");
+    if (!enrols || reachesHub) {
+      const response = await fetch(url, init);
+      if (!enrols) return response;
+      expect(response.status).toBe(201);
+    }
+    throw new TypeError("connection reset");
+  };
+}
+
+test("a second device signs in with the phrase, and the first stays signed in", async () => {
+  const { created: first, handle, phrase } = await accountWithHandle("phrase.second");
+  const store = new MemorySecretStore();
+  const sent: string[] = [];
+  const second = await signInWithPhrase(crypto, {
+    ...settings(store, recording(sent)),
+    handle: handle.toUpperCase(),
+    phrase,
+  });
+  if (!second.ok) throw new Error(second.step);
+  expect(second.record).toMatchObject({ state: "acknowledged", account: first.record.account });
+  expect(await finalizeAccount(crypto, store, running().rootKey, second.record)).not.toBeNull();
+
+  // Both devices sign, each with its own key, and both hold the root key.
+  const session = await loadSession(crypto, store, running().rootKey);
+  if (session === null) throw new Error("no session");
+  const own = await connect(session.signer()).get("/profiles/me");
+  expect(own.ok && own.data.handle).toBe(handle);
+  expect(await deviceKeyIds(first)).toEqual(
+    [first.session.deviceKeyId, session.deviceKeyId].map(toHex).sort(),
+  );
+  expect((await loadRootKey(crypto, store))?.phrase()).toBe(phrase);
+
+  // Neither the phrase nor the seed was in any request.
+  expect(sent.length).toBeGreaterThan(0);
+  const seed = first.rootKey.exportForDeviceStorage().subarray(6);
+  expect(contains(sent.join("\n"), seed)).toBe(false);
+  expect(sent.join("\n")).not.toContain(phrase.split(" ").slice(0, 2).join(" "));
+});
+
+test.each([
+  ["never reached the hub", "phrase.unsent", false],
+  ["lost its answer", "phrase.lost", true],
+])("a sign-in whose enrolment %s ends as one new device", async (_, name, reachesHub) => {
+  const { created: first, handle, phrase } = await accountWithHandle(name);
+  const store = new MemorySecretStore();
+  const cut = await signInWithPhrase(crypto, {
+    ...settings(store, losingEnrolment(reachesHub)),
+    handle,
+    phrase,
+  });
+  expect(cut).toMatchObject({ ok: false, step: "account", outcome: "unknown" });
+  expect(await readAccountRecord(store)).toMatchObject({ state: "pending", attempts: 1 });
+
+  const resumed = await resumeAccount(crypto, settings(store));
+  if (resumed === null || !resumed.ok) throw new Error("not resumed");
+  expect(resumed.record).toMatchObject({ state: "acknowledged" });
+  expect(await deviceKeyIds(first)).toEqual(
+    [first.session.deviceKeyId, resumed.session.deviceKeyId].map(toHex).sort(),
+  );
+});
+
+test("a sign-in that cannot be right enrols nothing and stores nothing", async () => {
+  const { created: first, handle, phrase } = await accountWithHandle("phrase.refused");
+  const other = crypto.generateRootKey();
+  const right = { handle, phrase, hubRootKey: running().rootKey };
+  const cases = [
+    [
+      { ...right, phrase: `${phrase} abandon` },
+      { step: "phrase", fault: { kind: "wrong_count" } },
+    ],
+    [{ ...right, handle: "phrase.nobody" }, { step: "no_account" }],
+    [{ ...right, phrase: other.phrase() }, { step: "other_root_key" }],
+    [
+      { ...right, hubRootKey: other.verifyingKey },
+      { step: "unverified", code: "wrong_signer" },
+    ],
+  ] as const;
+  for (const [given, expected] of cases) {
+    const store = new MemorySecretStore();
+    const sent: string[] = [];
+    const result = await signInWithPhrase(crypto, {
+      ...settings(store, recording(sent)),
+      ...given,
+    });
+    expect(result).toEqual({ ok: false, ...expected });
+    expect(sent.filter((request) => !request.startsWith("GET "))).toEqual([]);
+    expect(await readAccountRecord(store)).toBeNull();
+  }
+  expect(await deviceKeyIds(first)).toHaveLength(1);
+});
+
+test("a sign-in to an account deleted in the meantime says so and leaves no record", async () => {
+  const { created: first, handle, phrase } = await accountWithHandle("phrase.deleted");
+  const store = new MemorySecretStore();
+  const options = { ...settings(store, losingEnrolment(false)), handle, phrase };
+  expect(await signInWithPhrase(crypto, options)).toMatchObject({ outcome: "unknown" });
+
+  const { account, accountText } = first.session;
+  const deletion = first.rootKey.deleteAccount(account, running().rootKey, systemClock());
+  const deleted = await connect().post("/identity/accounts/{account}/deletion", {
+    path: { account: accountText },
+    body: deletion.body,
+  });
+  if (!deleted.ok) throw new Error(deleted.error.message);
+
+  expect(await resumeAccount(crypto, settings(store))).toMatchObject({ step: "deleted" });
+  expect(await readAccountRecord(store)).toBeNull();
+  // From then on the hub shows the handle as one that nobody has.
+  expect(await signInWithPhrase(crypto, options)).toEqual({ ok: false, step: "no_account" });
 });

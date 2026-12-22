@@ -333,6 +333,20 @@ export interface DraftFault {
   readonly block: number | null;
 }
 
+/** Why a text is not a recovery phrase. It never holds the text. */
+export type PhraseFault =
+  /** The word at `position`, from 1, is not in the word list. It is the first such word. */
+  | { readonly kind: "wrong_word"; readonly position: number }
+  /** Every word is in the list, and there are not 24 of them. */
+  | { readonly kind: "wrong_count" }
+  /** 24 words of the list, of which at least one is wrong or in a wrong place. */
+  | { readonly kind: "wrong_checksum" };
+
+/** What `WhitespaceCrypto.readPhrase` found. The caller disposes of the root key. */
+export type PhraseReading =
+  | { readonly ok: true; readonly rootKey: RootKey }
+  | { readonly ok: false; readonly fault: PhraseFault };
+
 /** One block of a verified post. */
 export interface PostBlock {
   readonly kind: "text" | "image" | "unsupported";
@@ -666,12 +680,27 @@ export class RootKey {
   }
 
   /**
-   * The secret key in its stored form, for the device's key storage. This is
-   * the one call that gives out secret bytes. Wipe the array with `fill(0)`
-   * once it is stored.
+   * The secret key in its stored form, for the device's key storage. Only
+   * this call and `phrase` give out the secret. Wipe the array with
+   * `fill(0)` once it is stored.
    */
   exportForDeviceStorage(): Uint8Array {
     return call(() => this.#key.exportForDeviceStorage());
+  }
+
+  /**
+   * The recovery phrase of this key: 24 words with one space between them
+   * (identity protocol section 6.1). Whoever has these words has the
+   * account. Show them to the account holder and put them nowhere else: a
+   * JavaScript string cannot be wiped.
+   */
+  phrase(): string {
+    const bytes = call(() => this.#key.phrase());
+    try {
+      return new TextDecoder().decode(bytes);
+    } finally {
+      bytes.fill(0);
+    }
   }
 
   /** The body of `POST /identity/reservations`. */
@@ -1394,6 +1423,26 @@ export class WhitespaceCrypto {
       token,
       withSecret(stored, (copy) => call(() => this.#module.RootKey.restore(copy))),
     );
+  }
+
+  /**
+   * Reads a recovery phrase as a person typed it (identity protocol section
+   * 6.1): the root key, or the first fault. It sends nothing, and any
+   * well-formed phrase gives a root key, also one made for a wallet, so
+   * whether the key is the account's is for `signInWithPhrase` to check.
+   */
+  readPhrase(phrase: string): PhraseReading {
+    try {
+      const key = this.#module.RootKey.fromPhrase(phrase);
+      return { ok: true, rootKey: new RootKey(token, key) };
+    } catch (thrown: unknown) {
+      if (!(thrown instanceof this.#module.PhraseFault)) throw new CryptoError("unexpected");
+      const { kind, position } = thrown;
+      thrown.free();
+      if (position !== undefined) return { ok: false, fault: { kind: "wrong_word", position } };
+      if (kind !== "wrong_count" && kind !== "wrong_checksum") throw new CryptoError("unexpected");
+      return { ok: false, fault: { kind } };
+    }
   }
 
   /**
