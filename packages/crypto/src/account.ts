@@ -396,13 +396,15 @@ async function findAccount(
 ): Promise<Uint8Array | Exclude<SignInResult, { readonly ok: true }>> {
   const client = createApiClient({ baseUrl: options.baseUrl, ...transportOf(options) });
   const lookup = (error: ApiError) => ({ ok: false, step: "lookup", error }) as const;
-  const profile = await client.get("/profiles/{handle}", { path: { handle: options.handle } });
-  if (!profile.ok) {
-    const { error } = profile;
+  const found = await client.get("/profiles/{handle}/account", {
+    path: { handle: options.handle },
+  });
+  if (!found.ok) {
+    const { error } = found;
     if (!(error instanceof ApiProblem && error.is("profile_not_found"))) return lookup(error);
     return { ok: false, step: "no_account" };
   }
-  const { account } = profile.data;
+  const { account } = found.data;
   const keys = await client.get("/directory/hub-keys");
   if (!keys.ok) return lookup(keys.error);
   const statement = await client.get("/directory/accounts/{account}/root-key", {
