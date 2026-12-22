@@ -1,4 +1,4 @@
-//! The organisations module: organisations and their members.
+//! The organisations module: organisations, their members and invitations.
 //!
 //! An organisation is any company, studio, label, association or other
 //! group. Its page is private until it is verified; before that only its
@@ -7,10 +7,12 @@
 //! The module knows an account only by the [`AccountId`] of a signed
 //! request. It reads no other module's tables and depends on no other
 //! module crate. It asks the identity module whether an account was
-//! deleted through [`AccountStanding`] of ws-core.
+//! deleted through [`AccountStanding`] of ws-core, and whether a block
+//! stands between two accounts through [`BlockCheck`] of ws-core.
 //!
 //! [`AccountId`]: ws_protocol::AccountId
 //! [`AccountStanding`]: ws_core::AccountStanding
+//! [`BlockCheck`]: ws_core::BlockCheck
 //!
 //! # Routes
 //!
@@ -22,6 +24,12 @@
 //! | `POST /organisations` | The caller creates an organisation and becomes its owner |
 //! | `GET /organisations/{id}` | One organisation the caller is a member of |
 //! | `GET /organisations` | The organisations the caller is a member of, in pages |
+//! | `POST /organisations/{id}/invitations` | An admin or owner invites an account with a role |
+//! | `GET /organisations/{id}/invitations` | The open invitations (admin or owner) |
+//! | `DELETE /organisations/{id}/invitations/{invitation_id}` | Decline or withdraw an invitation |
+//! | `GET /organisations/{id}/members` | The members (any member) |
+//! | `GET /organisations/invitations` | The caller's own open invitations |
+//! | `POST /organisations/{id}/invitations/{invitation_id}/accept` | Accept an invitation |
 //!
 //! # Who sees what
 //!
@@ -37,14 +45,15 @@
 //! # Roles
 //!
 //! Stored as an integer: 0 = member, 1 = editor, 2 = admin, 3 = owner.
-//! Each includes the rights of the roles below it. Only `owner` is
-//! written today.
+//! Each includes the rights of the roles below it. An admin or owner
+//! may invite anyone with a role up to their own.
 //!
 //! # Deleted accounts
 //!
 //! When an account is deleted, its memberships go. If the account was
 //! the last owner and no admin exists, the organisation closes: its
-//! rows go.
+//! rows go. The invitations the account received go, and `invited_by`
+//! is set to null on the ones it sent.
 //!
 //! # Tests
 //!
@@ -86,10 +95,11 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use error::Code;
 pub use routes::{
-    CREATE_BODY_LIMIT, CreateInput, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, NO_STORE,
-    OrganisationEntry, OrganisationPage, OrganisationView,
+    AcceptView, CREATE_BODY_LIMIT, CreateInput, DEFAULT_PAGE_LIMIT, InvitationPage, InvitationView,
+    InviteInput, MAX_PAGE_LIMIT, MemberEntry, MemberPage, NO_STORE, OrgInvitationEntry,
+    OrgInvitationPage, OrganisationEntry, OrganisationPage, OrganisationView, READ_BODY_LIMIT,
 };
-pub use store::OWNER_LIMIT;
+pub use store::{INVITATION_LIMIT, OWNER_LIMIT};
 
 /// The organisations module.
 #[derive(Default)]
@@ -118,6 +128,11 @@ impl Module for Organisations {
                 2,
                 "review fixes: creation keys table, cursor index",
                 include_str!("../migrations/0002_review_fixes.sql"),
+            ),
+            Migration::new(
+                3,
+                "invitations",
+                include_str!("../migrations/0003_invitations.sql"),
             ),
         ]
     }

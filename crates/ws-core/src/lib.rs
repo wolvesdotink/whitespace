@@ -163,10 +163,11 @@ pub use problem::{PROBLEM_JSON, Problem};
 pub use record_signer::HubRecordSigner;
 pub use records::{
     AccountCount, AccountStanding, AnsweredStanding, AppealCaseComment, AppealableComment, BUSY,
-    CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment,
-    HubDirectory, ImageHints, KeyDirectory, KeyRecords, LookupError, LookupFuture, ManifestReceipt,
-    ManifestRecords, ManifestUsers, MediaDelisting, ObjectHints, PublishedComments, PublishedPosts,
-    RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
+    BlockCheck, CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE,
+    HeldComment, HubDirectory, ImageHints, KeyDirectory, KeyRecords, LookupError, LookupFuture,
+    ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting, ObjectHints,
+    PublishedComments, PublishedPosts, RecordedDevice, RecordedRevocation, RecordedRootKey,
+    SignedAnswers, Standing,
 };
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
 pub use staff::{
