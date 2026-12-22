@@ -8476,7 +8476,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `wrong_signer`: the hub has no record of the manifest's signing key, the key acts for another account than the manifest names, or its revocation is recorded at or before the receipt time. `bad_signature`: the signature does not verify. `wrong_account`: the manifest names another account than the request. */
+            /** @description `wrong_signer`: the hub has no record of the manifest's signing key, the key acts for another account than the manifest names, or its revocation is recorded at or before the receipt time. `bad_signature`: the signature does not verify. `wrong_account`: the manifest names another account than the request. `delisted`: the hub delisted a video or a file of sound in it. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8532,7 +8532,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. `scan_failed`: the hub gave up the scan of the videos in `objects`; report them again. */
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. `scan_failed`: the hub gave up the scan of the videos in `objects`; send the manifest again for a new one. */
             503: {
                 headers: {
                     /** @description With `unavailable`: seconds to wait before asking again. */
