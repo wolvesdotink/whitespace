@@ -55,6 +55,13 @@ test("a refused pass is replaced once, and a read never loops", async () => {
   expect(never.passes).toEqual(["p1", "p2"]);
 });
 
+test("a read that cannot be sent fetches no pass", async () => {
+  const { client, sent } = hub(() => true);
+  const refused = await client.get("/profiles/{handle}", { path: { handle: "" } });
+  expect(!refused.ok && refused.error).toMatchObject({ reason: "invalid_path_parameter" });
+  expect(sent).toEqual([]);
+});
+
 test("a read goes on without a pass while none can be fetched", async () => {
   let up = false;
   const { client, passes, fetches } = hub(

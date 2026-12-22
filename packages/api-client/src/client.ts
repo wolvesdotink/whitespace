@@ -451,24 +451,9 @@ function clientOver<S>(config: ApiClientConfig, operations: OperationTable): Api
         ? operations[template]?.[method]
         : undefined;
     if (entry === undefined) return failure(new ApiRequestError("unknown_operation"));
-    if (!entry.pass || passes === undefined) return send(entry, method, template, options);
-    const pass = await passes.current();
-    const answer = await send(entry, method, template, options, pass);
-    if (pass === undefined || answer.ok || answer.error.kind !== "problem") return answer;
-    if (!answer.error.is("reading_pass_refused")) return answer;
-    return send(entry, method, template, options, await passes.current(pass));
-  }
-
-  async function send(
-    { signed, success }: OperationEntry,
-    method: HttpMethod,
-    template: string,
-    options: UntypedOptions | undefined,
-    pass?: string,
-  ): Promise<Answer> {
     // Everything from the first read of caller input up to the call of fetch
     // is guarded: a throwing getter or toString ends the call with a failure,
-    // before anything is signed or sent.
+    // before anything is signed or sent, the fetch of a reading pass included.
     let prepared: Prepared | ApiError;
     try {
       prepared = prepare(base, template, options);
@@ -476,8 +461,20 @@ function clientOver<S>(config: ApiClientConfig, operations: OperationTable): Api
       return failure(new ApiRequestError("invalid_options"));
     }
     if (prepared instanceof Error) return failure(prepared);
-    const { url, body, signal, onSealedBytes } = prepared;
+    if (!entry.pass || passes === undefined) return send(entry, method, prepared);
+    const pass = await passes.current();
+    const answer = await send(entry, method, prepared, pass);
+    if (pass === undefined || answer.ok || answer.error.kind !== "problem") return answer;
+    if (!answer.error.is("reading_pass_refused")) return answer;
+    return send(entry, method, prepared, await passes.current(pass));
+  }
 
+  async function send(
+    { signed, success }: OperationEntry,
+    method: HttpMethod,
+    { url, body, signal, onSealedBytes }: Prepared,
+    pass?: string,
+  ): Promise<Answer> {
     // An operation that answers a sealed export, the account export, asks for
     // one. Every other operation answers JSON.
     const answers = Object.values(success).includes("sealed")
