@@ -559,8 +559,8 @@ fn a_group_starts_with_the_creators_leaf_alone() {
     assert_eq!(create(&alice, &(forged, tree.clone())), "bad_signature");
     assert_eq!(create(&eve, &(info.clone(), tree)), "wrong_signer");
 
-    let add = commit(&mut alice, &[package(&eve, ws_mls::capabilities())], &[]);
-    Hub::create(&alice).commit(&mut alice, &add, &[&eve]);
+    let update = commit(&mut alice, &[], &[]);
+    Hub::create(&alice).commit(&mut alice, &update, &[]);
     let (_, later_tree) = epoch(&alice);
     assert_eq!(create(&alice, &(info, later_tree)), "malformed");
     assert_eq!(create(&alice, &epoch(&alice)), "malformed");

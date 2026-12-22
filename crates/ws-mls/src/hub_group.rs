@@ -355,8 +355,7 @@ impl HubGroup {
             .map_err(|error| refusal(&error))
     }
 
-    /// Checks that the welcome names the key packages in `added` and no other,
-    /// and that there is none when the commit adds nobody.
+    /// Checks that the welcome names the key packages in `added` and no other.
     fn check_welcome(&self, welcome: Option<&[u8]>, added: &[KeyPackage]) -> Result<(), HubError> {
         let mut expected = added
             .iter()
@@ -365,7 +364,7 @@ impl HubGroup {
             .map_err(broken)?;
         let mut named = match welcome.map(message).transpose()? {
             None => Vec::new(),
-            Some(MlsMessageBodyIn::Welcome(welcome)) if !added.is_empty() => welcome
+            Some(MlsMessageBodyIn::Welcome(welcome)) => welcome
                 .secrets()
                 .iter()
                 .map(|secrets| secrets.new_member())
