@@ -120,7 +120,7 @@ export function pagesApi<R extends string, E, P>(
     list: async (cursor) =>
       many(
         await hub.get(root, { query: query(cursor) }),
-        (data): readonly SentEntry[] => data.organisations,
+        (data): readonly SentEntry[] => ("projects" in data ? data.projects : data.organisations),
         entryOf,
       ),
     leave: async (id) => done(await hub.post(`${root}/{id}/leave`, { path: { id } })),
@@ -130,7 +130,7 @@ export function pagesApi<R extends string, E, P>(
         (data) => [...data.invitations],
         (entry, role) => ({
           id: entry.id,
-          to: entry.organisation,
+          to: "project" in entry ? entry.project : entry.organisation,
           name: entry.name,
           role,
           invitedBy: entry.invited_by ?? null,

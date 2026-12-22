@@ -97,7 +97,7 @@ const MEMBER_MESSAGES = {
     MessageId
   >
 >;
-/** The refusals of each module, with the words that name what it is about. */
+/** The refusals of each of the two modules, with the words that name what it is about. */
 const PAGE_MESSAGES = {
   organisation: {
     ...MEMBER_MESSAGES,
@@ -107,6 +107,15 @@ const PAGE_MESSAGES = {
   } as const satisfies Partial<
     Record<OrganisationProblemCode | keyof typeof MEMBER_MESSAGES, MessageId>
   >,
+  project: {
+    ...MEMBER_MESSAGES,
+    project_limit_reached: "projects.error.limit",
+    not_found: "projects.error.gone",
+    last_owner: "projects.error.lastOwner",
+    project_archived: "projects.error.archived",
+  } as const satisfies Partial<
+    Record<ProjectProblemCode | keyof typeof MEMBER_MESSAGES, MessageId>
+  >,
 };
 
 /** What a page with members is. */
@@ -114,13 +123,14 @@ export type PageKind = keyof typeof PAGE_MESSAGES;
 /** A refusal both modules have. */
 export type MemberRefusal = keyof typeof MEMBER_MESSAGES;
 export type OrganisationRefusal = keyof typeof PAGE_MESSAGES.organisation;
+export type ProjectRefusal = keyof typeof PAGE_MESSAGES.project;
 
 const has = <M extends object>(messages: M, code: PropertyKey): code is keyof M =>
   Object.hasOwn(messages, code);
 
-/** The hub's code of a refusal about an organisation, otherwise null. */
-export function pageRefusal(problem: Problem): OrganisationRefusal | null {
-  return problem.kind === "organisation" ? problem.code : null;
+/** The hub's code of a refusal about an organisation or a project, otherwise null. */
+export function pageRefusal(problem: Problem): OrganisationRefusal | ProjectRefusal | null {
+  return problem.kind === "organisation" || problem.kind === "project" ? problem.code : null;
 }
 
 export type Problem =
@@ -276,6 +286,8 @@ export type Problem =
   | { readonly kind: "footprint_unreadable" }
   /** The hub refused a request about an organisation, its members or its invitations. */
   | { readonly kind: "organisation"; readonly code: OrganisationRefusal }
+  /** The same about a project. */
+  | { readonly kind: "project"; readonly code: ProjectRefusal }
   /** Storage on this device failed. */
   | { readonly kind: "storage" }
   /** Anything else. The app has no better words for it. */
@@ -317,7 +329,7 @@ const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
  * - `story`: the publication of a story, `PUT /stories/{story_id}`, signed.
  * - `complaint`: a complaint, `POST /moderation/complaints`, signed.
  * - `report`: a report, `POST /moderation/reports`, signed.
- * - `organisation`: any request of the organisations module, signed.
+ * - `organisation`, `project`: any request of that module, signed.
  */
 export type ProblemContext =
   | "signed"
@@ -327,7 +339,8 @@ export type ProblemContext =
   | "story"
   | "complaint"
   | "report"
-  | "organisation";
+  | "organisation"
+  | "project";
 
 function isFieldCode(code: string): code is FieldCode {
   return FIELD_CODES.some((known) => known === code);
@@ -378,11 +391,15 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "organisation" && has(PAGE_MESSAGES.organisation, code)) {
         return { kind: "organisation", code };
       }
+      if (context === "project" && has(PAGE_MESSAGES.project, code)) {
+        return { kind: "project", code };
+      }
       if (
         (context === "signed" ||
           context === "complaint" ||
           context === "report" ||
-          context === "organisation") &&
+          context === "organisation" ||
+          context === "project") &&
         error.status === 401 &&
         code === "wrong_signer"
       ) {
@@ -594,6 +611,8 @@ export function messageOf(problem: Problem): {
       return { id: Platform.OS === "web" ? "footprint.unreadableWeb" : "footprint.unreadableApp" };
     case "organisation":
       return { id: PAGE_MESSAGES.organisation[problem.code] };
+    case "project":
+      return { id: PAGE_MESSAGES.project[problem.code] };
     case "storage":
       return { id: "problem.storage" };
     case "unexpected":

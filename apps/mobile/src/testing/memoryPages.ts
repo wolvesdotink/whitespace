@@ -1,28 +1,37 @@
-// The organisations of the memory API: the hub's answers for
+// The organisations and projects of the memory API: the hub's answers for
 // what the own account does. The hub's rules on who may do what are not
 // here; a test queues the refusal it wants to see.
 
 import type { Entry, Membership, PagesApi, ReceivedInvitation } from "../members/api";
 import type { Role as OrganisationRole, OrganisationsApi } from "../organisations/api";
+import type { Role as ProjectRole, ProjectsApi } from "../projects/api";
 import type { Outcome } from "../session/controller";
 import type { PageKind } from "../session/problems";
 
 type StoredPage<R extends string> = {
   name: string;
   description: string;
+  /** Only a project can be. */
+  archived?: boolean;
   /** Newest first, as the hub lists them. */
   members: Membership<R>[];
   invitations: { id: string; account: string; role: R; invitedBy: string | null }[];
 };
 export type StoredOrganisation = StoredPage<OrganisationRole>;
+export type StoredProject = StoredPage<ProjectRole>;
 
-type Method = keyof OrganisationsApi;
+type Method = keyof ProjectsApi;
 /** The requests about organisations a test queues answers for under a longer name. */
 const ORGANISATION_METHODS: Partial<Record<Method, PagesMethod>> = {
   create: "createOrganisation",
   leave: "leaveOrganisation",
 };
-export type PagesMethod = Method | "createOrganisation" | "leaveOrganisation";
+/** What a test queues an answer for: `invite` is about an organisation, `projects.invite` about a project. */
+export type PagesMethod =
+  | Method
+  | "createOrganisation"
+  | "leaveOrganisation"
+  | `projects.${Method}`;
 
 type Hub<M> = {
   readonly own: string;
@@ -46,13 +55,34 @@ export function memoryOrganisations(
   }));
 }
 
+export function memoryProjects(
+  pages: Map<string, StoredProject>,
+  hub: Hub<PagesMethod>,
+): ProjectsApi {
+  const queued = <T>(method: Method) => hub.queued<T>(`projects.${method}`);
+  return memoryPages(
+    "project",
+    "owner",
+    pages,
+    { ...hub, queued },
+    (entry, stored) => ({
+      ...entry,
+      description: stored.description,
+      archived: stored.archived === true,
+    }),
+    "admin",
+  );
+}
+
 function memoryPages<R extends string, V>(
   kind: PageKind,
   owner: R,
   pages: Map<string, StoredPage<R>>,
   { own, requests, queued, page }: Hub<Method>,
   view: (entry: Entry<R>, stored: StoredPage<R>) => V,
-): PagesApi<R, V, V> {
+  /** The role an owner is left with who makes another member the owner, where there is one owner. */
+  formerOwner = owner,
+): PagesApi<R, V, V> & Pick<ProjectsApi, "archive"> {
   const root = `/${kind}s`;
   /** The id each creation key made. */
   const made = new Map<string, string>();
@@ -109,6 +139,11 @@ function memoryPages<R extends string, V>(
         return { ok: true, value: page(mine, cursor) };
       }),
     leave: (id) => change("leave", "POST", id, "leave", (stored) => without(stored, own)),
+    archive: (id) =>
+      change("archive", "POST", id, "archive", (stored) => {
+        stored.archived = true;
+        stored.invitations = [];
+      }),
     readReceivedInvitations: (cursor) =>
       read("readReceivedInvitations", "/invitations", () => {
         const received = [...pages].flatMap(([to, { name, invitations }]) =>
@@ -146,7 +181,11 @@ function memoryPages<R extends string, V>(
     setMemberRole: (id, account, role) =>
       change("setMemberRole", "PUT", id, `members/${account} ${role}`, (stored) => {
         stored.members = stored.members.map((member) =>
-          member.account === account ? { account, role } : member,
+          member.account === account
+            ? { account, role }
+            : role === owner && member.role === owner
+              ? { ...member, role: formerOwner }
+              : member,
         );
       }),
     removeMember: (id, account) =>
