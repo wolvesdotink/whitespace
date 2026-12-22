@@ -32,6 +32,7 @@ crates/       Rust library crates
   ws-mls      Spike: MLS with the pure post-quantum suite through OpenMLS
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
   ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints and previews
+  ws-fetch    Guarded HTTPS fetcher for a storage node's address: address validation, DNS range checks, TLS, size and time limits
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
