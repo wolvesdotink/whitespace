@@ -290,6 +290,23 @@ fn requests(e: &Envelopes, template: &str, method: &str) -> Option<Vec<Step>> {
                 .map(|id| step(method_of(method), format!("/comments/{id}/hidden")))
                 .collect(),
         ),
+        ("put" | "delete", "/comments/by-post/{post_id}/closed") => Some(
+            [
+                quills_post().to_text(),
+                mosss_post().to_text(),
+                deleted_post().to_text(),
+                unknown_post().to_text(),
+                "not-a-post".to_owned(),
+            ]
+            .iter()
+            .map(|post| {
+                step(
+                    method_of(method),
+                    format!("/comments/by-post/{post}/closed"),
+                )
+            })
+            .collect(),
+        ),
         ("get", "/comments/mine") => Some(lists("/comments/mine").collect()),
         ("get", "/comments/by-post/{post_id}" | "/comments/by-post/{post_id}/hidden") => Some(
             [
@@ -457,9 +474,9 @@ fn keys_of(value: &Value, keys: &mut BTreeSet<String>) {
 
 async fn reset(site: &Site) {
     sqlx::query(
-        "TRUNCATE comments.comments, comments.commented_posts, test_posts.posts,
-                  test_directory.devices, test_identity.accounts, test_identity.deleted,
-                  ws_core.events CASCADE",
+        "TRUNCATE comments.comments, comments.commented_posts, comments.closed_posts,
+                  test_posts.posts, test_directory.devices, test_identity.accounts,
+                  test_identity.deleted, ws_core.events CASCADE",
     )
     .execute(&site.pool)
     .await
@@ -487,7 +504,7 @@ async fn no_answer_tells_moss_or_a_stranger_about_others_unpublished_comments(po
             "{method} {template} is not in the privacy script"
         );
     }
-    assert_eq!(routes.len(), 9, "{routes:?}");
+    assert_eq!(routes.len(), 11, "{routes:?}");
 
     let mut worlds = Vec::new();
     let mut others_have = Vec::new();
@@ -670,6 +687,12 @@ async fn the_comments_module_stores_nothing_about_reads(pool: PgPool) {
         .fetch_all(&site.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
+        let closed: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+            "SELECT post_id, post_account FROM comments.closed_posts ORDER BY post_id",
+        )
+        .fetch_all(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
         let health: Vec<(i64, i64, i64)> = sqlx::query_as(
             "SELECT minute, verdicts, failures FROM comments.reviewer_health ORDER BY minute",
         )
@@ -680,7 +703,7 @@ async fn the_comments_module_stores_nothing_about_reads(pool: PgPool) {
             .fetch_one(&site.pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        (rows, posts, health, events)
+        (rows, posts, closed, health, events)
     };
     let before = snapshot(site.clone()).await;
     for caller in [
