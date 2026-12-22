@@ -163,6 +163,27 @@ impl StaffLog for Log {
                 .map_err(|_| Problem::new(StatusCode::INTERNAL_SERVER_ERROR))
         })
     }
+
+    /// Every entry of this log is 4 minutes old.
+    fn last_by_other<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        reader: StaffId,
+        entry: StaffLogEntry,
+        _: i64,
+    ) -> LookupFuture<'a, Option<(StaffId, i64)>> {
+        Box::pin(async move {
+            let actor: Option<[u8; 16]> = sqlx::query_scalar(
+                "SELECT actor FROM test_staff.log
+                 WHERE resource = $1 AND actor <> $2 ORDER BY seq DESC LIMIT 1",
+            )
+            .bind(entry.resource.as_bytes())
+            .bind(&reader.as_bytes()[..])
+            .fetch_optional(conn)
+            .await?;
+            Ok(actor.map(|actor| (StaffId::from_bytes(actor), 240)))
+        })
+    }
 }
 
 pub struct Posts;
@@ -713,7 +734,12 @@ impl Site {
 
     /// Every case of the queue, page by page.
     pub async fn queue(&self) -> Vec<Value> {
-        let (mut cases, mut path) = (Vec::new(), "/moderation/cases".to_owned());
+        self.queue_from("/moderation/cases".to_owned()).await
+    }
+
+    /// Every case from the page `path` on.
+    pub async fn queue_from(&self, mut path: String) -> Vec<Value> {
+        let mut cases = Vec::new();
         loop {
             let (status, page) = self.staff_get(&path, "staff moderate").await;
             assert_eq!(status, StatusCode::OK, "{page}");

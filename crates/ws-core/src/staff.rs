@@ -45,7 +45,7 @@ use ws_protocol::KeyId;
 use ws_protocol::identity::CanonicalQuery;
 
 use crate::auth::{json_body, signature_rejection};
-use crate::{AppState, Problem, SignableRequest, UnverifiedRequest};
+use crate::{AppState, LookupFuture, Problem, SignableRequest, UnverifiedRequest};
 
 macro_rules! permissions {
     ($($(#[$doc:meta])* $variant:ident = $name:literal,)*) => {
@@ -354,8 +354,8 @@ pub trait StaffLog: Send + Sync + 'static {
     /// It takes the log's lock and the staff clock's row, and holds both
     /// until that transaction ends, so every append, every change of staff
     /// and the acceptance of staff requests wait for it: staff actions run
-    /// one at a time, and a module appends as the last statement before
-    /// its commit. Under the lock it checks again that the caller's key and
+    /// one at a time, and a module appends as the last write before its
+    /// commit. Under the lock it checks again that the caller's key and
     /// the caller are current and that the caller holds the action's
     /// [`StaffAction::permission`], so a member revoked or stripped of a
     /// role since their request was accepted neither acts nor logs.
@@ -370,6 +370,19 @@ pub trait StaffLog: Send + Sync + 'static {
         caller: StaffCaller,
         entry: StaffLogEntry,
     ) -> StaffLogFuture<'a>;
+
+    /// The member other than `reader` who wrote `entry` last, and how many
+    /// seconds ago by the staff clock, or `None` if nobody did in the last
+    /// `within_secs` seconds. Asked after [`append`](Self::append) in the
+    /// same transaction, it misses no entry: of two members who append at
+    /// the same moment, the later one finds the earlier.
+    fn last_by_other<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        reader: StaffId,
+        entry: StaffLogEntry,
+        within_secs: i64,
+    ) -> LookupFuture<'a, Option<(StaffId, i64)>>;
 }
 
 /// The extractor for routes that require a staff request whose signer
