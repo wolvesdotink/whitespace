@@ -7,7 +7,7 @@ use std::pin::Pin;
 
 use crate::money::{
     BalanceTransactionId, ChargeId, CheckoutId, ConnectedAccountId, DisputeId, Money, PayoutId,
-    ProviderError, RefundId, TransferId, TransferReversalId,
+    ProviderError, RefundId, TransferId, TransferReversalId, WebhookEventId,
 };
 
 /// A future returned by [`PaymentProvider`] methods.
@@ -54,19 +54,28 @@ pub struct CreateCheckout {
     pub cancel_url: String,
 }
 
-/// A charge with its fee from the balance transaction.
+/// A charge, with its fee once the provider settled it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Charge {
     /// The charge id.
     pub id: ChargeId,
     /// The gross amount.
     pub amount: Money,
+    /// The provider's fee with its balance transaction, or `None` while
+    /// the provider has not settled them: the caller reads the charge again
+    /// later.
+    pub settled: Option<SettledCharge>,
+    /// The Checkout session that created the charge, if any.
+    pub checkout_id: Option<CheckoutId>,
+}
+
+/// The fee and balance transaction of a settled charge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettledCharge {
     /// The provider's fee.
     pub fee: Money,
     /// The balance transaction id.
     pub balance_transaction_id: BalanceTransactionId,
-    /// The Checkout session that created the charge, if any.
-    pub checkout_id: Option<CheckoutId>,
 }
 
 /// Parameters for creating a transfer.
@@ -80,8 +89,7 @@ pub struct CreateTransfer {
     pub source_transaction: ChargeId,
     /// Groups the transfers of one charge.
     pub transfer_group: String,
-    /// Derived from the intent id; the provider returns the same result
-    /// for the same key and parameters within 24 hours.
+    /// Derived from the intent id.
     pub idempotency_key: String,
     /// Carries the intent id so a webhook can find the intent.
     pub metadata: Vec<(String, String)>,
@@ -176,6 +184,10 @@ pub struct Payout {
 
 /// A webhook event from the provider, in the closed set the hub handles.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    any(test, feature = "testing"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum WebhookEvent {
     /// A Checkout session completed: the charge succeeded.
     CheckoutCompleted {
@@ -242,25 +254,49 @@ pub enum WebhookEvent {
     },
 }
 
+/// A webhook event whose signature was verified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    any(test, feature = "testing"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+pub struct VerifiedWebhook {
+    /// The provider's id of the event, the same in every delivery of it, so
+    /// the hub can drop a repeat.
+    pub id: WebhookEventId,
+    /// The event.
+    pub event: WebhookEvent,
+}
+
 /// The payment provider behind which Stripe Connect (version 1) or
 /// another provider stands.
 ///
 /// # Idempotent calls
 ///
-/// | Method | Key |
-/// |---|---|
-/// | [`create_transfer`](Self::create_transfer) | `CreateTransfer::idempotency_key` |
-/// | [`reverse_transfer`](Self::reverse_transfer) | `idempotency_key` parameter |
-/// | [`create_refund`](Self::create_refund) | `idempotency_key` parameter |
-/// | [`create_platform_payout`](Self::create_platform_payout) | `idempotency_key` parameter |
+/// The calls that take an idempotency key:
+/// [`create_connected_account`](Self::create_connected_account),
+/// [`create_transfer`](Self::create_transfer),
+/// [`reverse_transfer`](Self::reverse_transfer),
+/// [`create_refund`](Self::create_refund) and
+/// [`create_platform_payout`](Self::create_platform_payout). For 24 hours,
+/// the same call under the same key answers the object the first one made,
+/// and any other call under it is [`ProviderError::IdempotencyConflict`]. A
+/// refused call leaves its key free. After 24 hours, list what exists before
+/// repeating a call. A key names no account of the hub.
 ///
-/// [`create_checkout`](Self::create_checkout) is not idempotent: each
-/// call creates a new session.
+/// [`create_checkout`](Self::create_checkout) takes none: each call creates
+/// a session, and one nobody opens charges nobody.
+///
+/// # Lists
+///
+/// `created_after` is in Unix seconds, and an object created in that very
+/// second is left out. A list has no particular order.
 pub trait PaymentProvider: Any + Send + Sync + 'static {
     /// Creates a connected account for `country` (ISO 3166-1 alpha-2).
     fn create_connected_account<'a>(
         &'a self,
         country: &'a str,
+        idempotency_key: &'a str,
     ) -> ProviderFuture<'a, ConnectedAccountId>;
     /// Reads the connected account.
     fn read_connected_account<'a>(
@@ -276,31 +312,39 @@ pub trait PaymentProvider: Any + Send + Sync + 'static {
     ) -> ProviderFuture<'a, String>;
     /// Creates a hosted Checkout session on the platform's account.
     fn create_checkout<'a>(&'a self, params: &'a CreateCheckout) -> ProviderFuture<'a, Checkout>;
-    /// Reads a charge with its balance transaction and fee.
+    /// Reads a charge.
     fn read_charge<'a>(&'a self, id: &'a ChargeId) -> ProviderFuture<'a, Charge>;
-    /// Lists charges created after `created_after` (Unix seconds).
+    /// Lists the charges created after `created_after`, the ones whose fee
+    /// is not settled included.
     fn list_charges<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Charge>>;
-    /// Creates a transfer. Idempotent by `params.idempotency_key`.
+    /// Creates a transfer.
     fn create_transfer<'a>(&'a self, params: &'a CreateTransfer) -> ProviderFuture<'a, Transfer>;
     /// Lists transfers with the given `transfer_group`.
     fn list_transfers<'a>(&'a self, transfer_group: &'a str) -> ProviderFuture<'a, Vec<Transfer>>;
-    /// Reverses the full amount of a transfer. Idempotent by key.
+    /// Reverses the full amount of a transfer.
     fn reverse_transfer<'a>(
         &'a self,
         transfer_id: &'a TransferId,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, TransferReversal>;
-    /// Refunds the full charge. Idempotent by `idempotency_key`.
+    /// Lists the transfer reversals created after `created_after`.
+    fn list_transfer_reversals<'a>(
+        &'a self,
+        created_after: i64,
+    ) -> ProviderFuture<'a, Vec<TransferReversal>>;
+    /// Refunds the full charge.
     fn create_refund<'a>(
         &'a self,
         charge_id: &'a ChargeId,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, Refund>;
+    /// Lists the refunds created after `created_after`.
+    fn list_refunds<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Refund>>;
     /// Reads a dispute.
     fn read_dispute<'a>(&'a self, id: &'a DisputeId) -> ProviderFuture<'a, Dispute>;
-    /// Lists disputes created after `created_after` (Unix seconds).
+    /// Lists the disputes created after `created_after`.
     fn list_disputes<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Dispute>>;
-    /// Creates a payout of the platform's balance. Idempotent by key.
+    /// Creates a payout of the platform's balance.
     fn create_platform_payout<'a>(
         &'a self,
         amount: &'a Money,
@@ -308,10 +352,10 @@ pub trait PaymentProvider: Any + Send + Sync + 'static {
     ) -> ProviderFuture<'a, Payout>;
     /// Lists the platform's payouts created after `created_after`.
     fn list_platform_payouts<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Payout>>;
-    /// Verifies the webhook signature and parses the event.
+    /// Verifies the signature of a webhook and parses its event.
     fn verify_webhook<'a>(
         &'a self,
         payload: &'a [u8],
         signature: &'a str,
-    ) -> ProviderFuture<'a, WebhookEvent>;
+    ) -> ProviderFuture<'a, VerifiedWebhook>;
 }

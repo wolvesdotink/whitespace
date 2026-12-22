@@ -5,6 +5,10 @@ use std::fmt;
 
 /// An ISO 4217 currency code. All four have 2 minor digits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    any(test, feature = "testing"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Currency {
     /// Euro.
     Eur,
@@ -50,6 +54,10 @@ impl fmt::Display for Currency {
 
 /// An amount of money in whole minor units (cents) with its currency.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    any(test, feature = "testing"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct Money {
     amount: u64,
     currency: Currency,
@@ -68,38 +76,15 @@ impl Money {
     pub const fn currency(self) -> Currency {
         self.currency
     }
-    /// Zero in `currency`.
-    pub const fn zero(currency: Currency) -> Self {
-        Self {
-            amount: 0,
-            currency,
-        }
-    }
     /// Adds two amounts. Returns `None` on overflow or currency mismatch.
-    pub const fn checked_add(self, other: Self) -> Option<Self> {
-        if self.currency as u8 != other.currency as u8 {
-            return None;
-        }
-        match self.amount.checked_add(other.amount) {
-            Some(s) => Some(Self {
-                amount: s,
-                currency: self.currency,
-            }),
-            None => None,
-        }
+    pub fn checked_add(self, other: Self) -> Option<Self> {
+        let amount = self.amount.checked_add(other.amount)?;
+        (self.currency == other.currency).then_some(Self { amount, ..self })
     }
     /// Subtracts. Returns `None` on underflow or currency mismatch.
-    pub const fn checked_sub(self, other: Self) -> Option<Self> {
-        if self.currency as u8 != other.currency as u8 {
-            return None;
-        }
-        match self.amount.checked_sub(other.amount) {
-            Some(d) => Some(Self {
-                amount: d,
-                currency: self.currency,
-            }),
-            None => None,
-        }
+    pub fn checked_sub(self, other: Self) -> Option<Self> {
+        let amount = self.amount.checked_sub(other.amount)?;
+        (self.currency == other.currency).then_some(Self { amount, ..self })
     }
 }
 
@@ -152,6 +137,7 @@ impl fmt::Display for BasisPoints {
 macro_rules! provider_id {
     ($($(#[$doc:meta])* $name:ident,)*) => { $(
         $(#[$doc])* #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+        #[cfg_attr(any(test, feature = "testing"), derive(serde::Serialize, serde::Deserialize))]
         pub struct $name(String);
         impl $name {
             /// Wraps a provider id.
@@ -184,14 +170,21 @@ provider_id! {
     DisputeId,
     /// A payout from the platform's balance.
     PayoutId,
+    /// A webhook event from the provider.
+    WebhookEventId,
 }
 
 /// Why a call to the payment provider failed.
+///
+/// The strings are for the hub's logs only and are never shown to a person.
+/// `Display` prints them, so its text is for logs too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderError {
-    /// A retry may succeed.
+    /// The call may or may not have taken effect, and a retry may succeed.
+    /// Retry with the same idempotency key.
     Transient(String),
-    /// The provider refused permanently.
+    /// The provider refused the call, which had no effect. A retry helps only
+    /// once the cause is gone.
     Refused(String),
     /// The idempotency key was used with different parameters.
     IdempotencyConflict,
@@ -233,28 +226,17 @@ mod tests {
     }
 
     #[test]
-    fn commission_split_sums_to_the_amount() {
-        let cases: &[(u16, u64, u64, u64)] = &[
-            (1000, 1000, 100, 900),
-            (1000, 1, 0, 1),
-            (1000, 0, 0, 0),
-            (1000, 999, 99, 900),
-            (0, 1000, 0, 1000),
-            (10_000, 1000, 1000, 0),
-            (10_000, 1, 1, 0),
-            (1000, u64::MAX, u64::MAX / 10, u64::MAX - u64::MAX / 10),
-            (1, 10_000, 1, 9999),
-            (5000, 7, 3, 4),
-        ];
-        for &(rate_bp, amount, exp_c, exp_r) in cases {
-            let rate = BasisPoints::new(rate_bp).unwrap();
-            let (c, r) = rate.split(amount);
-            assert_eq!((c, r), (exp_c, exp_r), "rate={rate_bp} bp, amount={amount}");
-            assert_eq!(
-                c + r,
-                amount,
-                "parts must sum: rate={rate_bp}, amount={amount}"
-            );
+    fn the_commission_is_rounded_down_and_the_rest_goes_to_the_recipient() {
+        for rate in [0, 1, 1000, 3333, 5000, 9999, 10_000] {
+            for amount in [0, 1, 7, 9, 10, 999, 1000, 10_000, u64::MAX] {
+                let label = format!("{amount} at {rate} bp");
+                let (commission, rest) = BasisPoints::new(rate).unwrap().split(amount);
+                assert_eq!(commission.checked_add(rest), Some(amount), "{label}");
+                let exact = u128::from(amount) * u128::from(rate);
+                let charged = u128::from(commission) * 10_000;
+                assert!(charged <= exact, "{label}: more than the rate");
+                assert!(exact < charged + 10_000, "{label}: a unit too few");
+            }
         }
     }
 

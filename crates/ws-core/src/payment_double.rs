@@ -1,649 +1,603 @@
-//! In-memory payment provider for tests: deterministic ids, enforced
-//! invariants, and controls for each scenario the payments module tests.
+//! In-memory payment provider for tests: deterministic ids, a clock the
+//! test sets, the refusals of a real provider, and controls for what
+//! happens on the provider's side.
 //!
 //! Gated by `cfg(any(test, feature = "testing"))` so no production build
 //! links it. Other crates reach it through `ws-core/testing`.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::mem::take;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use sha2::{Digest, Sha256};
 
 use crate::money::*;
 use crate::payment::*;
 
+/// How long an idempotency key is remembered, in seconds: the 24 hours of
+/// section 12 of `docs/decisions/0006-money.md`.
+const KEY_LIFETIME: i64 = 24 * 60 * 60;
+
+/// An object with its id and the time the provider created it.
+#[derive(Debug)]
+struct Stored<T> {
+    id: String,
+    created: i64,
+    object: T,
+}
+
+/// The objects of one kind, in the order of their creation.
+type Table<T> = Vec<Stored<T>>;
+
+/// A Checkout session, open until it is completed or failed.
+#[derive(Debug, Clone)]
+struct Session {
+    checkout: Checkout,
+    amount: Money,
+    open: bool,
+}
+
+/// What an idempotency key was used for.
+#[derive(Debug)]
+struct UsedKey {
+    /// The operation with every parameter.
+    call: String,
+    /// The id of the object the call made.
+    made: String,
+    used: i64,
+}
+
 #[derive(Debug, Default)]
 struct State {
-    counter: u64,
-    accounts: HashMap<String, AccountStatus>,
-    checkouts: HashMap<String, (Money, Option<ChargeId>, bool)>,
-    charges: HashMap<String, Charge>,
-    transfers: HashMap<String, Transfer>,
-    reversals: HashMap<String, TransferReversal>,
-    refunds: HashMap<String, Refund>,
-    disputes: HashMap<String, Dispute>,
-    payouts: HashMap<String, Payout>,
-    idempotency: HashMap<String, String>,
     secret: Vec<u8>,
-    fail_transfer: bool,
-    fail_payout: bool,
-    timeout_effect: bool,
+    now: i64,
+    last_id: u64,
+    keys: HashMap<String, UsedKey>,
+    accounts: Table<ConnectedAccount>,
+    sessions: Table<Session>,
+    charges: Table<Charge>,
+    transfers: Table<Transfer>,
+    reversals: Table<TransferReversal>,
+    refunds: Table<Refund>,
+    disputes: Table<Dispute>,
+    payouts: Table<Payout>,
+    refuse_next: bool,
+    timeout_after_effect: bool,
+}
+
+fn refused<T>(why: &str) -> Result<T, ProviderError> {
+    Err(ProviderError::Refused(why.to_owned()))
+}
+
+fn find<'t, T>(table: &'t Table<T>, id: &str) -> Result<&'t T, ProviderError> {
+    let found = table.iter().find(|stored| stored.id == id);
+    found.map(|s| &s.object).ok_or(ProviderError::NotFound)
+}
+
+fn find_mut<'t, T>(table: &'t mut Table<T>, id: &str) -> Result<&'t mut T, ProviderError> {
+    let found = table.iter_mut().find(|stored| stored.id == id);
+    found.map(|s| &mut s.object).ok_or(ProviderError::NotFound)
+}
+
+fn since<T: Clone>(table: &Table<T>, created_after: i64) -> Vec<T> {
+    let listed = table.iter().filter(|s| s.created > created_after);
+    listed.map(|s| s.object.clone()).collect()
 }
 
 impl State {
-    fn id(&mut self, prefix: &str) -> String {
-        self.counter = self.counter.wrapping_add(1);
-        format!("{prefix}_{}", self.counter)
+    fn next_id(&mut self, prefix: &str) -> String {
+        self.last_id = self.last_id.saturating_add(1);
+        format!("{prefix}_{}", self.last_id)
     }
-    fn idem(&mut self, key: &str, fp: &str) -> Result<bool, ProviderError> {
-        if let Some(prev) = self.idempotency.get(key) {
-            return if prev == fp {
-                Ok(true)
-            } else {
-                Err(ProviderError::IdempotencyConflict)
-            };
-        }
-        self.idempotency.insert(key.to_owned(), fp.to_owned());
-        Ok(false)
-    }
-    fn timeout(&mut self) -> Result<(), ProviderError> {
-        if self.timeout_effect {
-            self.timeout_effect = false;
-            Err(ProviderError::Transient("timeout after effect".into()))
-        } else {
-            Ok(())
-        }
-    }
-    fn remaining(&self, cid: &str) -> u64 {
-        let c = match self.charges.get(cid) {
-            Some(c) => c,
-            None => return 0,
+
+    /// Stores the object that `make` builds for a new id, with the time. A
+    /// refusal of `make` stores nothing.
+    fn store<T: Clone>(
+        &mut self,
+        table: fn(&mut Self) -> &mut Table<T>,
+        prefix: &str,
+        make: impl FnOnce(&Self, String) -> Result<T, ProviderError>,
+    ) -> Result<(String, T), ProviderError> {
+        let id = self.next_id(prefix);
+        let object = make(self, id.clone())?;
+        let stored = Stored {
+            id: id.clone(),
+            created: self.now,
+            object: object.clone(),
         };
-        let t = self
-            .transfers
-            .values()
-            .filter(|t| t.source_transaction.as_str() == cid)
-            .fold(0u64, |a, t| a.saturating_add(t.amount.amount()));
-        let rv = self
-            .reversals
-            .values()
-            .filter(|r| {
-                self.transfers
-                    .get(r.transfer_id.as_str())
-                    .is_some_and(|t| t.source_transaction.as_str() == cid)
-            })
-            .fold(0u64, |a, r| a.saturating_add(r.amount.amount()));
-        let rf = self
-            .refunds
-            .values()
-            .filter(|r| r.charge_id.as_str() == cid)
-            .fold(0u64, |a, r| a.saturating_add(r.amount.amount()));
-        c.amount
-            .amount()
-            .saturating_sub(c.fee.amount())
-            .saturating_sub(t)
-            .saturating_add(rv)
-            .saturating_add(rf)
+        table(self).push(stored);
+        Ok((id, object))
+    }
+
+    /// Runs one call of the provider's interface that changes state. `key`
+    /// is the idempotency key with the call it stands for: a repeat of the
+    /// call answers the object it made, another call conflicts. Only a call
+    /// that succeeded uses its key. A timeout comes after both.
+    fn change<T: Clone>(
+        &mut self,
+        key: Option<(&str, String)>,
+        table: fn(&mut Self) -> &mut Table<T>,
+        prefix: &str,
+        make: impl FnOnce(&Self, String) -> Result<T, ProviderError>,
+    ) -> Result<T, ProviderError> {
+        if let Some((key, call)) = &key
+            && let Some(earlier) = self.keys.get(*key)
+            && self.now.saturating_sub(earlier.used) < KEY_LIFETIME
+        {
+            if earlier.call != *call {
+                return Err(ProviderError::IdempotencyConflict);
+            }
+            let made = earlier.made.clone();
+            return find(table(self), &made).cloned();
+        }
+        let refuse = take(&mut self.refuse_next);
+        let (made, object) = self.store(table, prefix, |state, id| {
+            if refuse {
+                return refused("the test refuses this call");
+            }
+            make(state, id)
+        })?;
+        if let Some((key, call)) = key {
+            let used = self.now;
+            let key = key.to_owned();
+            self.keys.insert(key, UsedKey { call, made, used });
+        }
+        if take(&mut self.timeout_after_effect) {
+            return Err(ProviderError::Transient("timed out".to_owned()));
+        }
+        Ok(object)
+    }
+
+    /// What a charge has left to transfer: its amount, less its fee, less
+    /// what was transferred and not reversed, less what was refunded.
+    /// Refused while the fee is not settled.
+    fn left(&self, charge: &Charge) -> Result<u64, ProviderError> {
+        let Some(settled) = &charge.settled else {
+            return refused("the fee of the charge is not settled");
+        };
+        let transfers = self.transfers.iter().map(|s| &s.object);
+        let refunds = self.refunds.iter().map(|s| &s.object);
+        let transferred = transfers
+            .filter(|t| t.source_transaction == charge.id && !self.is_reversed(&t.id))
+            .map(|t| t.amount);
+        let refunded = refunds.filter(|r| r.charge_id == charge.id);
+        let gone = transferred.chain(refunded.map(|r| r.amount));
+        Ok(gone
+            .chain([settled.fee])
+            .fold(charge.amount.amount(), |left, gone| {
+                left.saturating_sub(gone.amount())
+            }))
+    }
+
+    /// A reversal always takes back the whole transfer.
+    fn is_reversed(&self, transfer: &TransferId) -> bool {
+        let mut reversals = self.reversals.iter();
+        reversals.any(|s| s.object.transfer_id == *transfer)
+    }
+
+    fn refuse_disputed(&self, charge: &ChargeId) -> Result<(), ProviderError> {
+        let mut disputes = self.disputes.iter().map(|s| &s.object);
+        if disputes.any(|d| d.charge_id == *charge && d.status != DisputeStatus::Won) {
+            return refused("the charge has an open or lost dispute");
+        }
+        Ok(())
     }
 }
 
-/// An in-memory payment provider for tests.
+fn refuse_zero(amount: Money) -> Result<(), ProviderError> {
+    if amount.amount() == 0 {
+        return refused("the amount is zero");
+    }
+    Ok(())
+}
+
+fn refuse_other_currency(amount: Money, charge: Money) -> Result<(), ProviderError> {
+    if amount.currency() != charge.currency() {
+        return refused("the currency is not the charge's");
+    }
+    Ok(())
+}
+
+/// SHA-256 over the secret and the payload, as hex: a keyed hash of the
+/// double's own, not HMAC and not the scheme of any provider.
+fn keyed_hash(secret: &[u8], payload: &[u8]) -> String {
+    let hash = Sha256::new().chain_update(secret).chain_update(payload);
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// An in-memory payment provider for tests. `crates/ws-core/README.md`
+/// lists what it enforces and what it does not.
 ///
-/// Deterministic: ids count up from 1. Enforces idempotency, transfer/
-/// reversal/refund bounds and destination checks. See the module docs.
+/// Ids count up from 1. The clock stands at 0 until
+/// [`set_time`](Self::set_time) moves it. The methods that are not of
+/// [`PaymentProvider`] are the test's controls: what the supporter, the
+/// bank or the provider itself does.
+#[derive(Debug)]
 pub struct InMemoryProvider(Mutex<State>);
 
-impl std::fmt::Debug for InMemoryProvider {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("InMemoryProvider").finish_non_exhaustive()
-    }
-}
-
 impl InMemoryProvider {
-    /// Creates a provider with the given webhook secret.
+    /// Creates a provider that signs its webhooks with `webhook_secret`.
     pub fn new(webhook_secret: &[u8]) -> Self {
         Self(Mutex::new(State {
             secret: webhook_secret.to_vec(),
             ..State::default()
         }))
     }
-    fn s(&self) -> std::sync::MutexGuard<'_, State> {
-        match self.0.lock() {
-            Ok(g) => g,
-            Err(e) => e.into_inner(),
-        }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Completes a checkout as paid, creating a charge with `fee`.
-    pub fn complete_checkout(
-        &self,
-        co_id: &CheckoutId,
-        fee: Money,
-    ) -> Result<ChargeId, ProviderError> {
-        let mut s = self.s();
-        let (amount, existing, done) = s
-            .checkouts
-            .get(co_id.as_str())
-            .ok_or(ProviderError::NotFound)?;
-        if *done {
-            return existing
-                .clone()
-                .ok_or_else(|| ProviderError::Refused("already failed".into()));
-        }
-        let amount = *amount;
-        let cid = ChargeId::new(s.id("ch"));
-        let bt = BalanceTransactionId::new(s.id("bt"));
-        if let Some(e) = s.checkouts.get_mut(co_id.as_str()) {
-            e.1 = Some(cid.clone());
-            e.2 = true;
-        }
-        s.charges.insert(
-            cid.as_str().to_owned(),
-            Charge {
-                id: cid.clone(),
-                amount,
-                fee,
-                balance_transaction_id: bt,
-                checkout_id: Some(co_id.clone()),
-            },
-        );
-        Ok(cid)
+    /// Sets the clock to `now` (Unix seconds).
+    pub fn set_time(&self, now: i64) {
+        self.state().now = now;
     }
 
-    /// Fails a checkout: no charge is created.
-    pub fn fail_checkout(&self, id: &CheckoutId) -> Result<(), ProviderError> {
-        let mut s = self.s();
-        let e = s
-            .checkouts
-            .get_mut(id.as_str())
-            .ok_or(ProviderError::NotFound)?;
-        e.2 = true;
-        Ok(())
+    /// Refuses the next call that would change state. The call has no
+    /// effect and leaves its idempotency key free. A repeat that only
+    /// answers an earlier result does not count.
+    pub fn refuse_next(&self) {
+        self.state().refuse_next = true;
     }
 
-    /// Opens a dispute on a charge with `fee`.
-    pub fn open_dispute(&self, cid: &ChargeId, fee: Money) -> Result<DisputeId, ProviderError> {
-        let mut s = self.s();
-        let c = s
-            .charges
-            .get(cid.as_str())
-            .ok_or(ProviderError::NotFound)?
-            .clone();
-        let id = DisputeId::new(s.id("dp"));
-        s.disputes.insert(
-            id.as_str().to_owned(),
-            Dispute {
-                id: id.clone(),
-                charge_id: cid.clone(),
-                amount: c.amount,
-                fee,
-                status: DisputeStatus::Open,
-            },
-        );
-        Ok(id)
-    }
-
-    /// The platform wins the dispute.
-    pub fn win_dispute(&self, id: &DisputeId) -> Result<(), ProviderError> {
-        self.s()
-            .disputes
-            .get_mut(id.as_str())
-            .ok_or(ProviderError::NotFound)?
-            .status = DisputeStatus::Won;
-        Ok(())
-    }
-
-    /// The platform loses the dispute.
-    pub fn lose_dispute(&self, id: &DisputeId) -> Result<(), ProviderError> {
-        self.s()
-            .disputes
-            .get_mut(id.as_str())
-            .ok_or(ProviderError::NotFound)?
-            .status = DisputeStatus::Lost;
-        Ok(())
-    }
-
-    /// Makes the next `create_transfer` call fail.
-    pub fn fail_next_transfer(&self) {
-        self.s().fail_transfer = true;
-    }
-    /// Makes the next `create_platform_payout` call fail.
-    pub fn fail_next_payout(&self) {
-        self.s().fail_payout = true;
-    }
-    /// Makes the next mutating call time out after the state was changed.
+    /// Lets the next call that changes state take effect and answer
+    /// [`ProviderError::Transient`]. A refused call, and a repeat that only
+    /// answers an earlier result, do not count.
     pub fn timeout_after_effect(&self) {
-        self.s().timeout_effect = true;
+        self.state().timeout_after_effect = true;
     }
 
-    /// Enables a connected account so it can receive transfers.
-    pub fn enable_account(&self, id: &ConnectedAccountId) {
-        self.s()
-            .accounts
-            .insert(id.as_str().to_owned(), AccountStatus::Enabled);
-    }
-    /// Disables a connected account.
-    pub fn disable_account(&self, id: &ConnectedAccountId) {
-        self.s()
-            .accounts
-            .insert(id.as_str().to_owned(), AccountStatus::Disabled);
+    /// Sets the status of a connected account.
+    pub fn set_account_status(
+        &self,
+        id: &ConnectedAccountId,
+        status: AccountStatus,
+    ) -> Result<(), ProviderError> {
+        find_mut(&mut self.state().accounts, id.as_str())?.status = status;
+        Ok(())
     }
 
-    /// Produces a signed webhook payload for an event.
-    pub fn webhook_payload(&self, event: &WebhookEvent) -> (Vec<u8>, String) {
-        let payload = event_to_json(event);
-        let sig = hmac_hex(&self.s().secret, &payload);
-        (payload, sig)
-    }
-}
-
-fn hmac_hex(key: &[u8], data: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(key);
-    h.update(data);
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn event_to_json(e: &WebhookEvent) -> Vec<u8> {
-    use serde_json::json;
-    let v = match e {
-        WebhookEvent::CheckoutCompleted {
-            checkout_id,
-            charge_id,
-        } => {
-            json!({"type":"checkout.session.completed","checkout_id":checkout_id.as_str(),"charge_id":charge_id.as_str()})
-        }
-        WebhookEvent::TransferCreated {
-            transfer_id,
-            destination,
-            amount,
-            transfer_group,
-            metadata,
-        } => {
-            json!({"type":"transfer.created","transfer_id":transfer_id.as_str(),"destination":destination.as_str(),
-                   "amount":amount.amount(),"currency":amount.currency().code(),"transfer_group":transfer_group,"metadata":metadata})
-        }
-        WebhookEvent::DisputeCreated {
-            dispute_id,
-            charge_id,
-            amount,
-            fee,
-        } => {
-            json!({"type":"charge.dispute.created","dispute_id":dispute_id.as_str(),"charge_id":charge_id.as_str(),
-                   "amount":amount.amount(),"fee":fee.amount(),"currency":amount.currency().code()})
-        }
-        WebhookEvent::DisputeWon {
-            dispute_id,
-            charge_id,
-            amount,
-        } => {
-            json!({"type":"charge.dispute.won","dispute_id":dispute_id.as_str(),"charge_id":charge_id.as_str(),
-                   "amount":amount.amount(),"currency":amount.currency().code()})
-        }
-        WebhookEvent::DisputeLost {
-            dispute_id,
-            charge_id,
-            amount,
-        } => {
-            json!({"type":"charge.dispute.lost","dispute_id":dispute_id.as_str(),"charge_id":charge_id.as_str(),
-                   "amount":amount.amount(),"currency":amount.currency().code()})
-        }
-        WebhookEvent::PayoutPaid { payout_id, amount } => {
-            json!({"type":"payout.paid","payout_id":payout_id.as_str(),"amount":amount.amount(),"currency":amount.currency().code()})
-        }
-        WebhookEvent::PayoutFailed { payout_id, amount } => {
-            json!({"type":"payout.failed","payout_id":payout_id.as_str(),"amount":amount.amount(),"currency":amount.currency().code()})
-        }
-    };
-    serde_json::to_vec(&v).unwrap_or_default()
-}
-
-fn parse_event(payload: &[u8]) -> Result<WebhookEvent, ProviderError> {
-    let v: serde_json::Value = serde_json::from_slice(payload)
-        .map_err(|e| ProviderError::Refused(format!("bad payload: {e}")))?;
-    let s = |name| {
-        v.get(name)
-            .and_then(|s| s.as_str())
-            .map(|s| s.to_owned())
-            .ok_or_else(|| ProviderError::Refused(format!("missing {name}")))
-    };
-    let cur = || {
-        Currency::from_code(&s("currency")?)
-            .ok_or_else(|| ProviderError::Refused("bad currency".into()))
-    };
-    let money = || {
-        Ok(Money::new(
-            v.get("amount")
-                .and_then(|a| a.as_u64())
-                .ok_or_else(|| ProviderError::Refused("missing amount".into()))?,
-            cur()?,
-        ))
-    };
-    match v
-        .get("type")
-        .and_then(|t| t.as_str())
-        .ok_or_else(|| ProviderError::Refused("missing type".into()))?
-    {
-        "checkout.session.completed" => Ok(WebhookEvent::CheckoutCompleted {
-            checkout_id: CheckoutId::new(s("checkout_id")?),
-            charge_id: ChargeId::new(s("charge_id")?),
-        }),
-        "transfer.created" => {
-            let md = v
-                .get("metadata")
-                .and_then(|m| m.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|p| {
-                            let a = p.as_array()?;
-                            Some((
-                                a.first()?.as_str()?.to_owned(),
-                                a.get(1)?.as_str()?.to_owned(),
-                            ))
-                        })
-                        .collect()
+    /// Completes an open checkout as paid, which creates its charge. The
+    /// charge has no fee until [`settle_charge`](Self::settle_charge).
+    pub fn complete_checkout(&self, id: &CheckoutId) -> Result<ChargeId, ProviderError> {
+        let mut state = self.state();
+        let amount = close_session(&mut state, id)?;
+        let (_, charge) = state.store(
+            |s| &mut s.charges,
+            "ch",
+            |_, charge| {
+                Ok(Charge {
+                    id: ChargeId::new(charge),
+                    amount,
+                    settled: None,
+                    checkout_id: Some(id.clone()),
                 })
-                .unwrap_or_default();
-            Ok(WebhookEvent::TransferCreated {
-                transfer_id: TransferId::new(s("transfer_id")?),
-                destination: ConnectedAccountId::new(s("destination")?),
-                amount: money()?,
-                transfer_group: s("transfer_group")?,
-                metadata: md,
-            })
-        }
-        "charge.dispute.created" => Ok(WebhookEvent::DisputeCreated {
-            dispute_id: DisputeId::new(s("dispute_id")?),
-            charge_id: ChargeId::new(s("charge_id")?),
-            amount: money()?,
-            fee: Money::new(
-                v.get("fee")
-                    .and_then(|f| f.as_u64())
-                    .ok_or_else(|| ProviderError::Refused("missing fee".into()))?,
-                cur()?,
-            ),
-        }),
-        "charge.dispute.won" => Ok(WebhookEvent::DisputeWon {
-            dispute_id: DisputeId::new(s("dispute_id")?),
-            charge_id: ChargeId::new(s("charge_id")?),
-            amount: money()?,
-        }),
-        "charge.dispute.lost" => Ok(WebhookEvent::DisputeLost {
-            dispute_id: DisputeId::new(s("dispute_id")?),
-            charge_id: ChargeId::new(s("charge_id")?),
-            amount: money()?,
-        }),
-        "payout.paid" => Ok(WebhookEvent::PayoutPaid {
-            payout_id: PayoutId::new(s("payout_id")?),
-            amount: money()?,
-        }),
-        "payout.failed" => Ok(WebhookEvent::PayoutFailed {
-            payout_id: PayoutId::new(s("payout_id")?),
-            amount: money()?,
-        }),
-        other => Err(ProviderError::Refused(format!("unknown event: {other}"))),
+            },
+        )?;
+        Ok(charge.id)
     }
+
+    /// Settles a charge with the provider's `fee`.
+    pub fn settle_charge(&self, id: &ChargeId, fee: Money) -> Result<(), ProviderError> {
+        let mut state = self.state();
+        let balance_transaction_id = BalanceTransactionId::new(state.next_id("txn"));
+        let charge = find_mut(&mut state.charges, id.as_str())?;
+        refuse_other_currency(fee, charge.amount)?;
+        if fee.amount() > charge.amount.amount() {
+            return refused("the fee is above the charge");
+        }
+        if charge.settled.is_some() {
+            return refused("the charge is settled");
+        }
+        charge.settled = Some(SettledCharge {
+            fee,
+            balance_transaction_id,
+        });
+        Ok(())
+    }
+
+    /// Fails an open checkout: it creates no charge.
+    pub fn fail_checkout(&self, id: &CheckoutId) -> Result<(), ProviderError> {
+        close_session(&mut self.state(), id).map(|_| ())
+    }
+
+    /// Opens a dispute over the whole charge. The provider's `fee` comes on
+    /// top, so it can be above the charge.
+    pub fn open_dispute(&self, charge: &ChargeId, fee: Money) -> Result<DisputeId, ProviderError> {
+        let mut state = self.state();
+        let (_, dispute) = state.store(
+            |s| &mut s.disputes,
+            "dp",
+            |s, id| {
+                let amount = find(&s.charges, charge.as_str())?.amount;
+                refuse_other_currency(fee, amount)?;
+                Ok(Dispute {
+                    id: DisputeId::new(id),
+                    charge_id: charge.clone(),
+                    amount,
+                    fee,
+                    status: DisputeStatus::Open,
+                })
+            },
+        )?;
+        Ok(dispute.id)
+    }
+
+    /// Ends an open dispute as `Won` or `Lost`.
+    pub fn end_dispute(&self, id: &DisputeId, end: DisputeStatus) -> Result<(), ProviderError> {
+        let mut state = self.state();
+        let dispute = find_mut(&mut state.disputes, id.as_str())?;
+        if dispute.status != DisputeStatus::Open || end == DisputeStatus::Open {
+            return refused("a dispute does not move this way");
+        }
+        dispute.status = end;
+        Ok(())
+    }
+
+    /// Moves a payout to `status`: the bank pays it in transit, or returns
+    /// it in transit or after it was paid.
+    pub fn move_payout(&self, id: &PayoutId, status: PayoutStatus) -> Result<(), ProviderError> {
+        use PayoutStatus::{Failed, InTransit, Paid};
+        let mut state = self.state();
+        let payout = find_mut(&mut state.payouts, id.as_str())?;
+        if !matches!(
+            (payout.status, status),
+            (InTransit, Paid) | (InTransit | Paid, Failed)
+        ) {
+            return refused("a payout does not move this way");
+        }
+        payout.status = status;
+        Ok(())
+    }
+
+    /// A webhook delivery of `event` under a new event id: the payload and
+    /// its signature, a keyed hash of the double's own. To deliver the same
+    /// event again, pass the same payload again.
+    pub fn webhook_payload(&self, event: &WebhookEvent) -> (Vec<u8>, String) {
+        let mut state = self.state();
+        let webhook = VerifiedWebhook {
+            id: WebhookEventId::new(state.next_id("evt")),
+            event: event.clone(),
+        };
+        let payload = serde_json::to_vec(&webhook).unwrap_or_default();
+        let signature = keyed_hash(&state.secret, &payload);
+        (payload, signature)
+    }
+}
+
+/// Ends an open Checkout session and answers its amount.
+fn close_session(state: &mut State, id: &CheckoutId) -> Result<Money, ProviderError> {
+    let session = find_mut(&mut state.sessions, id.as_str())?;
+    if !take(&mut session.open) {
+        return refused("the checkout has ended");
+    }
+    Ok(session.amount)
 }
 
 impl PaymentProvider for InMemoryProvider {
     fn create_connected_account<'a>(
         &'a self,
-        _country: &'a str,
+        country: &'a str,
+        idempotency_key: &'a str,
     ) -> ProviderFuture<'a, ConnectedAccountId> {
         Box::pin(async move {
-            let mut s = self.s();
-            let id = ConnectedAccountId::new(s.id("acct"));
-            s.accounts
-                .insert(id.as_str().to_owned(), AccountStatus::Pending);
-            Ok(id)
+            let key = (idempotency_key, format!("account {country:?}"));
+            let account = self.state().change(
+                Some(key),
+                |s| &mut s.accounts,
+                "acct",
+                |_, id| {
+                    Ok(ConnectedAccount {
+                        id: ConnectedAccountId::new(id),
+                        status: AccountStatus::Pending,
+                    })
+                },
+            )?;
+            Ok(account.id)
         })
     }
+
     fn read_connected_account<'a>(
         &'a self,
         id: &'a ConnectedAccountId,
     ) -> ProviderFuture<'a, ConnectedAccount> {
-        Box::pin(async move {
-            let s = self.s();
-            let st = s
-                .accounts
-                .get(id.as_str())
-                .copied()
-                .ok_or(ProviderError::NotFound)?;
-            Ok(ConnectedAccount {
-                id: id.clone(),
-                status: st,
-            })
-        })
+        Box::pin(async move { find(&self.state().accounts, id.as_str()).cloned() })
     }
+
     fn create_account_link<'a>(
         &'a self,
         id: &'a ConnectedAccountId,
-        _ret: &'a str,
-        _ref: &'a str,
+        _return_url: &'a str,
+        _refresh_url: &'a str,
     ) -> ProviderFuture<'a, String> {
         Box::pin(async move {
-            let s = self.s();
-            if !s.accounts.contains_key(id.as_str()) {
-                return Err(ProviderError::NotFound);
-            }
+            find(&self.state().accounts, id.as_str())?;
             Ok(format!("https://connect.example.com/{id}"))
         })
     }
-    fn create_checkout<'a>(&'a self, p: &'a CreateCheckout) -> ProviderFuture<'a, Checkout> {
+
+    fn create_checkout<'a>(&'a self, params: &'a CreateCheckout) -> ProviderFuture<'a, Checkout> {
         Box::pin(async move {
-            let mut s = self.s();
-            let id = CheckoutId::new(s.id("cs"));
-            let url = format!("https://checkout.example.com/{id}");
-            s.checkouts
-                .insert(id.as_str().to_owned(), (p.amount, None, false));
-            Ok(Checkout { id, url })
-        })
-    }
-    fn read_charge<'a>(&'a self, id: &'a ChargeId) -> ProviderFuture<'a, Charge> {
-        Box::pin(async move {
-            self.s()
-                .charges
-                .get(id.as_str())
-                .cloned()
-                .ok_or(ProviderError::NotFound)
-        })
-    }
-    fn list_charges<'a>(&'a self, _after: i64) -> ProviderFuture<'a, Vec<Charge>> {
-        Box::pin(async move { Ok(self.s().charges.values().cloned().collect()) })
-    }
-    fn create_transfer<'a>(&'a self, p: &'a CreateTransfer) -> ProviderFuture<'a, Transfer> {
-        Box::pin(async move {
-            let mut s = self.s();
-            if s.fail_transfer {
-                s.fail_transfer = false;
-                return Err(ProviderError::Refused("transfer failed by control".into()));
-            }
-            let fp = format!(
-                "{}:{}:{}:{}",
-                p.amount.amount(),
-                p.destination,
-                p.source_transaction,
-                p.transfer_group
-            );
-            if s.idem(&p.idempotency_key, &fp)? {
-                return s
-                    .transfers
-                    .values()
-                    .find(|t| {
-                        t.source_transaction == p.source_transaction
-                            && t.destination == p.destination
-                            && t.transfer_group == p.transfer_group
+            let session = self.state().change(
+                None,
+                |s| &mut s.sessions,
+                "cs",
+                |_, id| {
+                    refuse_zero(params.amount)?;
+                    Ok(Session {
+                        checkout: Checkout {
+                            url: format!("https://checkout.example.com/{id}"),
+                            id: CheckoutId::new(id),
+                        },
+                        amount: params.amount,
+                        open: true,
                     })
-                    .cloned()
-                    .ok_or(ProviderError::NotFound);
-            }
-            let st = s
-                .accounts
-                .get(p.destination.as_str())
-                .copied()
-                .ok_or(ProviderError::NotFound)?;
-            if st != AccountStatus::Enabled {
-                return Err(ProviderError::Refused("account not enabled".into()));
-            }
-            if p.amount.amount() > s.remaining(p.source_transaction.as_str()) {
-                return Err(ProviderError::Refused(
-                    "transfer exceeds charge balance".into(),
-                ));
-            }
-            let id = TransferId::new(s.id("tr"));
-            let t = Transfer {
-                id: id.clone(),
-                amount: p.amount,
-                destination: p.destination.clone(),
-                source_transaction: p.source_transaction.clone(),
-                transfer_group: p.transfer_group.clone(),
-                metadata: p.metadata.clone(),
-            };
-            s.transfers.insert(id.as_str().to_owned(), t.clone());
-            s.timeout()?;
-            Ok(t)
+                },
+            )?;
+            Ok(session.checkout)
         })
     }
-    fn list_transfers<'a>(&'a self, group: &'a str) -> ProviderFuture<'a, Vec<Transfer>> {
+
+    fn read_charge<'a>(&'a self, id: &'a ChargeId) -> ProviderFuture<'a, Charge> {
+        Box::pin(async move { find(&self.state().charges, id.as_str()).cloned() })
+    }
+
+    fn list_charges<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Charge>> {
+        Box::pin(async move { Ok(since(&self.state().charges, created_after)) })
+    }
+
+    fn create_transfer<'a>(&'a self, params: &'a CreateTransfer) -> ProviderFuture<'a, Transfer> {
         Box::pin(async move {
-            Ok(self
-                .s()
-                .transfers
-                .values()
-                .filter(|t| t.transfer_group == group)
-                .cloned()
-                .collect())
+            let key = (
+                params.idempotency_key.as_str(),
+                format!("transfer {params:?}"),
+            );
+            self.state().change(
+                Some(key),
+                |s| &mut s.transfers,
+                "tr",
+                |s, id| {
+                    refuse_zero(params.amount)?;
+                    let charge = find(&s.charges, params.source_transaction.as_str())?;
+                    refuse_other_currency(params.amount, charge.amount)?;
+                    s.refuse_disputed(&charge.id)?;
+                    let account = find(&s.accounts, params.destination.as_str())?;
+                    if account.status != AccountStatus::Enabled {
+                        return refused("the account cannot receive");
+                    }
+                    if params.amount.amount() > s.left(charge)? {
+                        return refused("the charge has less left");
+                    }
+                    Ok(Transfer {
+                        id: TransferId::new(id),
+                        amount: params.amount,
+                        destination: params.destination.clone(),
+                        source_transaction: params.source_transaction.clone(),
+                        transfer_group: params.transfer_group.clone(),
+                        metadata: params.metadata.clone(),
+                    })
+                },
+            )
         })
     }
+
+    fn list_transfers<'a>(&'a self, transfer_group: &'a str) -> ProviderFuture<'a, Vec<Transfer>> {
+        Box::pin(async move {
+            let mut transfers = since(&self.state().transfers, i64::MIN);
+            transfers.retain(|t| t.transfer_group == transfer_group);
+            Ok(transfers)
+        })
+    }
+
     fn reverse_transfer<'a>(
         &'a self,
-        tid: &'a TransferId,
-        ik: &'a str,
+        transfer_id: &'a TransferId,
+        idempotency_key: &'a str,
     ) -> ProviderFuture<'a, TransferReversal> {
         Box::pin(async move {
-            let mut s = self.s();
-            let fp = format!("reverse:{tid}");
-            if s.idem(ik, &fp)? {
-                return s
-                    .reversals
-                    .values()
-                    .find(|r| r.transfer_id == *tid)
-                    .cloned()
-                    .ok_or(ProviderError::NotFound);
-            }
-            let tr = s
-                .transfers
-                .get(tid.as_str())
-                .cloned()
-                .ok_or(ProviderError::NotFound)?;
-            let done: u64 = s
-                .reversals
-                .values()
-                .filter(|r| r.transfer_id == *tid)
-                .fold(0u64, |a, r| a.saturating_add(r.amount.amount()));
-            if done >= tr.amount.amount() {
-                return Err(ProviderError::Refused("fully reversed".into()));
-            }
-            let id = TransferReversalId::new(s.id("trr"));
-            let r = TransferReversal {
-                id: id.clone(),
-                transfer_id: tid.clone(),
-                amount: tr.amount,
-            };
-            s.reversals.insert(id.as_str().to_owned(), r.clone());
-            Ok(r)
+            let key = (idempotency_key, format!("reversal {transfer_id:?}"));
+            self.state().change(
+                Some(key),
+                |s| &mut s.reversals,
+                "trr",
+                |s, id| {
+                    let transfer = find(&s.transfers, transfer_id.as_str())?;
+                    if s.is_reversed(transfer_id) {
+                        return refused("the transfer is reversed");
+                    }
+                    Ok(TransferReversal {
+                        id: TransferReversalId::new(id),
+                        transfer_id: transfer_id.clone(),
+                        amount: transfer.amount,
+                    })
+                },
+            )
         })
     }
-    fn create_refund<'a>(&'a self, cid: &'a ChargeId, ik: &'a str) -> ProviderFuture<'a, Refund> {
+
+    fn list_transfer_reversals<'a>(
+        &'a self,
+        created_after: i64,
+    ) -> ProviderFuture<'a, Vec<TransferReversal>> {
+        Box::pin(async move { Ok(since(&self.state().reversals, created_after)) })
+    }
+
+    fn create_refund<'a>(
+        &'a self,
+        charge_id: &'a ChargeId,
+        idempotency_key: &'a str,
+    ) -> ProviderFuture<'a, Refund> {
         Box::pin(async move {
-            let mut s = self.s();
-            let fp = format!("refund:{cid}");
-            if s.idem(ik, &fp)? {
-                return s
-                    .refunds
-                    .values()
-                    .find(|r| r.charge_id == *cid)
-                    .cloned()
-                    .ok_or(ProviderError::NotFound);
-            }
-            let ch = s
-                .charges
-                .get(cid.as_str())
-                .cloned()
-                .ok_or(ProviderError::NotFound)?;
-            let done: u64 = s
-                .refunds
-                .values()
-                .filter(|r| r.charge_id == *cid)
-                .fold(0u64, |a, r| a.saturating_add(r.amount.amount()));
-            if done >= ch.amount.amount() {
-                return Err(ProviderError::Refused("fully refunded".into()));
-            }
-            let id = RefundId::new(s.id("re"));
-            let r = Refund {
-                id: id.clone(),
-                charge_id: cid.clone(),
-                amount: ch.amount,
-            };
-            s.refunds.insert(id.as_str().to_owned(), r.clone());
-            Ok(r)
+            let key = (idempotency_key, format!("refund {charge_id:?}"));
+            self.state().change(
+                Some(key),
+                |s| &mut s.refunds,
+                "re",
+                |s, id| {
+                    let charge = find(&s.charges, charge_id.as_str())?;
+                    s.refuse_disputed(charge_id)?;
+                    if s.refunds.iter().any(|r| r.object.charge_id == *charge_id) {
+                        return refused("the charge is refunded");
+                    }
+                    Ok(Refund {
+                        id: RefundId::new(id),
+                        charge_id: charge_id.clone(),
+                        amount: charge.amount,
+                    })
+                },
+            )
         })
     }
+
+    fn list_refunds<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Refund>> {
+        Box::pin(async move { Ok(since(&self.state().refunds, created_after)) })
+    }
+
     fn read_dispute<'a>(&'a self, id: &'a DisputeId) -> ProviderFuture<'a, Dispute> {
-        Box::pin(async move {
-            self.s()
-                .disputes
-                .get(id.as_str())
-                .cloned()
-                .ok_or(ProviderError::NotFound)
-        })
+        Box::pin(async move { find(&self.state().disputes, id.as_str()).cloned() })
     }
-    fn list_disputes<'a>(&'a self, _after: i64) -> ProviderFuture<'a, Vec<Dispute>> {
-        Box::pin(async move { Ok(self.s().disputes.values().cloned().collect()) })
+
+    fn list_disputes<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Dispute>> {
+        Box::pin(async move { Ok(since(&self.state().disputes, created_after)) })
     }
+
     fn create_platform_payout<'a>(
         &'a self,
         amount: &'a Money,
-        ik: &'a str,
+        idempotency_key: &'a str,
     ) -> ProviderFuture<'a, Payout> {
         Box::pin(async move {
-            let mut s = self.s();
-            if s.fail_payout {
-                s.fail_payout = false;
-                return Err(ProviderError::Refused("payout failed by control".into()));
-            }
-            let fp = format!("payout:{}:{}", amount.amount(), amount.currency());
-            if s.idem(ik, &fp)? {
-                return s
-                    .payouts
-                    .values()
-                    .find(|p| p.amount == *amount)
-                    .cloned()
-                    .ok_or(ProviderError::NotFound);
-            }
-            let id = PayoutId::new(s.id("po"));
-            let p = Payout {
-                id: id.clone(),
-                amount: *amount,
-                status: PayoutStatus::Paid,
-            };
-            s.payouts.insert(id.as_str().to_owned(), p.clone());
-            Ok(p)
+            let key = (idempotency_key, format!("payout {amount:?}"));
+            self.state().change(
+                Some(key),
+                |s| &mut s.payouts,
+                "po",
+                |_, id| {
+                    refuse_zero(*amount)?;
+                    Ok(Payout {
+                        id: PayoutId::new(id),
+                        amount: *amount,
+                        status: PayoutStatus::InTransit,
+                    })
+                },
+            )
         })
     }
-    fn list_platform_payouts<'a>(&'a self, _after: i64) -> ProviderFuture<'a, Vec<Payout>> {
-        Box::pin(async move { Ok(self.s().payouts.values().cloned().collect()) })
+
+    fn list_platform_payouts<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Payout>> {
+        Box::pin(async move { Ok(since(&self.state().payouts, created_after)) })
     }
+
     fn verify_webhook<'a>(
         &'a self,
         payload: &'a [u8],
-        sig: &'a str,
-    ) -> ProviderFuture<'a, WebhookEvent> {
+        signature: &'a str,
+    ) -> ProviderFuture<'a, VerifiedWebhook> {
         Box::pin(async move {
-            let expected = hmac_hex(&self.s().secret, payload);
-            if expected != sig {
-                return Err(ProviderError::Refused("bad signature".into()));
+            if keyed_hash(&self.state().secret, payload) != signature {
+                return refused("the signature is wrong");
             }
-            parse_event(payload)
+            serde_json::from_slice(payload).or_else(|_| refused("the payload does not parse"))
         })
     }
 }

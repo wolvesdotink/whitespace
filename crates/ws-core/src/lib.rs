@@ -196,11 +196,12 @@ pub use commission::{CalendarMonth, CommissionRate, FixedRate, MonthlyCosts, Pay
 pub use money::{
     BalanceTransactionId, BasisPoints, ChargeId, CheckoutId, ConnectedAccountId, Currency,
     DisputeId, Money, PayoutId, ProviderError, RefundId, TransferId, TransferReversalId,
+    WebhookEventId,
 };
 pub use payment::{
     AccountStatus, Charge, Checkout, ConnectedAccount, CreateCheckout, CreateTransfer, Dispute,
-    DisputeStatus, PaymentProvider, Payout, PayoutStatus, ProviderFuture, Refund, Transfer,
-    TransferReversal, WebhookEvent,
+    DisputeStatus, PaymentProvider, Payout, PayoutStatus, ProviderFuture, Refund, SettledCharge,
+    Transfer, TransferReversal, VerifiedWebhook, WebhookEvent,
 };
 
 /// Re-exported so modules can name the cancellation type that
