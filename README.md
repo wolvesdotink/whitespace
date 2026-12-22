@@ -227,6 +227,7 @@ for role in media directory; do
   cargo run -q -p ws-rootkey -- certify .hub/root/root.secret .hub/$role.public \
     .hub/certificates/$role.cert --role $role --valid-until $(( $(date +%s) + 30 * 86400 ))
 done
+openssl rand -hex 32 > .hub/franking.key
 ```
 
 Then start each process in its own terminal:
@@ -236,6 +237,7 @@ export WS_HUB_ROOT_KEY_FILE=.hub/root/root.public
 export WS_HUB_KEY_CERTIFICATES=.hub/certificates
 export WS_HUB_MEDIA_KEY_SEED=$(cat .hub/media.seed)
 export WS_HUB_DIRECTORY_KEY_SEED=$(cat .hub/directory.seed)
+export WS_HUB_FRANKING_KEY=$(cat .hub/franking.key)
 cargo run -p ws-api
 cargo run -p ws-worker
 ```
@@ -271,6 +273,8 @@ Both processes read their settings from environment variables:
 | `WS_HUB_MEDIA_KEY_SEED` | required | ws-api | Secret seed of the hub media key, the ML-DSA-65 key that signs publication records (section 12.5 of [the post protocol](docs/protocol/posts.md)), 64 lowercase hex digits. Never shown in messages or logs. It needs a certificate for the media role. To rotate the key, start with a new seed and its certificate |
 | `WS_HUB_DIRECTORY_KEY_SEED` | required | ws-api | Secret seed of the hub directory key, the ML-DSA-65 key that signs the directory's answers (section 6.1 of [the directory protocol](docs/protocol/directory.md)) and the headers of sealed account exports (section 10.9 of [the identity protocol](docs/protocol/identity.md)), 64 lowercase hex digits. Never shown. It needs a certificate for the directory role |
 | `WS_HUB_GRANT_KEY_SEED` | unset; required with hosted storage | ws-api | Secret seed of the hub grant key, the ML-DSA-65 key that signs the upload grants and leases of hosted storage (section 3 of [the storage protocol](docs/protocol/storage.md)), 64 lowercase hex digits. Never shown. When set, it needs a certificate for the grant role, checked at start, and the directory serves that certificate. Must differ from `WS_HUB_MEDIA_KEY_SEED`. See "Hosted storage" below |
+| `WS_HUB_FRANKING_KEY` | required | ws-api | Secret franking key, which tags each encrypted message so that a receiver can prove who sent it (section 12.2 of [the messaging protocol](docs/protocol/messaging.md)), 64 lowercase hex digits. Used for nothing else, never shown and never sent. It needs no certificate, because only the hub checks a tag. Keep a copy outside the hub: without it no message of its time can be reported. See "Changing the franking key" below |
+| `WS_HUB_RETIRED_FRANKING_KEYS` | unset | ws-api | The franking keys before `WS_HUB_FRANKING_KEY`, and for a time the next one, separated by commas without spaces, 64 lowercase hex digits each. Secret. The hub tags nothing with them and accepts their tags. It does not start with a key that stands there twice or is the current one |
 | `WS_DIRECTORY_PROVIDERS_FILE` | unset: no provider | ws-api | A JSON file of the storage providers the directory answers for: `{"providers": [{"identity_key": "<base64url>", "addresses": ["https://..."]}]}`. A provider listed twice is refused |
 | `WS_API_AUDIENCE` | the root key's key id | ws-api | Optional. If set, it must be the key id of the hub root key, 64 lowercase hex digits, or the server does not start |
 | `WS_API_ADDR` | `127.0.0.1:8080` | ws-api | Address to listen on. Use `0.0.0.0:8080` in a container |
@@ -284,6 +288,21 @@ Both processes read their settings from environment variables:
 | `WS_REVIEWER_URL` | unset: comments wait | ws-worker | Base URL of the comment reviewer's model server, such as `http://127.0.0.1:8000`, without `/v1`. The worker asks it at `/v1/chat/completions`, the chat completions API that vLLM, llama.cpp's server and Ollama serve (see `crates/ws-reviewer-http`). Plain `http` only. The worker sends the comment text and the token unencrypted: keep the model server on the same host or a private network, or end TLS in a proxy on the worker's host. Without it, the worker hands no reviewer in and comments wait |
 | `WS_REVIEWER_MODEL` | required with `WS_REVIEWER_URL` | ws-worker | The model's name, as the server knows it |
 | `WS_REVIEWER_TOKEN` | unset | ws-worker | Optional bearer token the model server asks for. Never shown in messages or logs |
+
+### Changing the franking key
+
+Put the old key into `WS_HUB_RETIRED_FRANKING_KEYS`, beside those already there, a new one into `WS_HUB_FRANKING_KEY`, and start the hub again.
+
+With several API processes that restart one after the other, do it in two rounds, or a process that has not restarted yet refuses the tags of one that has:
+
+1. Add the new key to `WS_HUB_RETIRED_FRANKING_KEYS` and restart every process. Each accepts its tags now.
+2. Swap the two: the new key into `WS_HUB_FRANKING_KEY`, the old one into `WS_HUB_RETIRED_FRANKING_KEYS`. Restart every process.
+
+A key that leaked goes out of both settings: whoever has it can make a tag for any sender and any time, so no message of its time can be proven any more. Stop every process that has it before you start one with the new key. A process that goes on with it accepts forged tags, and tags new messages that nobody can report later.
+
+- **The hub does not start without a franking key.** Rejected: refusing messages alone, which hides the mistake until somebody writes one, and taking them without a tag, which nobody could ever report.
+- **A tag does not say which key made it. The hub tries each key it has.** One try is two hashes. Rejected: the id of the key beside each tag, one more field that every device has to keep, and a choice by the time of the message, which needs a second setting that can be wrong.
+- **The hub accepts as many retired keys as the setting lists, for as long as it lists them.** A device may keep a message for years. Rejected: a single retired key, as for the grant key, with which the second change ends every report of older messages, and an end date for a key, which does not stop a thief, who can date a tag back.
 
 ### Cross-origin requests
 
@@ -350,7 +369,8 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `comment_hide` | `PUT` and `DELETE /comments/{comment_id}/hidden`, `PUT` and `DELETE /comments/by-post/{post_id}/closed` | 6000/60 | 120/600 | A post's author hiding a comment, showing it again, or toggling the comments switch changes one row and costs no review. 120, then one every 5 seconds, lets an author clear a pile of comments under a post without spending the budget for writing comments |
 | `staff` | every `GET`, `POST`, `PUT` and `DELETE /staff/...`, `GET /moderation/cases`, `GET /moderation/cases/{case_id}`, `GET /moderation/cases/{case_id}/comment`, `GET /moderation/cases/{case_id}/story`, `GET /moderation/cases/{case_id}/profile`, `POST /moderation/cases/{case_id}/decision`, `GET /moderation/complaints`, `POST /moderation/complaints/{complaint_id}/decision`, `POST /costs/entries` | 600/60 | | Staff requests, signed by staff keys. Staff are not accounts, so the budget is spent against the client address alone. A handful of staff make few requests, so 10 a second per address leaves room for an office behind one address and bounds the signature checks one address can cause |
 | `report` | `POST /moderation/reports`, `POST /moderation/appeals`, `POST /moderation/complaints` | 6000/60 | 10/3600 | Each report, appeal or complaint is a row a moderator reads. A person reports a few posts a day at most; 10, then one every 6 minutes per account, leaves room for a bad day and stops one account from flooding the queue. A repeated report of the same post spends the budget too |
-| `organisation_write` | `POST /organisations` | 6000/60 | 10/600 | Creating an organisation inserts rows and locks the caller's standing. 10, then one a minute, is enough for anyone and bounds the rows one account adds. A class of its own so creating organisations does not stop the person from editing their profile |
+| `organisation_write` | `POST /organisations`, `PUT /organisations/{id}/legal-notice`, `PUT /organisations/{id}/website` | 6000/60 | 10/600 | Creating an organisation inserts rows and locks the caller's standing, and its legal notice and website change rarely. 10, then one a minute, is enough for anyone and bounds the rows one account adds. A class of its own so creating organisations does not stop the person from editing their profile |
+| `website_check` | `POST /organisations/{id}/website/check` | 6000/60 | 10/600 | Each check makes the hub fetch a file from a website the caller named. 10, then one a minute, is enough to correct a file and bounds the requests one account sends to others through the hub. The organisations module also starts at most one check a minute for one organisation |
 | `project_write` | `POST /projects`, `POST /projects/{id}/archive` | 6000/60 | 10/600 | Creating a project inserts rows and locks the caller's standing, the same cost as creating an organisation, and archiving one happens once. A class of its own so creating projects does not stop the person from creating organisations |
 | `invitation_write` | `POST /organisations/{id}/invitations`, `DELETE /organisations/{id}/invitations/{invitation_id}`, `POST /organisations/{id}/invitations/{invitation_id}/accept`, `PUT /organisations/{id}/members/{account}`, `DELETE /organisations/{id}/members/{account}`, `POST /organisations/{id}/leave`, `POST /projects/{id}/invitations`, `DELETE /projects/{id}/invitations/{invitation_id}`, `POST /projects/{id}/invitations/{invitation_id}/accept`, `PUT /projects/{id}/members/{account}`, `DELETE /projects/{id}/members/{account}`, `POST /projects/{id}/leave` | 6000/60 | 60/600 | Inviting, accepting, declining or withdrawing invitations and changing, removing or leaving memberships insert or delete rows and lock the caller's standing. 60, then one every 10 seconds per account, is enough for an admin who invites a team at once. A class of its own so the team invite does not compete with the 10 of organisation creation |
 | `key_package_publish` | `POST /messaging/key-packages`, `DELETE /messaging/key-packages` | 6000/60 | 100/3600 | Publishing and deleting MLS key packages. Each publish verifies the key package's MLS signature and certificate. 100 requests an hour for all devices of an account together, where the protocol asks for 100 per device (messaging section 13.1) |
@@ -636,12 +656,12 @@ A notification holds no content of its own, only what it points to. The hub keep
 
 ## Organisations
 
-The organisations module in `crates/modules/organisations` keeps organisations and their members, in the Postgres schema `organisations`. An organisation is any company, studio, label, association or other group. Its page is private until it is verified; before that only its members see it.
+The organisations module in `crates/modules/organisations` keeps organisations and their members, in the Postgres schema `organisations`. An organisation is any company, studio, label, association or other group. Its page is private until it is verified by its website; before that only its members see it.
 
 | Route | Signed | Does |
 |---|---|---|
 | `POST /organisations` | yes | The caller creates an organisation with a name and description, and becomes its owner. A retry with the same creation key returns the existing one |
-| `GET /organisations/{id}` | yes | One organisation the caller is a member of |
+| `GET /organisations/{id}` | yes | One organisation the caller is a member of, or the public page of a verified one |
 | `GET /organisations` | yes | The organisations the caller is a member of, newest membership first, in pages |
 | `POST /organisations/{id}/invitations` | yes | An admin or owner invites an account with a role |
 | `GET /organisations/{id}/invitations` | yes | The open invitations (admin or owner) |
@@ -652,8 +672,11 @@ The organisations module in `crates/modules/organisations` keeps organisations a
 | `PUT /organisations/{id}/members/{account}` | yes | An admin or owner sets a member's role, or a member lowers their own |
 | `DELETE /organisations/{id}/members/{account}` | yes | An admin or owner removes a member |
 | `POST /organisations/{id}/leave` | yes | The caller leaves the organisation |
+| `PUT /organisations/{id}/legal-notice` | yes | An owner sets the legal notice: legal entity, address and contact |
+| `PUT /organisations/{id}/website` | yes | An owner names the website and gets the code that proves it |
+| `POST /organisations/{id}/website/check` | yes | The hub fetches the code from the website, and verifies the organisation if it is there (owner) |
 
-A member sees the organisations it belongs to. For anyone else, and for an id that does not exist, the same 404, so the route tells nobody whether an organisation exists. No count of members anywhere. An account creates no organisation while it owns 10 or more; a promotion can take it above. Roles are stored as integers. When an account is deleted, its memberships and received invitations go, and `invited_by` is set to null on the invitations it sent; if the last owner leaves and no admin exists, the organisation closes. The caller's invitation list leaves out invitations whose inviter blocks the caller or vice versa. `crates/modules/organisations/README.md` lists each decision and why.
+A member sees the organisations it belongs to, and every signed-in person the page of a verified one: its name, description, website and legal notice. For anyone else before that, and for an id that does not exist, the same 404, so the route tells nobody whether an unverified organisation exists. No count of members anywhere. An account creates no organisation while it owns 10 or more; a promotion can take it above. Roles are stored as integers. When an account is deleted, its memberships and received invitations go, and `invited_by` is set to null on the invitations it sent; if the last owner leaves and no admin exists, the organisation closes. The caller's invitation list leaves out invitations whose inviter blocks the caller or vice versa. `crates/modules/organisations/README.md` lists each decision and why.
 
 ## Projects
 

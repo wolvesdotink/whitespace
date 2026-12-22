@@ -3,7 +3,7 @@
 use tokio::sync::Semaphore;
 use ws_core::{AppState, Caller};
 use ws_mls::{HubError, HubGroup};
-use ws_protocol::AccountId;
+use ws_protocol::{AccountId, TaggedFields};
 
 use crate::error::{Code, Failure};
 use crate::groups::{self, GroupId};
@@ -18,7 +18,8 @@ pub const AT_ONCE: usize = 3;
 /// Puts `message` of `caller` into the queue of each other device in
 /// `group`. Never reads the stored group. The row of the group is held to
 /// the end, so its messages and commits get one order, the same in each
-/// queue.
+/// queue. The queues hand it out with the hub's tag, or the hub does not take
+/// it: without one it could never be reported.
 pub async fn send(
     state: &AppState,
     turns: &Semaphore,
@@ -54,11 +55,14 @@ pub async fn send(
         ));
     }
     let epoch = u64::try_from(epoch).map_err(|_| HubError::BrokenState)?;
-    HubGroup::check_application(&group, epoch, message)?;
+    let commitment = HubGroup::check_application(&group, epoch, message)?;
 
     let blocks = state
         .block_check()
         .ok_or(Failure::Internal("the app has no block check"))?;
+    let tagger = state
+        .message_tagger()
+        .ok_or(Failure::Internal("the app has no message tagger"))?;
     let account = caller.account();
     for other in direct.unwrap_or_default() {
         let other = <[u8; 16]>::try_from(&other[..]).map(AccountId::from_bytes);
@@ -74,6 +78,16 @@ pub async fn send(
     let kind = EntryKind::Message;
     let to = queues::recipients(&mut tx, &group, kind, &own).await?;
     let id = queues::put(&mut tx, &group, kind, message, None, Some(caller), &to).await?;
-    queues::stamp(&mut tx, store::directory(state)?, &[id]).await?;
+    let tag = |received_at| {
+        let fields = TaggedFields {
+            sender: caller.account(),
+            sender_device: caller.key_id(),
+            group_id: group,
+            epoch,
+            received_at,
+        };
+        tagger.tag(&fields, &commitment)
+    };
+    queues::stamp(&mut tx, store::directory(state)?, &[id], Some(&tag)).await?;
     Ok(tx.commit().await?)
 }

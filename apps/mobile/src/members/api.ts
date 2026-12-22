@@ -69,9 +69,37 @@ export type SentEntry = {
   readonly role: string;
   readonly archived_at?: number | null;
 };
-export type SentPage = SentEntry & { readonly description: string; readonly verified?: boolean };
+export type SentPage = Omit<SentEntry, "role"> & {
+  readonly description: string;
+  readonly verified_at?: number | null;
+  readonly website?: string | null;
+  readonly legal_notice?: {
+    readonly entity: string;
+    readonly address: string;
+    readonly contact: string;
+  } | null;
+  /** Missing on the public page of a verified organisation the account is no member of. */
+  readonly role?: string;
+};
+
+/** Whether the hub can have a page with this id. */
+export const isPageId = (id: string) => /^[0-9a-f]{32}$/.test(id);
 
 const UNEXPECTED = { ok: false, problem: { kind: "unexpected" } } as const;
+
+/** One page as its member sees it, from what the hub answered. */
+export function pageFrom<R extends string, P>(
+  answer: Answer<SentPage>,
+  kind: PageKind,
+  roles: readonly R[],
+  pageOf: (sent: SentPage & SentEntry, role: R) => P,
+): Outcome<P> {
+  if (!answer.ok) return { ok: false, problem: problemOf(answer.error, kind) };
+  const role = roles.find((known) => known === answer.data.role);
+  return role === undefined
+    ? UNEXPECTED
+    : { ok: true, value: pageOf({ ...answer.data, role }, role) };
+}
 
 /**
  * The requests of one module. A role this version does not know makes the
@@ -83,7 +111,7 @@ export function pagesApi<R extends string, E, P>(
   kind: PageKind,
   roles: readonly R[],
   entryOf: (sent: SentEntry, role: R) => E,
-  pageOf: (sent: SentPage, role: R) => P,
+  pageOf: (sent: SentPage & SentEntry, role: R) => P,
 ): PagesApi<R, E, P> {
   const root = `/${kind}s` as const;
   const query = (cursor: string | null) => (cursor === null ? {} : { cursor });
@@ -91,11 +119,7 @@ export function pagesApi<R extends string, E, P>(
     ({ ok: false, problem: problemOf(error, kind) }) as const;
   const done = (answer: Answer<unknown>): Outcome<null> =>
     answer.ok ? { ok: true, value: null } : failed(answer.error);
-  const one = (answer: Answer<SentPage>): Outcome<P> => {
-    if (!answer.ok) return failed(answer.error);
-    const role = roles.find((known) => known === answer.data.role);
-    return role === undefined ? UNEXPECTED : { ok: true, value: pageOf(answer.data, role) };
-  };
+  const one = (answer: Answer<SentPage>) => pageFrom(answer, kind, roles, pageOf);
   const many = <D extends { readonly next_cursor?: string | null }, T extends { role: string }, V>(
     answer: Answer<D>,
     entries: (data: D) => readonly T[],
@@ -113,10 +137,13 @@ export function pagesApi<R extends string, E, P>(
   return {
     create: async ({ name, description, creationKey }) =>
       one(await hub.post(root, { body: { name, description, creation_key: creationKey } })),
-    read: async (id) =>
-      /^[0-9a-f]{32}$/.test(id)
-        ? one(await hub.get(`${root}/{id}`, { path: { id } }))
-        : { ok: false, problem: { kind, code: "not_found" } },
+    read: async (id) => {
+      const gone = { ok: false, problem: { kind, code: "not_found" } } as const;
+      if (!isPageId(id)) return gone;
+      const answer: Answer<SentPage> = await hub.get(`${root}/{id}`, { path: { id } });
+      // The members' page: the public one of an organisation has a read of its own.
+      return answer.ok && answer.data.role === undefined ? gone : one(answer);
+    },
     list: async (cursor) =>
       many(
         await hub.get(root, { query: query(cursor) }),

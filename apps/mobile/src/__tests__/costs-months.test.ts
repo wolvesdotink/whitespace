@@ -7,6 +7,8 @@ import { costFetch, EMPTY_LEDGER, november, page, plainMonth } from "../testing/
 
 const HUB = "https://hub.example";
 
+const RATE = { rate_basis_points: 1000, ceiling_basis_points: 1000, reserve_months: 6 };
+
 describe("the request for the platform's costs", () => {
   it("names no reader: no signature, no cookie, no account, nothing but the month to start before", async () => {
     const { fetch, seen } = costFetch((url) => ({
@@ -71,6 +73,8 @@ describe("a fresh read of the platform's costs", () => {
 });
 
 describe("an answer of the hub", () => {
+  const NO_MONTHS = { months: [], next: null, commission: null };
+
   it("turns into months whose numbers are the hub's own", async () => {
     const { fetch } = costFetch(() => ({ status: 200, body: page([november()], "2026-11") }));
     const answer = await costReader(HUB, fetch)(null);
@@ -125,6 +129,7 @@ describe("an answer of the hub", () => {
         countedOn: { year: 2026, month: 12, day: 1 },
         perAccount: eur(449n),
       },
+      payments: null,
     });
   });
 
@@ -157,11 +162,11 @@ describe("an answer of the hub", () => {
   });
 
   it("says the ledger is empty when the hub serves no currency", () => {
-    expect(parseCostPage(EMPTY_LEDGER)).toEqual({ ledger: "empty", months: [], next: null });
+    expect(parseCostPage(EMPTY_LEDGER)).toEqual({ ledger: "empty", ...NO_MONTHS });
   });
 
   it("says the ledger is open when it has a currency but no finished month", () => {
-    expect(parseCostPage(page([]))).toEqual({ ledger: "open", months: [], next: null });
+    expect(parseCostPage(page([]))).toEqual({ ledger: "open", ...NO_MONTHS });
   });
 
   it("keeps a month the hub did not close without accounts, and one with none", () => {
@@ -223,6 +228,10 @@ describe("an answer of the hub", () => {
       "an amount of a category as a JSON number",
       { ...november(), categories: [{ category: "other", amount_minor: 538240 }] },
     ],
+    [
+      "a commission as a JSON number",
+      { ...november(), payments: { commission_minor: 120000, difference_minor: "1" } },
+    ],
     ["accounts without a day", { ...november(), accounts_counted_on: null }],
     ["accounts that are no whole number", { ...november(), accounts_at_close: 1.5 }],
     [
@@ -281,6 +290,10 @@ describe("an answer of the hub", () => {
     [
       "a category row that is no object",
       { ...page([]), months: [{ ...november(), categories: [7] }] },
+    ],
+    [
+      "a next rate without its day",
+      { ...page([]), commission: { ...RATE, next: { quarter: "2026-10" } } },
     ],
     ["an entry that is no object", { ...page([]), months: [{ ...november(), entered: [null] }] }],
   ])("refuses %s without throwing", (_, body) => {

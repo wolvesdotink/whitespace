@@ -5,7 +5,12 @@ import type { Href } from "expo-router";
 export const ORGANISATIONS_PATH = "/your-organisations";
 export const NEW_ORGANISATION_PATH = "/new-organisation";
 
-/** One organisation, by id. */
+/** The page of a verified organisation, which everyone who is signed in can read, by id. */
+export function organisationPageHref(id: string): Href {
+  return { pathname: "/organisation-page/[organisation]", params: { organisation: id } };
+}
+
+/** One organisation as its members see it, by id. */
 export function organisationHref(id: string): Href {
   return { pathname: "/organisation/[organisation]", params: { organisation: id } };
 }

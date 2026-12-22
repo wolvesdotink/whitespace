@@ -9,8 +9,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::Value;
 use ws_api::HubKeySettings;
-use ws_api::HubMediaKey;
-use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
+use ws_api::{FrankingKeys, HubMediaKey};
+use ws_crypto::{SignatureAlgorithm, SigningKey, SymmetricKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey};
 use ws_protocol::directory::{
     DirectoryState, HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring, RootKeyPins,
@@ -27,6 +27,14 @@ pub const MEDIA_SEED: [u8; 32] = [0x02; 32];
 pub const DIRECTORY_SEED: [u8; 32] = [0x03; 32];
 /// The seed of the test hub grant key.
 pub const GRANT_SEED: [u8; 32] = [0x04; 32];
+
+/// The test franking key.
+pub const FRANKING_KEY: [u8; 32] = [0x05; 32];
+
+/// The franking keys of a hub that never changed its key.
+pub fn franking_keys() -> FrankingKeys {
+    FrankingKeys::new(SymmetricKey::from_random_bytes(&FRANKING_KEY), Vec::new())
+}
 
 /// The seed as the settings take it: 64 lowercase hex digits.
 pub fn seed_hex(seed: &[u8; 32]) -> String {

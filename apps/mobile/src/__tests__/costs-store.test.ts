@@ -28,12 +28,13 @@ const month = (id: string) => {
     entered: [],
     lastEnteredOn: { year, month: number, day: 1 },
     accounts: null,
+    payments: null,
   };
 };
 
 const ok = (ids: string[], next: string | null = null): Outcome<CostPage> => ({
   ok: true,
-  value: { ledger: "open", months: ids.map(month), next },
+  value: { ledger: "open", months: ids.map(month), next, commission: null },
 });
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -77,7 +78,7 @@ describe("the cost store", () => {
   it("tells an empty ledger apart from one whose months are not over", async () => {
     const empty = new CostStore(async () => ({
       ok: true,
-      value: { ledger: "empty", months: [], next: null },
+      value: { ledger: "empty", months: [], next: null, commission: null },
     }));
     await empty.load();
     expect(empty.getSnapshot().first).toEqual({ kind: "ready", ledger: "empty" });

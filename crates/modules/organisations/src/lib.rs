@@ -1,8 +1,9 @@
 //! The organisations module: organisations, their members and invitations.
 //!
 //! An organisation is any company, studio, label, association or other
-//! group. Its page is private until it is verified; before that only its
-//! members see it. A member has one role, and an owner can do everything.
+//! group. Its page is private until it is verified by its website; before
+//! that only its members see it. A member has one role, and an owner can do
+//! everything.
 //!
 //! The module knows an account only by the [`AccountId`] of a signed
 //! request. It reads no other module's tables and depends on no other
@@ -22,7 +23,7 @@
 //! | Route | What it does |
 //! |---|---|
 //! | `POST /organisations` | The caller creates an organisation and becomes its owner |
-//! | `GET /organisations/{id}` | One organisation the caller is a member of |
+//! | `GET /organisations/{id}` | One organisation the caller is a member of, or the page of a verified one |
 //! | `GET /organisations` | The organisations the caller is a member of, in pages |
 //! | `POST /organisations/{id}/invitations` | An admin or owner invites an account with a role |
 //! | `GET /organisations/{id}/invitations` | The open invitations (admin or owner) |
@@ -33,12 +34,17 @@
 //! | `PUT /organisations/{id}/members/{account}` | An admin or owner sets a member's role, or a member steps down |
 //! | `DELETE /organisations/{id}/members/{account}` | An admin or owner removes a member |
 //! | `POST /organisations/{id}/leave` | The caller ends their own membership |
+//! | `PUT /organisations/{id}/legal-notice` | An owner sets the legal notice |
+//! | `PUT /organisations/{id}/website` | An owner names the website and gets the code that proves it |
+//! | `POST /organisations/{id}/website/check` | The hub fetches the code from the website (owner) |
 //!
 //! # Who sees what
 //!
-//! A member sees the organisations it belongs to. For anyone else, and
-//! for an id that does not exist, the same 404, so the route tells
-//! nobody whether an organisation exists. No count of members anywhere.
+//! A member sees the organisations it belongs to, and everyone the page of
+//! a verified one: its name, description, website and legal notice. For
+//! anyone else before that, and for an id that does not exist, the same
+//! 404, so the route tells nobody whether an unverified organisation
+//! exists. No count of members anywhere.
 //!
 //! # Answers
 //!
@@ -61,7 +67,8 @@
 //!
 //! When an account is deleted, its memberships go. If the account was
 //! the last owner and no admin exists, the organisation closes: its
-//! rows go. The invitations the account received go, and `invited_by`
+//! rows go. An admin who becomes the owner that way starts without the
+//! legal notice and the verification. The invitations the account received go, and `invited_by`
 //! is set to null on the ones it sent.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
@@ -93,6 +100,7 @@ mod members;
 mod routes;
 mod store;
 mod text;
+mod verification;
 
 use std::sync::Arc;
 
@@ -101,19 +109,35 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use error::Code;
 pub use routes::{
-    AcceptView, CreateInput, InvitationPage, InvitationView, InviteInput, MemberEntry, MemberPage,
-    OrgInvitationEntry, OrgInvitationPage, OrganisationEntry, OrganisationPage, OrganisationView,
-    SetRoleInput,
+    AcceptView, CreateInput, InvitationPage, InvitationView, InviteInput, LegalNotice, MemberEntry,
+    MemberPage, OrgInvitationEntry, OrgInvitationPage, OrganisationEntry, OrganisationPage,
+    OrganisationView, SetRoleInput, WebsiteCode, WebsiteInput,
 };
+pub use verification::{ReadFuture, WebsiteReader};
 
 /// The organisations module.
-#[derive(Default)]
-pub struct Organisations;
+pub struct Organisations {
+    reader: Arc<dyn WebsiteReader>,
+}
 
 impl Organisations {
-    /// The module.
+    /// The module, which fetches from websites under the rules of
+    /// [`ws_fetch`].
     pub fn new() -> Self {
-        Self
+        Self::with_reader(verification::HubReader::default())
+    }
+
+    /// The module with another way to fetch from a website, for tests.
+    pub fn with_reader(reader: impl WebsiteReader) -> Self {
+        Self {
+            reader: Arc::new(reader),
+        }
+    }
+}
+
+impl Default for Organisations {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -144,11 +168,16 @@ impl Module for Organisations {
                 "index of the member list",
                 include_str!("../migrations/0004_members_by_joining.sql"),
             ),
+            Migration::new(
+                5,
+                "legal notice and verification by website",
+                include_str!("../migrations/0005_verification.sql"),
+            ),
         ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
-        routes::router()
+        routes::router(Arc::clone(&self.reader))
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {

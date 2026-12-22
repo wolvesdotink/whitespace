@@ -238,7 +238,14 @@ impl Setup {
         if hosted.is_some() {
             metering_started(&pool).await;
         }
-        let mut state = ws_api::state(&registry, pool, audience, media_key.clone(), directory);
+        let mut state = ws_api::state(
+            &registry,
+            pool,
+            audience,
+            media_key.clone(),
+            super::hub::franking_keys(),
+            directory,
+        );
         if let Some(hosted) = &hosted {
             state = ws_api::with_hosted_media(state, hosted.media.clone());
         }

@@ -105,6 +105,19 @@ const PAGE_MESSAGES = {
     organisation_limit_reached: "organisations.error.limit",
     not_found: "organisations.error.gone",
     last_owner: "organisations.error.lastOwner",
+    invalid_legal_entity: "organisations.error.legalEntity",
+    invalid_legal_address: "organisations.error.legalAddress",
+    invalid_legal_contact: "organisations.error.legalContact",
+    invalid_website: "organisations.error.website",
+    legal_notice_missing: "organisations.error.noticeMissing",
+    website_missing: "organisations.error.websiteMissing",
+    website_changed: "organisations.error.websiteChanged",
+    website_unreachable: "organisations.error.websiteUnreachable",
+    website_redirects: "organisations.error.websiteRedirects",
+    website_file_missing: "organisations.error.fileMissing",
+    website_file_too_large: "organisations.error.fileTooLarge",
+    website_file_wrong: "organisations.error.fileWrong",
+    website_check_busy: "organisations.error.checkBusy",
   } as const satisfies Partial<
     Record<OrganisationProblemCode | keyof typeof MEMBER_MESSAGES, MessageId>
   >,
@@ -121,8 +134,6 @@ const PAGE_MESSAGES = {
 
 /** What a page with members is. */
 export type PageKind = keyof typeof PAGE_MESSAGES;
-/** A refusal both modules have. */
-export type MemberRefusal = keyof typeof MEMBER_MESSAGES;
 export type OrganisationRefusal = keyof typeof PAGE_MESSAGES.organisation;
 export type ProjectRefusal = keyof typeof PAGE_MESSAGES.project;
 
@@ -377,6 +388,10 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (CLOCK_CODES.has(code)) return { kind: "clock" };
       if (error.status === 410 && code === "account_deleted") return { kind: "account_deleted" };
+      // Before the statuses: `website_check_busy` is a 503 that says what to do.
+      if (context === "organisation" && has(PAGE_MESSAGES.organisation, code)) {
+        return { kind: "organisation", code };
+      }
       if (error.status >= 500) return { kind: "server" };
       if (error.status === 429 && code === "rate_limited") {
         // The hub's limits refill within minutes. A wait of more than a
@@ -394,9 +409,6 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "report" && error.status === 422 && code === "invalid_report") {
         const field = data.pointer === null ? undefined : REPORT_FIELDS[data.pointer];
         if (field !== undefined) return { kind: "report_field", field };
-      }
-      if (context === "organisation" && has(PAGE_MESSAGES.organisation, code)) {
-        return { kind: "organisation", code };
       }
       if (context === "project" && has(PAGE_MESSAGES.project, code)) {
         return { kind: "project", code };

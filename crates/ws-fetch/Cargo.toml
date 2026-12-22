@@ -1,6 +1,6 @@
 [package]
 name = "ws-fetch"
-description = "HTTPS between a hub and its storage nodes: the guarded fetcher for a node's address, and a node's client for its hub."
+description = "HTTPS for a hub and its storage nodes: the guarded fetcher for an address a stranger named, and a node's client for its hub."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

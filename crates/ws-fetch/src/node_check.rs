@@ -210,7 +210,7 @@ impl<'a> Node<'a> {
                 | (None, E::HeadTimeout | E::IdleTimeout | E::Deadline | E::Unavailable) => {
                     NodeCheckError::Unreachable(error)
                 }
-                (None, E::Encoded | E::TooLarge) => NodeCheckError::WrongProvider,
+                (None, E::Encoded | E::TooLarge(_)) => NodeCheckError::WrongProvider,
                 (
                     Some(step),
                     E::HeadTimeout
@@ -218,7 +218,7 @@ impl<'a> Node<'a> {
                     | E::Deadline
                     | E::Unavailable
                     | E::Encoded
-                    | E::TooLarge,
+                    | E::TooLarge(_),
                 ) => NodeCheckError::Failed(step),
             }
         })

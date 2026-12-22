@@ -285,9 +285,14 @@ export interface paths {
          *     12 by default and 120 at most. Pass `next_before` as `before` for the
          *     next page.
          *
-         *     Revenue from commissions, support given to the platform, the difference
-         *     and the share of media served from self-hosted nodes are not served
-         *     yet: the costs module README says why.
+         *     On a hub that takes payments each month also has its commission, the
+         *     support given to the platform, what the platform bore itself and the
+         *     difference, and the answer has the commission rate with the numbers that
+         *     produced it. An amount that could show what one person gave or got waits
+         *     for a later month.
+         *
+         *     The share of media served from self-hosted nodes is not served yet: the
+         *     costs module README says why.
          */
         get: operations["get_months"];
         put?: never;
@@ -1625,8 +1630,9 @@ export interface paths {
         };
         /**
          * Read one organisation.
-         * @description Returns the organisation if the caller is a member. For anyone else,
-         *     and for an id that does not exist, the same 404.
+         * @description Returns the organisation if the caller is a member, and its public page
+         *     to anyone else once it is verified. For anyone else before that, and for
+         *     an id that does not exist, the same 404.
          */
         get: operations["get_one"];
         put?: never;
@@ -1727,6 +1733,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/organisations/{id}/legal-notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the legal notice.
+         * @description An owner says who answers for the organisation. An organisation needs a
+         *     legal notice before it can be verified. A verified one stays verified,
+         *     and its page shows the new notice at once.
+         */
+        put: operations["set_legal_notice"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organisations/{id}/members": {
         parameters: {
             query?: never;
@@ -1772,6 +1800,52 @@ export interface paths {
          *     exists.
          */
         delete: operations["remove_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organisations/{id}/website": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Name the website.
+         * @description An owner names the organisation's website and gets the code that proves
+         *     it, with the address of the file to put it into. The code counts for this
+         *     organisation and this website only. Another website than before gets a
+         *     new code and ends the verification. The same one changes nothing and
+         *     returns its code.
+         */
+        put: operations["set_website"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organisations/{id}/website/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check the website now.
+         * @description The hub fetches the file from the website of the organisation. If it
+         *     holds the code, the organisation is verified and its page is public. An
+         *     organisation that is verified already is not checked again.
+         */
+        post: operations["check_website"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3366,6 +3440,26 @@ export interface components {
          * @enum {string}
          */
         CommentState: "waiting" | "published" | "rephrase" | "held" | "unreviewable" | "hidden";
+        /** @description The commission rate in force. */
+        CommissionInForce: {
+            calculation?: components["schemas"]["RateCalculation"] | null;
+            /**
+             * Format: int32
+             * @description The highest rate possible.
+             */
+            ceiling_basis_points: number;
+            next?: components["schemas"]["NextRate"] | null;
+            /**
+             * Format: int32
+             * @description The rate in hundredths of a percent.
+             */
+            rate_basis_points: number;
+            /**
+             * Format: int32
+             * @description How many months of costs the reserve is to hold.
+             */
+            reserve_months: number;
+        };
         /** @description A commit with its welcome. */
         CommitInput: {
             /** @description The commit, an MLS `PublicMessage` in base64url without padding. */
@@ -3642,6 +3736,7 @@ export interface components {
              * @example 2026-11
              */
             month: string;
+            payments?: components["schemas"]["CostMonthPayments"] | null;
             /**
              * @description The sum of every entry of the month, corrections included, in minor
              *     units of `currency`, as decimal digits. It is the sum of
@@ -3651,6 +3746,42 @@ export interface components {
             total_cost_minor: string;
         };
         /**
+         * @description The payments of a month that is over. All but the difference, which follows
+         *     a late cost, never change: a refund, a dispute or a win counts in the month
+         *     it happens in, so an amount can fall below zero. An amount is null while it
+         *     waits, because it could show what one person gave or got: then the first
+         *     later month that can show it holds it too.
+         */
+        CostMonthPayments: {
+            /**
+             * @description What the platform bore itself: fees, losses and disputes.
+             * @example 2300
+             */
+            borne_minor?: string | null;
+            /**
+             * @description The commission earned, less what was given back.
+             * @example 120000
+             */
+            commission_minor?: string | null;
+            /**
+             * @description `commission_minor` plus `support_minor`, less `borne_minor` and
+             *     `total_cost_minor`, without the amounts that wait.
+             * @example -390540
+             */
+            difference_minor: string;
+            /**
+             * @description Support given to the platform, before fees.
+             * @example 30000
+             */
+            support_minor?: string | null;
+            /**
+             * @description The charges that carry the commission. Null exactly when
+             *     `commission_minor` is.
+             * @example 1200000
+             */
+            volume_minor?: string | null;
+        };
+        /**
          * @description A page of the platform's costs per finished month, newest first.
          *
          *     Every amount is a string of decimal digits in minor units, with a `-`
@@ -3658,6 +3789,7 @@ export interface components {
          *     client parses the strings as big integers.
          */
         CostMonths: {
+            commission?: components["schemas"]["CommissionInForce"] | null;
             /**
              * @description The ISO 4217 code of every amount of the ledger. Null while the
              *     ledger holds no entry.
@@ -4220,6 +4352,24 @@ export interface components {
              */
             proposals: string[];
         };
+        /**
+         * @description Who answers for an organisation, in its owner's words. The body of
+         *     `PUT /organisations/{id}/legal-notice`.
+         */
+        LegalNotice: {
+            /**
+             * @description The postal address: 1 to 300 grapheme clusters, at most 5 line
+             *     breaks.
+             */
+            address: string;
+            /**
+             * @description How to reach it, such as an email address and a phone number: 1 to
+             *     300 grapheme clusters, at most 5 line breaks.
+             */
+            contact: string;
+            /** @description The name of the legal entity: one line, 1 to 300 grapheme clusters. */
+            entity: string;
+        };
         /** @description Whether the caller likes a post. */
         LikeView: {
             /** @description Whether the caller likes it. */
@@ -4738,6 +4888,23 @@ export interface components {
              */
             story: string;
         };
+        /** @description The rate after the one in force. */
+        NextRate: {
+            /**
+             * @description The UTC day since when it applies, `YYYY-MM-DD`: the first of a month.
+             *     While `rate_basis_points` is null, the earliest day possible.
+             * @example 2027-05-01
+             */
+            from: string;
+            /** @description The first of the three months it comes from, `YYYY-MM`. */
+            quarter: string;
+            /**
+             * Format: int32
+             * @description The rate. Null until it is calculated, which waits for a cost in each
+             *     month of the quarter.
+             */
+            rate_basis_points?: number | null;
+        };
         /** @description One notification of the caller. */
         Notification: {
             /** @description What it points to. */
@@ -4862,13 +5029,16 @@ export interface components {
             /** @description The organisations of this page, newest membership first. */
             organisations: components["schemas"]["OrganisationEntry"][];
         };
-        /** @description One organisation as a member sees it. */
+        /**
+         * @description One organisation: as a member sees it, or its public page, which leaves
+         *     out `created_at` and `role`.
+         */
         OrganisationView: {
             /**
              * Format: int64
-             * @description Seconds since the Unix epoch.
+             * @description Seconds since the Unix epoch. Only for a member.
              */
-            created_at: number;
+            created_at?: number;
             /** @description The description. */
             description: string;
             /**
@@ -4876,12 +5046,29 @@ export interface components {
              * @example 8f14e45fceea167a5a36dedd4bea2543
              */
             id: string;
+            legal_notice?: components["schemas"]["LegalNotice"] | null;
             /** @description The name. */
             name: string;
-            /** @description The caller's role: `owner`, `admin`, `editor` or `member`. */
-            role: string;
-            /** @description Whether the organisation is verified. Always false today. */
+            /**
+             * @description The caller's role: `owner`, `admin`, `editor` or `member`. Only for a
+             *     member.
+             */
+            role?: string;
+            /**
+             * @description Whether the organisation is verified: it has a legal notice and
+             *     proved that it controls its website.
+             */
             verified: boolean;
+            /**
+             * Format: int64
+             * @description Seconds since the Unix epoch when the website was verified, or null.
+             */
+            verified_at?: number | null;
+            /**
+             * @description The website, an https origin, or null. Proved only when `verified`.
+             * @example https://example.org
+             */
+            website?: string | null;
         };
         /**
          * @description What a moderator decided. Suspending and closing accounts are later
@@ -5500,6 +5687,13 @@ export interface components {
              */
             received_at: number;
             sender?: components["schemas"]["MessageSender"] | null;
+            /**
+             * @description The hub's tag, 64 hex digits, for a `message` only. It covers
+             *     `sender`, `group_id` and `received_at` as they stand here, and the
+             *     epoch and the commitment in `data` (messaging section 12.2). The
+             *     device keeps all of them to be able to report the message.
+             */
+            tag?: string | null;
         };
         /** @description The response of `GET /messaging/queue`. */
         QueuePage: {
@@ -5511,6 +5705,69 @@ export interface components {
              *     section 7.7).
              */
             fell_behind: string[];
+        };
+        /**
+         * @description The numbers that produced a rate, from one finished quarter. They never
+         *     change. An amount that waits in a month is not in them.
+         */
+        RateCalculation: {
+            /** @description What the platform bore itself in the quarter. */
+            borne_minor: string;
+            /**
+             * @description The UTC day of the calculation, `YYYY-MM-DD`.
+             * @example 2027-01-15
+             */
+            calculated_on: string;
+            /** @description The commission of the quarter. */
+            commission_minor: string;
+            /** @description The costs of the quarter, as entered by the day of the calculation. */
+            costs_minor: string;
+            /**
+             * @description What the founders paid, because the income and the reserve did not
+             *     cover the costs.
+             */
+            founders_minor: string;
+            /** @description What entries for earlier quarters changed after their rate was set. */
+            late_costs_minor: string;
+            /**
+             * @description What the commission has to bring: `costs_minor`, `borne_minor` and
+             *     `reserve_top_up_minor`, less `support_minor`.
+             */
+            needed_minor: string;
+            /** @description The first of the quarter's three months, `YYYY-MM`. */
+            quarter: string;
+            /** @description The reserve at the start of the quarter. */
+            reserve_before_minor: string;
+            /**
+             * @description The reserve at the end: `reserve_before_minor`, `commission_minor`,
+             *     `support_minor` and `founders_minor`, less `costs_minor`,
+             *     `borne_minor` and `late_costs_minor`.
+             */
+            reserve_minor: string;
+            /**
+             * @description What the reserve is to hold: `reserve_months` months of the quarter's
+             *     `costs_minor` and `borne_minor`, rounded down.
+             */
+            reserve_target_minor: string;
+            /**
+             * @description A fourth of what `reserve_minor` lacks to `reserve_target_minor`,
+             *     rounded up. Below zero, all that the reserve holds beyond it, which
+             *     lowers the rate.
+             */
+            reserve_top_up_minor: string;
+            /**
+             * @description The UTC day since when the rate applies: the first of the next month.
+             * @example 2027-02-01
+             */
+            since: string;
+            /** @description Support given to the platform in the quarter. */
+            support_minor: string;
+            /**
+             * @description The charges of the quarter that carry the commission. The rate is
+             *     `needed_minor` divided by it, rounded down to a hundredth of a
+             *     percent, at least zero and at most the ceiling.
+             */
+            volume_minor: string;
         };
         /**
          * @description How far a decision reaches.
@@ -5969,6 +6226,30 @@ export interface components {
             days: components["schemas"]["UsageDay"][];
             /** @description The `before` of the next page, or null on the last page. */
             next_before?: string | null;
+        };
+        /** @description The code that proves a website, and where to put it. */
+        WebsiteCode: {
+            /** @description 32 lowercase hex digits. No secret. */
+            code: string;
+            /**
+             * @description The address of the text file that has to hold the code and nothing
+             *     else.
+             * @example https://example.org/.well-known/whitespace-verification.txt
+             */
+            file: string;
+            /**
+             * @description The website the code counts for.
+             * @example https://example.org
+             */
+            website: string;
+        };
+        /** @description The body of `PUT /organisations/{id}/website`. */
+        WebsiteInput: {
+            /**
+             * @description An https origin with a public host name, without a slash at the end.
+             * @example https://example.org
+             */
+            website: string;
         };
         /** @description The response of `GET /messaging/queue/{number}/tree`. */
         WelcomeTree: {
@@ -11473,6 +11754,96 @@ export interface operations {
             };
         };
     };
+    set_legal_notice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LegalNotice"];
+            };
+        };
+        responses: {
+            /** @description The organisation after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganisationView"];
+                };
+            };
+            /** @description `malformed`, `invalid_legal_entity`, `invalid_legal_address`, `invalid_legal_contact`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_members: {
         parameters: {
             query?: {
@@ -11742,6 +12113,209 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_website: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebsiteInput"];
+            };
+        };
+        responses: {
+            /** @description The code and where to put it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebsiteCode"];
+                };
+            };
+            /** @description `malformed`, `invalid_website`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    check_website: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organisation is verified. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganisationView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `legal_notice_missing`, `website_missing`, or `website_changed`: it changed during the check. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description What the owner has to correct: `website_unreachable`, `website_redirects`, `website_file_missing`, `website_file_too_large`, `website_file_wrong`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the last check of this organisation started less than a minute ago. Or `rate_limited`: the client sent too many requests of the rate limit class `website_check`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `website_check_busy`: the hub checks too many websites. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

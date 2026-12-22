@@ -50,7 +50,7 @@ impl HttpDelistSource {
         let deadline = now.checked_add(self.timeout).unwrap_or(now);
         let answer = self.hub.get(&path, MAX_ENVELOPE_LEN, deadline).await;
         let answer = answer.map_err(|error| match error {
-            ws_fetch::FetchError::TooLarge => FetchError::TooLarge,
+            ws_fetch::FetchError::TooLarge(_) => FetchError::TooLarge,
             error => FetchError::Transport(error.to_string()),
         })?;
         if answer.status != 200 {

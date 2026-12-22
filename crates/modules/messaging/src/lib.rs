@@ -96,6 +96,11 @@ impl Module for Messaging {
                 "messages",
                 include_str!("../migrations/0006_messages.sql"),
             ),
+            Migration::new(
+                7,
+                "message tags",
+                include_str!("../migrations/0007_message_tags.sql"),
+            ),
         ]
     }
 
