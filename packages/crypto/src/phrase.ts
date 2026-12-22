@@ -22,11 +22,14 @@ import {
   sameBytes,
   withRecord,
 } from "./account.ts";
-import { fromHex, toHex } from "./bytes.ts";
+import { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 import {
+  type PhraseFault,
+  type RootKey,
   type Session,
   systemClock,
   type UnixSeconds,
+  unixSeconds,
   type ViewerState,
   type WhitespaceCrypto,
 } from "./core.ts";
@@ -61,7 +64,60 @@ export type PreparationResult =
   /** The change this device sent earlier was recorded: the new phrase holds. */
   | { readonly ok: false; readonly step: "replaced_here" };
 
+export interface ReplacePhraseOptions extends CreateAccountOptions {
+  /** The account's phrase as the person typed it. */
+  readonly oldPhrase: string;
+  /**
+   * The phrase that takes over: of a new `RootKey`, once the person
+   * confirmed that they wrote it down. While the record is `replacing`, the
+   * same one again, typed from their paper.
+   */
+  readonly newPhrase: string;
+  /**
+   * The other devices that stay signed in, as `prepareReplacement` gave them
+   * and the person saw them. Every other device ends.
+   */
+  readonly keep: readonly ListedDevice[];
+}
+
+/** What became of the stored change after it was sent. */
+export type ReplacementResult =
+  /** The new phrase holds, and the old one can be destroyed. */
+  | { readonly ok: true }
+  /**
+   * The hub's directory does not show the change yet, and either phrase can
+   * hold: the person keeps both papers. `resumeReplacement` sends it again.
+   * `error` is what the hub or the network answered, or `null` if the hub
+   * took the change. A refusal is not signed, so it decides nothing: after
+   * `revoked`, call `replacePhrase` again with the two phrases.
+   */
+  | { readonly ok: false; readonly step: "waiting"; readonly error: ApiError | null }
+  /** The hub can no longer record the change. The old phrase still holds. */
+  | { readonly ok: false; readonly step: "expired" }
+  | ReplacedElsewhere;
+
+export type ReplacePhraseResult =
+  | ReplacementResult
+  | NotReady
+  /** The text is no recovery phrase. */
+  | {
+      readonly ok: false;
+      readonly step: "phrase";
+      readonly which: "old" | "new";
+      readonly fault: PhraseFault;
+    }
+  /**
+   * `old`: the phrase is not this account's. `new`: it is the old one, or
+   * not the one of the change that this device stored.
+   */
+  | { readonly ok: false; readonly step: "other_root_key"; readonly which: "old" | "new" }
+  /** The list of devices does not match what the hub signed. */
+  | { readonly ok: false; readonly step: "list_mismatch" };
+
+/** After this many seconds the hub cannot record a change any more (section 6.5, step 7). */
+const changeLifetime = 86_700;
 const maxChanges = 32;
+const maxListed = 1024;
 
 /** The open account record of a signed-in device. */
 interface Own {
@@ -94,6 +150,57 @@ export async function prepareReplacement(
     ready.seen.viewer.dispose();
     return { ok: true, devices: ready.devices };
   });
+}
+
+/**
+ * Replaces the account's root key, and with it the recovery phrase: section
+ * 6.5 from step 5 on. It signs the change with both root keys, stores it in
+ * the account record, wipes both keys and sends it. The record is then
+ * `replacing` until the directory shows which root key the account has, and
+ * `resumeReplacement` goes on at the next start.
+ *
+ * Called while the record is `replacing`, it signs a new change with the
+ * same new phrase and stores it in place of the first. Whichever of the two
+ * the hub records, the new phrase holds.
+ *
+ * It stores the new pin in the viewer state too, so the app loads the state
+ * again before it saves one it held in memory.
+ */
+export async function replacePhrase(
+  crypto: WhitespaceCrypto,
+  options: ReplacePhraseOptions,
+): Promise<ReplacePhraseResult> {
+  return signedIn(crypto, options, async (own) => {
+    const ready = await prepare(crypto, options, own);
+    if (!ready.ok) return ready.step === "replaced_here" ? { ok: true } : ready;
+    const signed = await sign(crypto, options, own, ready).finally(() =>
+      ready.seen.viewer.dispose(),
+    );
+    if ("ok" in signed) return signed;
+    const stored = await rewrite(options.store, own.info, (parsed) => {
+      const before = parsed.replacement;
+      const same = before === null || before.root_key_id === signed.root_key_id;
+      if (parsed.info.state !== "finalized" || !same) return { done: null };
+      return { write: reencode(parsed, { replacement: signed }) };
+    });
+    if (stored === null) throw new AccountRecordChangedError();
+    return submit(crypto, options, own, signed);
+  });
+}
+
+/**
+ * Sends the stored change again and reads what became of it: steps 6 and 7
+ * of section 6.5. The app calls it at its start while the record is
+ * `replacing`. `null` if no change is stored.
+ */
+export async function resumeReplacement(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+): Promise<ReplacementResult | null> {
+  const result = await signedIn(crypto, options, async (own) =>
+    own.replacement === null ? null : submit(crypto, options, own, own.replacement),
+  );
+  return result !== null && "step" in result && result.step === "not_signed_in" ? null : result;
 }
 
 export interface BlockDeviceOptions extends CreateAccountOptions {
@@ -288,5 +395,129 @@ async function prepare(
     return { ok: true, seen, devices };
   } finally {
     if (!ready) seen.viewer.dispose();
+  }
+}
+
+/** Steps 2 and 5 of section 6.5: checks everything, signs, and wipes both root keys. */
+async function sign(
+  crypto: WhitespaceCrypto,
+  options: ReplacePhraseOptions,
+  own: Own,
+  { seen, devices }: Ready,
+): Promise<StoredReplacement | Exclude<ReplacePhraseResult, { readonly ok: true }>> {
+  const opened: RootKey[] = [];
+  try {
+    for (const which of ["old", "new"] as const) {
+      const reading = crypto.readPhrase(which === "old" ? options.oldPhrase : options.newPhrase);
+      if (!reading.ok) return { ok: false, step: "phrase", which, fault: reading.fault };
+      opened.push(reading.rootKey);
+      const isOld = sameBytes(reading.rootKey.verifyingKey, seen.current);
+      const waiting = own.replacement?.root_key_id ?? toHex(reading.rootKey.keyId);
+      const right = which === "old" ? isOld : !isOld && waiting === toHex(reading.rootKey.keyId);
+      if (!right) return { ok: false, step: "other_root_key", which };
+    }
+    const [rootKey, newRootKey] = opened;
+    if (rootKey === undefined || newRootKey === undefined) throw new CryptoError("unexpected");
+
+    const ownId = toHex(own.session.deviceKeyId);
+    const kept = new Map(
+      [...devices.filter((d) => d.key_id === ownId), ...options.keep].map((d) => [d.key_id, d]),
+    );
+    if (!kept.has(ownId)) return { ok: false, step: "list_mismatch" };
+    const hub = directory(options);
+    for (const { key_id, recorded_at } of kept.values()) {
+      const answer = await hub.get("/directory/key-standings/{key_id}", { path: { key_id } });
+      if (!answer.ok) return { ok: false, step: "read", error: answer.error };
+      if (certifiedAt(seen.viewer, own, key_id, answer.data.answer) !== recorded_at) {
+        return { ok: false, step: "list_mismatch" };
+      }
+    }
+
+    const now = (options.clock ?? systemClock)();
+    const signedAt = unixSeconds(Math.max(now, own.replacement?.signed_at ?? 0));
+    const previous = seen.changes.at(-1);
+    const change = rootKey.change({
+      account: own.session.account,
+      hubRootKey: options.hubRootKey,
+      newRootKey,
+      previous: previous === undefined ? null : fromBase64(previous),
+      keep: [...kept.keys()].map(fromHex),
+      end: listedAsEnded(
+        devices.map((d) => d.key_id).filter((id) => !kept.has(id)),
+        maxListed - kept.size,
+      ).map(fromHex),
+      signedAt,
+    });
+    return {
+      change: toBase64Url(change),
+      root_key_id: toHex(newRootKey.keyId),
+      signed_at: signedAt,
+    };
+  } finally {
+    for (const key of opened) key.dispose();
+  }
+}
+
+/** When the hub recorded the device by its signed answer, or `null` if that does not say it acts. */
+function certifiedAt(
+  viewer: ViewerState,
+  own: Own,
+  keyId: string,
+  answer: string,
+): UnixSeconds | null {
+  try {
+    return viewer.verifyStanding(own.session.account, fromHex(keyId), fromBase64(answer));
+  } catch (error: unknown) {
+    if (error instanceof CryptoError) return null;
+    throw error;
+  }
+}
+
+/**
+ * The devices that a change names as ended, of `ended` in the order the hub
+ * recorded them. If there is no room for all, those it recorded first and
+ * last, half each (section 9.6). What the ones in the middle signed no
+ * longer verifies.
+ */
+export function listedAsEnded(ended: readonly string[], room: number): readonly string[] {
+  if (ended.length <= room) return ended;
+  const first = Math.floor(Math.max(room, 0) / 2);
+  return [...ended.slice(0, first), ...ended.slice(ended.length - (Math.max(room, 0) - first))];
+}
+
+/** Steps 6 and 7 of section 6.5, once. */
+async function submit(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  own: Own,
+  replacement: StoredReplacement,
+): Promise<ReplacementResult> {
+  const sent = await signing(options, own.session).post(
+    "/identity/accounts/{account}/root-key-changes",
+    { path: { account: own.info.account }, body: { change: replacement.change } },
+  );
+  const error = sent.ok ? null : sent.error;
+  const seen = await lookUp(crypto, options, own);
+  if ("ok" in seen) {
+    const unread = seen.step === "read" ? seen.error : null;
+    return { ok: false, step: "waiting", error: error ?? unread };
+  }
+  try {
+    const replaced = await follow(crypto, options, { ...own, replacement }, seen);
+    if (replaced === "replaced_here") return { ok: true };
+    if (replaced !== null) return { ok: false, step: replaced };
+    if (seen.answeredAt > replacement.signed_at + changeLifetime) {
+      const written = await rewrite(options.store, own.info, (parsed) =>
+        parsed.replacement?.change === replacement.change
+          ? { write: reencode(parsed, { replacement: null }) }
+          : { done: parsed.info },
+      );
+      // Another tab signed anew in the meantime, and that change can still count.
+      const other = written !== null && written !== "removed" && written.replacing;
+      if (!other) return { ok: false, step: "expired" };
+    }
+    return { ok: false, step: "waiting", error };
+  } finally {
+    seen.viewer.dispose();
   }
 }

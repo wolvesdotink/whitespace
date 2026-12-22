@@ -118,6 +118,11 @@ export {
   type NotReady,
   type PreparationResult,
   prepareReplacement,
+  type ReplacementResult,
+  type ReplacePhraseOptions,
+  type ReplacePhraseResult,
+  replacePhrase,
+  resumeReplacement,
 } from "./phrase.ts";
 export { type PostRead, readPost } from "./post.ts";
 export {

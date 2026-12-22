@@ -82,7 +82,7 @@ The helpers that change a record take the `AccountRecord` the app read. `finaliz
 
 Discarding a version with zero attempts prevents any helper from sending its enrolment. With a recorded attempt, a sender may still invoke the transport after discard, or its request may already have reached the hub. A call whose result processing observes the missing or replaced record throws `AccountRecordChangedError` without writing an acknowledgement. Concurrent resumes can both succeed if they obtain send permission and observe a compatible record while processing their responses.
 
-A write must leave enough revision increments through `2^32 - 1` for the remaining transitions. That is three after an attempt on a pending record that holds the root key (acknowledge, finalize, and sign out or forget the root key), two after acknowledgement and one after finalization, and one less in each state without the root key. A write that would break this throws a `RangeError`, and an attempt write throws it before sending.
+A write must leave enough revision increments through `2^32 - 1` for the remaining transitions. That is three after an attempt on a pending record that holds the root key (acknowledge, finalize, and sign out or forget the root key), two after acknowledgement and one after finalization, one less in each state without the root key, and one more while a root key change is stored. A write that would break this throws a `RangeError`, and an attempt write throws it before sending.
 
 The device key and the root key, or its public half, share one record. The record ends in a CRC-32 checksum of its bytes, which finds accidental damage such as a changed seed byte. Helpers that parse stored bytes check the structure and checksum, and `createAccount` treats any occupied slot as occupied without parsing it. `loadRootKey` and `loadRootPublicKey` read any record that is not pending, and `loadSession` restores both keys and checks the session's account only for a finalized record. `resumeAccount` and a finalization that advances a pending or acknowledged record restore both keys, check the session's account and reconstruct the enrolment body from the verified certificate. `finalizeAccount` returns an already finalized record only after restoring both keys and checking the session's account. A session restoration for another hub fails with `wrong_hub`.
 
@@ -126,6 +126,23 @@ After every result from `phrase` to `lookup` the device has enrolled nothing and
 - The body in the record says which route takes it: a creation's names the account, a sign-in's does not. Rejected: a field for the route, a second statement of what the body already says.
 - `account_deleted` removes the record of a sign-in, although the answer is unsigned: the person has the phrase, so nothing is lost if it was forged. Rejected: keeping the record as after a creation, which would leave the device between signed in and signed out until the person discards it.
 - An account without a public profile has no handle to find it by, so it cannot sign in on a new device.
+
+### Replacing the recovery phrase
+
+`src/phrase.ts` follows identity protocol section 6.5, on a signed-in device that is not new:
+
+1. `prepareReplacement` reads the root key changes and every page of the device list. It says why the phrase cannot be replaced now, or gives the devices to show.
+2. The app makes the new phrase with `crypto.generateRootKey().phrase()`, lets the person confirm it, and lets them pick the devices to keep.
+3. `replacePhrase` takes both phrases and those devices as shown, checks each against the hub's signed answer, stores the signed change in the account record and sends it.
+
+While `AccountRecord.replacing` is true either phrase can hold, and the app says to keep both papers and calls `resumeReplacement` at each start. Only `ok: true` means that the new one holds. Only `expired` means that the old one does. `replaced_elsewhere` means that neither does. After a refusal, such as `revoked`, the same two phrases go into `replacePhrase` again.
+
+- The functions take phrases and no `RootKey`, so one call opens, uses and wipes both keys, and a second try after a restart has the same form as the first. Rejected: passing the new `RootKey`, which the app would have to keep and dispose.
+- The answer to the change decides nothing, because it is not signed. The directory does, read past the browser's cache.
+- A device that another one kept finds the new root key in `prepareReplacement`, and its record takes it over.
+- Both write the viewer state. An app that holds one in memory loads it again after them.
+
+`blockDevice` revokes another device with the phrase, at once from a device that is not new, and else at `dueAt`.
 
 A session after a restart:
 
