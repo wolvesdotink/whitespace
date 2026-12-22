@@ -14,6 +14,7 @@ import { renderScreens } from "../testing/screens";
 const en = MESSAGES.en;
 const CASE = "9".repeat(32);
 const REPORT = "7".repeat(32);
+const COMPLAINT = "5".repeat(32);
 
 function notification(id: number, about: Record<string, unknown> | null): Notification {
   const base: Notification = {
@@ -27,41 +28,53 @@ function notification(id: number, about: Record<string, unknown> | null): Notifi
 
 const removal = (id: number) => notification(id, { kind: "post_removed", case_id: CASE });
 
-it.each<[string, Record<string, unknown> | null, MessageId, string | null]>([
+it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
   [
     "a decided report",
     { kind: "report_decided", report_id: REPORT },
     "notifications.reportDecided",
-    "/reports",
+    ["/reports"],
   ],
   [
     "a decided report with a member it does not know",
     { kind: "report_decided", report_id: REPORT, outcome: "removed" },
     "notifications.unknown",
-    null,
+    [],
   ],
   [
     "a removal with a member it does not know",
     { kind: "post_removed", case_id: CASE, post_id: "p" },
     "notifications.unknown",
-    null,
+    [],
   ],
   [
     "a removed comment",
     { kind: "comment_removed", case_id: CASE },
     "notifications.commentRemoved",
-    "/decisions",
+    ["/decisions"],
   ],
   [
     "a removed comment with a member it does not know",
     { kind: "comment_removed", case_id: CASE, comment_id: "c" },
     "notifications.unknown",
-    null,
+    [],
   ],
-  ["a notification that says nothing of what it is about", null, "notifications.unknown", null],
-])("an entry for %s says what its kind and members allow", (_, about, sentence, href) => {
+  [
+    "a decided complaint",
+    { kind: "complaint_decided", complaint_id: COMPLAINT },
+    "notifications.complaintDecided",
+    ["/decisions", "/reports"],
+  ],
+  [
+    "a decided complaint with a member it does not know",
+    { kind: "complaint_decided", complaint_id: COMPLAINT, outcome: "upheld" },
+    "notifications.unknown",
+    [],
+  ],
+  ["a notification that says nothing of what it is about", null, "notifications.unknown", []],
+])("an entry for %s says what its kind and members allow", (_, about, sentence, hrefs) => {
   const words = notificationSentence(notification(1, about));
-  expect([words.sentence, words.link?.href ?? null]).toEqual([sentence, href]);
+  expect([words.sentence, words.links.map((l) => String(l.href))]).toEqual([sentence, hrefs]);
 });
 
 it("shows each notification under its time, and links a removal to the statements", async () => {

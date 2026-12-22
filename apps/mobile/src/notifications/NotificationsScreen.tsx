@@ -30,7 +30,7 @@ function NotificationPanel({ entry }: { entry: NotificationEntry }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   const { notification } = entry;
-  const { sentence, link } = notificationSentence(notification);
+  const { sentence, links } = notificationSentence(notification);
   return (
     <Panel gap="md" testID="notification">
       <Text variant="title" level={2}>
@@ -40,7 +40,13 @@ function NotificationPanel({ entry }: { entry: NotificationEntry }) {
         )}
       </Text>
       <Text>{intl.formatMessage({ id: sentence })}</Text>
-      {link && <PillButton label={intl.formatMessage({ id: link.label })} {...linkTo(link.href)} />}
+      {links.map((l) => (
+        <PillButton
+          key={String(l.href)}
+          label={intl.formatMessage({ id: l.label })}
+          {...linkTo(l.href)}
+        />
+      ))}
     </Panel>
   );
 }
