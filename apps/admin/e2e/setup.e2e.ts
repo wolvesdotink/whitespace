@@ -857,9 +857,10 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   expect(infraStops).toContain(`button "${en["infra.reboot"]}: example-hub-1"`);
   const readAgain = page.getByRole("button", { name: en["infra.read"] });
   await readAgain.click();
-  await expectAnnounced(page, "announcement", "The lists are read again.");
+  await expectAnnounced(page, "announcement", en["infra.read_again"]);
   await expect(readAgain).toBeFocused();
   await expect(servers).toHaveCount(2);
+  await expect(volumes).toHaveCount(1);
 
   // The member reboots the declared server, which the stand-in accepts.
   const reboot = page.getByRole("button", {

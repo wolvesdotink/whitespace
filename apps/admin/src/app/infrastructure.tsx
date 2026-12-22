@@ -91,30 +91,41 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
     const abort = new AbortController();
     readingServers.current = true;
     readingVolumes.current = true;
+    const serverOk = { current: false };
+    const volumeOk = { current: false };
     setServerRead({ kind: "loading" });
     setVolumeRead({ kind: "loading" });
+    const announceSettled = () => {
+      if (readingServers.current || readingVolumes.current || attempt === 0) return;
+      if (serverOk.current && volumeOk.current) announce("infra.read_again");
+      else if (serverOk.current) announce("infra.servers_read_again");
+      else if (volumeOk.current) announce("infra.volumes_read_again");
+    };
     void ops.servers(abort.signal).then((answer) => {
       if (abort.signal.aborted) return;
       readingServers.current = false;
       if (answer.ok) {
         setServerRead({ kind: "ready", servers: answer.data.servers });
-        if (attempt > 0) announce("infra.read_again");
-        return;
+        serverOk.current = true;
+      } else {
+        const refusal = infraRefusalOf(answer.error);
+        setServerRead({ kind: "refused", refusal, retryAt: retryAt(answer.error) });
+        if (readsMeAgain(refusal)) void readMe();
       }
-      const refusal = infraRefusalOf(answer.error);
-      setServerRead({ kind: "refused", refusal, retryAt: retryAt(answer.error) });
-      if (readsMeAgain(refusal)) void readMe();
+      announceSettled();
     });
     void ops.volumes(abort.signal).then((answer) => {
       if (abort.signal.aborted) return;
       readingVolumes.current = false;
       if (answer.ok) {
         setVolumeRead({ kind: "ready", volumes: answer.data.volumes });
-        return;
+        volumeOk.current = true;
+      } else {
+        const refusal = infraRefusalOf(answer.error);
+        setVolumeRead({ kind: "refused", refusal, retryAt: retryAt(answer.error) });
+        if (readsMeAgain(refusal)) void readMe();
       }
-      const refusal = infraRefusalOf(answer.error);
-      setVolumeRead({ kind: "refused", refusal, retryAt: retryAt(answer.error) });
-      if (readsMeAgain(refusal)) void readMe();
+      announceSettled();
     });
     return () => abort.abort();
   }, [ops, attempt]);
@@ -123,7 +134,7 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
     if (!readingServers.current && !readingVolumes.current) setAttempt(attempt + 1);
   };
 
-  const servers = serverRead.kind === "ready" ? serverRead.servers : [];
+  const servers = serverRead.kind === "ready" ? serverRead.servers : null;
 
   return (
     <>
@@ -200,13 +211,13 @@ function ServerList({
   );
 }
 
-function VolumeList({ read, servers }: { read: VolumeRead; servers: readonly OpsServer[] }) {
+function VolumeList({ read, servers }: { read: VolumeRead; servers: readonly OpsServer[] | null }) {
   const t = useText();
   const intl = useIntl();
   const theme = useTheme();
   return (
     <>
-      <Text variant="label" level={1}>
+      <Text variant="title" level={2}>
         {t("infra.vol_title")}
       </Text>
       {read.kind === "loading" && <Text>{t("loading")}</Text>}
@@ -217,10 +228,10 @@ function VolumeList({ read, servers }: { read: VolumeRead; servers: readonly Ops
           <View role="list" testID="volumes" style={{ gap: theme.space.lg }}>
             {read.volumes.map((volume) => (
               <View key={volume.id} role="listitem" testID="volume">
-                <Text variant="label" level={2}>
+                <Text variant="label" level={3}>
                   {plain(volume.name)}
                 </Text>
-                <Text>{t("infra.vol_status", { status: t(volumeStatusWord(volume.status)) })}</Text>
+                <Text>{t("infra.status", { status: t(volumeStatusWord(volume.status)) })}</Text>
                 {volumeLines(intl, volume, servers).map((line) => (
                   <Text key={line} tone="muted">
                     {line}

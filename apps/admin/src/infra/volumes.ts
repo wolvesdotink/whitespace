@@ -6,6 +6,7 @@ import type { opsComponents } from "@whitespace/api-client";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import type { IntlShape } from "react-intl";
 import { plain } from "../moderation/words";
+import { createdLine, labelLine, locationLine, say, statusWordIn } from "./lines";
 import type { OpsServer } from "./servers";
 
 export type OpsVolume = opsComponents["schemas"]["OpsVolume"];
@@ -19,51 +20,33 @@ const STATUSES: Record<VolumeStatus, AdminMessageId> = {
 
 /** The status in a word. A newer service can send a status this version has no word for. */
 export function volumeStatusWord(status: string): AdminMessageId {
-  return knownVolume(status) ? STATUSES[status] : STATUSES.unrecognised;
-}
-
-function knownVolume(status: string): status is VolumeStatus {
-  return Object.hasOwn(STATUSES, status);
-}
-
-/** Whether the volume is one the project declares, by the same labels the servers use. */
-export function declared(volume: OpsVolume): boolean {
-  return volume.service != null;
+  return statusWordIn(status, STATUSES, STATUSES.unrecognised);
 }
 
 /** The lines of a volume's entry below its name and status. */
 export function volumeLines(
   intl: IntlShape,
   volume: OpsVolume,
-  servers: readonly OpsServer[],
+  servers: readonly OpsServer[] | null,
 ): string[] {
-  const say = (id: AdminMessageId, values?: Record<string, string | number>) =>
-    intl.formatMessage({ id }, values);
-  const service = volume.service == null ? null : plain(volume.service);
-  const role = volume.role == null ? null : plain(volume.role);
   return [
-    say("infra.vol_size", { size: volume.size_gb }),
-    say("infra.location", { location: plain(volume.location), country: plain(volume.country) }),
-    say("infra.created", {
-      at: intl.formatDate(volume.created * 1000, { dateStyle: "medium", timeStyle: "short" }),
-    }),
-    volume.protected ? say("infra.vol_protected") : say("infra.vol_unprotected"),
-    service !== null && role !== null
-      ? say("infra.labels", { service, role })
-      : service !== null
-        ? say("infra.label_service", { service })
-        : role !== null
-          ? say("infra.label_role", { role })
-          : say("infra.vol_unlabelled"),
+    say(intl, "infra.vol_size", { size: volume.size_gb }),
+    locationLine(intl, volume.location, volume.country),
+    createdLine(intl, volume.created),
+    volume.protected ? say(intl, "infra.vol_protected") : say(intl, "infra.vol_unprotected"),
+    labelLine(intl, volume.service, volume.role, "infra.vol_unlabelled"),
     attachedLine(intl, volume, servers),
   ];
 }
 
-function attachedLine(intl: IntlShape, volume: OpsVolume, servers: readonly OpsServer[]): string {
-  const say = (id: AdminMessageId, values?: Record<string, string | number>) =>
-    intl.formatMessage({ id }, values);
-  if (volume.server == null) return say("infra.vol_detached");
+function attachedLine(
+  intl: IntlShape,
+  volume: OpsVolume,
+  servers: readonly OpsServer[] | null,
+): string {
+  if (volume.server == null) return say(intl, "infra.vol_detached");
+  if (servers === null) return say(intl, "infra.vol_attached_id", { id: volume.server });
   const found = servers.find((s) => s.id === volume.server);
-  if (found !== undefined) return say("infra.vol_attached", { name: plain(found.name) });
-  return say("infra.vol_attached_unknown", { id: volume.server });
+  if (found !== undefined) return say(intl, "infra.vol_attached", { name: plain(found.name) });
+  return say(intl, "infra.vol_attached_unknown", { id: volume.server });
 }

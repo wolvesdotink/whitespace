@@ -24,7 +24,7 @@ import {
   serverLines,
   statusWord,
 } from "../infra/servers";
-import { declared, type OpsVolume, volumeLines, volumeStatusWord } from "../infra/volumes";
+import { type OpsVolume, volumeLines, volumeStatusWord } from "../infra/volumes";
 
 const intl = {
   en: createIntl({ locale: "en", timeZone: "UTC", messages: ADMIN_MESSAGES.en }),
@@ -350,62 +350,128 @@ test.each([
   expect(intl.de.formatMessage({ id })).toMatch(de);
 });
 
-test.each([
+const hiddenServer: readonly OpsServer[] = [{ ...server("example", "hub"), name: "hub\u200B1" }];
+
+test.each<[string, OpsVolume, readonly OpsServer[] | null, string[]]>([
+  [
+    "both labels",
+    volume("example", "database"),
+    listedServers,
+    [
+      "50 GB",
+      "Location fsn1, country DE",
+      "Created Nov 2, 2026, 9:30 AM",
+      "Deletion is protected.",
+      "For service example, role database",
+      "Attached to server example-hub-1.",
+    ],
+  ],
+  [
+    "only a service label",
+    volume("example", null),
+    listedServers,
+    [
+      "50 GB",
+      "Location fsn1, country DE",
+      "Created Nov 2, 2026, 9:30 AM",
+      "Deletion is protected.",
+      "For service example, with no role label",
+      "Attached to server example-hub-1.",
+    ],
+  ],
+  [
+    "only a role label",
+    volume(null, "database"),
+    listedServers,
+    [
+      "50 GB",
+      "Location fsn1, country DE",
+      "Created Nov 2, 2026, 9:30 AM",
+      "Deletion is protected.",
+      "Role database, with no service label",
+      "Attached to server example-hub-1.",
+    ],
+  ],
+  [
+    "no label",
+    volume(null, null, 4711, false),
+    listedServers,
+    [
+      "50 GB",
+      "Location fsn1, country DE",
+      "Created Nov 2, 2026, 9:30 AM",
+      "Deletion is not protected.",
+      "No labels: the declared infrastructure did not make this volume.",
+      "Attached to server example-hub-1.",
+    ],
+  ],
   [
     "attached to a listed server",
-    "example",
-    "database",
-    4711,
-    true,
-    "Attached to server example-hub-1.",
-    true,
+    volume("example", "database"),
+    listedServers,
+    [
+      "50 GB",
+      "Location fsn1, country DE",
+      "Created Nov 2, 2026, 9:30 AM",
+      "Deletion is protected.",
+      "For service example, role database",
+      "Attached to server example-hub-1.",
+    ],
+  ],
+  [
+    "attached with servers not read",
+    volume("example", "database"),
+    null,
+    [
+      "50 GB",
+      "Location fsn1, country DE",
+      "Created Nov 2, 2026, 9:30 AM",
+      "Deletion is protected.",
+      "For service example, role database",
+      "Attached to server id 4711.",
+    ],
   ],
   [
     "attached to a server not in the list",
-    "example",
-    "database",
-    9999,
-    true,
-    "Attached to server id 9999, which is not in the servers list.",
-    true,
+    volume("example", "database", 9999),
+    listedServers,
+    [
+      "50 GB",
+      "Location fsn1, country DE",
+      "Created Nov 2, 2026, 9:30 AM",
+      "Deletion is protected.",
+      "For service example, role database",
+      "Attached to server id 9999, which is not in the servers list.",
+    ],
   ],
   [
-    "not attached to a server",
-    "example",
-    "database",
-    null,
-    true,
-    "Not attached to a server.",
-    true,
+    "detached",
+    volume("example", "database", null),
+    listedServers,
+    [
+      "50 GB",
+      "Location fsn1, country DE",
+      "Created Nov 2, 2026, 9:30 AM",
+      "Deletion is protected.",
+      "For service example, role database",
+      "Not attached to a server.",
+    ],
   ],
   [
-    "not declared (no labels)",
-    null,
-    null,
-    4711,
-    false,
-    "No labels: the declared infrastructure did not make this volume.",
-    false,
+    "a hidden character in the server name",
+    volume("example", "database"),
+    hiddenServer,
+    [
+      "50 GB",
+      "Location fsn1, country DE",
+      "Created Nov 2, 2026, 9:30 AM",
+      "Deletion is protected.",
+      "For service example, role database",
+      "Attached to server hub[U+200B]1.",
+    ],
   ],
-  ["protected", "example", "database", 4711, true, "Deletion is protected.", true],
-  ["not protected", "example", "database", 4711, false, "Deletion is not protected.", true],
-])("a volume %s says so", (_, service, role, serverId, isProtected, expected, isDeclared) => {
-  const v = volume(service, role, serverId, isProtected);
-  const lines = volumeLines(intl.en, v, listedServers);
-  expect(lines).toContain(expected);
-  expect(declared(v)).toBe(isDeclared);
-});
-
-test("a volume's entry shows its size, location, creation, protection and labels", () => {
-  const lines = volumeLines(intl.en, volume("example", "database"), listedServers);
-  expect(lines).toEqual([
-    "50 GB",
-    "Location fsn1, country DE",
-    "Created Nov 2, 2026, 9:30 AM",
-    "Deletion is protected.",
-    "For service example, role database",
-    "Attached to server example-hub-1.",
-  ]);
+])("a volume with %s says so", (_, v, servers, expected) => {
+  expect(volumeLines(intl.en, v, servers)).toEqual(expected);
 });
 
 test.each<[string, ApiError, string, number | null, boolean]>([
