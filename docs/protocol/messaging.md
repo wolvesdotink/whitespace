@@ -218,6 +218,8 @@ When a member processes any leaf it accepts, on an add commit, an update commit,
 6. The certificate's signer is the device key of a device of that account, as the directory's key standing answer shows, with standings as fresh as the directory protocol defines (directory sections 8.2, 10 and 11.3). The device key is not revoked.
 7. The certificate verifies as section 5.2 says, with the pinned root key.
 
+A member also refuses a commit whose update path gives the committer's leaf another account, and a tree or a commit with a leaf or parent node whose encryption key is not an ML-KEM-1024 key. The first would hand a place in the group to an account nobody added. The second would stop other members from changing the group, because their next commit encrypts to that key. The hub makes both checks too (section 8.7).
+
 The first-contact gap: a verifier that has not yet pinned an account's root key takes the root key the hub gives it (directory section 8.4). A hostile hub can show a first-time verifier a root key of its own and so make a fabricated certificate verify. A later comparison of the pinned root key, by the account's own devices checking the hub's root key statement (directory section 8.3), detects the difference. Key transparency (directory section 8.5) would close this gap.
 
 ### 5.4 The post-quantum guard
@@ -440,7 +442,7 @@ The hub does not decrypt messages. For each ciphertext it receives, it checks:
 
 1. The sender's device key is a certified, non-revoked key of the account, through a signed delivery request (identity section 10).
 2. The sender's device is a member of the group, by checking the ratchet tree.
-3. For a commit or proposal (`PublicMessage`): the hub checks that the sender leaf is the leaf of the device that signed the request, and checks the `PublicMessage` signature with that leaf's key from the hub's tree. The hub also checks that the commit applies to its tree; it cannot check the membership tag or the confirmation tag, because both are derived from secrets the hub does not hold. A message that fails is refused and the epoch does not advance.
+3. For a commit or proposal (`PublicMessage`): the hub checks that the sender leaf is the leaf of the device that signed the request, and checks the `PublicMessage` signature with that leaf's key from the hub's tree. The hub also checks that the commit applies to its tree; it cannot check the membership tag or the confirmation tag, because both are derived from secrets the hub does not hold. It refuses a commit that breaks the last paragraph of the checks in section 5.3: another account in the committer's leaf, or an encryption key that is not an ML-KEM-1024 key. A message that fails is refused and the epoch does not advance.
 4. For a commit or proposal: the epoch matches the group's current epoch. For an application message (`PrivateMessage`): the epoch in the unencrypted framing matches the current epoch. The hub refuses a past epoch with `stale_epoch` for an application message, `epoch_conflict` for a commit, and a future epoch with `future_epoch`.
 5. For an application message: the `authenticated_data` field is exactly 32 bytes (the franking commitment, section 12.2). Otherwise the hub refuses the message.
 6. The ciphertext size is within the limit (section 13).

@@ -1,8 +1,8 @@
 //! The checks of messaging section 5.3: one leaf, a whole tree, a commit.
 
 use openmls::prelude::{
-    CredentialType, LeafNode, MlsGroup, Proposal, Sender, StagedCommit,
-    tls_codec::{Deserialize as _, Serialize as _, VLBytes},
+    CredentialType, LeafNode, MlsGroup, OpenMlsCrypto, Proposal, Sender, StagedCommit,
+    tls_codec::{Deserialize as _, Serialize, VLBytes},
 };
 use ws_crypto::{EncapsulationKey, VerifyingKey};
 use ws_protocol::identity::SignedMlsKeyCertificate;
@@ -51,13 +51,7 @@ pub fn verify_leaf<'a>(
 ) -> Result<(), Error> {
     let invalid = |error| Error::CertificateInvalid(leaf_index, error);
 
-    // OpenMLS shows the bytes of an encryption key only in its TLS form.
-    let encryption_key = leaf
-        .encryption_key()
-        .tls_serialize_detached()
-        .and_then(|bytes| VLBytes::tls_deserialize_exact(&bytes[..]))
-        .map_err(|_| Error::BadEncryptionKey(leaf_index))?;
-    if !is_ml_kem_1024_key(encryption_key.as_slice()) {
+    if !starts_with_ml_kem_1024_key(leaf.encryption_key()) {
         return Err(Error::BadEncryptionKey(leaf_index));
     }
 
@@ -100,7 +94,21 @@ pub(crate) fn is_ml_kem_1024_key(bytes: &[u8]) -> bool {
     EncapsulationKey::from_bytes(&[&[ML_KEM_1024_ENCAPSULATION_KEY_TAG], bytes].concat()).is_ok()
 }
 
-/// Checks every leaf in a group (messaging section 5.3).
+/// Whether the first field of `node`, an encryption key or a parent node, is
+/// an ML-KEM-1024 key. OpenMLS shows the bytes of these keys only in the TLS
+/// form.
+fn starts_with_ml_kem_1024_key(node: &impl Serialize) -> bool {
+    node.tls_serialize_detached()
+        .and_then(|bytes| VLBytes::tls_deserialize(&mut &bytes[..]))
+        .is_ok_and(|key| is_ml_kem_1024_key(key.as_slice()))
+}
+
+/// Checks every leaf in a group (messaging section 5.3), and that the
+/// encryption key of every parent node is an ML-KEM-1024 key.
+///
+/// OpenMLS takes any bytes as a parent node's key too. A member below
+/// another branch encrypts its next commit to that node, so one bad key
+/// there stops those members from changing the group.
 ///
 /// Call this after joining through a welcome, once the ratchet tree is
 /// available. `lookup` resolves each certificate's signer key id to the
@@ -108,13 +116,19 @@ pub(crate) fn is_ml_kem_1024_key(bytes: &[u8]) -> bool {
 ///
 /// # Errors
 ///
-/// The first leaf that fails, with its leaf index.
+/// The first leaf that fails, with its leaf index, and
+/// [`Error::BadParentNode`].
 pub fn verify_all_leaves<'a>(
     group: &MlsGroup,
     lookup: &dyn Fn(&ws_protocol::KeyId) -> Option<DeviceKeyAnswer<'a>>,
     now: UnixTime,
 ) -> Result<(), Error> {
-    leaves(group).try_for_each(|(index, leaf)| verify_leaf(leaf, index, lookup, now))
+    leaves(group).try_for_each(|(index, leaf)| verify_leaf(leaf, index, lookup, now))?;
+    let mut parents = group.public_group().treesync().full_parents();
+    if !parents.all(|(_, parent)| starts_with_ml_kem_1024_key(parent)) {
+        return Err(Error::BadParentNode);
+    }
+    Ok(())
 }
 
 /// Checks a commit before the merge: who sent it, what it proposes and
@@ -132,11 +146,13 @@ pub fn verify_all_leaves<'a>(
 /// - The update path leaves the committer's leaf with the same account.
 ///   Otherwise a member could hand its place to an account that nobody
 ///   added.
+/// - Every parent node of the tree the commit leads to has an ML-KEM-1024
+///   key, as in [`verify_all_leaves`].
 ///
 /// `group` is the group before the merge. `committer` is
 /// `ProcessedMessage::sender` for a commit that was received, and the own
 /// leaf for a commit this device made, whose staged commit is
-/// `MlsGroup::pending_commit`. If this fails, do not merge: the group stays
+/// `MlsGroup::pending_commit`. `crypto` is the provider's. If this fails, do not merge: the group stays
 /// at the previous epoch.
 ///
 /// # Errors
@@ -148,6 +164,7 @@ pub fn verify_staged_commit_leaves<'a>(
     group: &MlsGroup,
     committer: &Sender,
     commit: &StagedCommit,
+    crypto: &impl OpenMlsCrypto,
     lookup: &dyn Fn(&ws_protocol::KeyId) -> Option<DeviceKeyAnswer<'a>>,
     now: UnixTime,
 ) -> Result<(), Error> {
@@ -179,6 +196,13 @@ pub fn verify_staged_commit_leaves<'a>(
         }
         ensure_leaf_post_quantum(leaf, index)?;
         verify_leaf(leaf, index, lookup, now)?;
+    }
+    // There is no such tree when the commit removes this device.
+    let tree = commit
+        .export_ratchet_tree(crypto, group.export_ratchet_tree())
+        .map_err(|_| Error::BadParentNode)?;
+    if tree.is_some_and(|tree| !tree.parents().all(starts_with_ml_kem_1024_key)) {
+        return Err(Error::BadParentNode);
     }
     Ok(())
 }
