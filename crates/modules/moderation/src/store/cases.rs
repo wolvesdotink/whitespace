@@ -409,10 +409,12 @@ pub(crate) async fn read_case_profile(
     })
 }
 
-/// How long a decided case still needs its story: article 20(1) of the
-/// Digital Services Act gives a complainant at least six months, and no six
-/// months are longer than 184 days.
-const COMPLAINT_SECS: i64 = 184 * 86_400;
+/// How long a decided case still needs its story and, at least, its
+/// reporters' contact data: article 20(1) of the Digital Services Act gives a
+/// complainant at least six months, and no six months are longer than 184
+/// days.
+pub(crate) const COMPLAINT_DAYS: u32 = 184;
+const COMPLAINT_SECS: i64 = COMPLAINT_DAYS as i64 * 86_400;
 
 /// Those of `story_ids` that a case needs: an open one, one decided within
 /// [`COMPLAINT_SECS`], or one with an open complaint.
