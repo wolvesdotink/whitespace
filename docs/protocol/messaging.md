@@ -665,7 +665,7 @@ A device that wants to be able to report the message keeps the tag, the opening 
 
 Decision: a hub without a franking key does not start. Rejected alternative: it takes messages without a tag, and nobody can ever report one of them.
 
-Decision: a tag does not say which key made it. Rejected alternative: a key id beside each tag, which every device would have to store and which saves the hub one hash per old key.
+Decision: a tag does not say which key made it. Rejected alternative: a key id beside each tag, which every device would have to store and which saves the hub two hashes per old key.
 
 Decision: no time limits an old key. Rejected alternative: a key accepts only times before its change. It does not stop a thief, who can date a tag back.
 

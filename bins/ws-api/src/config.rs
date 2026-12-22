@@ -1133,16 +1133,28 @@ const RETIRED_FRANKING_KEYS: &str = "WS_HUB_RETIRED_FRANKING_KEYS";
 
 /// Reads the franking keys as the seeds are read. No error shows a value.
 fn franking_keys(vars: &Vars<'_>, root_key: &VerifyingKey) -> Result<FrankingKeys, ConfigError> {
-    let key = |var, value| {
-        working_seed(var, value, root_key).map(|key| SymmetricKey::from_random_bytes(&key))
-    };
-    let current = key(FRANKING_KEY, required_secret(vars, FRANKING_KEY)?)?;
-    let retired = secret(vars, RETIRED_FRANKING_KEYS);
-    let retired = retired.iter().flat_map(|list| list.split(','));
-    let retired = retired.map(|value| key(RETIRED_FRANKING_KEYS, Zeroizing::new(value.to_owned())));
+    let current = working_seed(FRANKING_KEY, required_secret(vars, FRANKING_KEY)?, root_key)?;
+    let mut retired = Vec::new();
+    for value in secret(vars, RETIRED_FRANKING_KEYS)
+        .iter()
+        .flat_map(|list| list.split(','))
+    {
+        let value = Zeroizing::new(value.to_owned());
+        let key = working_seed(RETIRED_FRANKING_KEYS, value, root_key)?;
+        // The current key there means that nobody put in a new one. A key
+        // listed twice would stay accepted after one of them is taken out.
+        if key == current || retired.contains(&key) {
+            return Err(ConfigError {
+                var: RETIRED_FRANKING_KEYS,
+                reason: format!("has a key twice, or the one of {FRANKING_KEY}"),
+            });
+        }
+        retired.push(key);
+    }
+    let key = |seed: &Zeroizing<[u8; SIGNING_SEED_LEN]>| SymmetricKey::from_random_bytes(seed);
     Ok(FrankingKeys::new(
-        current,
-        retired.collect::<Result<_, _>>()?,
+        key(&current),
+        retired.iter().map(key).collect(),
     ))
 }
 
@@ -1516,6 +1528,11 @@ mod tests {
         let spaced = read(FRANKING, &format!("{second}, {third}")).err();
         let refused = format!("{RETIRED_FRANKING_KEYS}: is not 64 lowercase hex digits");
         assert_eq!(spaced, Some(refused));
+        let twice =
+            format!("{RETIRED_FRANKING_KEYS}: has a key twice, or the one of {FRANKING_KEY}");
+        for retired in [FRANKING.to_owned(), format!("{second},{second}")] {
+            assert_eq!(read(FRANKING, &retired).err().as_ref(), Some(&twice));
+        }
     }
 
     #[test]

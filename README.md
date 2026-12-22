@@ -274,7 +274,7 @@ Both processes read their settings from environment variables:
 | `WS_HUB_DIRECTORY_KEY_SEED` | required | ws-api | Secret seed of the hub directory key, the ML-DSA-65 key that signs the directory's answers (section 6.1 of [the directory protocol](docs/protocol/directory.md)) and the headers of sealed account exports (section 10.9 of [the identity protocol](docs/protocol/identity.md)), 64 lowercase hex digits. Never shown. It needs a certificate for the directory role |
 | `WS_HUB_GRANT_KEY_SEED` | unset; required with hosted storage | ws-api | Secret seed of the hub grant key, the ML-DSA-65 key that signs the upload grants and leases of hosted storage (section 3 of [the storage protocol](docs/protocol/storage.md)), 64 lowercase hex digits. Never shown. When set, it needs a certificate for the grant role, checked at start, and the directory serves that certificate. Must differ from `WS_HUB_MEDIA_KEY_SEED`. See "Hosted storage" below |
 | `WS_HUB_FRANKING_KEY` | required | ws-api | Secret franking key, which tags each encrypted message so that a receiver can prove who sent it (section 12.2 of [the messaging protocol](docs/protocol/messaging.md)), 64 lowercase hex digits. Used for nothing else, never shown and never sent. It needs no certificate, because only the hub checks a tag. Keep a copy outside the hub: without it no message of its time can be reported. See "Changing the franking key" below |
-| `WS_HUB_RETIRED_FRANKING_KEYS` | unset | ws-api | The franking keys before `WS_HUB_FRANKING_KEY`, separated by commas without spaces, 64 lowercase hex digits each. Secret. The hub tags nothing with them and accepts their tags |
+| `WS_HUB_RETIRED_FRANKING_KEYS` | unset | ws-api | The franking keys before `WS_HUB_FRANKING_KEY`, and for a time the next one, separated by commas without spaces, 64 lowercase hex digits each. Secret. The hub tags nothing with them and accepts their tags. It does not start with a key that stands there twice or is the current one |
 | `WS_DIRECTORY_PROVIDERS_FILE` | unset: no provider | ws-api | A JSON file of the storage providers the directory answers for: `{"providers": [{"identity_key": "<base64url>", "addresses": ["https://..."]}]}`. A provider listed twice is refused |
 | `WS_API_AUDIENCE` | the root key's key id | ws-api | Optional. If set, it must be the key id of the hub root key, 64 lowercase hex digits, or the server does not start |
 | `WS_API_ADDR` | `127.0.0.1:8080` | ws-api | Address to listen on. Use `0.0.0.0:8080` in a container |
@@ -291,10 +291,17 @@ Both processes read their settings from environment variables:
 
 ### Changing the franking key
 
-Put the old key into `WS_HUB_RETIRED_FRANKING_KEYS`, beside those already there, a new one into `WS_HUB_FRANKING_KEY`, and start the hub again. A key that leaked goes out of both settings: whoever has it can make a tag for any sender and any time, so no message of its time can be proven any more.
+Put the old key into `WS_HUB_RETIRED_FRANKING_KEYS`, beside those already there, a new one into `WS_HUB_FRANKING_KEY`, and start the hub again.
+
+With several API processes that restart one after the other, do it in two rounds, or a process that has not restarted yet refuses the tags of one that has:
+
+1. Add the new key to `WS_HUB_RETIRED_FRANKING_KEYS` and restart every process. Each accepts its tags now.
+2. Swap the two: the new key into `WS_HUB_FRANKING_KEY`, the old one into `WS_HUB_RETIRED_FRANKING_KEYS`. Restart every process.
+
+A key that leaked goes out of both settings: whoever has it can make a tag for any sender and any time, so no message of its time can be proven any more. Stop every process that has it before you start one with the new key. A process that goes on with it accepts forged tags, and tags new messages that nobody can report later.
 
 - **The hub does not start without a franking key.** Rejected: refusing messages alone, which hides the mistake until somebody writes one, and taking them without a tag, which nobody could ever report.
-- **A tag does not say which key made it. The hub tries each key it has.** One try is two hashes of a message. Rejected: the id of the key beside each tag, one more field that every device has to keep, and a choice by the time of the message, which needs a second setting that can be wrong.
+- **A tag does not say which key made it. The hub tries each key it has.** One try is two hashes. Rejected: the id of the key beside each tag, one more field that every device has to keep, and a choice by the time of the message, which needs a second setting that can be wrong.
 - **The hub accepts as many retired keys as the setting lists, for as long as it lists them.** A device may keep a message for years. Rejected: a single retired key, as for the grant key, with which the second change ends every report of older messages, and an end date for a key, which does not stop a thief, who can date a tag back.
 
 ### Cross-origin requests

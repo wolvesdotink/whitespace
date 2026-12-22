@@ -60,6 +60,9 @@ pub async fn send(
     let blocks = state
         .block_check()
         .ok_or(Failure::Internal("the app has no block check"))?;
+    let tagger = state
+        .message_tagger()
+        .ok_or(Failure::Internal("the app has no message tagger"))?;
     let account = caller.account();
     for other in direct.unwrap_or_default() {
         let other = <[u8; 16]>::try_from(&other[..]).map(AccountId::from_bytes);
@@ -75,9 +78,6 @@ pub async fn send(
     let kind = EntryKind::Message;
     let to = queues::recipients(&mut tx, &group, kind, &own).await?;
     let id = queues::put(&mut tx, &group, kind, message, None, Some(caller), &to).await?;
-    let tagger = state
-        .message_tagger()
-        .ok_or(Failure::Internal("the app has no message tagger"))?;
     let tag = |received_at| {
         let fields = TaggedFields {
             sender: caller.account(),
