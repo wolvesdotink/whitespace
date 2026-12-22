@@ -18,7 +18,7 @@ import {
   unseenOf,
 } from "./decision";
 import type { Stage } from "./form";
-import { type CaseView, type Kind, kindOf, reversedOf, type Shown } from "./words";
+import { type CaseView, fieldValues, type Kind, kindOf, reversedOf, type Shown } from "./words";
 
 export type ComplaintSummary = components["schemas"]["ComplaintSummary"];
 export type ComplaintView = components["schemas"]["ComplaintView"];
@@ -174,6 +174,7 @@ function happens(
       return t("complaint.question_removal", {
         kind,
         delist: body.removal?.delist_media === true ? "yes" : "no",
+        ...fieldValues(t, body.removal?.fields ?? []),
       });
     case "repeat":
       return t("complaint.question_repeat", { kind });

@@ -381,7 +381,7 @@ function DecisionPanel({
         {decision.rule != null && (
           <Text>{t("case.rule", { rule: word(t, "category", decision.rule) })}</Text>
         )}
-        {(kind === null ? [] : decisionNotes(decision, reversed, kind)).map(([id, values]) => (
+        {(kind === null ? [] : decisionNotes(t, decision, reversed, kind)).map(([id, values]) => (
           <Text key={id}>{t(id, values)}</Text>
         ))}
         <Quoted label={t("case.explanation")} text={decision.explanation} />
