@@ -64,6 +64,9 @@ export function SearchPeople({
   const [sort, setSort] = useState<Sort>("newest");
   const [list, setList] = useState<ListState>({ kind: "idle" });
   const [activeQuery, setActiveQuery] = useState("");
+  // The order was switched for this query: its buttons stay on screen while
+  // the search runs again, or focus on the pressed one would fall to the page.
+  const [resorted, setResorted] = useState(false);
   const focusRef = useRef<FocusTarget>(null);
   const abortRef = useRef<AbortController | null>(null);
   const genRef = useRef(0);
@@ -198,12 +201,14 @@ export function SearchPeople({
       );
       return;
     }
+    setResorted(false);
     void runSearch(query, sort, null);
   };
 
   const switchSort = (next: Sort) => {
     if (next === sort) return;
     setSort(next);
+    setResorted(true);
     if (activeQuery !== "") {
       void runSearch(activeQuery, next, null);
     }
@@ -239,6 +244,7 @@ export function SearchPeople({
               cancel();
               setList({ kind: "idle" });
               setActiveQuery("");
+              setResorted(false);
             }
           }}
           autoCapitalize="none"
@@ -258,6 +264,30 @@ export function SearchPeople({
           {intl.formatMessage({ id: "search.privacy" })}
         </Text>
       </Panel>
+
+      {(hasResults || resorted) && (
+        <View
+          style={{
+            flexDirection: "row",
+            gap: theme.space.sm,
+            flexWrap: "wrap",
+            alignItems: "center",
+          }}
+        >
+          <PillButton
+            variant={sort === "newest" ? "primary" : "outline"}
+            active={sort === "newest"}
+            label={intl.formatMessage({ id: "search.sortNewest" })}
+            onPress={() => switchSort("newest")}
+          />
+          <PillButton
+            variant={sort === "handle" ? "primary" : "outline"}
+            active={sort === "handle"}
+            label={intl.formatMessage({ id: "search.sortHandle" })}
+            onPress={() => switchSort("handle")}
+          />
+        </View>
+      )}
 
       {list.kind === "searching" && (
         <Text tone="muted" aria-live="polite" testID="search-loading">
@@ -284,28 +314,6 @@ export function SearchPeople({
 
       {hasResults && (
         <View style={{ gap: theme.space.md }} testID="search-results">
-          <View
-            style={{
-              flexDirection: "row",
-              gap: theme.space.sm,
-              flexWrap: "wrap",
-              alignItems: "center",
-            }}
-          >
-            <PillButton
-              variant={sort === "newest" ? "primary" : "outline"}
-              active={sort === "newest"}
-              label={intl.formatMessage({ id: "search.sortNewest" })}
-              onPress={() => switchSort("newest")}
-            />
-            <PillButton
-              variant={sort === "handle" ? "primary" : "outline"}
-              active={sort === "handle"}
-              label={intl.formatMessage({ id: "search.sortHandle" })}
-              onPress={() => switchSort("handle")}
-            />
-          </View>
-
           {profiles.map((profile) => (
             <View
               key={profile.account}

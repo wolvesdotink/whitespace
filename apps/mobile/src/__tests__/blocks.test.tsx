@@ -278,7 +278,25 @@ describe("the blocked accounts list", () => {
   });
 });
 
-describe("a block drops the account from the followers and following lists", () => {
+describe("a block drops the account from what shows followed accounts", () => {
+  it("the story row drops it, also from the answer of a read that runs", async () => {
+    const memory = memoryApi({ ...world(), following: [B, C] });
+    const { blockStore, storyRow } = storesFor(memory.api);
+    const row = [B, C].map((account) => ({ account, newestStoryId: account }));
+    const names = () => storyRow.getSnapshot().shown.map((entry) => entry.account);
+    memory.queue("readStoryRow", { ok: true, value: row });
+    await storyRow.read();
+    expect(names()).toEqual([B, C]);
+    const slow = deferred<{ ok: true; value: typeof row }>();
+    memory.queue("readStoryRow", slow.promise);
+    const reading = storyRow.read();
+    await blockStore.change(C, true);
+    expect(names()).toEqual([B]);
+    slow.resolve({ ok: true, value: row });
+    await reading;
+    expect(names()).toEqual([B]);
+  });
+
   it("the followers list drops the blocked account", async () => {
     const memory = memoryApi({ ...world(), followers: [C] });
     const { blockStore } = storesFor(memory.api);

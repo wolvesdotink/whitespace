@@ -11,7 +11,7 @@ import { useAccountApi } from "../session/SessionProvider";
 export default function FootprintRoute() {
   const api = useAccountApi();
   if (api === null) return null;
-  return <FootprintScreen read={readerOf(api)} />;
+  return <FootprintScreen key={api.account} read={readerOf(api)} />;
 }
 
 function readerOf(api: AccountApi): FootprintReader {
