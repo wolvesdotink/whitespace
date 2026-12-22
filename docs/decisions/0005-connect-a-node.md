@@ -109,7 +109,6 @@ Walk of one photo post, bytes on the person's node:
 | `crates/modules/directory/src/service.rs` | Hashes its static providers into a fingerprint and deletes other cached provider entries at start (`src/store.rs:1414`) | The directory step must keep connected nodes' entries, not delete them |
 | `crates/modules/directory/src/service.rs` | Reads providers from a static map | Read connected nodes from the media module through a read trait in `ws-core` |
 | `crates/modules/media/README.md`, delist list | The hub has one delist table for the hosted provider without sequence numbers (`media.delisted`, "Delisting") and no delist route | Build the per-provider, sequenced delist feed and its route |
-| `bins/ws-node/README.md`, "Not here yet" | Lists the connect flow as not built | Remove the item |
 | `crates/ws-storage`, lease path | No served-account check on the lease path (`provider/lease.rs`); `policy.rs` holds a set fixed at start; `bins/ws-node/src/lib.rs` does not fill it | Add the served-account check to the lease path; fill the set from the served-accounts table |
 
 ## Delisting and the law

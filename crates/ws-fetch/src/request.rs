@@ -1,0 +1,468 @@
+//! One request: resolve, check, connect, send, read, each in its time.
+
+use std::future::Future;
+use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use hyper::body::Body;
+use hyper::header::{self, HeaderValue};
+use hyper::{Method, Request};
+use hyper_util::rt::TokioIo;
+use rustls::pki_types::ServerName;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
+use tokio::time::{Instant, timeout_at};
+use tokio_rustls::TlsConnector;
+
+use crate::address::CheckedAddress;
+use crate::ranges::is_global;
+use crate::slots::Slots;
+
+#[cfg(test)]
+mod tests;
+
+// The times are those of decision 0005, rule 5.
+
+/// DNS resolution, TCP and TLS together.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The response head, after the request body was sent.
+const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The longest pause between two received bytes of the body.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The slowest link a deadline allows for: 1 Mbit/s.
+const MIN_RATE_BITS: u64 = 1_000_000;
+
+/// The most addresses one name may resolve to. Each is checked and may be
+/// tried, and a real node has a few.
+const MAX_RESOLVED: usize = 32;
+
+/// The longest response head. Above the 16 headers and few hundred bytes a
+/// provider sends (binding section 8.3), below what hurts the hub.
+const MAX_RESPONSE_HEAD: usize = 16 * 1024;
+
+/// The most response headers.
+const MAX_RESPONSE_HEADERS: usize = 64;
+
+/// The headers a caller may set: the media type of a `POST` body, and the
+/// grant of the upload check at connect time.
+const ALLOWED_HEADERS: [&str; 2] = ["content-type", "whitespace-grant"];
+
+/// The largest request body: a lease batch is the largest thing the hub
+/// sends a node.
+const MAX_REQUEST_BODY: usize = ws_protocol::limits::MAX_LEASE_BATCH_LEN;
+
+/// Why the fetcher refused or failed a request.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FetchError {
+    /// The caller's request is not allowed (bad method, header or path).
+    #[error("the request is not allowed")]
+    InvalidRequest,
+    /// The name did not resolve.
+    #[error("the name did not resolve")]
+    NameNotResolved,
+    /// At least one resolved address is not global unicast.
+    #[error("a resolved address is not global")]
+    AddressNotGlobal,
+    /// The TCP connection or TLS handshake timed out.
+    #[error("the connection timed out")]
+    ConnectTimeout,
+    /// The TLS handshake failed.
+    #[error("the TLS handshake failed")]
+    Tls,
+    /// The response head did not arrive in time.
+    #[error("the response head timed out")]
+    HeadTimeout,
+    /// No byte arrived for 30 seconds during the body.
+    #[error("the connection was idle for too long")]
+    IdleTimeout,
+    /// The caller's total deadline passed.
+    #[error("the total deadline passed")]
+    Deadline,
+    /// The answer carries a compressed encoding.
+    #[error("the answer is compressed")]
+    Encoded,
+    /// The body exceeds the caller's size cap.
+    #[error("the answer body is too large")]
+    TooLarge,
+    /// No fetch slot was available within the wait time.
+    #[error("no fetch slot is available")]
+    NoSlot,
+    /// The system holds no certificate root.
+    #[error("the system holds no certificate root")]
+    NoRoots,
+    /// TLS cannot be set up.
+    #[error("TLS cannot be set up")]
+    TlsSetup,
+    /// The connection broke or the node is unreachable.
+    #[error("the node is unreachable")]
+    Unavailable,
+    /// More than 32 addresses were resolved.
+    #[error("too many resolved addresses")]
+    TooManyAddresses,
+}
+
+impl FetchError {
+    /// A stable code for logs and messages.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidRequest => "invalid_request",
+            Self::NameNotResolved => "name_not_resolved",
+            Self::AddressNotGlobal => "address_not_global",
+            Self::ConnectTimeout => "connect_timeout",
+            Self::Tls => "tls",
+            Self::HeadTimeout => "head_timeout",
+            Self::IdleTimeout => "idle_timeout",
+            Self::Deadline => "deadline",
+            Self::Encoded => "encoded",
+            Self::TooLarge => "too_large",
+            Self::NoSlot => "no_slot",
+            Self::NoRoots => "no_roots",
+            Self::TlsSetup => "tls_setup",
+            Self::Unavailable => "unavailable",
+            Self::TooManyAddresses => "too_many_addresses",
+        }
+    }
+}
+
+/// The node's answer, capped and checked.
+#[derive(Debug)]
+pub struct Answer {
+    /// The HTTP status code.
+    pub status: u16,
+    /// The `Content-Type` header, if present.
+    pub content_type: Option<HeaderValue>,
+    /// The body, at most the caller's cap.
+    pub body: Bytes,
+}
+
+/// The total deadline for a fetch of `size_bytes`: the connect time, the
+/// head's time and the transfer at 1 Mbit/s. 557 seconds for the 64 MiB of
+/// the decision's example. `None` if the time does not fit.
+pub fn deadline_for_size(size_bytes: u64) -> Option<Duration> {
+    transfer_time(size_bytes)?
+        .checked_add(CONNECT_TIMEOUT)?
+        .checked_add(HEAD_TIMEOUT)
+}
+
+/// How long `size_bytes` take at the minimum rate, in whole seconds,
+/// rounded up.
+fn transfer_time(size_bytes: u64) -> Option<Duration> {
+    let bits = size_bytes.checked_mul(8)?;
+    Some(Duration::from_secs(bits.div_ceil(MIN_RATE_BITS)))
+}
+
+/// The instant `time` from now.
+pub(crate) fn after(time: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(time).unwrap_or(now)
+}
+
+/// Runs `step` until `end` or `deadline`, whichever comes first. A step
+/// that did not end by then fails: with [`FetchError::Deadline`] if the
+/// deadline has passed, with `late` if not.
+pub(crate) async fn within<T>(
+    step: impl Future<Output = T>,
+    end: Instant,
+    deadline: Instant,
+    late: FetchError,
+) -> Result<T, FetchError> {
+    let end = end.min(deadline);
+    // Checked first: `timeout_at` polls the step before it looks at the
+    // time, so steps that are always ready would never end.
+    if Instant::now() < end
+        && let Ok(done) = timeout_at(end, step).await
+    {
+        return Ok(done);
+    }
+    Err(if Instant::now() >= deadline {
+        FetchError::Deadline
+    } else {
+        late
+    })
+}
+
+/// One request to make, for [`Fetcher::fetch`].
+pub struct FetchRequest<'a> {
+    /// The checked base URL.
+    pub address: &'a CheckedAddress,
+    /// `GET` or `POST`.
+    pub method: Method,
+    /// The path under the base, such as `/v1/objects/{id}`.
+    pub path: &'a str,
+    /// Only `Content-Type` and `Whitespace-Grant` are allowed.
+    pub headers: &'a [(String, String)],
+    /// The request body, empty for `GET`, at most a lease batch.
+    pub body: Bytes,
+    /// The largest answer body in bytes.
+    pub max_body: usize,
+    /// When the whole fetch must have ended.
+    pub total_deadline: Instant,
+}
+
+impl FetchRequest<'_> {
+    /// The HTTP request, if this asks only for what the hub sends a node.
+    fn build(&self) -> Result<Request<Full<Bytes>>, FetchError> {
+        let method_ok = match self.method {
+            Method::GET => self.body.is_empty(),
+            Method::POST => self.body.len() <= MAX_REQUEST_BODY,
+            _ => false,
+        };
+        let path_ok = !self.path.is_empty() && ws_protocol::check_path(self.path.as_bytes());
+        let headers_ok = self.headers.iter().all(|(name, _)| {
+            ALLOWED_HEADERS
+                .iter()
+                .any(|allowed| name.eq_ignore_ascii_case(allowed))
+        });
+        if !(method_ok && path_ok && headers_ok) {
+            return Err(FetchError::InvalidRequest);
+        }
+        let mut builder = Request::builder()
+            .method(&self.method)
+            .uri(format!("{}{}", self.address.path(), self.path))
+            .header(header::HOST, self.address.name())
+            .header(header::ACCEPT_ENCODING, "identity")
+            .header(header::CONNECTION, "close");
+        for (name, value) in self.headers {
+            builder = builder.header(name, value);
+        }
+        // The builder refuses a value with a line break.
+        builder
+            .body(Full::new(self.body.clone()))
+            .map_err(|_| FetchError::InvalidRequest)
+    }
+}
+
+type IoFuture<'a, T> = Pin<Box<dyn Future<Output = std::io::Result<T>> + Send + 'a>>;
+
+/// What the fetcher asks the system for. Tests replace it; the address and
+/// range rules hold for whatever it answers.
+trait Network: Send + Sync {
+    /// The addresses of the DNS name `name`.
+    fn resolve<'a>(&'a self, name: &'a str) -> IoFuture<'a, Vec<IpAddr>>;
+
+    /// A TCP connection to `addr`.
+    fn connect(&self, addr: SocketAddr) -> IoFuture<'_, TcpStream>;
+}
+
+struct System;
+
+impl Network for System {
+    fn resolve<'a>(&'a self, name: &'a str) -> IoFuture<'a, Vec<IpAddr>> {
+        Box::pin(async move {
+            // The final dot makes the name absolute. Without it the system
+            // also tries the name under its own search domains, so an
+            // address a stranger chose could name a host of the hub's
+            // network.
+            let found = tokio::net::lookup_host(format!("{name}.:443")).await?;
+            Ok(found.map(|addr| addr.ip()).collect())
+        })
+    }
+
+    fn connect(&self, addr: SocketAddr) -> IoFuture<'_, TcpStream> {
+        Box::pin(TcpStream::connect(addr))
+    }
+}
+
+/// The guarded fetcher.
+pub struct Fetcher {
+    tls: TlsConnector,
+    network: Box<dyn Network>,
+    slots: Slots,
+}
+
+impl Fetcher {
+    /// A fetcher with the system's resolver and certificate roots.
+    ///
+    /// # Errors
+    ///
+    /// [`FetchError::NoRoots`] if the system holds no certificate root.
+    /// [`FetchError::TlsSetup`] if TLS 1.3 cannot be set up.
+    pub fn new(slots: Slots) -> Result<Self, FetchError> {
+        Self::on(Box::new(System), slots)
+    }
+
+    fn on(network: Box<dyn Network>, slots: Slots) -> Result<Self, FetchError> {
+        Ok(Self {
+            tls: build_tls_connector()?,
+            network,
+            slots,
+        })
+    }
+
+    /// Sends `req` to the node on a connection of its own and reads the
+    /// answer. A redirect is an answer like any other.
+    ///
+    /// # Errors
+    ///
+    /// The [`FetchError`] of the first rule that the request, the name's
+    /// addresses or the answer break, or of the step that failed.
+    pub async fn fetch(&self, req: &FetchRequest<'_>) -> Result<Answer, FetchError> {
+        let request = req.build()?;
+        let deadline = req.total_deadline;
+        let _slot = self.slots.acquire(req.address.name(), deadline).await?;
+        let stream = self.connect(req.address.name(), deadline).await?;
+        send_over(stream, request, req.max_body, deadline).await
+    }
+
+    /// Resolves `name`, checks every address, and only then connects to
+    /// one of them.
+    async fn connect(
+        &self,
+        name: &str,
+        deadline: Instant,
+    ) -> Result<impl AsyncRead + AsyncWrite + Unpin + Send + 'static, FetchError> {
+        let end = after(CONNECT_TIMEOUT);
+        let late = FetchError::ConnectTimeout;
+        let addrs = within(self.network.resolve(name), end, deadline, late.clone())
+            .await?
+            .map_err(|_| FetchError::NameNotResolved)?;
+        if addrs.is_empty() {
+            return Err(FetchError::NameNotResolved);
+        }
+        if addrs.len() > MAX_RESOLVED {
+            return Err(FetchError::TooManyAddresses);
+        }
+        if !addrs.iter().copied().all(is_global) {
+            return Err(FetchError::AddressNotGlobal);
+        }
+        let tcp = self
+            .connect_first(&addrs, end.min(deadline), deadline)
+            .await?;
+        let server = ServerName::try_from(name.to_owned()).map_err(|_| FetchError::Tls)?;
+        within(self.tls.connect(server, tcp), end, deadline, late)
+            .await?
+            .map_err(|_| FetchError::Tls)
+    }
+
+    /// The first of `addrs` that takes a connection. Each gets an equal
+    /// share of the time left until `end`, so one that never answers leaves
+    /// time for the next.
+    async fn connect_first(
+        &self,
+        addrs: &[IpAddr],
+        end: Instant,
+        deadline: Instant,
+    ) -> Result<TcpStream, FetchError> {
+        let mut failed = FetchError::ConnectTimeout;
+        for (addr, left) in addrs.iter().zip((1..=addrs.len()).rev()) {
+            let time = end.saturating_duration_since(Instant::now());
+            let share = u32::try_from(left)
+                .ok()
+                .and_then(|left| time.checked_div(left))
+                .unwrap_or(time);
+            let tcp = self.network.connect(SocketAddr::new(*addr, 443));
+            match within(tcp, after(share), deadline, FetchError::ConnectTimeout).await {
+                Ok(Ok(stream)) => return Ok(stream),
+                Ok(Err(_)) => failed = FetchError::Unavailable,
+                Err(late) => failed = late,
+            }
+        }
+        Err(failed)
+    }
+}
+
+/// Sends `request` over a connected stream and reads the answer.
+async fn send_over(
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    request: Request<Full<Bytes>>,
+    max_body: usize,
+    deadline: Instant,
+) -> Result<Answer, FetchError> {
+    let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
+        .max_buf_size(MAX_RESPONSE_HEAD)
+        .max_headers(MAX_RESPONSE_HEADERS)
+        .handshake(TokioIo::new(stream))
+        .await
+        .map_err(|_| FetchError::Unavailable)?;
+    let _driver = AbortOnDrop(tokio::spawn(connection));
+
+    // The answer starts after the node read the request, so the head's time
+    // starts after the time the body takes at the minimum rate.
+    let end = transfer_time(request.body().size_hint().lower())
+        .and_then(|sending| sending.checked_add(HEAD_TIMEOUT))
+        .map_or(deadline, after);
+    let sent = sender.send_request(request);
+    let response = within(sent, end, deadline, FetchError::HeadTimeout)
+        .await?
+        .map_err(|_| FetchError::Unavailable)?;
+
+    let (head, body) = response.into_parts();
+    let only = |name, allowed: &[u8]| {
+        head.headers
+            .get_all(name)
+            .iter()
+            .flat_map(|value| value.as_bytes().split(|&b| b == b','))
+            .all(|coding| coding.trim_ascii().eq_ignore_ascii_case(allowed))
+    };
+    if !only(header::CONTENT_ENCODING, b"identity") || !only(header::TRANSFER_ENCODING, b"chunked")
+    {
+        return Err(FetchError::Encoded);
+    }
+
+    // The declared length refuses a body over the cap before it is read,
+    // and sizes the buffer once, so that a large body is not copied while
+    // the buffer grows. Without one the least length is 0.
+    let declared = usize::try_from(body.size_hint().lower()).unwrap_or(usize::MAX);
+    if declared > max_body {
+        return Err(FetchError::TooLarge);
+    }
+    let mut collected = Vec::with_capacity(declared);
+    let mut limited = Limited::new(body, max_body);
+    while let Some(frame) = within(
+        limited.frame(),
+        after(IDLE_TIMEOUT),
+        deadline,
+        FetchError::IdleTimeout,
+    )
+    .await?
+    {
+        let frame = frame.map_err(|e| {
+            if e.is::<LengthLimitError>() {
+                FetchError::TooLarge
+            } else {
+                FetchError::Unavailable
+            }
+        })?;
+        if let Some(data) = frame.data_ref() {
+            collected.extend_from_slice(data);
+        }
+    }
+    Ok(Answer {
+        status: head.status.as_u16(),
+        content_type: head.headers.get(header::CONTENT_TYPE).cloned(),
+        body: Bytes::from(collected),
+    })
+}
+
+/// TLS 1.3 with aws-lc-rs, against the system's roots.
+fn build_tls_connector() -> Result<TlsConnector, FetchError> {
+    let mut roots = rustls::RootCertStore::empty();
+    let (added, _) =
+        roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    if added == 0 {
+        return Err(FetchError::NoRoots);
+    }
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])
+    .map_err(|_| FetchError::TlsSetup)?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    Ok(TlsConnector::from(Arc::new(config)))
+}
+
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}

@@ -534,7 +534,7 @@ async fn the_reference_passes_and_every_check_fails_for_a_broken_rule(pool: PgPo
         .map(ws_conformance::format_result)
         .collect();
     assert_eq!(failed, [""; 0], "the reference provider");
-    let checks: BTreeSet<&str> = results.iter().map(|r| r.name.as_str()).collect();
+    let checks: BTreeSet<&str> = results.iter().map(|r| r.name).collect();
 
     let mut covered = BTreeSet::new();
     for &(fault, alter, expected) in FAULTS {
@@ -542,7 +542,7 @@ async fn the_reference_passes_and_every_check_fails_for_a_broken_rule(pool: PgPo
         let failed: BTreeSet<&str> = results
             .iter()
             .filter(|r| !matches!(r.outcome, Outcome::Passed))
-            .map(|r| r.name.as_str())
+            .map(|r| r.name)
             .collect();
         let expected: BTreeSet<&str> = expected.iter().copied().collect();
         assert_eq!(failed, expected, "{fault}");
