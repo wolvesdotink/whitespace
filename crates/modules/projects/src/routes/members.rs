@@ -135,7 +135,7 @@ pub(super) async fn set_project_member_role(
         (status = 400, description = "`malformed`: an id does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: the caller is a contributor, or the account is the owner.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`last_owner`: the caller is the owner. `project_archived`.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`last_owner`: the owner tries to remove themselves. `project_archived`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
     ),

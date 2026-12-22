@@ -12,3 +12,9 @@ UPDATE projects SET archived_at = now()
 -- An archived project has no open invitations: nobody could accept them.
 DELETE FROM invitations i USING projects p
     WHERE p.id = i.project AND p.archived_at IS NOT NULL;
+
+-- The last member who leaves an archived project takes it along. The key of
+-- its creation stays with the account that made it, so that a late repeat of
+-- the creation is refused instead of making the project a second time.
+ALTER TABLE creation_keys DROP CONSTRAINT creation_keys_project_fkey;
+DROP INDEX creation_keys_by_project;

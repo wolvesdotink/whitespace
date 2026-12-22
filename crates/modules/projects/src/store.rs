@@ -501,21 +501,7 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         tx.commit().await?;
     }
 
-    // Delete the creation keys in a transaction of their own, which
-    // holds no project lock, and lock them by project first.
-    // Another erasure that closes several projects takes their
-    // creation keys through the cascade in the same order, so the two
-    // can wait for each other but never in a cycle.
     let mut tx = begin_write(pool).await?;
-    sqlx::query(
-        "SELECT 1 FROM projects.creation_keys
-         WHERE account = $1
-         ORDER BY project
-         FOR UPDATE",
-    )
-    .bind(me)
-    .execute(&mut *tx)
-    .await?;
     sqlx::query("DELETE FROM projects.creation_keys WHERE account = $1")
         .bind(me)
         .execute(&mut *tx)

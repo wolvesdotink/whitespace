@@ -10,7 +10,7 @@ Every route is signed. The account that acts or reads is always the signer, and 
 
 | Route | Does | Answers |
 |---|---|---|
-| `POST /projects` | The caller creates a project and becomes its owner. A retry with the same `creation_key` returns the existing one and compares nothing of the body: the answer shows the stored name, so it claims nothing false. A caller who is no longer a member gets 404 | 201 created, 200 already exists, 400, 401, 404, 409, 410, 413 |
+| `POST /projects` | The caller creates a project and becomes its owner. A retry with the same `creation_key` returns the existing one and compares nothing of the body: the answer shows the stored name, so it claims nothing false. A caller who is no longer a member gets 404, also when the project is gone | 201 created, 200 already exists, 400, 401, 404, 409, 410, 413 |
 | `GET /projects/{id}` | One project the caller is a member of | 200, 400, 401, 404, 410, 413 |
 | `GET /projects` | The projects the caller is a member of, newest membership first, in pages | 200, 400, 401, 410, 413 |
 | `GET /projects/{id}/members` | The members of the project (any member), newest first, in pages | 200, 400, 401, 404, 410, 413 |
@@ -35,7 +35,6 @@ Bodies:
 - `GET /projects/{id}/invitations` and `GET /projects/invitations`: `{"invitations": [<an invitation>], "next_cursor": "..."|null}`.
 - `POST /projects/{id}/invitations/{invitation_id}/accept`: no body. Answers `{"project", "name", "role", "joined_at"}`.
 - `GET /projects/{id}/members`: `{"members": [{"account", "role", "joined_at"}], "next_cursor": "..."|null}`.
-
 - `PUT /projects/{id}/members/{account}`: `{"role": "contributor"|"admin"|"owner"}`. Answers `{"account", "role", "joined_at"}`.
 - `DELETE /projects/{id}/members/{account}`, `POST /projects/{id}/leave` and `POST /projects/{id}/archive`: no body in either direction.
 
@@ -63,7 +62,7 @@ The owner archives a project, and so does the deletion of the owner's account wh
 
 Four tables in the `projects` schema: `projects` with the id, name, description, `is_private` flag, creation time and when it was archived (nullable); `creation_keys` with the account, the client key and the project it made, keyed by `(account, client_key)`; `members` with the project, `member_kind` (0 person, 1 organisation), `member` (the id), role and join time, keyed by `(project, member_kind, member)`; and `invitations` with the id, project, invited account, role, inviter (nullable) and creation time, unique on `(project, account)`. Only persons are written today. A partial unique index on `members (project) WHERE role = 2` enforces one owner per project. The `is_private` boolean defaults to true; publishing later sets it to false.
 
-Locks are taken in this order: account standings (shared), project rows (`FOR UPDATE` to invite, to change or end a membership, to archive and to erase, `FOR SHARE` to accept), invitation rows. A write reads the caller's role after it holds the project's lock. An erasure takes project rows in ascending id order, so two never deadlock.
+Locks are taken in this order: account standings (shared), project rows (`FOR UPDATE` to invite, to change or end a membership, to archive and to erase, `FOR SHARE` to accept), invitation rows. A write reads the caller's role after it holds the project's lock, but for a withdrawal of an invitation, which takes no project lock: one that crosses with the caller's demotion counts as made before it. An erasure takes project rows in ascending id order, so two never deadlock.
 
 ## Deleted accounts
 
