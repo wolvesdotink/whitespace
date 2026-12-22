@@ -201,7 +201,7 @@ it("starts paused with reduced motion, moves on when the story on screen stops b
   const changes = jest.spyOn(AppState, "addEventListener");
   const earlier = changes.mock.calls.length;
   try {
-    const memory = memoryApi(world());
+    const memory = memoryApi(world([FIRST, { ...SECOND, paidPartnership: true }]));
     await renderStories(memory);
     expect(await screen.findByText(textOf(FIRST))).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: en["stories.play"] })).toBeOnTheScreen();
@@ -222,7 +222,7 @@ it("starts paused with reduced motion, moves on when the story on screen stops b
     });
     expect(screen.queryByText(textOf(FIRST))).toBeNull();
     expect(screen.getByText(textOf(SECOND))).toBeOnTheScreen();
-    expect(screen.getByTestId("announcements")).toHaveTextContent(en["stories.endedNext"]);
+    expect(screen.getByTestId("announcements")).toHaveTextContent(/next one\. Advertisement\.$/);
     // A device clock behind the moment the timer fires only delays the end.
     const secondStops = SECOND.expiresAt - 300 - memory.world.time;
     await act(async () => {

@@ -98,11 +98,7 @@ it("says in a post's name and between its texts that a part needs a newer versio
 const UNSUPPORTED = { kind: "unsupported" } as const;
 it.each([
   ["text", textPost("a1", ADA, "Morning light.", 1_800_000_300), "Morning light."],
-  [
-    "nothing it can show",
-    imagePost("a1", ADA, [UNSUPPORTED], 1_800_000_300),
-    en["timeline.unsupported"],
-  ],
+  ["nothing it can show", imagePost("a1", ADA, [UNSUPPORTED], 1), en["timeline.unsupported"]],
 ])(
   "says in the name and before the content of a post of %s that it is advertising",
   async (_, post, content) => {
