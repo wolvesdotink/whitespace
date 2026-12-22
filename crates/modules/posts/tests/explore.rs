@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use common::*;
 use sqlx::PgPool;
 use std::collections::HashSet;
-use ws_posts::ordering::{EXPLORE_PERIOD_SECS, EXPLORE_POSTS_PER_ACCOUNT};
+use ws_posts::ordering::{EXPLORE_PERIOD_SECS, EXPLORE_POSTS_PER_ACCOUNT, EXPLORE_WINDOW_SECS};
 
 /// The time at which explore requests are made: one period after START,
 /// so that posts published at or just after START fall inside the window
@@ -57,22 +57,6 @@ async fn walk(site: &Site, limit: u32) -> Vec<String> {
 }
 
 #[sqlx::test(migrations = false)]
-async fn two_requests_in_one_period_get_the_same_order(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let a = site.creator(account(1), 1).await;
-    let b = site.creator(account(2), 2).await;
-    publish_at(&site, &a, "A", START).await;
-    publish_at(&site, &b, "B", START).await;
-    site.set_clock(EXPLORE_AT).await;
-    let first = site.call("GET", &explore_path(""), None).await;
-    first.assert_status(StatusCode::OK);
-    let second = site.call("GET", &explore_path(""), None).await;
-    second.assert_status(StatusCode::OK);
-    assert_eq!(first.post_ids(), second.post_ids());
-    assert_eq!(first.body["rule"], "explore_sample");
-}
-
-#[sqlx::test(migrations = false)]
 async fn two_requests_in_one_period_agree_when_the_clock_moved(pool: PgPool) {
     let site = Site::start(pool).await;
     for i in 1..=5u8 {
@@ -86,6 +70,7 @@ async fn two_requests_in_one_period_agree_when_the_clock_moved(pool: PgPool) {
     let second = site.call("GET", &explore_path(""), None).await;
     second.assert_status(StatusCode::OK);
     assert_eq!(first.post_ids(), second.post_ids());
+    assert_eq!(first.body["rule"], "explore_sample");
 }
 
 #[sqlx::test(migrations = false)]
@@ -231,24 +216,33 @@ async fn two_first_requests_at_once_draw_one_sample(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn more_candidates_than_the_cap_and_old_posts_can_appear(pool: PgPool) {
     let site = Site::start(pool).await;
+    // The draw happens a window and a period after START, so its window
+    // is `[START + period, START + period + window)`. Three posts from
+    // before it and three from the period itself: none may be drawn. Were
+    // a bound missing, the chance that the draw of 500 from 513 left all
+    // three out would be about one in a hundred thousand.
+    let from = START + EXPLORE_PERIOD_SECS;
+    let drawn_at = from + EXPLORE_WINDOW_SECS;
+    let early = site.creator(account(171), 171).await;
+    let late = site.creator(account(172), 172).await;
+    let mut outside = Vec::new();
+    for j in 0..3u64 {
+        outside.push(publish_at(&site, &early, &format!("early{j}"), START + j).await);
+    }
     let mut ids = Vec::new();
     for i in 1..=170u8 {
         let c = site.creator(account(i), i).await;
         for j in 0..3u64 {
-            ids.push(
-                publish_at(
-                    &site,
-                    &c,
-                    &format!("P{i}_{j}"),
-                    START + u64::from(i) * 3 + j,
-                )
-                .await,
-            );
+            let at = from + u64::from(i) * 3 + j;
+            ids.push(publish_at(&site, &c, &format!("P{i}_{j}"), at).await);
         }
     }
-    site.set_clock(EXPLORE_AT).await;
+    for j in 0..3u64 {
+        outside.push(publish_at(&site, &late, &format!("late{j}"), drawn_at + j).await);
+    }
     let all = walk(&site, 50).await;
     assert_eq!(all.len(), 500, "sample capped at 500, got {}", all.len());
+    assert!(outside.iter().all(|id| !all.contains(id)));
     let old_set: HashSet<&String> = ids[..9].iter().collect();
     assert!(
         all.iter().any(|id| old_set.contains(id)),
@@ -267,17 +261,21 @@ async fn a_walk_past_revoked_keys_finds_every_live_post(pool: PgPool) {
         creators.push(c);
     }
     site.set_clock(EXPLORE_AT).await;
-    let _ = site.call("GET", &explore_path(""), None).await;
-    // Revoke keys at their post's receipt time, so the posts are no
-    // longer servable.
-    for &idx in &[0usize, 2] {
-        site.revoke_at(creators[idx].key_id(), START + u64::from(idx as u8 + 1))
+    let drawn = site.call("GET", &explore_path(""), None).await.post_ids();
+    assert_eq!(drawn.len(), 5);
+    // Revoke the keys of the first and the third post of the drawn order
+    // at their post's receipt time, so those posts are no longer servable:
+    // one at the front of the walk and one in its middle.
+    for place in [0usize, 2] {
+        let idx = ids.iter().position(|id| *id == drawn[place]).unwrap();
+        site.revoke_at(creators[idx].key_id(), START + idx as u64 + 1)
             .await;
     }
     let all = walk(&site, 1).await;
-    let live: HashSet<&String> = [&ids[1], &ids[3], &ids[4]].into_iter().collect();
-    let served: HashSet<&String> = all.iter().collect();
-    assert_eq!(served, live, "expected 3 live posts, got {all:?}");
+    assert_eq!(
+        all,
+        [drawn[1].as_str(), drawn[3].as_str(), drawn[4].as_str()]
+    );
 }
 
 #[sqlx::test(migrations = false)]

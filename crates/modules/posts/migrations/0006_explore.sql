@@ -24,3 +24,6 @@ CREATE TABLE posts.explore_sample (
     post_id  BYTEA   NOT NULL REFERENCES posts.posts (post_id) ON DELETE CASCADE,
     PRIMARY KEY (period, position)
 );
+
+-- The cascade from a deleted post looks its sample rows up by post_id.
+CREATE INDEX explore_sample_by_post ON posts.explore_sample (post_id);

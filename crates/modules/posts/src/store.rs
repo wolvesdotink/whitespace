@@ -205,8 +205,9 @@
 //! the publication time never decreases as the sequence number grows, and
 //! "newest first by the hub's publication time" (section 12.3) is the same
 //! order as "highest sequence number first", with the sequence number
-//! deciding among posts of one second. Every list orders by the number,
-//! see [`PAGE_SQL`]. Receipt times need not follow the numbers: a post
+//! deciding among posts of one second. A creator's posts and the feed
+//! order by the number, see [`PAGE_SQL`]; the explore sample orders by its
+//! stored positions. Receipt times need not follow the numbers: a post
 //! that waited for the counter longer than a later one may have the
 //! earlier receipt time and the higher number.
 //!
@@ -318,7 +319,8 @@ pub(crate) enum Outcome {
 }
 
 /// A post the store may serve: its envelope and record, exactly as stored,
-/// its sequence number, its place in every list, the keys a viewer needs
+/// its sequence number, its place in a creator's posts and the feed, the
+/// keys a viewer needs
 /// directory answers for: the device key that signed the post, the one
 /// that signed its manifest, and the hub media key that signed the record,
 /// and for a post with media its manifest and the display hints of its
@@ -1688,12 +1690,12 @@ pub(crate) async fn draw_explore(
     Ok(period)
 }
 
-/// One page of the explore sample with the last scanned position, for
-/// the cursor.
+/// One page of the explore sample with the position its cursor names.
 pub(crate) struct ExplorePage {
     pub(crate) page: Page,
-    /// The position of the last stored row the page scanned (servable or
-    /// not), or `None` if the stored rows of the period are exhausted.
+    /// The position of the last post on the page when a servable post
+    /// follows it, or `None` when the page reached the end of the
+    /// period's stored rows.
     pub(crate) last_position: Option<i32>,
 }
 
@@ -1724,9 +1726,11 @@ const EXPLORE_MAX_BATCH: i64 = 1024;
 /// may be served is left out and the walk continues after it. The page
 /// reads in batches that double from `limit + 1`, as `page` does, so a
 /// request whose rows are all servable reads one batch, and a run of
-/// ineligible rows makes it read more. The cursor comes from the last
-/// stored position scanned, not from what was served, so an empty or
-/// short page still carries a cursor when stored rows remain.
+/// ineligible rows makes it read more. It reads on until it holds one
+/// servable post more than the page or the period's stored rows end, so
+/// a page is short or empty only at the end of the sample, and only a
+/// full page that a servable post follows carries a cursor: the position
+/// of its last post.
 #[expect(
     clippy::too_many_arguments,
     reason = "one per collaborator: pool, records, page"
@@ -1747,7 +1751,6 @@ pub(crate) async fn explore_page(
     let mut batch = i64::from(limit).saturating_add(1);
     let mut scan_from = i32::try_from(offset).unwrap_or(i32::MAX);
     let mut rows: Vec<(i32, Row)> = Vec::with_capacity(take.saturating_add(1));
-    let mut last_scanned: Option<i32> = None;
     let mut exhausted = false;
 
     let mut tx = begin_page(pool).await?;
@@ -1777,7 +1780,6 @@ pub(crate) async fn explore_page(
             exhausted = true;
         }
         if let Some(&(pos, ..)) = selected.last() {
-            last_scanned = Some(pos);
             scan_from = pos.saturating_add(1);
         }
         let positions: Vec<i32> = selected.iter().map(|r| r.0).collect();
@@ -1855,18 +1857,14 @@ pub(crate) async fn explore_page(
             .map(|m| (m.signer_key_id, m.received_at)),
     });
 
-    // When we collected more than `take` servable rows, the sample
-    // goes on and the cursor is the position of the last row on the
-    // page. When the page is short or empty and the stored rows are
-    // exhausted, there is no cursor. Otherwise the cursor is the last
-    // position scanned, so the walk advances past the gap.
-    let has_more = rows.len() > take;
-    let cursor_position = if has_more {
+    // The loop ends with one servable row more than the page, or at the
+    // end of the stored rows. In the first case the sample goes on and
+    // the cursor is the position of the last row on the page; in the
+    // second there is no cursor.
+    let cursor_position = if rows.len() > take {
         rows.get(take.saturating_sub(1)).map(|(p, _)| *p)
-    } else if exhausted {
-        None
     } else {
-        last_scanned
+        None
     };
 
     let page_rows: Vec<Row> = rows.into_iter().take(take).map(|(_, r)| r).collect();

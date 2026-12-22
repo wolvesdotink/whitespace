@@ -94,7 +94,7 @@ pub const EXPLORE_WINDOW_SECS: u64 = 86_400;
 pub const EXPLORE_PERIOD_SECS: u64 = 3_600;
 
 /// The most posts the sample holds. The window may hold more after the
-/// per-account limit; this caps the query. 500 is about 25 full pages
+/// per-account limit; this caps the stored sample, after the shuffle. 500 is about 25 full pages
 /// of 20, which is more than a person scrolls through in an hour.
 pub const EXPLORE_MAX_SAMPLE: u32 = 500;
 
