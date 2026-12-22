@@ -22,6 +22,9 @@ export type GoneReason =
   | "deletion_accepted"
   | "deletion_unknown";
 
+/** How the session of an account this device just left ended: by a sign-out, or as the hub answered. */
+export type Ended = "signed_out" | GoneReason;
+
 export interface ProgressStore {
   /** The step for `account`, or `null` if none is stored for it. */
   get(account: string): OnboardingStep | null;
@@ -55,7 +58,8 @@ function isStep(value: unknown): value is OnboardingStep {
   return STEPS.some((step) => step === value);
 }
 
-function isReason(value: unknown): value is GoneReason {
+/** Whether `value` is a reason, as another tab or the storage names it. */
+export function isReason(value: unknown): value is GoneReason {
   return REASONS.some((reason) => reason === value);
 }
 

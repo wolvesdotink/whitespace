@@ -238,6 +238,8 @@ describe("start", () => {
   it("starts with no account on an empty device", async () => {
     const { device, hub } = setup();
     const controller = await start(device, hub);
+    // Dots alone are no handle, and would leave the path of the request.
+    expect(await controller.signIn("@..", "")).toEqual({ kind: "sign_in", why: "no_account" });
     expect(controller.getState()).toEqual({ status: "none", busy: false, problem: null });
     expect(hub.requests).toEqual([]);
   });

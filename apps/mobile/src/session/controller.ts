@@ -73,7 +73,7 @@ import {
   problemOfThrown,
   searchProblemOf,
 } from "./problems";
-import type { GoneReason, OnboardingStep } from "./progress";
+import type { Ended, GoneReason, OnboardingStep } from "./progress";
 
 export type OwnProfile = components["schemas"]["OwnProfileView"];
 export type ProfileInput = components["schemas"]["ProfileInput"];
@@ -711,9 +711,6 @@ type Busy = { readonly busy: boolean; readonly problem: Problem | null };
  */
 export type SignedInAction = "sign_out" | "delete";
 
-/** How the session of an account this device just left ended: by a sign-out, or as the hub answered. */
-export type Ended = "signed_out" | GoneReason;
-
 export type SessionState =
   | { readonly status: "loading" }
   | { readonly status: "unavailable"; readonly reason: Unavailable }
@@ -823,6 +820,8 @@ export class SessionController {
   #running = false;
   /** Another tab wrote the record while an action ran here. */
   #stale = false;
+  /** How the account left, as the last message from another tab says; an action here clears it. */
+  #told: Ended | undefined;
   /** The read of the record after another tab's message, while it runs. */
   #refreshing: Promise<void> | undefined;
   #started: Promise<void> | undefined;
@@ -1018,9 +1017,11 @@ export class SessionController {
    * enrolment is stored, its outcome is the state's, as after `create`.
    */
   async signIn(handle: string, phrase: string): Promise<Problem | null> {
+    const bare = handle.trim().replace(/^@/, "");
+    // No handle, and in an address no path segment of its own.
+    if (/^\.{0,2}$/.test(bare)) return { kind: "sign_in", why: "no_account" };
     let problem: Problem | null = null;
     await this.#action("none", async (env, crypto) => {
-      const bare = handle.trim().replace(/^@/, "");
       let result: SignInResult;
       try {
         result = await env.core.signInWithPhrase(crypto, {
@@ -1173,6 +1174,8 @@ export class SessionController {
       // Read after the key: another tab can have put another account's record there.
       const record = await env.core.readAccountRecord(env.store);
       if (rootKey === null || record?.id !== state.record) {
+        // Another tab deleted the phrase or the record: the screen follows.
+        this.#heard();
         return { ok: false, problem: { kind: "unexpected" } };
       }
       return { ok: true, value: rootKey.phrase().split(" ") };
@@ -1204,7 +1207,8 @@ export class SessionController {
         if (left === "removed") {
           env.progress.clear(state.account);
           await forgetViewerState(env.store);
-          await this.#settle({ ended: "signed_out", resumePending: false });
+          const gone = state.status === "signed_out" ? state.gone : null;
+          await this.#settle({ ended: gone ?? "signed_out", resumePending: false });
         } else if (left === null) await this.#settle({ resumePending: false });
         else this.#phraseGone();
       } catch (error: unknown) {
@@ -1662,8 +1666,10 @@ export class SessionController {
       return;
     }
     if (record === null) {
-      // Another tab signed this device out, if it was signed in until now.
-      const left = ended ?? (this.#state.status === "signed_in" ? "signed_out" : undefined);
+      // Another tab ended the session, if this one was signed in until now.
+      // Its message can come after an earlier one already led here.
+      const left =
+        ended ?? this.#told ?? (this.#state.status === "signed_in" ? "signed_out" : undefined);
       this.#set({
         status: "none",
         ...(left !== undefined && { ended: left }),
@@ -1755,7 +1761,8 @@ export class SessionController {
   /** Whether the state still describes `record`. */
   #shows(record: AccountRecord | null): boolean {
     const state = this.#state;
-    if (record === null) return state.status === "none";
+    if (record === null)
+      return state.status === "none" && state.ended === (this.#told ?? state.ended);
     switch (state.status) {
       case "pending":
         return (
@@ -2988,7 +2995,8 @@ export class SessionController {
   }
 
   /** Another tab wrote the record. */
-  #heard = (): void => {
+  #heard = (ended?: Ended): void => {
+    this.#told = ended;
     if (this.#running) {
       this.#stale = true;
       return;
@@ -3033,6 +3041,7 @@ export class SessionController {
   async #exclusive(run: () => Promise<void>, { announce }: { announce: boolean }): Promise<void> {
     if (this.#running) return;
     this.#running = true;
+    if (announce) this.#told = undefined;
     try {
       await run();
       while (this.#stale) {
@@ -3041,7 +3050,8 @@ export class SessionController {
       }
     } finally {
       this.#running = false;
-      if (announce) this.#ready?.channel?.post();
+      const state = this.#state;
+      if (announce) this.#ready?.channel?.post(state.status === "none" ? state.ended : undefined);
     }
   }
 }

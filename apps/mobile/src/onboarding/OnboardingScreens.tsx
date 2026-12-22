@@ -9,15 +9,9 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { ProfileForm } from "../profile/ProfileForm";
-import type {
-  AccountApi,
-  Ended,
-  Outcome,
-  SessionController,
-  SessionState,
-} from "../session/controller";
+import type { AccountApi, Outcome, SessionController, SessionState } from "../session/controller";
 import type { Problem } from "../session/problems";
-import type { GoneReason } from "../session/progress";
+import type { Ended, GoneReason } from "../session/progress";
 import { Confirm, useConfirmation } from "./Confirm";
 import { KeepPhrase } from "./KeepPhrase";
 
