@@ -1,0 +1,224 @@
+// Blocking an account and lifting the block: the control on the page, the
+// confirmation, the page after a block, the page after an unblock, failures,
+// block_limit_reached, and the blocked accounts list with its paging, its
+// unblock and its empty state.
+
+import { MESSAGES } from "@whitespace/i18n";
+import { fireEvent, screen, within } from "expo-router/testing-library";
+import { BlockedList } from "../people/BlockedList";
+import { inSentence, LONG_HANDLE, LONG_NAME, RTL_NAME } from "../testing/fixtures";
+import {
+  deferred,
+  memoryApi,
+  OWN,
+  profileOf,
+  refused,
+  type World,
+} from "../testing/memoryApi";
+import { renderScreens } from "../testing/screens";
+
+const en = MESSAGES.en;
+const de = MESSAGES.de;
+const B = "b".repeat(32);
+const C = "c".repeat(32);
+const D = "d".repeat(32);
+
+function world(): Partial<World> {
+  return {
+    profiles: new Map([
+      [B, profileOf(B, LONG_HANDLE, LONG_NAME)],
+      [C, profileOf(C, "noa", RTL_NAME)],
+      [OWN, profileOf(OWN, "quill", "Quill")],
+    ]),
+    following: [C],
+  };
+}
+
+async function openPage(memory: ReturnType<typeof memoryApi>, path: string) {
+  await renderScreens(memory.api, {}, path);
+}
+
+const blockButton = () => screen.findByRole("button", { name: en["block.block"] });
+const unblockButton = () => screen.findByRole("button", { name: en["block.unblock"] });
+const followButton = () => screen.queryByRole("button", { name: en["follow.follow"] });
+
+describe("the block control on another account's page", () => {
+  it("shows Block for an account that is not blocked", async () => {
+    await openPage(memoryApi(world()), "/u/noa");
+    expect(await blockButton()).toBeOnTheScreen();
+  });
+
+  it("shows Unblock for an account that is blocked", async () => {
+    const memory = memoryApi({ ...world(), blocked: [C] });
+    await openPage(memory, "/u/noa");
+    expect(await unblockButton()).toBeOnTheScreen();
+  });
+
+  it("hides the follow control while a block stands", async () => {
+    const memory = memoryApi({ ...world(), blocked: [C] });
+    await openPage(memory, "/u/noa");
+    await unblockButton();
+    expect(followButton()).toBeNull();
+  });
+
+  it("asks before blocking, and cancelling keeps the state", async () => {
+    await openPage(memoryApi(world()), "/u/noa");
+    await fireEvent.press(await blockButton());
+    const confirm = screen.getByTestId("confirm");
+    expect(within(confirm).getByText(new RegExp(`@${inSentence("noa")}`))).toBeOnTheScreen();
+    await fireEvent.press(within(confirm).getByRole("button", { name: en["common.cancel"] }));
+    expect(await blockButton()).toBeOnTheScreen();
+  });
+
+  it("confirms the block: the follow control hides and Unblock shows", async () => {
+    const memory = memoryApi({ ...world(), following: [C] });
+    await openPage(memory, "/u/noa");
+    // Before the block, the follow control is there.
+    expect(
+      await screen.findByText(`You follow ${inSentence(RTL_NAME)}.`),
+    ).toBeOnTheScreen();
+    await fireEvent.press(await blockButton());
+    const confirm = screen.getByTestId("confirm");
+    await fireEvent.press(within(confirm).getByRole("button", { name: en["block.block"] }));
+    expect(await unblockButton()).toBeOnTheScreen();
+    // The follow control is gone.
+    expect(followButton()).toBeNull();
+    // The hub got the block.
+    expect(memory.world.blocked).toContain(C);
+    // The follow ended.
+    expect(memory.world.following).not.toContain(C);
+  });
+
+  it("unblocks without asking: the follow control returns in its not-following state", async () => {
+    const memory = memoryApi({ ...world(), blocked: [C], following: [] });
+    await openPage(memory, "/u/noa");
+    await fireEvent.press(await unblockButton());
+    expect(await blockButton()).toBeOnTheScreen();
+    expect(
+      await screen.findByRole("button", { name: en["follow.follow"] }),
+    ).toBeOnTheScreen();
+    expect(memory.world.blocked).not.toContain(C);
+  });
+
+  it("disables the button while the request runs and takes no second press", async () => {
+    const memory = memoryApi({ ...world(), blocked: [C] });
+    const answer = deferred<{ ok: true; value: null }>();
+    memory.queue("setBlock", answer.promise);
+    await openPage(memory, "/u/noa");
+    await fireEvent.press(await unblockButton());
+    const busy = screen.getByRole("button", { name: en["block.unblocking"] });
+    expect(busy).toBeDisabled();
+    await fireEvent.press(busy);
+    answer.resolve({ ok: true, value: null });
+    expect(await blockButton()).toBeOnTheScreen();
+    expect(memory.count("DELETE /social/blocks/")).toBe(1);
+  });
+
+  it("shows block_limit_reached with its own sentence", async () => {
+    const memory = memoryApi(world());
+    memory.queue("setBlock", refused({ kind: "block_limit" }));
+    await openPage(memory, "/u/noa");
+    await fireEvent.press(await blockButton());
+    const confirm = screen.getByTestId("confirm");
+    await fireEvent.press(within(confirm).getByRole("button", { name: en["block.block"] }));
+    expect(await screen.findByText(en["problem.blockLimit"])).toBeOnTheScreen();
+    expect(await blockButton()).toBeOnTheScreen();
+  });
+
+  it("shows a failure and keeps the state as the hub last told it", async () => {
+    const memory = memoryApi(world());
+    memory.queue("setBlock", refused({ kind: "unreachable" }));
+    await openPage(memory, "/u/noa");
+    await fireEvent.press(await blockButton());
+    const confirm = screen.getByTestId("confirm");
+    await fireEvent.press(within(confirm).getByRole("button", { name: en["block.block"] }));
+    expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+    expect(await blockButton()).toBeOnTheScreen();
+    expect(memory.world.blocked).not.toContain(C);
+  });
+
+  it("speaks German", async () => {
+    const memory = memoryApi(world());
+    await renderScreens(memory.api, {}, "/u/noa", { locale: "de" });
+    expect(await screen.findByRole("button", { name: de["block.block"] })).toBeOnTheScreen();
+  });
+});
+
+describe("the blocked accounts list", () => {
+  function blockedWorld(): Partial<World> {
+    return {
+      ...world(),
+      blocked: [B, C],
+    };
+  }
+
+  async function openList(memory: ReturnType<typeof memoryApi>) {
+    await renderScreens(
+      memory.api,
+      { "blocked-accounts": () => <BlockedList api={memory.api} /> },
+      "/blocked-accounts",
+    );
+  }
+
+  it("shows each blocked account with its name and handle, and an Unblock button", async () => {
+    const memory = memoryApi(blockedWorld());
+    await openList(memory);
+    expect(await screen.findByRole("heading", { name: en["block.listTitle"] })).toBeOnTheScreen();
+    expect(screen.getByText(LONG_NAME)).toBeOnTheScreen();
+    expect(screen.getByText(RTL_NAME)).toBeOnTheScreen();
+    const buttons = screen.getAllByRole("button", { name: en["block.unblock"] });
+    expect(buttons).toHaveLength(2);
+  });
+
+  it("unblocks from the list and the row leaves", async () => {
+    const memory = memoryApi(blockedWorld());
+    await openList(memory);
+    await screen.findByText(LONG_NAME);
+    const buttons = screen.getAllByRole("button", { name: en["block.unblock"] });
+    await fireEvent.press(buttons[0] as never);
+    expect(screen.queryByText(LONG_NAME)).toBeNull();
+    expect(screen.getByText(RTL_NAME)).toBeOnTheScreen();
+    expect(memory.world.blocked).toEqual([C]);
+  });
+
+  it("pages through the list", async () => {
+    const E = "e".repeat(32);
+    const F = "f".repeat(32);
+    const G = "00".repeat(16);
+    const profiles = new Map([
+      [B, profileOf(B, LONG_HANDLE, LONG_NAME)],
+      [C, profileOf(C, "noa", RTL_NAME)],
+      [E, profileOf(E, "eve", "Eve")],
+      [F, profileOf(F, "fay", "Fay")],
+      [G, profileOf(G, "gem", "Gem")],
+    ]);
+    const memory = memoryApi({ profiles, blocked: [B, C, E, F, G] }, { pageSize: 2 });
+    await openList(memory);
+    expect(await screen.findByText(LONG_NAME)).toBeOnTheScreen();
+    expect(screen.getByText(RTL_NAME)).toBeOnTheScreen();
+    expect(screen.queryByText("Eve")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: en["people.loadMore"] }));
+    expect(await screen.findByText("Eve")).toBeOnTheScreen();
+  });
+
+  it("shows the empty state", async () => {
+    const memory = memoryApi(world());
+    await openList(memory);
+    expect(await screen.findByText(en["block.emptyTitle"])).toBeOnTheScreen();
+    expect(screen.getByText(en["block.emptyBody"])).toBeOnTheScreen();
+  });
+
+  it("speaks German", async () => {
+    const memory = memoryApi(world());
+    await renderScreens(
+      memory.api,
+      { "blocked-accounts": () => <BlockedList api={memory.api} /> },
+      "/blocked-accounts",
+      { locale: "de" },
+    );
+    expect(
+      await screen.findByRole("heading", { name: de["block.listTitle"] }),
+    ).toBeOnTheScreen();
+    expect(screen.getByText(de["block.emptyTitle"])).toBeOnTheScreen();
+  });
+});

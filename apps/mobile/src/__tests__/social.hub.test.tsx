@@ -78,7 +78,8 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   ).toMatchObject({ ok: true });
 
   // The reader, through the screens.
-  const env = environment(new IDBFactory());
+  const readerDb = new IDBFactory();
+  const env = environment(readerDb);
   const wrapper = ({ children }: { children: ReactNode }) => (
     <SessionEnvironmentContext value={() => env}>{children}</SessionEnvironmentContext>
   );
@@ -144,6 +145,47 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   await fireEvent.press(screen.getByRole("button", { name: en["feed.refresh"] }));
   expect(await heading(en["feed.emptyTitle"])).toBeOnTheScreen();
   expect(screen.queryByText("Hello, followers.")).toBeNull();
+
+  // Block the author through the reader's API: the read says blocked, the
+  // follow is gone and a new one is refused, the list holds the account,
+  // unblock, the read says not blocked.
+
+  // Follow again first, to show that the block ends it.
+  await fireEvent.press(
+    await screen.findByRole("button", { name: en["follow.follow"], exact: true }, WAIT),
+  );
+  expect(await text(`You follow ${inSentence("Poster One")}.`)).toBeOnTheScreen();
+
+  // The reader, through a second session on the same stored record: its
+  // own device key, so the hub checks every signature.
+  const reader = new SessionController(environment(readerDb));
+  await reader.start();
+  const rState = reader.getState();
+  if (rState.status !== "signed_in") throw new Error(rState.status);
+  const rApi = rState.api;
+
+  const blockResult = await rApi.setBlock(authorApi.account, true);
+  expect(blockResult).toMatchObject({ ok: true });
+
+  const readBlock = await rApi.readBlock(authorApi.account);
+  expect(readBlock).toMatchObject({ ok: true, value: true });
+
+  const readFollow = await rApi.readFollow(authorApi.account);
+  expect(readFollow).toMatchObject({ ok: true, value: false });
+
+  const followBlocked = await rApi.setFollow(authorApi.account, true);
+  expect(followBlocked).toMatchObject({ ok: false });
+
+  const blocks = await rApi.readBlocks(null);
+  expect(blocks.ok && blocks.value.accounts).toContain(authorApi.account);
+
+  const unblock = await rApi.setBlock(authorApi.account, false);
+  expect(unblock).toMatchObject({ ok: true });
+
+  const readAfter = await rApi.readBlock(authorApi.account);
+  expect(readAfter).toMatchObject({ ok: true, value: false });
+
+  reader.dispose();
 
   author.dispose();
 });
