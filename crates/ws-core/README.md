@@ -32,15 +32,25 @@ Three traits for money, from steps 1 to 3 of `docs/decisions/0006-money.md`. No 
 
 ### PaymentProvider
 
-What the hub asks of the payment provider: connected accounts with their onboarding link, Checkout sessions, charges, transfers and their reversals, refunds, disputes, the platform's own payouts, and the verification of webhooks. Reversals and refunds are always of the whole amount.
+What the hub asks of the payment provider: connected accounts with their onboarding link, Checkout sessions, charges, transfers and their reversals, refunds, disputes, payouts, balances, and the verification of webhooks. Reversals and refunds are always of the whole amount.
 
-Provider object ids are newtypes per kind (`ChargeId`, `TransferId`, ...), so a charge id cannot be passed where a transfer id belongs. A `ProviderError` tells a caller what it must tell apart: `Transient` (the call may have taken effect, and a retry may succeed), `Refused`, `IdempotencyConflict` (the key was used for another call) and `NotFound`. Its strings are for the hub's logs only and are never shown to a person.
+Provider object ids are newtypes per kind (`ChargeId`, `TransferId`, ...), so a charge id cannot be passed where a transfer id belongs. A `ProviderError` tells a caller what it must tell apart: `Transient` (the call may have taken effect), `Refused` (it did not), `IdempotencyConflict` (the key was used for another call) and `NotFound`. Its strings are for the hub's logs only and are never shown to a person.
 
-Every call that creates something takes an idempotency key, except the ones for a Checkout session and an onboarding link, which cost nothing when nobody opens them. The documentation of the trait says how long a key holds and what to do after that.
+Every call that creates something takes an idempotency key, except the ones for a Checkout session and an onboarding link, which cost nothing when nobody opens them. A key keeps the first answer, refusals and server errors included, unless the call failed before it began. So a caller repeats an unknown outcome under the same key and a refusal under a new one. The documentation of the trait says how long a key holds and what to do after that.
 
-A charge whose fee the provider has not settled has `settled: None`, in `read_charge` and in `list_charges`. The caller reads it again later.
+An object carries its state, and one read answers it:
 
-`verify_webhook` answers a `VerifiedWebhook`: the event, from a closed enum, and the provider's id of it, which is the same in every delivery, so the handler can drop a repeat.
+- A Checkout session is open with its address, completed but unpaid, paid with its charge, or expired.
+- A charge whose fee the provider has not settled has `settled: None`. The caller reads it again later.
+- A transfer holds its reversal. `list_transfers` finds it by the hub's payment id, and its metadata names the intent.
+- A refund names the balance transaction that took its money, or `None` while it waits. A refund and a payout can fail after they succeeded.
+- A dispute lists the funds withdrawn, with the first fee, and the funds reinstated. An inquiry has none. `Lost` can still become `Won`. A fee for countering a dispute, or a later one of the card network, names no dispute: only `list_balance_transactions` shows it.
+
+A connected account and the platform each have a balance, and `BalanceOwner` says whose a call reads or pays out. The provider pays nothing out of a connected account by itself. `list_balance_transactions` answers every movement of the platform's balance, so the reconciliation finds what no webhook named.
+
+`verify_webhook` answers a `VerifiedWebhook`: the event, from a closed enum, and the provider's id of it, which is the same in every delivery, so the handler can drop a repeat. An event only names the object that changed, and the handler reads it.
+
+What the trait says about Stripe follows these pages of docs.stripe.com, read on 2026-12-22: `api/idempotent_requests`, `api/checkout/sessions/object`, `api/checkout/sessions/create`, `api/refunds/object`, `refunds`, `api/disputes/object`, `disputes/how-disputes-work`, `disputes/arbitration`, `api/payouts/object`, `api/balance_transactions/object`, `reports/balance-transaction-types`, `connect/separate-charges-and-transfers`, `connect/account-balances` and `connect/manual-payouts`.
 
 ### CommissionRate
 
@@ -58,16 +68,17 @@ A hub without a payments module has no implementation of the trait. The costs mo
 
 `InMemoryProvider` in `payment_double` is a provider in memory with ids that count up and a clock the test sets. It refuses what a provider refuses:
 
-- An idempotency key stands for one call with all its parameters, for 24 hours. The same call again answers the same object, and another call is an `IdempotencyConflict`. A refused call leaves its key free.
-- A charge has left its amount, less its fee, less what was transferred and not reversed, less what was refunded. A transfer above that is refused, and so is one before the fee is settled.
-- A transfer is reversed once, and a charge is refunded once.
-- A charge with an open or lost dispute takes no transfer and no refund. A transfer made before the dispute can still be reversed.
-- A transfer needs a source charge that exists, in the same currency, and an account that is `Enabled`.
-- A checkout, a transfer and a payout of zero are refused.
+- An idempotency key stands for one call with all its parameters, for 24 hours. The same call again gets the first answer again, a refusal included, and another call is an `IdempotencyConflict`.
+- The transfers of a charge that are not reversed come to at most its amount, less a refund that did not fail. A transfer before the fee is settled is refused.
+- A transfer and a payout need the available balance they draw on, and a reversal needs it on the connected account. A refund the balance does not cover waits. A dispute takes its money even below zero.
+- A transfer is reversed once, and a charge is refunded once, unless its refund failed.
+- A charge with an open or lost dispute takes no transfer and no refund. An inquiry blocks neither. A transfer made before the dispute can still be reversed.
+- A payout of a connected account needs an account that is `Enabled`. So does a transfer, and a source charge that exists, in the same currency. It gets the `transfer_group` of the charge.
+- A checkout, a transfer and a payout of zero are refused, and so is a checkout that expires less than 30 minutes or more than 24 hours away.
 
-Its controls play the other side: set an account's status, complete or fail a checkout, settle a charge, open and end a dispute, move a payout, sign a webhook, refuse the next call that changes state, or let that call take effect and time out. A control refuses to leave a final state.
+Its controls play the other side: set an account's status, complete a checkout paid or unpaid, settle a charge, move a refund or a payout, open an inquiry or a dispute, end a dispute, move the platform's balance, sign a webhook. `fail_next` fails the next call that changes state, and a `Fault` says whether the call ran and what its key keeps. A control refuses to leave a final state.
 
-It holds no balance, neither the platform's nor a recipient's, so it refuses no payout and no reversal for lack of money. A test of that case uses `refuse_next`.
+It is simpler than a provider in three ways. Settling a charge makes its money available at once, so there is no pending balance. A repeat after any refusal answers the refusal, also where a provider would not have begun the call. Money set aside or taken for a connected account's negative balance moves only when a test says so.
 
 ## Decisions
 
@@ -77,9 +88,13 @@ It holds no balance, neither the platform's nor a recipient's, so it refuses no 
 | Commission rounding | `floor` (round down): the recipient gets the rest, and commission plus remainder always equals the amount | `ceil` (round up): the platform would take up to one minor unit more than the rate says |
 | Provider error enum | Four variants, for what a caller must tell apart | A single string error: a caller cannot branch on what happened without parsing text |
 | Provider id newtypes | One newtype per object kind, wrapping String | A single `ProviderId` type: a charge id passed as a transfer id compiles |
-| Webhook event enum | Closed, with the events the decision names | An open enum or a provider's raw event type: a handler could not match exhaustively, and provider types would leak |
+| Webhook event enum | Closed, and each event only names its object | Events that carry amounts and states: they arrive late and out of order, and a handler could trust them. A provider's raw event type: a handler could not match exhaustively |
 | Test double gating | `cfg(any(test, feature = "testing"))`, with a `testing` feature that adds no dependency. The types a webhook carries derive serde's traits only there | `cfg(test)` alone: tests in other crates could not reach the double |
-| A charge without a settled fee | It is listed, with `settled: None`: a reconciliation that looks back 48 hours would otherwise miss a charge that settles later | Leaving it out of `list_charges` |
+| Lists for the reconciliation | Balance transactions, and lists of refunds, disputes and payouts for what moved no money yet or whose answer got lost | Lists of charges and reversals by time as well: the balance transactions name them, and Stripe lists reversals only per transfer |
+| A dispute's money | Its balance transactions | A `withdrawn` flag and a fee: a returned fee and a late win would each need another field |
+| An appeal | Part of `DisputeStatus::Open`: the money stays withdrawn and the outcome is open, so the hub does the same | A variant of its own, which every handler would treat like `Open` |
+| States the hub does not know | A variant with the provider's word for a dispute and a balance transaction. An unknown refund or payout status counts as on its way and is read again | Guessing the nearest state: a transfer could leave during a dispute nobody understood |
+| Payouts of the platform and of connected accounts | One set of calls with a `BalanceOwner` | A second set of calls for connected accounts, with the same rules written twice |
 | The double's keys | Forgotten after 24 hours of the test's clock, as the provider's are, so a test fails when a caller repeats an old call without listing first | Keys that hold forever: simpler, and kinder than a provider |
 | `PaymentCosts` without a payments module | No implementation at all | A stand-in that answers an empty list: the cost page could not tell it from months without payments and would show zero |
 | `MonthlyCosts` amounts | Signed minor units with one currency for the row | `Money`, which cannot fall below zero and would let one row mix currencies |

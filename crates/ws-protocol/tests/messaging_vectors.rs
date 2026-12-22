@@ -73,7 +73,7 @@ fn envelope_outcome(
         "contents": {
             "account": hex(c.account().as_bytes()),
             "mls_key": hex(c.mls_key().as_bytes()),
-            "mls_key_id": hex(c.mls_key_id().as_bytes()),
+            "mls_key_id": hex(KeyId::of(c.mls_key()).as_bytes()),
             "issued_at": c.issued_at().as_secs(),
             "extensions": extensions_json(c.extensions()),
         },
@@ -99,7 +99,6 @@ struct Case {
     envelope: Vec<u8>,
     key: &'static str,
     account: &'static str,
-    now: u64,
     status: &'static str,
     intended: Option<Error>,
 }
@@ -121,12 +120,11 @@ fn cases() -> Vec<Case> {
     let other_device = identity_key("other-device");
     let root = identity_key("root");
     let mls = mls_key();
-    let mls_bytes = mls.verifying_key().as_bytes();
 
     let payload = hand_mls_key_cert_payload();
     assert_eq!(
         payload,
-        MlsKeyCertificate::new(account(), mls_bytes, now())
+        MlsKeyCertificate::new(account(), mls.verifying_key(), now())
             .unwrap()
             .to_payload_bytes()
             .unwrap(),
@@ -145,186 +143,143 @@ fn cases() -> Vec<Case> {
         bytes
     };
 
+    let case = |name, description, envelope, intended| Case {
+        name,
+        description,
+        envelope,
+        key: "device",
+        account: "account",
+        status: "active",
+        intended,
+    };
     let mut cases = vec![
-        Case {
-            name: "mls-key-certificate-valid",
-            description: "The device key certifies an ML-DSA-87 MLS key.",
-            envelope: e(payload.clone()),
-            key: "device",
-            account: "account",
-            now: NOW,
-            status: "active",
-            intended: None,
-        },
-        Case {
-            name: "mls-key-certificate-with-optional-extension",
-            description: "A certificate with optional extension 7.",
-            envelope: e(appended(
+        case(
+            "mls-key-certificate-valid",
+            "The device key certifies an ML-DSA-87 MLS key.",
+            e(payload.clone()),
+            None,
+        ),
+        case(
+            "mls-key-certificate-with-optional-extension",
+            "A certificate with optional extension 7.",
+            e(appended(
                 payload_without_ext.clone(),
                 &[1, 0, 7, 0, 3, b'a', b'b', b'c'],
             )),
-            key: "device",
-            account: "account",
-            now: NOW,
-            status: "active",
-            intended: None,
-        },
+            None,
+        ),
         Case {
-            name: "mls-key-given-a-device-certificate",
-            description: "A device certificate, verified as an MLS key certificate with an ML-DSA-87 key.",
-            envelope: {
-                use ws_protocol::identity::DeviceCertificate;
-                let dc_payload = DeviceCertificate::new(account(), device.verifying_key(), now())
-                    .unwrap()
-                    .to_payload_bytes()
-                    .unwrap();
-                EnvelopeSpec::new(StructureType::DeviceCertificate, dc_payload, &root).build()
-            },
             key: "root",
-            account: "account",
-            now: NOW,
-            status: "active",
-            intended: Some(WrongStructureType),
+            ..case(
+                "mls-key-given-a-device-certificate",
+                "A device certificate, verified as an MLS key certificate with an ML-DSA-87 key.",
+                {
+                    use ws_protocol::identity::DeviceCertificate;
+                    let dc_payload =
+                        DeviceCertificate::new(account(), device.verifying_key(), now())
+                            .unwrap()
+                            .to_payload_bytes()
+                            .unwrap();
+                    EnvelopeSpec::new(StructureType::DeviceCertificate, dc_payload, &root).build()
+                },
+                Some(WrongStructureType),
+            )
         },
         Case {
-            name: "mls-key-signer-ml-dsa-87",
-            description: "Signed by the root key (ML-DSA-87), verified with that key.",
-            envelope: EnvelopeSpec::new(StructureType::MlsKeyCertificate, payload.clone(), &root)
-                .build(),
             key: "root",
-            account: "account",
-            now: NOW,
-            status: "active",
-            intended: Some(UnsupportedAlgorithm),
+            ..case(
+                "mls-key-signer-ml-dsa-87",
+                "Signed by the root key (ML-DSA-87), verified with that key.",
+                EnvelopeSpec::new(StructureType::MlsKeyCertificate, payload.clone(), &root).build(),
+                Some(UnsupportedAlgorithm),
+            )
         },
-        Case {
-            name: "mls-key-wrong-signer",
-            description: "Signed by other-device, verified with device.",
-            envelope: EnvelopeSpec::new(
+        case(
+            "mls-key-wrong-signer",
+            "Signed by other-device, verified with device.",
+            EnvelopeSpec::new(
                 StructureType::MlsKeyCertificate,
                 payload.clone(),
                 &other_device,
             )
             .build(),
-            key: "device",
-            account: "account",
-            now: NOW,
-            status: "active",
-            intended: Some(WrongSigner),
-        },
-        Case {
-            name: "mls-key-bad-signature",
-            description: "One bit of the MLS key changed after signing.",
-            envelope: {
+            Some(WrongSigner),
+        ),
+        case(
+            "mls-key-bad-signature",
+            "One bit of the MLS key changed after signing.",
+            {
                 let mut bytes = e(payload.clone());
                 bytes[42 + 100] ^= 1;
                 bytes
             },
-            key: "device",
-            account: "account",
-            now: NOW,
-            status: "active",
-            intended: Some(BadSignature),
-        },
+            Some(BadSignature),
+        ),
+        case(
+            "mls-key-version-2",
+            "Payload version 2.",
+            e(patch(payload.clone(), 0, &[2])),
+            Some(UnknownVersion),
+        ),
+        case(
+            "mls-key-tag-ml-dsa-65",
+            "The MLS key field starts with the ML-DSA-65 key tag 0x31.",
+            e(patch(payload.clone(), 17, &[0x31])),
+            Some(UnsupportedAlgorithm),
+        ),
+        case(
+            "mls-key-truncated-in-key",
+            "The payload ends after 500 bytes, inside the MLS key.",
+            e(payload[..500].to_vec()),
+            Some(Malformed),
+        ),
+        case(
+            "mls-key-no-extension-list",
+            "The payload ends before the extension count.",
+            e(payload_without_ext.clone()),
+            Some(Malformed),
+        ),
+        case(
+            "mls-key-trailing-byte",
+            "One zero byte after the extension list.",
+            e(appended(payload.clone(), &[0])),
+            Some(Malformed),
+        ),
+        case(
+            "mls-key-critical-extension",
+            "A critical extension of type 2.",
+            e(appended(payload_without_ext.clone(), &[1, 0, 2, 0, 0])),
+            Some(UnknownCriticalExtension),
+        ),
         Case {
-            name: "mls-key-version-2",
-            description: "Payload version 2.",
-            envelope: e(patch(payload.clone(), 0, &[2])),
-            key: "device",
-            account: "account",
-            now: NOW,
-            status: "active",
-            intended: Some(UnknownVersion),
-        },
-        Case {
-            name: "mls-key-tag-ml-dsa-65",
-            description: "The MLS key field starts with the ML-DSA-65 key tag 0x31.",
-            envelope: e(patch(payload.clone(), 17, &[0x31])),
-            key: "device",
-            account: "account",
-            now: NOW,
-            status: "active",
-            intended: Some(UnsupportedAlgorithm),
-        },
-        Case {
-            name: "mls-key-truncated-in-key",
-            description: "The payload ends after 500 bytes, inside the MLS key.",
-            envelope: e(payload[..500].to_vec()),
-            key: "device",
-            account: "account",
-            now: NOW,
-            status: "active",
-            intended: Some(Malformed),
-        },
-        Case {
-            name: "mls-key-no-extension-list",
-            description: "The payload ends before the extension count.",
-            envelope: e(payload_without_ext.clone()),
-            key: "device",
-            account: "account",
-            now: NOW,
-            status: "active",
-            intended: Some(Malformed),
-        },
-        Case {
-            name: "mls-key-trailing-byte",
-            description: "One zero byte after the extension list.",
-            envelope: e(appended(payload.clone(), &[0])),
-            key: "device",
-            account: "account",
-            now: NOW,
-            status: "active",
-            intended: Some(Malformed),
-        },
-        Case {
-            name: "mls-key-critical-extension",
-            description: "A critical extension of type 2.",
-            envelope: e(appended(payload_without_ext.clone(), &[1, 0, 2, 0, 0])),
-            key: "device",
-            account: "account",
-            now: NOW,
-            status: "active",
-            intended: Some(UnknownCriticalExtension),
-        },
-        Case {
-            name: "mls-key-wrong-account",
-            description: "A valid certificate, verified for other-account.",
-            envelope: e(payload.clone()),
-            key: "device",
             account: "other-account",
-            now: NOW,
-            status: "active",
-            intended: Some(WrongAccount),
+            ..case(
+                "mls-key-wrong-account",
+                "A valid certificate, verified for other-account.",
+                e(payload.clone()),
+                Some(WrongAccount),
+            )
         },
+        case(
+            "mls-key-not-yet-valid",
+            "Issued 301 seconds after now.",
+            e(patch(payload.clone(), 2610, &(NOW + 301).to_be_bytes())),
+            Some(NotYetValid),
+        ),
+        case(
+            "mls-key-issued-300-seconds-ahead",
+            "Issued 300 seconds after now: still valid.",
+            e(patch(payload.clone(), 2610, &(NOW + 300).to_be_bytes())),
+            None,
+        ),
         Case {
-            name: "mls-key-not-yet-valid",
-            description: "Issued 301 seconds after now.",
-            envelope: e(patch(payload.clone(), 2610, &(NOW + 301).to_be_bytes())),
-            key: "device",
-            account: "account",
-            now: NOW,
-            status: "active",
-            intended: Some(NotYetValid),
-        },
-        Case {
-            name: "mls-key-issued-300-seconds-ahead",
-            description: "Issued 300 seconds after now: still valid.",
-            envelope: e(patch(payload.clone(), 2610, &(NOW + 300).to_be_bytes())),
-            key: "device",
-            account: "account",
-            now: NOW,
-            status: "active",
-            intended: None,
-        },
-        Case {
-            name: "mls-key-revoked-device-key",
-            description: "The device key that signed the certificate is revoked.",
-            envelope: e(payload.clone()),
-            key: "device",
-            account: "account",
-            now: NOW,
             status: "revoked",
-            intended: Some(WrongSigner),
+            ..case(
+                "mls-key-revoked-device-key",
+                "The device key that signed the certificate is revoked.",
+                e(payload.clone()),
+                Some(WrongSigner),
+            )
         },
     ];
     cases.sort_by_key(|c| c.name);
@@ -365,13 +320,7 @@ fn generate() -> String {
 
     let mut envelopes = Vec::new();
     for case in cases() {
-        let result = envelope_outcome(
-            &case.envelope,
-            case.key,
-            case.account,
-            case.now,
-            case.status,
-        );
+        let result = envelope_outcome(&case.envelope, case.key, case.account, NOW, case.status);
         assert_eq!(
             result.as_ref().err().copied(),
             case.intended,
@@ -384,7 +333,7 @@ fn generate() -> String {
             "envelope": hex(&case.envelope),
             "key": case.key,
             "account": case.account,
-            "now": case.now,
+            "now": NOW,
             "device_key_status": case.status,
             "expected": expected_json(&result),
         });

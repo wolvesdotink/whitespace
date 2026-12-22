@@ -236,7 +236,8 @@ async fn decide_complaint_once(
     ruling: &ComplaintRuling,
 ) -> Result<Option<Written<ComplaintDecided>>, Failure> {
     let mut tx = begin(pool).await?;
-    // What a complaint names never changes, so it is read before the locks.
+    // What a complaint names never changes, but for the author, which an
+    // account deletion clears: so it is read before the locks.
     // Case id, party, the case's content, the moderator and outcome of its
     // decision, and whether the complaint is decided, which never changes
     // back.

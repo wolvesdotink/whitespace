@@ -5,18 +5,41 @@
 //! Gated by `cfg(any(test, feature = "testing"))` so no production build
 //! links it. Other crates reach it through `ws-core/testing`.
 
+use std::any::Any;
 use std::collections::HashMap;
-use std::mem::take;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use sha2::{Digest, Sha256};
 
 use crate::money::*;
+use crate::payment::BalanceOwner::{Connected, Platform};
 use crate::payment::*;
 
 /// How long an idempotency key is remembered, in seconds: the 24 hours of
 /// section 12 of `docs/decisions/0006-money.md`.
 const KEY_LIFETIME: i64 = 24 * 60 * 60;
+
+/// How long after its creation a Checkout session can expire, in seconds.
+const CHECKOUT_LIFETIME: std::ops::RangeInclusive<i64> = 30 * 60..=24 * 60 * 60;
+
+/// How [`InMemoryProvider::fail_next`] fails a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// The provider refuses the call and keeps the refusal under the key.
+    Refused,
+    /// The call runs and its answer gets lost: the caller sees
+    /// [`ProviderError::Transient`], the key keeps the answer.
+    AnswerLost,
+    /// The call runs, then the provider answers a server error and keeps
+    /// that error under the key.
+    ErrorAfterEffect,
+    /// The provider answers a server error, keeps it under the key and has
+    /// done nothing.
+    ErrorWithoutEffect,
+    /// The call never began: the caller sees [`ProviderError::Transient`]
+    /// and the key stays free.
+    NotBegun,
+}
 
 /// An object with its id and the time the provider created it.
 #[derive(Debug)]
@@ -29,12 +52,11 @@ struct Stored<T> {
 /// The objects of one kind, in the order of their creation.
 type Table<T> = Vec<Stored<T>>;
 
-/// A Checkout session, open until it is completed or failed.
+/// A Checkout session with what it was created from.
 #[derive(Debug, Clone)]
 struct Session {
     checkout: Checkout,
-    amount: Money,
-    open: bool,
+    params: CreateCheckout,
 }
 
 /// What an idempotency key was used for.
@@ -42,8 +64,8 @@ struct Session {
 struct UsedKey {
     /// The operation with every parameter.
     call: String,
-    /// The id of the object the call made.
-    made: String,
+    /// The first answer, a `Result` of what the operation answers.
+    answer: Box<dyn Any + Send>,
     used: i64,
 }
 
@@ -57,16 +79,25 @@ struct State {
     sessions: Table<Session>,
     charges: Table<Charge>,
     transfers: Table<Transfer>,
-    reversals: Table<TransferReversal>,
     refunds: Table<Refund>,
     disputes: Table<Dispute>,
-    payouts: Table<Payout>,
-    refuse_next: bool,
-    timeout_after_effect: bool,
+    payouts: Table<(BalanceOwner, Payout)>,
+    /// What moved each balance, the platform's and the connected accounts'.
+    balances: Table<(BalanceOwner, BalanceTransaction)>,
+    fault: Option<Fault>,
 }
 
 fn refused<T>(why: &str) -> Result<T, ProviderError> {
     Err(ProviderError::Refused(why.to_owned()))
+}
+
+fn server_error<T>() -> Result<T, ProviderError> {
+    Err(ProviderError::Transient("the test fails this call".into()))
+}
+
+/// An amount as it counts on a balance.
+fn minor(amount: Money) -> Result<i64, ProviderError> {
+    i64::try_from(amount.amount()).or_else(|_| refused("the amount is too large"))
 }
 
 fn find<'t, T>(table: &'t Table<T>, id: &str) -> Result<&'t T, ProviderError> {
@@ -84,103 +115,179 @@ fn since<T: Clone>(table: &Table<T>, created_after: i64) -> Vec<T> {
     listed.map(|s| s.object.clone()).collect()
 }
 
+fn owned_by<T>(objects: Vec<(BalanceOwner, T)>, owner: &BalanceOwner) -> Vec<T> {
+    let owned = objects.into_iter().filter(|(whose, _)| whose == owner);
+    owned.map(|(_, object)| object).collect()
+}
+
 impl State {
     fn next_id(&mut self, prefix: &str) -> String {
         self.last_id = self.last_id.saturating_add(1);
         format!("{prefix}_{}", self.last_id)
     }
 
-    /// Stores the object that `make` builds for a new id, with the time. A
-    /// refusal of `make` stores nothing.
+    /// Stores what `make` builds for a new id, with the time.
     fn store<T: Clone>(
         &mut self,
         table: fn(&mut Self) -> &mut Table<T>,
         prefix: &str,
-        make: impl FnOnce(&Self, String) -> Result<T, ProviderError>,
-    ) -> Result<(String, T), ProviderError> {
+        make: impl FnOnce(String) -> T,
+    ) -> T {
         let id = self.next_id(prefix);
-        let object = make(self, id.clone())?;
+        let object = make(id.clone());
         let stored = Stored {
-            id: id.clone(),
+            id,
             created: self.now,
             object: object.clone(),
         };
         table(self).push(stored);
-        Ok((id, object))
+        object
+    }
+
+    /// Moves the balance of `owner` by `amount - fee`.
+    fn book(
+        &mut self,
+        owner: &BalanceOwner,
+        kind: BalanceTransactionKind,
+        (amount, fee): (i64, i64),
+        currency: Currency,
+        source: Option<&str>,
+    ) -> BalanceTransaction {
+        let (_, booked) = self.store(
+            |s| &mut s.balances,
+            "txn",
+            |id| {
+                let booked = BalanceTransaction {
+                    id: BalanceTransactionId::new(id),
+                    kind,
+                    amount,
+                    fee,
+                    currency,
+                    source: source.map(str::to_owned),
+                };
+                (owner.clone(), booked)
+            },
+        );
+        booked
+    }
+
+    fn available(&self, owner: &BalanceOwner, currency: Currency) -> i64 {
+        let moved = self.balances.iter().map(|s| &s.object);
+        moved
+            .filter(|(whose, t)| whose == owner && t.currency == currency)
+            .fold(0i64, |sum, (_, t)| {
+                sum.saturating_add(t.amount).saturating_sub(t.fee)
+            })
+    }
+
+    /// The amount as it counts on a balance. Refused when the available
+    /// balance of `owner` does not cover it.
+    fn covered(&self, owner: &BalanceOwner, amount: Money) -> Result<i64, ProviderError> {
+        let wanted = minor(amount)?;
+        if wanted > self.available(owner, amount.currency()) {
+            return refused("the balance is too low");
+        }
+        Ok(wanted)
+    }
+
+    /// Takes a refund's money from the balance.
+    fn take_refund(
+        &mut self,
+        id: &str,
+        amount: Money,
+    ) -> Result<BalanceTransactionId, ProviderError> {
+        let taken = self.covered(&Platform, amount)?.saturating_neg();
+        let kind = BalanceTransactionKind::Refund;
+        Ok(self
+            .book(&Platform, kind, (taken, 0), amount.currency(), Some(id))
+            .id)
     }
 
     /// Runs one call of the provider's interface that changes state. `key`
     /// is the idempotency key with the call it stands for: a repeat of the
-    /// call answers the object it made, another call conflicts. Only a call
-    /// that succeeded uses its key. A timeout comes after both.
-    fn change<T: Clone>(
+    /// call answers what the first one answered, another call conflicts.
+    fn change<T: Clone + Send + 'static>(
         &mut self,
         key: Option<(&str, String)>,
-        table: fn(&mut Self) -> &mut Table<T>,
-        prefix: &str,
-        make: impl FnOnce(&Self, String) -> Result<T, ProviderError>,
+        make: impl FnOnce(&mut Self) -> Result<T, ProviderError>,
     ) -> Result<T, ProviderError> {
         if let Some((key, call)) = &key
             && let Some(earlier) = self.keys.get(*key)
             && self.now.saturating_sub(earlier.used) < KEY_LIFETIME
         {
-            if earlier.call != *call {
-                return Err(ProviderError::IdempotencyConflict);
-            }
-            let made = earlier.made.clone();
-            return find(table(self), &made).cloned();
+            let answer = earlier.answer.downcast_ref::<Result<T, ProviderError>>();
+            let answer = answer.filter(|_| earlier.call == *call).cloned();
+            return answer.unwrap_or(Err(ProviderError::IdempotencyConflict));
         }
-        let refuse = take(&mut self.refuse_next);
-        let (made, object) = self.store(table, prefix, |state, id| {
-            if refuse {
-                return refused("the test refuses this call");
-            }
-            make(state, id)
-        })?;
-        if let Some((key, call)) = key {
-            let used = self.now;
-            let key = key.to_owned();
-            self.keys.insert(key, UsedKey { call, made, used });
+        let fault = self.fault.take();
+        let made = match fault {
+            None | Some(Fault::AnswerLost | Fault::ErrorAfterEffect) => make(self),
+            Some(Fault::Refused) => refused("the test refuses this call"),
+            Some(Fault::ErrorWithoutEffect | Fault::NotBegun) => server_error(),
+        };
+        let kept = match fault {
+            Some(Fault::ErrorAfterEffect) => server_error(),
+            _ => made,
+        };
+        if let Some((key, call)) = key
+            && fault != Some(Fault::NotBegun)
+        {
+            let used = UsedKey {
+                call,
+                answer: Box::new(kept.clone()),
+                used: self.now,
+            };
+            self.keys.insert(key.to_owned(), used);
         }
-        if take(&mut self.timeout_after_effect) {
-            return Err(ProviderError::Transient("timed out".to_owned()));
+        match fault {
+            Some(Fault::AnswerLost) => server_error(),
+            _ => kept,
         }
-        Ok(object)
     }
 
-    /// What a charge has left to transfer: its amount, less its fee, less
-    /// what was transferred and not reversed, less what was refunded.
-    /// Refused while the fee is not settled.
+    /// What transfers can still draw from a charge: its amount, less what
+    /// was transferred and not reversed, less a refund that did not fail. The
+    /// fee does
+    /// not count here: it lowers the platform's balance. Refused while the
+    /// fee is not settled.
     fn left(&self, charge: &Charge) -> Result<u64, ProviderError> {
-        let Some(settled) = &charge.settled else {
+        if charge.settled.is_none() {
             return refused("the fee of the charge is not settled");
-        };
+        }
         let transfers = self.transfers.iter().map(|s| &s.object);
         let refunds = self.refunds.iter().map(|s| &s.object);
         let transferred = transfers
-            .filter(|t| t.source_transaction == charge.id && !self.is_reversed(&t.id))
+            .filter(|t| t.source_transaction == charge.id && t.reversal.is_none())
             .map(|t| t.amount);
-        let refunded = refunds.filter(|r| r.charge_id == charge.id);
+        let refunded = refunds.filter(|r| refunds_charge(r, &charge.id));
         let gone = transferred.chain(refunded.map(|r| r.amount));
-        Ok(gone
-            .chain([settled.fee])
-            .fold(charge.amount.amount(), |left, gone| {
-                left.saturating_sub(gone.amount())
-            }))
-    }
-
-    /// A reversal always takes back the whole transfer.
-    fn is_reversed(&self, transfer: &TransferId) -> bool {
-        let mut reversals = self.reversals.iter();
-        reversals.any(|s| s.object.transfer_id == *transfer)
+        Ok(gone.fold(charge.amount.amount(), |left, gone| {
+            left.saturating_sub(gone.amount())
+        }))
     }
 
     fn refuse_disputed(&self, charge: &ChargeId) -> Result<(), ProviderError> {
         let mut disputes = self.disputes.iter().map(|s| &s.object);
-        if disputes.any(|d| d.charge_id == *charge && d.status != DisputeStatus::Won) {
+        if disputes.any(|d| d.charge_id == *charge && holds_money(&d.status)) {
             return refused("the charge has an open or lost dispute");
         }
         Ok(())
+    }
+
+    fn refuse_disabled(&self, account: &ConnectedAccountId) -> Result<(), ProviderError> {
+        if find(&self.accounts, account.as_str())?.status != AccountStatus::Enabled {
+            return refused("the account is not enabled");
+        }
+        Ok(())
+    }
+}
+
+/// Whether a dispute in this status keeps the charge from being refunded or
+/// transferred.
+fn holds_money(status: &DisputeStatus) -> bool {
+    match status {
+        DisputeStatus::Open | DisputeStatus::Lost | DisputeStatus::Unknown(_) => true,
+        DisputeStatus::Inquiry | DisputeStatus::InquiryClosed | DisputeStatus::Won => false,
     }
 }
 
@@ -228,23 +335,23 @@ impl InMemoryProvider {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Sets the clock to `now` (Unix seconds).
+    /// Sets the clock to `now` (Unix seconds), which expires the open
+    /// Checkout sessions whose time is up.
     pub fn set_time(&self, now: i64) {
-        self.state().now = now;
+        let mut state = self.state();
+        state.now = now;
+        for session in state.sessions.iter_mut().map(|s| &mut s.object) {
+            let open = matches!(session.checkout.state, CheckoutState::Open { .. });
+            if open && session.params.expires_at <= now {
+                session.checkout.state = CheckoutState::Expired;
+            }
+        }
     }
 
-    /// Refuses the next call that would change state. The call has no
-    /// effect and leaves its idempotency key free. A repeat that only
+    /// Fails the next call that would change state. A repeat that only
     /// answers an earlier result does not count.
-    pub fn refuse_next(&self) {
-        self.state().refuse_next = true;
-    }
-
-    /// Lets the next call that changes state take effect and answer
-    /// [`ProviderError::Transient`]. A refused call, and a repeat that only
-    /// answers an earlier result, do not count.
-    pub fn timeout_after_effect(&self) {
-        self.state().timeout_after_effect = true;
+    pub fn fail_next(&self, fault: Fault) {
+        self.state().fault = Some(fault);
     }
 
     /// Sets the status of a connected account.
@@ -253,35 +360,59 @@ impl InMemoryProvider {
         id: &ConnectedAccountId,
         status: AccountStatus,
     ) -> Result<(), ProviderError> {
-        find_mut(&mut self.state().accounts, id.as_str())?.status = status;
+        let mut state = self.state();
+        find_mut(&mut state.accounts, id.as_str())?.status = status;
         Ok(())
     }
 
-    /// Completes an open checkout as paid, which creates its charge. The
-    /// charge has no fee until [`settle_charge`](Self::settle_charge).
+    /// Moves the platform's balance for a reason of its own: a top-up, a fee
+    /// that belongs to no charge, a reserve or a negative balance.
+    pub fn move_balance(&self, kind: BalanceTransactionKind, amount: i64, currency: Currency) {
+        self.state()
+            .book(&Platform, kind, (amount, 0), currency, None);
+    }
+
+    /// Completes an open checkout with a payment method that settles later:
+    /// it has no charge until [`complete_checkout`](Self::complete_checkout).
+    pub fn leave_checkout_unpaid(&self, id: &CheckoutId) -> Result<(), ProviderError> {
+        let mut state = self.state();
+        let checkout = &mut find_mut(&mut state.sessions, id.as_str())?.checkout;
+        end_open(checkout, CheckoutState::Unpaid).map(|_| ())
+    }
+
+    /// Completes an open or unpaid checkout as paid, which creates its
+    /// charge. The charge has no fee and is not on the balance until
+    /// [`settle_charge`](Self::settle_charge).
     pub fn complete_checkout(&self, id: &CheckoutId) -> Result<ChargeId, ProviderError> {
         let mut state = self.state();
-        let amount = close_session(&mut state, id)?;
-        let (_, charge) = state.store(
+        let session = find(&state.sessions, id.as_str())?.clone();
+        match session.checkout.state {
+            CheckoutState::Open { .. } | CheckoutState::Unpaid => {}
+            CheckoutState::Paid { .. } | CheckoutState::Expired => {
+                return refused("the checkout has ended");
+            }
+        }
+        let charge = state.store(
             |s| &mut s.charges,
             "ch",
-            |_, charge| {
-                Ok(Charge {
-                    id: ChargeId::new(charge),
-                    amount,
-                    settled: None,
-                    checkout_id: Some(id.clone()),
-                })
+            |id| Charge {
+                id: ChargeId::new(id),
+                amount: session.params.amount,
+                settled: None,
+                transfer_group: Some(session.params.transfer_group),
             },
-        )?;
+        );
+        find_mut(&mut state.sessions, id.as_str())?.checkout.state = CheckoutState::Paid {
+            charge_id: charge.id.clone(),
+        };
         Ok(charge.id)
     }
 
-    /// Settles a charge with the provider's `fee`.
+    /// Settles a charge with the provider's `fee`: the rest is on the
+    /// platform's balance and available at once.
     pub fn settle_charge(&self, id: &ChargeId, fee: Money) -> Result<(), ProviderError> {
         let mut state = self.state();
-        let balance_transaction_id = BalanceTransactionId::new(state.next_id("txn"));
-        let charge = find_mut(&mut state.charges, id.as_str())?;
+        let charge = find(&state.charges, id.as_str())?;
         refuse_other_currency(fee, charge.amount)?;
         if fee.amount() > charge.amount.amount() {
             return refused("the fee is above the charge");
@@ -289,64 +420,156 @@ impl InMemoryProvider {
         if charge.settled.is_some() {
             return refused("the charge is settled");
         }
-        charge.settled = Some(SettledCharge {
+        let moved = (minor(charge.amount)?, minor(fee)?);
+        let kind = BalanceTransactionKind::Charge;
+        let booked = state.book(&Platform, kind, moved, fee.currency(), Some(id.as_str()));
+        find_mut(&mut state.charges, id.as_str())?.settled = Some(SettledCharge {
             fee,
-            balance_transaction_id,
+            balance_transaction_id: booked.id,
         });
         Ok(())
     }
 
-    /// Fails an open checkout: it creates no charge.
-    pub fn fail_checkout(&self, id: &CheckoutId) -> Result<(), ProviderError> {
-        close_session(&mut self.state(), id).map(|_| ())
+    /// Moves a refund to `status`. A waiting one succeeds once the balance
+    /// covers it, or fails and gives nothing back. One that succeeded can
+    /// fail, which puts the money back on the balance.
+    pub fn move_refund(&self, id: &RefundId, status: RefundStatus) -> Result<(), ProviderError> {
+        use RefundStatus::{Failed, Pending, Succeeded};
+        let mut state = self.state();
+        let mut refund = find(&state.refunds, id.as_str())?.clone();
+        match (refund.status, status) {
+            (Pending, Succeeded) => {
+                let taken = state.take_refund(id.as_str(), refund.amount)?;
+                refund.balance_transaction_id = Some(taken);
+            }
+            (Pending, Failed) => {}
+            (Succeeded, Failed) => {
+                let back = (minor(refund.amount)?, 0);
+                let kind = BalanceTransactionKind::Refund;
+                state.book(
+                    &Platform,
+                    kind,
+                    back,
+                    refund.amount.currency(),
+                    Some(id.as_str()),
+                );
+            }
+            (_, Pending) | (Succeeded, Succeeded) | (Failed, Succeeded | Failed) => {
+                return refused("a refund does not move this way");
+            }
+        }
+        refund.status = status;
+        *find_mut(&mut state.refunds, id.as_str())? = refund;
+        Ok(())
     }
 
-    /// Opens a dispute over the whole charge. The provider's `fee` comes on
-    /// top, so it can be above the charge.
-    pub fn open_dispute(&self, charge: &ChargeId, fee: Money) -> Result<DisputeId, ProviderError> {
+    /// Opens an inquiry over `amount`, in minor units of the charge's
+    /// currency. It moves no money.
+    pub fn open_inquiry(&self, charge: &ChargeId, amount: u64) -> Result<DisputeId, ProviderError> {
         let mut state = self.state();
-        let (_, dispute) = state.store(
+        let currency = find(&state.charges, charge.as_str())?.amount.currency();
+        let dispute = state.store(
             |s| &mut s.disputes,
             "dp",
-            |s, id| {
-                let amount = find(&s.charges, charge.as_str())?.amount;
-                refuse_other_currency(fee, amount)?;
-                Ok(Dispute {
-                    id: DisputeId::new(id),
-                    charge_id: charge.clone(),
-                    amount,
-                    fee,
-                    status: DisputeStatus::Open,
-                })
+            |id| Dispute {
+                id: DisputeId::new(id),
+                charge_id: charge.clone(),
+                amount: Money::new(amount, currency),
+                status: DisputeStatus::Inquiry,
+                balance_transactions: Vec::new(),
             },
-        )?;
+        );
         Ok(dispute.id)
     }
 
-    /// Ends an open dispute as `Won` or `Lost`.
+    /// Turns an inquiry into a dispute: the platform's balance loses the
+    /// disputed amount and `fee`, in minor units, even below zero.
+    pub fn escalate_inquiry(&self, id: &DisputeId, fee: i64) -> Result<(), ProviderError> {
+        self.move_dispute(id, |dispute| {
+            if dispute.status != DisputeStatus::Inquiry {
+                return refused("the dispute is not an inquiry");
+            }
+            dispute.status = DisputeStatus::Open;
+            Ok(Some((minor(dispute.amount)?.saturating_neg(), fee)))
+        })
+    }
+
+    /// Opens a dispute without an inquiry before it.
+    pub fn open_dispute(
+        &self,
+        charge: &ChargeId,
+        amount: u64,
+        fee: i64,
+    ) -> Result<DisputeId, ProviderError> {
+        let id = self.open_inquiry(charge, amount)?;
+        self.escalate_inquiry(&id, fee)?;
+        Ok(id)
+    }
+
+    /// Ends an inquiry or a dispute, or puts it into a status the hub does
+    /// not know. `Won`, which a lost dispute can still become, gives the
+    /// disputed amount back and no fee.
     pub fn end_dispute(&self, id: &DisputeId, end: DisputeStatus) -> Result<(), ProviderError> {
+        use DisputeStatus::{Inquiry, InquiryClosed, Lost, Open, Unknown, Won};
+        self.move_dispute(id, |dispute| {
+            let moved = match (&dispute.status, &end) {
+                (Open | Lost, Won) => Some((minor(dispute.amount)?, 0)),
+                (Inquiry, InquiryClosed)
+                | (Open, Lost)
+                | (Inquiry | Open | Lost | Unknown(_), Unknown(_)) => None,
+                _ => {
+                    return refused("a dispute does not move this way");
+                }
+            };
+            dispute.status = end;
+            Ok(moved)
+        })
+    }
+
+    /// Changes a dispute and books the amount and the fee that `change`
+    /// answers, if any.
+    fn move_dispute(
+        &self,
+        id: &DisputeId,
+        change: impl FnOnce(&mut Dispute) -> Result<Option<(i64, i64)>, ProviderError>,
+    ) -> Result<(), ProviderError> {
         let mut state = self.state();
-        let dispute = find_mut(&mut state.disputes, id.as_str())?;
-        if dispute.status != DisputeStatus::Open || end == DisputeStatus::Open {
-            return refused("a dispute does not move this way");
+        let mut dispute = find(&state.disputes, id.as_str())?.clone();
+        if let Some(moved) = change(&mut dispute)? {
+            let kind = BalanceTransactionKind::Dispute;
+            let booked = state.book(
+                &Platform,
+                kind,
+                moved,
+                dispute.amount.currency(),
+                Some(id.as_str()),
+            );
+            dispute.balance_transactions.push(booked);
         }
-        dispute.status = end;
+        *find_mut(&mut state.disputes, id.as_str())? = dispute;
         Ok(())
     }
 
     /// Moves a payout to `status`: the bank pays it in transit, or returns
-    /// it in transit or after it was paid.
+    /// it in transit or after it was paid, which puts the money back on the
+    /// balance.
     pub fn move_payout(&self, id: &PayoutId, status: PayoutStatus) -> Result<(), ProviderError> {
         use PayoutStatus::{Failed, InTransit, Paid};
         let mut state = self.state();
-        let payout = find_mut(&mut state.payouts, id.as_str())?;
+        let (owner, payout) = find(&state.payouts, id.as_str())?.clone();
         if !matches!(
             (payout.status, status),
             (InTransit, Paid) | (InTransit | Paid, Failed)
         ) {
             return refused("a payout does not move this way");
         }
-        payout.status = status;
+        if status == Failed {
+            let back = (minor(payout.amount)?, 0);
+            let kind = BalanceTransactionKind::Payout;
+            let currency = payout.amount.currency();
+            state.book(&owner, kind, back, currency, Some(id.as_str()));
+        }
+        find_mut(&mut state.payouts, id.as_str())?.1.status = status;
         Ok(())
     }
 
@@ -365,13 +588,18 @@ impl InMemoryProvider {
     }
 }
 
-/// Ends an open Checkout session and answers its amount.
-fn close_session(state: &mut State, id: &CheckoutId) -> Result<Money, ProviderError> {
-    let session = find_mut(&mut state.sessions, id.as_str())?;
-    if !take(&mut session.open) {
-        return refused("the checkout has ended");
+/// Whether `refund` gives the charge back, now or once the balance covers it.
+fn refunds_charge(refund: &Refund, charge: &ChargeId) -> bool {
+    refund.charge_id == *charge && refund.status != RefundStatus::Failed
+}
+
+/// Ends an open Checkout session as `end`.
+fn end_open(checkout: &mut Checkout, end: CheckoutState) -> Result<Checkout, ProviderError> {
+    if !matches!(checkout.state, CheckoutState::Open { .. }) {
+        return refused("the checkout is not open");
     }
-    Ok(session.amount)
+    checkout.state = end;
+    Ok(checkout.clone())
 }
 
 impl PaymentProvider for InMemoryProvider {
@@ -382,17 +610,16 @@ impl PaymentProvider for InMemoryProvider {
     ) -> ProviderFuture<'a, ConnectedAccountId> {
         Box::pin(async move {
             let key = (idempotency_key, format!("account {country:?}"));
-            let account = self.state().change(
-                Some(key),
-                |s| &mut s.accounts,
-                "acct",
-                |_, id| {
-                    Ok(ConnectedAccount {
+            let account = self.state().change(Some(key), |s| {
+                Ok(s.store(
+                    |s| &mut s.accounts,
+                    "acct",
+                    |id| ConnectedAccount {
                         id: ConnectedAccountId::new(id),
                         status: AccountStatus::Pending,
-                    })
-                },
-            )?;
+                    },
+                ))
+            })?;
             Ok(account.id)
         })
     }
@@ -418,32 +645,48 @@ impl PaymentProvider for InMemoryProvider {
 
     fn create_checkout<'a>(&'a self, params: &'a CreateCheckout) -> ProviderFuture<'a, Checkout> {
         Box::pin(async move {
-            let session = self.state().change(
-                None,
-                |s| &mut s.sessions,
-                "cs",
-                |_, id| {
-                    refuse_zero(params.amount)?;
-                    Ok(Session {
+            let session = self.state().change(None, |s| {
+                refuse_zero(params.amount)?;
+                let lifetime = params.expires_at.saturating_sub(s.now);
+                if !CHECKOUT_LIFETIME.contains(&lifetime) {
+                    return refused("the expiry is not 30 minutes to 24 hours away");
+                }
+                Ok(s.store(
+                    |s| &mut s.sessions,
+                    "cs",
+                    |id| Session {
                         checkout: Checkout {
-                            url: format!("https://checkout.example.com/{id}"),
+                            state: CheckoutState::Open {
+                                url: format!("https://checkout.example.com/{id}"),
+                            },
                             id: CheckoutId::new(id),
                         },
-                        amount: params.amount,
-                        open: true,
-                    })
-                },
-            )?;
+                        params: params.clone(),
+                    },
+                ))
+            })?;
             Ok(session.checkout)
+        })
+    }
+
+    fn read_checkout<'a>(&'a self, id: &'a CheckoutId) -> ProviderFuture<'a, Checkout> {
+        Box::pin(async move {
+            let state = self.state();
+            Ok(find(&state.sessions, id.as_str())?.checkout.clone())
+        })
+    }
+
+    fn expire_checkout<'a>(&'a self, id: &'a CheckoutId) -> ProviderFuture<'a, Checkout> {
+        Box::pin(async move {
+            self.state().change(None, |s| {
+                let session = find_mut(&mut s.sessions, id.as_str())?;
+                end_open(&mut session.checkout, CheckoutState::Expired)
+            })
         })
     }
 
     fn read_charge<'a>(&'a self, id: &'a ChargeId) -> ProviderFuture<'a, Charge> {
         Box::pin(async move { find(&self.state().charges, id.as_str()).cloned() })
-    }
-
-    fn list_charges<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Charge>> {
-        Box::pin(async move { Ok(since(&self.state().charges, created_after)) })
     }
 
     fn create_transfer<'a>(&'a self, params: &'a CreateTransfer) -> ProviderFuture<'a, Transfer> {
@@ -452,32 +695,41 @@ impl PaymentProvider for InMemoryProvider {
                 params.idempotency_key.as_str(),
                 format!("transfer {params:?}"),
             );
-            self.state().change(
-                Some(key),
-                |s| &mut s.transfers,
-                "tr",
-                |s, id| {
-                    refuse_zero(params.amount)?;
-                    let charge = find(&s.charges, params.source_transaction.as_str())?;
-                    refuse_other_currency(params.amount, charge.amount)?;
-                    s.refuse_disputed(&charge.id)?;
-                    let account = find(&s.accounts, params.destination.as_str())?;
-                    if account.status != AccountStatus::Enabled {
-                        return refused("the account cannot receive");
-                    }
-                    if params.amount.amount() > s.left(charge)? {
-                        return refused("the charge has less left");
-                    }
-                    Ok(Transfer {
+            self.state().change(Some(key), |s| {
+                refuse_zero(params.amount)?;
+                let charge = find(&s.charges, params.source_transaction.as_str())?;
+                refuse_other_currency(params.amount, charge.amount)?;
+                s.refuse_disputed(&charge.id)?;
+                s.refuse_disabled(&params.destination)?;
+                if params.amount.amount() > s.left(charge)? {
+                    return refused("the charge has less left");
+                }
+                // The charge's group wins over the caller's.
+                let group = charge.transfer_group.as_ref();
+                let transfer_group = group.unwrap_or(&params.transfer_group).clone();
+                let sent = s.covered(&Platform, params.amount)?.saturating_neg();
+                let transfer = s.store(
+                    |s| &mut s.transfers,
+                    "tr",
+                    |id| Transfer {
                         id: TransferId::new(id),
                         amount: params.amount,
                         destination: params.destination.clone(),
                         source_transaction: params.source_transaction.clone(),
-                        transfer_group: params.transfer_group.clone(),
+                        transfer_group,
                         metadata: params.metadata.clone(),
-                    })
-                },
-            )
+                        reversal: None,
+                    },
+                );
+                let kind = BalanceTransactionKind::Transfer;
+                let currency = params.amount.currency();
+                let source = Some(transfer.id.as_str());
+                let to = Connected(params.destination.clone());
+                let received = (sent.saturating_neg(), 0);
+                s.book(&Platform, kind.clone(), (sent, 0), currency, source);
+                s.book(&to, kind, received, currency, source);
+                Ok(transfer)
+            })
         })
     }
 
@@ -496,30 +748,29 @@ impl PaymentProvider for InMemoryProvider {
     ) -> ProviderFuture<'a, TransferReversal> {
         Box::pin(async move {
             let key = (idempotency_key, format!("reversal {transfer_id:?}"));
-            self.state().change(
-                Some(key),
-                |s| &mut s.reversals,
-                "trr",
-                |s, id| {
-                    let transfer = find(&s.transfers, transfer_id.as_str())?;
-                    if s.is_reversed(transfer_id) {
-                        return refused("the transfer is reversed");
-                    }
-                    Ok(TransferReversal {
-                        id: TransferReversalId::new(id),
-                        transfer_id: transfer_id.clone(),
-                        amount: transfer.amount,
-                    })
-                },
-            )
+            self.state().change(Some(key), |s| {
+                let transfer = find(&s.transfers, transfer_id.as_str())?.clone();
+                if transfer.reversal.is_some() {
+                    return refused("the transfer is reversed");
+                }
+                let from = Connected(transfer.destination);
+                let back = s.covered(&from, transfer.amount)?;
+                let reversal = TransferReversal {
+                    id: TransferReversalId::new(s.next_id("trr")),
+                    transfer_id: transfer_id.clone(),
+                    amount: transfer.amount,
+                };
+                let kind = BalanceTransactionKind::TransferReversal;
+                let currency = transfer.amount.currency();
+                let source = Some(reversal.id.as_str());
+                let taken = (back.saturating_neg(), 0);
+                s.book(&from, kind.clone(), taken, currency, source);
+                s.book(&Platform, kind, (back, 0), currency, source);
+                let reversed = find_mut(&mut s.transfers, transfer_id.as_str())?;
+                reversed.reversal = Some(reversal.clone());
+                Ok(reversal)
+            })
         })
-    }
-
-    fn list_transfer_reversals<'a>(
-        &'a self,
-        created_after: i64,
-    ) -> ProviderFuture<'a, Vec<TransferReversal>> {
-        Box::pin(async move { Ok(since(&self.state().reversals, created_after)) })
     }
 
     fn create_refund<'a>(
@@ -529,24 +780,39 @@ impl PaymentProvider for InMemoryProvider {
     ) -> ProviderFuture<'a, Refund> {
         Box::pin(async move {
             let key = (idempotency_key, format!("refund {charge_id:?}"));
-            self.state().change(
-                Some(key),
-                |s| &mut s.refunds,
-                "re",
-                |s, id| {
-                    let charge = find(&s.charges, charge_id.as_str())?;
-                    s.refuse_disputed(charge_id)?;
-                    if s.refunds.iter().any(|r| r.object.charge_id == *charge_id) {
-                        return refused("the charge is refunded");
-                    }
-                    Ok(Refund {
+            self.state().change(Some(key), |s| {
+                let amount = find(&s.charges, charge_id.as_str())?.amount;
+                s.refuse_disputed(charge_id)?;
+                if s.refunds
+                    .iter()
+                    .any(|r| refunds_charge(&r.object, charge_id))
+                {
+                    return refused("the charge is refunded");
+                }
+                let mut refund = s.store(
+                    |s| &mut s.refunds,
+                    "re",
+                    |id| Refund {
                         id: RefundId::new(id),
                         charge_id: charge_id.clone(),
-                        amount: charge.amount,
-                    })
-                },
-            )
+                        amount,
+                        status: RefundStatus::Pending,
+                        balance_transaction_id: None,
+                    },
+                );
+                // A refund the balance does not cover waits.
+                if let Ok(taken) = s.take_refund(refund.id.as_str(), amount) {
+                    refund.status = RefundStatus::Succeeded;
+                    refund.balance_transaction_id = Some(taken);
+                    *find_mut(&mut s.refunds, refund.id.as_str())? = refund.clone();
+                }
+                Ok(refund)
+            })
         })
+    }
+
+    fn read_refund<'a>(&'a self, id: &'a RefundId) -> ProviderFuture<'a, Refund> {
+        Box::pin(async move { find(&self.state().refunds, id.as_str()).cloned() })
     }
 
     fn list_refunds<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Refund>> {
@@ -561,31 +827,77 @@ impl PaymentProvider for InMemoryProvider {
         Box::pin(async move { Ok(since(&self.state().disputes, created_after)) })
     }
 
-    fn create_platform_payout<'a>(
+    fn read_available_balance<'a>(
         &'a self,
+        owner: &'a BalanceOwner,
+        currency: Currency,
+    ) -> ProviderFuture<'a, i64> {
+        Box::pin(async move { Ok(self.state().available(owner, currency)) })
+    }
+
+    fn list_balance_transactions<'a>(
+        &'a self,
+        created_after: i64,
+    ) -> ProviderFuture<'a, Vec<BalanceTransaction>> {
+        Box::pin(async move {
+            let moved = since(&self.state().balances, created_after);
+            Ok(owned_by(moved, &Platform))
+        })
+    }
+
+    fn create_payout<'a>(
+        &'a self,
+        owner: &'a BalanceOwner,
         amount: &'a Money,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, Payout> {
         Box::pin(async move {
-            let key = (idempotency_key, format!("payout {amount:?}"));
-            self.state().change(
-                Some(key),
-                |s| &mut s.payouts,
-                "po",
-                |_, id| {
-                    refuse_zero(*amount)?;
-                    Ok(Payout {
-                        id: PayoutId::new(id),
-                        amount: *amount,
-                        status: PayoutStatus::InTransit,
-                    })
-                },
-            )
+            let key = (idempotency_key, format!("payout {owner:?} {amount:?}"));
+            self.state().change(Some(key), |s| {
+                refuse_zero(*amount)?;
+                if let Connected(account) = owner {
+                    s.refuse_disabled(account)?;
+                }
+                let sent = s.covered(owner, *amount)?.saturating_neg();
+                let (_, payout) = s.store(
+                    |s| &mut s.payouts,
+                    "po",
+                    |id| {
+                        let payout = Payout {
+                            id: PayoutId::new(id),
+                            amount: *amount,
+                            status: PayoutStatus::InTransit,
+                        };
+                        (owner.clone(), payout)
+                    },
+                );
+                let kind = BalanceTransactionKind::Payout;
+                let source = Some(payout.id.as_str());
+                s.book(owner, kind, (sent, 0), amount.currency(), source);
+                Ok(payout)
+            })
         })
     }
 
-    fn list_platform_payouts<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Payout>> {
-        Box::pin(async move { Ok(since(&self.state().payouts, created_after)) })
+    fn read_payout<'a>(
+        &'a self,
+        owner: &'a BalanceOwner,
+        id: &'a PayoutId,
+    ) -> ProviderFuture<'a, Payout> {
+        Box::pin(async move {
+            let (whose, payout) = find(&self.state().payouts, id.as_str())?.clone();
+            (whose == *owner)
+                .then_some(payout)
+                .ok_or(ProviderError::NotFound)
+        })
+    }
+
+    fn list_payouts<'a>(
+        &'a self,
+        owner: &'a BalanceOwner,
+        created_after: i64,
+    ) -> ProviderFuture<'a, Vec<Payout>> {
+        Box::pin(async move { Ok(owned_by(since(&self.state().payouts, created_after), owner)) })
     }
 
     fn verify_webhook<'a>(

@@ -2720,9 +2720,9 @@ export interface components {
             state: components["schemas"]["CaseCommentState"];
             /**
              * @description The comment's writer, the `author` of the case, 32 lowercase hex
-             *     digits.
+             *     digits, or null once the hub deleted that account.
              */
-            writer: string;
+            writer?: string | null;
         };
         /**
          * @description The key directory's answers a moderator needs to verify the comment,
@@ -3030,9 +3030,9 @@ export interface components {
         ContentRef: {
             /**
              * @description The account id of the post's author, or of the comment's writer, 32
-             *     lowercase hex digits.
+             *     lowercase hex digits, or null once the hub deleted that account.
              */
-            author: string;
+            author?: string | null;
             /** @description For a comment only: the comment id, 66 lowercase hex digits. */
             comment_id?: string | null;
             /** @description What kind of content. */

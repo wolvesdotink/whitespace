@@ -1,6 +1,6 @@
 # 0006: How money flows through the platform
 
-Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 3, traits in `ws-core` and a test double, which no module uses yet. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
+Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 3, traits in `ws-core` and a test double, which no module uses yet, with the calls and facts that step 4 needs. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
 
 ## Decision
 
@@ -49,13 +49,7 @@ Fees a recipient bore are not the platform's costs and never enter the cost ledg
 
 Rejected: placing the costs module's `CostSource` in `ws-core` and having payments implement it. It carries cost entries only, not revenue.
 
-**The provider trait** is documented in `crates/ws-core/README.md`, "Payment traits". This recheck found calls and facts it lacks; step 4 adds them before anything depends on the trait:
-
-- `CreateCheckout` carries the hub's payment id as `transfer_group` and an expiry, and an open session can be expired. Without the group on the charge, a transfer drawn from it can get a group of Stripe's own making, and section 2 could not find it again.
-- A refund has a status, since it can wait and fail, and can be read by its id. So can a payout.
-- A dispute can be an inquiry that moved no money, its amount can differ from the charge, it can carry a second fee, it can be appealed, and `Lost` can still become `Won`.
-- A list of the platform's balance transactions, for the reconciliation.
-- A refused call keeps its idempotency key at Stripe (section 12). The trait and the double say it frees the key.
+**The provider trait** is documented in `crates/ws-core/README.md`, "Payment traits", with what the double does and leaves out.
 
 Rejected: a trait with only single-object reads. Reconciliation needs lists.
 
@@ -82,7 +76,7 @@ Each entry carries a UUIDv7 id, a kind, the Stripe object it follows from, the t
 | Kinds | Object |
 |---|---|
 | `charge`, `commission`, `split` | The charge |
-| `fee`, `dispute_fee`, `provider_fee`, `negative_balance` | The balance transaction, since one dispute can carry two fees |
+| `fee`, `dispute_fee`, `provider_fee`, `negative_balance`, `top_up` | The balance transaction |
 | `transfer`, `reversal_failed` | The transfer |
 | `transfer_reversal` | The reversal |
 | `refund`, `refund_failed`, `refund_settled` | The refund |
@@ -93,7 +87,7 @@ Each entry carries a UUIDv7 id, a kind, the Stripe object it follows from, the t
 
 **One payment, one lock.** Every step below runs in one transaction under a lock of the payment. Stripe does not promise the order of events and can deliver one twice (docs.stripe.com/webhooks). So a webhook is only a hint: the handler reads the object from the provider and writes the entries that its current state asks for and the ledger lacks. The hub stores the event id in the same transaction.
 
-**When an entry is written.** When Stripe's balance moves, not when the story ends: a refund and a platform payout are entered when they are created, a dispute when its funds are withdrawn. A charge is entered once its fee is known, together with `fee` and `commission`; everything else about that payment waits for it.
+**When an entry is written.** When Stripe's balance moves, not when the story ends: a platform payout is entered when it is created, a dispute when its funds are withdrawn, and a refund when it names its balance transaction. A refund the balance does not cover waits without one and has taken nothing; if it fails then, no entry is written, the intent stays `held`, and staff see it, because the supporter still has nothing. A charge is entered once its fee is known, together with `fee` and `commission`; everything else about that payment waits for it.
 
 **Transfer intents.** The intent to transfer lives in a table with six states:
 
@@ -110,7 +104,7 @@ The worker picks a `scheduled` intent that is due and whose recipient can receiv
 
 - **No answer, or a server error.** The outcome is unknown. Within an hour the worker lists the transfers of the `transfer_group` (the list filters by it: docs.stripe.com/api/transfers/list) and looks for the intent's id. If the transfer exists, the intent is `confirmed`. If not, the worker calls again: under the same key while the first call may still be running, and under the next attempt's key once the list has shown for an hour that nothing was made.
 - **A refusal** makes the intent `failed` and raises `payments.transfer_failed` for staff. `Finance` sets it back to `scheduled` through the staff log, which raises the attempt: under the old key Stripe would repeat the old refusal for 24 hours.
-- **The platform's balance is too low.** `source_transaction` guarantees a transfer only while the charge has not settled. After seven days it draws on the available balance, which other payments' refunds and disputes lower. The hub raises an alert before the available balance falls below what it owes, and the owner tops it up.
+- **The platform's balance is too low.** `source_transaction` guarantees a transfer only while the charge has not settled. After seven days it draws on the available balance, which other payments' refunds and disputes lower. The hub raises an alert before the available balance falls below what it owes, and the owner tops it up: `top_up`, debit `provider_balance`, credit `platform_bank`.
 
 **What gives a charge back.** Two things do: a refund, and a lost dispute that debited the recipient. Each then writes `fee_retained` and `commission_reversal`, sets a `scheduled` or `held` intent to `cancelled`, and reverses a `confirmed` transfer. A `sent` intent is resolved first. A charge is given back once.
 
@@ -161,7 +155,7 @@ What `provider_balance` and Stripe then hold, with `payable` at zero:
 | The same, reversal refused | -29.00 | 20.55 and 8.45 |
 | Charge, dispute lost while `held` | -20.55 | 20.55 |
 
-Stripe keeps the fee of a refunded charge (docs.stripe.com/refunds), and the fee for a received dispute whatever its end. It may take a second fee when the platform answers a dispute, and returns that one on a win (docs.stripe.com/disputes/how-disputes-work): a second `dispute_fee` entry, and its reverse.
+Stripe keeps the fee of a refunded charge (docs.stripe.com/refunds), and the fee for a received dispute whatever its end. It may take a second fee when the platform answers a dispute, and returns that one on a win (docs.stripe.com/disputes/how-disputes-work); an appeal costs a fee that never comes back, and fees of the card network can follow about a month after the ruling (docs.stripe.com/disputes/arbitration). Stripe books these apart from the dispute, so the reconciliation finds them and enters each as `provider_fee`, tied to no payment.
 
 **Support to the platform.** `support_platform` stands in the place of `payable`, `fees_platform` bears the fee, and there is no commission and no transfer, so a refund or a lost dispute takes no fee, commission or transfer back. A charge of 10.00 leaves 9.45. A refund or a dispute debits `support_platform`, and a dispute won credits it. On a charge already refunded, a dispute and its win go to `losses`, as below.
 
@@ -174,7 +168,7 @@ Stripe keeps the fee of a refunded charge (docs.stripe.com/refunds), and the fee
 - **A refund that fails.** A card refund waits up to 45 days for balance, then fails; a bank can also return it. The money is back on the balance and the supporter has nothing: `refund_failed` debits `provider_balance` and credits `refunds_owed`, and staff see it. `Finance` pays another way and enters `refund_settled` (debit `refunds_owed`, credit `platform_bank`). While a dispute is open or lost, the supporter has the money from it: `refund_failed` then credits `losses` instead, and that dispute's win credits `refunds_owed`. A dispute won before the failure changes nothing. A dispute that comes after the failure debits `refunds_owed` while it is still owed, and its win credits it again; after `refund_settled` it debits `losses`. More than one dispute on a charge whose refund failed goes to `Finance`.
 - **A reversal that succeeds later.** The hub tries a refused reversal again each day for 90 days. A success debits `provider_balance` and credits `losses`, since `reversal_failed` already settled the recipient's account.
 - **A recipient's negative balance.** The platform answers for it (section 7). Stripe reserves the amount within the platform's balance, which changes no entry, and takes it after 180 days (docs.stripe.com/connect/account-balances): `negative_balance`, debit `losses`, credit `provider_balance`.
-- **Fees that belong to no charge.** Stripe Germany lists, for platforms that set their own prices, 2 euros per month for each account that was paid out, and 0.25 percent plus 0.10 per payout (stripe.com/de/connect/pricing). `provider_fee`: debit `fees_platform`, credit `provider_balance`. Who bears them is question 14 for the owner.
+- **Fees that belong to no charge.** Stripe Germany lists, for platforms that set their own prices, 2 euros per month for each account that was paid out, and 0.25 percent plus 0.10 per payout (stripe.com/de/connect/pricing). `provider_fee`: debit `fees_platform`, credit `provider_balance`. The platform bears them (question 14 for the owner).
 - **The platform's own payout.** `platform_payout` (debit `platform_bank`, credit `provider_balance`) when it is created, and the reverse when it fails, which can happen days after it was reported paid (docs.stripe.com/payouts).
 
 **Refunds are of the whole charge.** Rejected: partial refunds, which need a rule for the share of commission, fee and split.
@@ -190,7 +184,7 @@ Rejected: a handoff token that signs the browser in, a new bearer credential. Re
 **One-off support of 10 euros to a person:**
 
 1. The app sends a signed request with a payment id it made, the recipient, the amount, the visibility choice and the adult statement.
-2. The hub checks the request: the recipient can receive transfers now, is not the supporter, and the caps hold. Open sessions count towards the caps, or a person could open many and pay them all. The hub stores the payment, creates a Checkout session with the payment id as `transfer_group` and an expiry of 30 minutes, the shortest Stripe allows, and answers its address. A repeat with the same payment id answers the same session, so a lost answer never leads to two charges.
+2. The hub checks the request: the recipient can receive transfers now, is not the supporter, and the caps hold. Open sessions count towards the caps, or a person could open many and pay them all. The hub stores the payment, creates a Checkout session with the payment id as `transfer_group` and an expiry of a little over 30 minutes, the shortest Stripe allows, and answers its address. A repeat with the same payment id answers the same session, so a lost answer never leads to two charges.
 3. The person pays on Stripe's page (docs.stripe.com/payments/checkout).
 4. Stripe sends `checkout.session.completed`. The hub verifies the signature and reads the session. It goes on only when the session is paid: with a payment method that settles later, the event comes while it is unpaid (docs.stripe.com/checkout/fulfillment). Version 1 takes only methods that confirm at once: cards, and wallets that hold cards. Bank debits bring later failures, longer disputes and double refunds (docs.stripe.com/refunds).
 5. The hub reads the charge and the exact fee from its balance transaction, whose `fee` is in minor units (docs.stripe.com/api/balance_transactions/object), and writes `charge`, `fee` and `commission` and the intent for 8.45 with `due_at` seven days later, in one transaction. The fee can be missing at first; a job then reads it again.
@@ -279,6 +273,7 @@ The plan: "a payment is final, except after fraud or a technical error. A charge
 
 - The platform's own payouts are manual. A job pays out to its bank at most what the ledger says is the platform's (commission and support to it, less fees and losses), never more than the available balance less everything in `payable`, `split` and `refunds_owed`, and keeps back a reserve for disputes, a config value.
 - Stripe asks that funds be paid out within 90 days, so the job runs at least monthly.
+- A recipient's connected account is on manual payouts too. The hub pays it out in the month its balance reaches 25.00 euros, a config value, and otherwise before the 90 days end. A failed payout puts the money back on that account, and Stripe pays nothing more to its bank until the recipient has corrected the bank details, so the hub tells them.
 - Stripe's funds segregation would keep recipients' money apart. It is a private preview, available in Germany on request (docs.stripe.com/connect/funds-segregation).
 
 **Limits of version 1.** Stripe's fraud screening and strong customer authentication as it applies them (not verified: depends on the live account). No support to oneself. A cap per supporter per day and per recipient per day, as config values. A stolen device key can give up to the cap, cancel monthly support, approve a deliverable, change its own project's split and open its own account's Express Dashboard. It cannot touch another account's money. A stolen staff key with `Finance` can refund charges until it is revoked; the staff log shows it.
@@ -324,10 +319,10 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 
 | Step | Does | Needs | Waits for |
 |---|---|---|---|
-| 1 | `PaymentProvider` trait and the test double (built; section 1 lists what they lack) | Nothing | Nothing |
+| 1 | `PaymentProvider` trait and the test double (built) | Nothing | Nothing |
 | 2 | `CommissionRate` trait and a fixed rate of 10 percent (built) | Nothing | Nothing |
 | 3 | `PaymentCosts` trait (built) | Nothing | Nothing |
-| 4 | What section 1 lists for the trait and the double. The `payments` module: ledger, transfer intents, their rules and tests, with every order of events of section 2 | Steps 1, 2 | Nothing |
+| 4 | The `payments` module: ledger, transfer intents, their rules and tests, with every order of events of section 2 | Steps 1, 2 | Nothing |
 | 5 | Onboarding: create an account, read its state, the adult statement and the legal-notice prompt | Steps 1, 4 | Nothing |
 | 6 | The `PaymentCosts` implementation | Steps 3, 4 | Nothing |
 | 7 | The commission rate computed and stored in the costs module | Step 6 | Nothing |
@@ -351,7 +346,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 25 | Tax data per recipient, yearly download | Step 16 | Nothing |
 | 26 | The creator directory with audience bands (needs a trait of the social module for follow counts) | Step 5 | Nothing |
 
-**What step 17 must show**, because Stripe's pages leave it open: that a reversal can take a connected account below zero when the platform answers for negative balances (one page says a reversal needs enough balance or connected reserves); how a transfer behaves with `source_transaction` after the charge settled; which fees reach the platform's balance outside a charge; and whether the total `fee` is enough on interchange-plus pricing.
+**What step 17 must show**, because Stripe's pages leave it open: that a reversal can take a connected account below zero when the platform answers for negative balances (one page says a reversal needs enough balance or connected reserves); how a transfer behaves with `source_transaction` after the charge settled; which fees reach the platform's balance outside a charge; whether the total `fee` is enough on interchange-plus pricing; whether a reversed transfer frees its charge for a new one, which a late win needs; and whether Stripe refuses a transfer while a dispute is open.
 
 ## Questions for the lawyer
 
@@ -391,7 +386,7 @@ All before step 18.
 11. Decide whether the founders cover chargeback losses and dispute fees in the early months, or the commission rate carries them from the start.
 12. **Money for a recipient who can no longer receive it.** Stripe wants funds paid out within 90 days, and nothing here ends the wait. Recommended: the hub refunds the supporter 60 days after the charge, and tells both. Alternative: `Finance` decides each case by day 90.
 13. **A lost dispute below the charge.** Recommended: the hub takes the disputed amount from the recipient by a partial reversal, up to what was transferred; the rest is a loss; the commission stays. The trait's reversal then needs an amount. Alternative: `Finance` settles each case by hand, since version 1 sells nothing in parts and such disputes should be rare.
-14. **Stripe's fees per account and payout.** A recipient paid out in a month costs the platform about 2.10 euros plus 0.25 percent, more than the commission on 20 euros. The minimum of 2.00 covers the card fee, not this one. The plan passes processing fees through at cost but does not name these. Recommended: the hub pays a recipient out in the month their balance at Stripe reaches 25.00 euros, and otherwise before Stripe's 90 days end (docs.stripe.com/connect/manual-payouts), so a person with small support costs the fee at most every third month; the platform bears it and shows it on the cost page. Alternatives: monthly payouts to everyone, which cost the most; or the hub deducts the fee from the recipient's first transfer of a month, which takes a quarter of a single gift of 10 euros and more than all of a gift of 2.
+14. **Stripe's fees per account and payout.** Answered: the hub pays a recipient out in the month their balance at Stripe reaches 25.00 euros, and otherwise before Stripe's 90 days end (docs.stripe.com/connect/manual-payouts). A recipient paid out in a month costs the platform about 2.10 euros plus 0.25 percent, more than the commission on 20 euros, so a person with small support costs it at most every third month. The platform bears the fee and shows it on the cost page. Rejected: monthly payouts to everyone, which cost the most; and taking the fee from the recipient's first transfer of a month, a quarter of a single gift of 10 euros and more than all of a gift of 2.
 
 ## What this changes in the plan
 
