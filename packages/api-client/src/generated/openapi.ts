@@ -1090,8 +1090,8 @@ export interface paths {
          *     removed profile is shown to its owner alone, who shows another by saving
          *     one with another handle. A removal of content its author or the account
          *     deletion removed before, of a story that ended, or of a profile that says
-         *     other words than the case is about still decides the case, and answers `withheld` false: nothing is
-         *     withheld or delisted. Each decision writes an entry `case_decide` to the
+         *     other words than the case is about still decides the case, and answers
+         *     `withheld` false: nothing is withheld or delisted. Each decision writes an entry `case_decide` to the
          *     staff log, and one that delists the media of content it withheld a second
          *     entry, `media_delist`. The same moderator sending the same decision again
          *     gets the first, unchanged; any other decision of a closed case is refused.
@@ -1162,7 +1162,8 @@ export interface paths {
          * The open complaints. Requires `moderate`.
          * @description Each complaint not yet decided, oldest first: its id, the case whose
          *     decision it contests with what that names, and who lodged it, the author
-         *     or a reporter, never a reporter's account. Read its text in the case, which writes the staff log.
+         *     or a reporter, never a reporter's account. Read its text in the case,
+         *     which writes the staff log.
          *     Pass `cursor` from the last page for the next.
          */
         get: operations["list_complaints"];
@@ -1257,8 +1258,8 @@ export interface paths {
          *     others can see under it, a live story, or the profile of an account is
          *     illegal or breaks the guideline. A report of a profile is about the words
          *     it shows when the hub takes the report: once its owner changes them, a
-         *     report opens a case of its own. A report of illegal content is a notice of article 16 of the
-         *     Digital Services Act: it states good faith and, outside child sexual abuse
+         *     report opens a case of its own. A report of illegal content is a notice of
+         *     article 16 of the Digital Services Act: it states good faith and, outside child sexual abuse
          *     material, gives the reporter's name and email address. The report opens a
          *     case for the content, or joins its open case. The answer is the reporter's
          *     confirmation. Reporting the same content again while its case is open

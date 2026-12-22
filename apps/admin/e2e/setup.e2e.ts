@@ -602,7 +602,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await page.reload();
   await expect(heading(page, en["moderation.title"])).toBeVisible();
   const complaintLink = page.getByTestId(`complaint-${complaintId}`);
-  await expect(complaintLink).toHaveAccessibleName(/^From the author\. Received .+\.$/);
+  await expect(complaintLink).toHaveAccessibleName(/^From the post's author\. Received .+\.$/);
   await checkStep(page, "open complaints", shoot);
   await complaintLink.click();
   await expect(heading(page, en["case.title"])).toBeVisible();

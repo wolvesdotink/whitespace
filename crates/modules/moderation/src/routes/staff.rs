@@ -396,8 +396,8 @@ pub(super) async fn get_case_profile(
 /// removed profile is shown to its owner alone, who shows another by saving
 /// one with another handle. A removal of content its author or the account
 /// deletion removed before, of a story that ended, or of a profile that says
-/// other words than the case is about still decides the case, and answers `withheld` false: nothing is
-/// withheld or delisted. Each decision writes an entry `case_decide` to the
+/// other words than the case is about still decides the case, and answers
+/// `withheld` false: nothing is withheld or delisted. Each decision writes an entry `case_decide` to the
 /// staff log, and one that delists the media of content it withheld a second
 /// entry, `media_delist`. The same moderator sending the same decision again
 /// gets the first, unchanged; any other decision of a closed case is refused.
@@ -453,7 +453,8 @@ fn complaint_decision_view(decided: store::ComplaintDecided) -> ComplaintDecisio
 ///
 /// Each complaint not yet decided, oldest first: its id, the case whose
 /// decision it contests with what that names, and who lodged it, the author
-/// or a reporter, never a reporter's account. Read its text in the case, which writes the staff log.
+/// or a reporter, never a reporter's account. Read its text in the case,
+/// which writes the staff log.
 /// Pass `cursor` from the last page for the next.
 #[utoipa::path(
     get,

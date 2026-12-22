@@ -27,8 +27,8 @@ use crate::{Ground, Outcome, hex};
 /// others can see under it, a live story, or the profile of an account is
 /// illegal or breaks the guideline. A report of a profile is about the words
 /// it shows when the hub takes the report: once its owner changes them, a
-/// report opens a case of its own. A report of illegal content is a notice of article 16 of the
-/// Digital Services Act: it states good faith and, outside child sexual abuse
+/// report opens a case of its own. A report of illegal content is a notice of
+/// article 16 of the Digital Services Act: it states good faith and, outside child sexual abuse
 /// material, gives the reporter's name and email address. The report opens a
 /// case for the content, or joins its open case. The answer is the reporter's
 /// confirmation. Reporting the same content again while its case is open

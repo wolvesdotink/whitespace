@@ -182,9 +182,10 @@ pub(crate) async fn search(
     Ok((live, next))
 }
 
-/// The query of one batch, without withheld profiles: the profiles whose handle starts with `$1` and
-/// those whose name matches the tsquery `$2`, where an empty one matches
-/// none, after the place `$after`, in the order `$order`, at most `$3`.
+/// The query of one batch, without withheld profiles: the profiles whose
+/// handle starts with `$1` and those whose name matches the tsquery `$2`,
+/// where an empty one matches none, after the place `$after`, in the order
+/// `$order`, at most `$3`.
 macro_rules! search_sql {
     ($after:literal, $order:literal) => {
         concat!(

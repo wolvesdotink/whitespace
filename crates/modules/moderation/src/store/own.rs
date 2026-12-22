@@ -44,7 +44,8 @@ pub(crate) async fn statements(
     let (decided_at, case_id) = after.unzip();
     let rows = sqlx::query(
         "SELECT c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio,
-                d.case_id, d.outcome, d.ground, d.law, d.rule, d.explanation, d.started_by, d.automated, d.reach, d.ends_at,
+                d.case_id, d.outcome, d.ground, d.law, d.rule, d.explanation, d.started_by,
+                d.automated, d.reach, d.ends_at,
                 d.staff, d.decided_at, d.delist_media, d.withheld
          FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
          WHERE c.author = $1 AND (d.withheld OR c.started_by = 'appeal')

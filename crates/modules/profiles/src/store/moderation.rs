@@ -7,7 +7,7 @@ use ws_core::{HeldProfile, LookupError, LookupFuture, ProfileWords, PublishedPro
 use ws_protocol::AccountId;
 
 use super::{HOLD_SECS, Profile, load_profile, load_shown, lock_account, read_clock, to_db};
-use crate::clock::{Clock, SystemClock};
+use crate::clock::SystemClock;
 use crate::env::Env;
 use crate::error::Failure;
 
@@ -19,13 +19,8 @@ pub struct ProfileRecords {
 impl ProfileRecords {
     /// The profiles, reading the system time from the operating system.
     pub fn new() -> Self {
-        Self::with_clock(Arc::new(SystemClock))
-    }
-
-    /// The profiles, reading the system time from `clock`. For tests.
-    pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
         Self {
-            env: Env::new(clock),
+            env: Env::new(Arc::new(SystemClock)),
         }
     }
 }

@@ -266,8 +266,8 @@ async fn decide_complaint_once(
     let contested = Outcome::parse(row.try_get("outcome")?)
         .ok_or(Failure::Internal("a stored outcome is unknown"))?;
     let decided: bool = row.try_get("decided")?;
-    // The post id or the row of the comment, the story or the profile before the case and
-    // complaint rows, as a decision of a case takes it before the case row. A
+    // The post id or the row of the comment, the story or the profile before
+    // the case and complaint rows, as a decision of a case takes it before the case row. A
     // decision that does not commit lifts and withholds nothing. A decided
     // complaint goes straight to the complaint row, which answers the repeat
     // or refuses.

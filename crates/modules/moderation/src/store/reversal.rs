@@ -90,8 +90,8 @@ pub(super) async fn remove_on_reversal(
         }
         (None, _) => (false, None),
     };
-    // A comment, a story or a profile that is gone locks nothing in its withholding, so
-    // the contested case's row puts two reversals that remove on the same
+    // A comment, a story or a profile that is gone locks nothing in its
+    // withholding, so the contested case's row puts two reversals that remove on the same
     // decision one after the other. A post id locks whatever became of the
     // post, and a reversal that names no removal makes none.
     let locks_nothing = match content.named {
