@@ -1,4 +1,4 @@
-//! Key derivation with BLAKE3 in its key derivation mode.
+//! Key derivation and keyed hashing with BLAKE3.
 
 use zeroize::Zeroize;
 
@@ -39,9 +39,46 @@ pub fn derive_key(context: &'static str, parts: &[&[u8]]) -> SymmetricKey {
     key
 }
 
+/// BLAKE3 in its keyed mode over the concatenation of `parts`.
+///
+/// Whoever holds `key` can compute it, and nobody else can tell it from
+/// random bytes. Under a fresh key that is shown later it is a commitment to
+/// the parts (messaging section 12.2). Parts of varying length are not told
+/// apart, so a caller with more than one fixes their lengths.
+pub fn keyed_hash(key: &SymmetricKey, parts: &[&[u8]]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_keyed(key.export_bytes());
+    for part in parts {
+        hasher.update(part);
+    }
+    let hash = *hasher.finalize().as_bytes();
+    hasher.zeroize();
+    hash
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_keyed_hash_is_the_one_of_the_blake3_test_vectors() {
+        // `test_vectors.json` of the BLAKE3 repository: its key, and its
+        // input of `n` bytes that count from 0.
+        let key = SymmetricKey::from_random_bytes(b"whats the Elvish word for friend");
+        for (input, expected) in [
+            (
+                &[][..],
+                "92b2b75604ed3c761f9d6f62392c8a9227ad0ea3f09573e783f1498a4ed60d26",
+            ),
+            (
+                &[0],
+                "6d7878dfff2f485635d39013278ae14f1454b8c0a3a2d34bc1ab38228a80c95b",
+            ),
+        ] {
+            let found = crate::ContentHash::from_bytes(&keyed_hash(&key, &[input])).unwrap();
+            assert_eq!(found.to_hex(), expected, "{} bytes", input.len());
+        }
+        assert_eq!(keyed_hash(&key, &[b"a", b"b"]), keyed_hash(&key, &[b"ab"]));
+    }
 
     #[test]
     fn contexts_and_material_separate_keys() {
