@@ -1523,22 +1523,15 @@ const EXPLORE_LOCK_CLASS: i32 = 0x6578_706c;
 /// through `posts_by_published_at`. All candidates are returned; the
 /// caller orders by BLAKE3(seed, post id) and keeps the first
 /// [`EXPLORE_MAX_SAMPLE`].
-const EXPLORE_CANDIDATES_SQL: &str = "SELECT p.post_id, p.account, p.seq
+const EXPLORE_CANDIDATES_SQL: &str = "SELECT p.post_id, p.account, p.seq, p.published_at
      FROM (
-         SELECT q.post_id, q.account, q.seq,
+         SELECT q.post_id, q.account, q.seq, q.published_at,
                 ROW_NUMBER() OVER (PARTITION BY q.account ORDER BY q.seq DESC) AS rn
          FROM posts.posts q
          WHERE q.published_at >= $1 AND q.published_at < $2
              AND NOT q.deleted AND q.withheld_by IS NULL
      ) p
      WHERE p.rn <= $3";
-
-/// A light candidate row for the explore draw.
-struct CandidateRow {
-    post_id: ContentId,
-    account: AccountId,
-    seq: u64,
-}
 
 /// Draws the explore sample for the current period if it has not been
 /// drawn yet, and returns the period number. A request first checks the
@@ -1603,55 +1596,54 @@ pub(crate) async fn draw_explore(
     let period_start_db = text::time_to_db(period_start)?;
 
     // Read all light candidate rows from the window.
-    let selected: Vec<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(EXPLORE_CANDIDATES_SQL)
+    let selected: Vec<(Vec<u8>, Vec<u8>, i64, i64)> = sqlx::query_as(EXPLORE_CANDIDATES_SQL)
         .bind(window_start_db)
         .bind(period_start_db)
         .bind(i64::from(EXPLORE_POSTS_PER_ACCOUNT))
         .fetch_all(&mut *tx)
         .await?;
 
-    let candidates: Vec<CandidateRow> = selected
+    let posts: Vec<PostAttributes> = selected
         .into_iter()
-        .map(|(post_id, account, seq)| {
-            Ok(CandidateRow {
+        .map(|(post_id, account, seq, published_at)| {
+            Ok(PostAttributes {
                 post_id: text::post_id_from_db(&post_id)?,
                 account: text::account_from_db(&account)?,
+                published_at: UnixTime::from_secs(text::time_from_db(published_at)?),
                 seq: text::seq_from_db(seq)?,
             })
         })
         .collect::<Result<_, Failure>>()?;
 
-    // Filter deleted accounts.
-    let mut accounts: Vec<AccountId> = candidates.iter().map(|r| r.account).collect();
-    accounts.sort_unstable();
-    accounts.dedup();
-    let gone = standing.deleted(&mut tx, &accounts).await?;
-    let candidates: Vec<CandidateRow> = candidates
-        .into_iter()
-        .filter(|r| !gone.contains(&r.account))
-        .collect();
-
-    // Draw 32 random bytes from the OS. The seed is used once and
-    // dropped: it is not stored, logged or served.
+    // 32 random bytes from the operating system, used once and dropped:
+    // the seed is not stored, logged or served.
     let seed: [u8; 32] =
         ws_crypto::random_bytes().map_err(|_| Failure::Internal("the random source failed"))?;
-
-    // Order by the rule and keep the first EXPLORE_MAX_SAMPLE.
-    let attributes: Vec<PostAttributes> = candidates
-        .iter()
-        .map(|r| PostAttributes {
-            post_id: r.post_id,
-            account: r.account,
-            published_at: UnixTime::from_secs(0),
-            seq: r.seq,
-        })
-        .collect();
-    let mut ordered = Rule::ExploreSample.order(OrderingInput {
-        posts: attributes,
+    let ordered = Rule::ExploreSample.order(OrderingInput {
+        posts,
         follows: None,
         seed,
     });
-    ordered.truncate(usize::try_from(EXPLORE_MAX_SAMPLE).unwrap_or(usize::MAX));
+
+    // The first posts of the order whose account the hub did not delete.
+    // Asked for a sample's worth of posts at a time, so that a draw does
+    // not look up every account that posted in the window.
+    let most = usize::try_from(EXPLORE_MAX_SAMPLE).unwrap_or(usize::MAX);
+    let mut chosen: Vec<ContentId> = Vec::with_capacity(most);
+    for posts in ordered.chunks(most) {
+        let accounts: Vec<AccountId> = posts.iter().map(|post| post.account).collect();
+        let gone = standing.deleted(&mut tx, &accounts).await?;
+        chosen.extend(
+            posts
+                .iter()
+                .filter(|post| !gone.contains(&post.account))
+                .map(|post| post.post_id),
+        );
+        if chosen.len() >= most {
+            chosen.truncate(most);
+            break;
+        }
+    }
 
     hook!(env, ExploreChosen);
     // Mark the period as drawn.
@@ -1664,14 +1656,11 @@ pub(crate) async fn draw_explore(
     // now. Such a post is left out: the lock keeps the others until the
     // commit, and skipping a held row never waits for the erasure, which
     // locks its rows in another order.
-    if !ordered.is_empty() {
-        let positions: Vec<i32> = (0..ordered.len())
+    if !chosen.is_empty() {
+        let positions: Vec<i32> = (0..chosen.len())
             .map(|i| i32::try_from(i).unwrap_or(i32::MAX))
             .collect();
-        let post_ids: Vec<Vec<u8>> = ordered
-            .iter()
-            .map(|a| a.post_id.to_bytes().to_vec())
-            .collect();
+        let post_ids: Vec<Vec<u8>> = chosen.iter().map(|id| id.to_bytes().to_vec()).collect();
         sqlx::query(
             "INSERT INTO posts.explore_sample (period, position, post_id)
              SELECT $1, c.position, c.post_id

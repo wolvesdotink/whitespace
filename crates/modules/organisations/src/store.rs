@@ -800,16 +800,21 @@ pub(crate) async fn my_invitations(
         .fetch_all(&mut *tx)
         .await?;
         let ended = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
+        let mut inviters = Vec::new();
+        for (_, _, _, _, invited_by, _) in &rows {
+            if let Some(by) = invited_by {
+                inviters.push(AccountId::from_bytes(text::org_from_db(by)?));
+            }
+        }
+        let blocked = block_check
+            .blocked_among(&mut tx, caller, &inviters)
+            .await
+            .map_err(lookup_failure)?;
         for (inv_id, org_id, org_name, role, invited_by, created_at) in rows {
             let inv_id = text::org_from_db(&inv_id)?;
             before = Some((created_at, inv_id));
             let invited_by = invited_by.as_deref().map(text::org_from_db).transpose()?;
-            if let Some(inviter) = invited_by
-                && block_check
-                    .blocked_between(&mut tx, caller, &AccountId::from_bytes(inviter))
-                    .await
-                    .map_err(lookup_failure)?
-            {
+            if invited_by.is_some_and(|by| blocked.contains(&AccountId::from_bytes(by))) {
                 continue;
             }
             shown.push((

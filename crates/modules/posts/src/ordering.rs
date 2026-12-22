@@ -203,7 +203,7 @@ impl Rule {
                 posts.sort_by_key(|a| std::cmp::Reverse(a.seq));
             }
             Self::ExploreSample => {
-                posts.sort_by_key(|a| explore_key(&seed, &a.post_id));
+                posts.sort_by_cached_key(|a| explore_key(&seed, &a.post_id));
             }
         }
         posts

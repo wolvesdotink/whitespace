@@ -1152,6 +1152,30 @@ pub(crate) async fn search(
     })
 }
 
+/// One batch of a search in the order `handle`: `$1` the handle prefix,
+/// `$2` the tsquery of the name, `$3` the handle to start after, `$4` how
+/// many rows. It compares handles byte by byte (`~<~`, `~>~`), the order of
+/// the index `profiles_handle_pattern`: so one index seeks to a prefix and
+/// gives the order, whatever the database's collation is.
+pub(crate) const HANDLE_ORDER_SQL: &str = "(SELECT p.account, p.handle, p.display_name, p.bio,
+            p.created_at, p.updated_at
+     FROM profiles.profiles p
+     WHERE $1 <> '' AND p.handle ^@ $1
+         AND ($3::text IS NULL OR p.handle ~>~ $3)
+     ORDER BY p.handle USING ~<~
+     LIMIT $4)
+    UNION
+    (SELECT p.account, p.handle, p.display_name, p.bio,
+            p.created_at, p.updated_at
+     FROM profiles.profiles p
+     WHERE $2 <> ''
+         AND to_tsvector('simple', p.display_name) @@ $2::tsquery
+         AND ($3::text IS NULL OR p.handle ~>~ $3)
+     ORDER BY p.handle USING ~<~
+     LIMIT $4)
+    ORDER BY handle USING ~<~
+    LIMIT $4";
+
 /// Fetches one page of raw rows for a search, using a UNION of the
 /// handle-prefix branch and the display-name branch so each can use
 /// its own index. Planned per call so that the planner sees the actual
@@ -1209,33 +1233,14 @@ async fn fetch_search_page(
                 Some(SearchCursor::HandleAsc { handle }) => Some(handle.as_str().to_owned()),
                 _ => None,
             };
-            Ok(sqlx::query_as(
-                "(SELECT p.account, p.handle, p.display_name, p.bio, \
-                         p.created_at, p.updated_at \
-                  FROM profiles.profiles p \
-                  WHERE $1 <> '' AND p.handle ^@ $1 \
-                    AND ($3::text IS NULL OR p.handle > $3) \
-                  ORDER BY p.handle ASC \
-                  LIMIT $4) \
-                 UNION \
-                 (SELECT p.account, p.handle, p.display_name, p.bio, \
-                         p.created_at, p.updated_at \
-                  FROM profiles.profiles p \
-                  WHERE $2 <> '' \
-                    AND to_tsvector('simple', p.display_name) @@ $2::tsquery \
-                    AND ($3::text IS NULL OR p.handle > $3) \
-                  ORDER BY p.handle ASC \
-                  LIMIT $4) \
-                 ORDER BY handle ASC \
-                 LIMIT $4",
-            )
-            .bind(handle_prefix)
-            .bind(name_tsquery)
-            .bind(after_handle)
-            .bind(limit)
-            .persistent(false)
-            .fetch_all(&mut **conn)
-            .await?)
+            Ok(sqlx::query_as(HANDLE_ORDER_SQL)
+                .bind(handle_prefix)
+                .bind(name_tsquery)
+                .bind(after_handle)
+                .bind(limit)
+                .persistent(false)
+                .fetch_all(&mut **conn)
+                .await?)
         }
     }
 }

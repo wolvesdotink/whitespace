@@ -491,8 +491,9 @@ pub(crate) async fn follow(
     }
     // A blocked account cannot follow its blocker, and the blocker cannot
     // follow the account they blocked.
-    if block_exists(&mut tx, followee, follower).await?
-        || block_exists(&mut tx, follower, followee).await?
+    if !blocked_among(&mut tx, follower, std::slice::from_ref(followee))
+        .await?
+        .is_empty()
     {
         tx.rollback().await?;
         return Err(Failure::refuse(
@@ -838,14 +839,24 @@ async fn block_exists(
     .await?)
 }
 
-/// Whether a block stands between `a` and `b` in either direction.
-/// Locks nothing.
-pub(crate) async fn blocked_between(
+/// The accounts of `others` that `account` blocks or that block
+/// `account`. Locks nothing.
+pub(crate) async fn blocked_among(
     conn: &mut PgConnection,
-    a: &AccountId,
-    b: &AccountId,
-) -> Result<bool, Failure> {
-    Ok(block_exists(conn, a, b).await? || block_exists(conn, b, a).await?)
+    account: &AccountId,
+    others: &[AccountId],
+) -> Result<Vec<AccountId>, Failure> {
+    let others: Vec<&[u8]> = others.iter().map(id).collect();
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT blocked FROM social.blocks WHERE blocker = $1 AND blocked = ANY($2)
+         UNION
+         SELECT blocker FROM social.blocks WHERE blocked = $1 AND blocker = ANY($2)",
+    )
+    .bind(id(account))
+    .bind(&others)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter().map(|row| text::account_from_db(row)).collect()
 }
 
 /// `blocker` blocks `blocked`. The two differ: the route refuses a block

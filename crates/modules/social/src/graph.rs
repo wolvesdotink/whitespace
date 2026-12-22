@@ -53,8 +53,7 @@ impl FollowGraph for SocialGraph {
 /// [`AppState::with_block_check`](ws_core::AppState::with_block_check).
 ///
 /// It reads the blocks table in the caller's transaction and locks
-/// nothing, so a concurrent block can commit between the check and the
-/// caller's own write. The caller accepts this narrow window.
+/// nothing.
 #[derive(Debug, Default)]
 pub struct SocialBlockCheck;
 
@@ -66,14 +65,14 @@ impl SocialBlockCheck {
 }
 
 impl BlockCheck for SocialBlockCheck {
-    fn blocked_between<'a>(
+    fn blocked_among<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        a: &'a AccountId,
-        b: &'a AccountId,
-    ) -> LookupFuture<'a, bool> {
+        account: &'a AccountId,
+        others: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
         Box::pin(async move {
-            store::blocked_between(conn, a, b)
+            store::blocked_among(conn, account, others)
                 .await
                 .map_err(lookup_error)
         })
