@@ -8819,7 +8819,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `wrong_signer`: the revocation is not signed by the account's root key, or revokes the device key that signed the request, which signs out instead. `bad_signature`: it does not verify. `wrong_account`: the request acts for another account, or the revocation names another account or a key id that is not a device key of this one. `device_too_new`: the device that asks is new, and the other one is new too and signed in before it. */
+            /** @description `wrong_signer`: the revocation is not signed by the account's root key, or revokes the device key that signed the request, which signs out instead. `bad_signature`: it does not verify. `wrong_account`: the request acts for another account, or the revocation names another account or a key id that is not a device key of this one. `device_too_new`: the device that asks is new, and the other one is new too and signed in before it. `device_paused`: a revocation of the device that asks waits. */
             403: {
                 headers: {
                     [name: string]: unknown;

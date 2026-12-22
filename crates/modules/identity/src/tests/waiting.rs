@@ -138,6 +138,36 @@ async fn a_paused_device_reads_its_list_signs_out_and_lifts_the_pause_and_nothin
     reply.assert_status(StatusCode::CREATED);
 }
 
+/// Each enrolment is refused because the revocation is due by the clock, which
+/// then steps back.
+#[sqlx::test(migrations = false)]
+async fn a_key_refused_as_due_stays_revoked_when_the_clock_steps_back(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    for creates in [false, true] {
+        let (account, phone, laptop) = phone_and_laptop(&hub).await;
+        let reply = block(&hub, &account, &laptop, &phone).await;
+        reply.assert_status(StatusCode::ACCEPTED);
+        // Before it is due: a reservation stores the clock too.
+        hub.clock.advance(NEW_DEVICE_SECS - 60);
+        let root = root_key();
+        let id = hub.reserve(&root).await;
+        hub.clock.advance(60);
+        let reply = if creates {
+            hub.complete(id, &certificate(&root, id, &phone, hub.now()), &phone)
+                .await
+        } else {
+            let again = certificate(&account.root, account.id, &phone, hub.now());
+            hub.add_certificate(&account, &again, &phone).await
+        };
+        reply.assert_refused(StatusCode::CONFLICT, "revoked");
+        let due = hub.now();
+        hub.clock.set(due - 1);
+        let reply = hub.read_keys(&account, &phone).await;
+        reply.assert_refused(UNAUTHORIZED, "wrong_signer");
+        hub.clock.set(due);
+    }
+}
+
 /// Nothing runs [`write_due_revocations`] here.
 #[sqlx::test(migrations = false)]
 async fn a_due_revocation_counts_in_every_step_without_the_worker(pool: PgPool) {
@@ -214,26 +244,36 @@ async fn a_device_paused_meanwhile_revokes_no_other(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_worker_writes_a_due_revocation_down_for_the_other_modules(pool: PgPool) {
+async fn a_due_revocation_counts_for_the_other_modules_before_the_worker_writes_it_down(
+    pool: PgPool,
+) {
     let hub = Hub::start(pool.clone()).await;
     let env = Env::new(hub.clock.clone());
     let directory = IdentityDirectory::with_clock(hub.clock.clone());
     let (account, phone, laptop) = phone_and_laptop(&hub).await;
     let reply = block(&hub, &account, &laptop, &phone).await;
     reply.assert_status(StatusCode::ACCEPTED);
-    let recorded = hub.now() + NEW_DEVICE_SECS + 4;
+    let due = hub.now() + NEW_DEVICE_SECS;
     let mut seen = Vec::new();
     // The last round finds nothing left to write.
-    for passed in [NEW_DEVICE_SECS - 1, 5, 60] {
+    for (passed, writes) in [
+        (NEW_DEVICE_SECS - 1, true),
+        (5, false),
+        (0, true),
+        (60, true),
+    ] {
         hub.clock.advance(passed);
-        let written = write_due_revocations(&pool, &env).await;
-        assert!(written.is_ok(), "{written:?}");
+        if writes {
+            let written = write_due_revocations(&pool, &env).await;
+            assert!(written.is_ok(), "{written:?}");
+        }
         let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
         let key = directory.lock_device_key(&mut tx, &key_id(&phone)).await;
         let key = key.unwrap_or_else(|err| panic!("{err}"));
         seen.push(key.and_then(|key| key.revoked_at).map(|at| at.as_secs()));
     }
-    assert_eq!(seen, [None, Some(recorded), Some(recorded)]);
+    // The due time, then R when the worker ran.
+    assert_eq!(seen, [None, Some(due), Some(due + 4), Some(due + 4)]);
     let told: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM ws_core.events WHERE topic = 'identity.device_revoked'",
     )

@@ -968,7 +968,8 @@ async fn enrol(
                            the request acts for another account, or the revocation names another \
                            account or a key id that is not a device key of this one. \
                            `device_too_new`: the device that asks is new, and the other one is \
-                           new too and signed in before it.",
+                           new too and signed in before it. `device_paused`: a revocation of \
+                           the device that asks waits.",
             body = Problem,
             content_type = "application/problem+json",
         ),

@@ -102,7 +102,7 @@ impl KeyDirectory for IdentityDirectory {
         key_id: &'a KeyId,
     ) -> LookupFuture<'a, Option<DeviceKeyRecord>> {
         Box::pin(async move {
-            store::lock_key_standing(conn, key_id)
+            store::lock_key_standing(conn, key_id, &self.env)
                 .await
                 .map(|standing| standing.map(record))
                 .map_err(lookup_error)

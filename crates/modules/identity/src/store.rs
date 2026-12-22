@@ -47,9 +47,14 @@
 //! request, an enrolment and the key that asks for a revocation. A revocation,
 //! a sign-out and a root key change first write down the due ones among the
 //! keys they lock, with [`write_due`]. A deletion asks about no device key.
-//! Lookups of other modules go by what is written: the hub accepts nothing
-//! from a paused key, so nothing they date by a later R was signed after the
-//! pause.
+//!
+//! Another module that takes content asks with [`lock_key_standing`] about
+//! the key that signed it, which need not be the one that signs the request.
+//! It gets the due time as R once that has come, so nothing is received from
+//! the key afterwards. Until then a paused key counts as one that acts: the
+//! device that sends the content could sign the same with its own key, so to
+//! refuse it would stop nobody. Lookups without a lock go by what is
+//! written.
 //!
 //! # Account deletion
 //!
@@ -487,6 +492,8 @@ async fn insert_device(
         // for it as for any conflicting row. So this second statement sees
         // the retirement.
         if is_retired(conn, &device.key_id).await? {
+            // The caller commits a refusal too.
+            unstage_device(conn, &device.key_id).await?;
             return Ok(Err(Conflict::Revoked));
         }
         return Ok(Ok(()));
@@ -597,8 +604,8 @@ async fn stamp_device(
 }
 
 /// Deletes a device key this transaction inserted, because the request
-/// that brought it was refused after the clock reading. The transaction
-/// then commits, so the reading it acted on is stored.
+/// that brought it was refused. The transaction then commits, so a clock
+/// reading it acted on is stored.
 async fn unstage_device(conn: &mut PgConnection, key: &KeyId) -> Result<(), Failure> {
     sqlx::query("DELETE FROM identity.device_keys WHERE key_id = $1")
         .bind(&key.as_bytes()[..])
@@ -727,8 +734,10 @@ pub(crate) async fn create_account(
     .execute(&mut *tx)
     .await?;
     if let Err(conflict) = insert_device(&mut tx, account, device, env).await? {
-        // Dropping the transaction rolls it back: no account, and the
-        // reservation stays open for another device key.
+        // The reservation stays open for another device key. The clock
+        // reading that the refusal acted on is stored.
+        unstage_account(&mut tx, account).await?;
+        tx.commit().await?;
         return Err(conflict_refusal(&conflict));
     }
 
@@ -743,10 +752,7 @@ pub(crate) async fn create_account(
     };
     if let Some(answer) = refusal {
         unstage_device(&mut tx, &device.key_id).await?;
-        sqlx::query("DELETE FROM identity.accounts WHERE account = $1")
-            .bind(&account.as_bytes()[..])
-            .execute(&mut *tx)
-            .await?;
+        unstage_account(&mut tx, account).await?;
         tx.commit().await?;
         return answer;
     }
@@ -765,6 +771,15 @@ pub(crate) async fn create_account(
     record_nonce(&mut tx, request, clock).await??;
     tx.commit().await?;
     Ok(Creation::Created)
+}
+
+/// Removes the account row that this transaction inserted.
+async fn unstage_account(conn: &mut PgConnection, account: &AccountId) -> Result<(), Failure> {
+    sqlx::query("DELETE FROM identity.accounts WHERE account = $1")
+        .bind(&account.as_bytes()[..])
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }
 
 /// The account's creation: its root key, the certificate that created it,
@@ -829,7 +844,11 @@ pub(crate) async fn add_device(
     let created = match insert_device(&mut tx, account, device, env).await? {
         Ok(()) => true,
         Err(Conflict::SameAccount) => false,
-        Err(conflict) => return Err(conflict_refusal(&conflict)),
+        Err(conflict) => {
+            // Stores the clock reading that the refusal acted on.
+            tx.commit().await?;
+            return Err(conflict_refusal(&conflict));
+        }
     };
     // The key's lock is held either way: by the insert, or by the lookup
     // of the conflicting row.
@@ -883,7 +902,7 @@ pub(crate) async fn device_key(
 }
 
 /// What the hub records about one device key, for another module: the
-/// account, the encoded verifying key and R, if a revocation is recorded.
+/// account, the encoded verifying key and R, if the key is revoked.
 pub(crate) type KeyStanding = (AccountId, Vec<u8>, Option<UnixTime>);
 
 /// The standing of `key_id`, locked against the recording of a revocation
@@ -894,9 +913,16 @@ pub(crate) type KeyStanding = (AccountId, Vec<u8>, Option<UnixTime>);
 /// the lock is held, as the module docs explain. `None` also for a key that
 /// a root key change left out: after a wait Postgres checks the mark again
 /// on the newest version of the row.
+///
+/// A waiting revocation counts from the second it is due, by a reading of
+/// the hub clock under the lock, and its R is then the due time. If it falls
+/// due between that reading and a later one of the caller, the caller gets
+/// no R. What the caller then records is still dated no later than the R
+/// that is written down after its transaction.
 pub(crate) async fn lock_key_standing(
     conn: &mut PgConnection,
     key_id: &KeyId,
+    env: &Env,
 ) -> Result<Option<KeyStanding>, Failure> {
     let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
         "SELECT account, device_key FROM identity.device_keys
@@ -908,11 +934,16 @@ pub(crate) async fn lock_key_standing(
     let Some((account, device_key)) = row else {
         return Ok(None);
     };
-    let revoked_at: Option<i64> =
-        sqlx::query_scalar("SELECT recorded_at FROM identity.revocations WHERE key_id = $1")
-            .bind(&key_id.as_bytes()[..])
-            .fetch_optional(&mut *conn)
-            .await?;
+    let clock = peek_hub_clock(conn, env).await?;
+    let revoked_at: Option<i64> = sqlx::query_scalar(
+        "SELECT recorded_at FROM identity.revocations WHERE key_id = $1
+         UNION ALL
+         SELECT due_at FROM identity.waiting_revocations WHERE key_id = $1 AND due_at <= $2",
+    )
+    .bind(&key_id.as_bytes()[..])
+    .bind(to_db(clock.as_secs())?)
+    .fetch_optional(&mut *conn)
+    .await?;
     Ok(Some((
         account_id(&account)?,
         device_key,

@@ -106,10 +106,11 @@ classes! {
     /// Reserving an account id and creating an account. No account exists
     /// yet, so only the client budget applies.
     AccountCreation = "account_creation",
-    /// Adding, revoking and signing out device keys.
+    /// Adding and signing out device keys.
     DeviceKeys = "device_keys",
     /// What the holder of an account needs to win against somebody who has
-    /// its recovery words: reading its device keys and changing its root key.
+    /// its recovery words: reading and revoking its device keys and changing
+    /// its root key.
     OwnKeys = "own_keys",
     /// Deleting an account and asking how far a deletion got.
     AccountDeletion = "account_deletion",
