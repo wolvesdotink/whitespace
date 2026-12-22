@@ -36,6 +36,7 @@ ws-social.workspace = true
 ws-staff.workspace = true
 ws-storage.workspace = true
 ws-storage-http.workspace = true
+ws-stories.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
@@ -54,9 +55,6 @@ ws-ffi.workspace = true
 # serves in tests/media.rs.
 ws-imaging.workspace = true
 ws-profiles.workspace = true
-# The removal of ended stories, run as the worker runs it, in
-# tests/stories.rs.
-ws-stories.workspace = true
 
 [lints]
 workspace = true
