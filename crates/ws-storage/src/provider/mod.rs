@@ -463,12 +463,14 @@ where
     ///
     /// # Errors
     ///
+    /// [`ProviderError::NotRecovered`] before recovery finished, and
     /// [`ProviderError::Storage`] if storage fails.
     pub async fn holds(
         &self,
         account: ws_protocol::AccountId,
         content_id: ContentId,
     ) -> Result<bool, ProviderError> {
+        self.check_recovered()?;
         let state = &self.inner.state;
         Ok(state.holds(account, content_id, &self.inner.clock).await?)
     }

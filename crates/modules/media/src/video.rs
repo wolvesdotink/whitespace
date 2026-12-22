@@ -10,14 +10,13 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io;
 use std::rc::Rc;
-use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use tokio::runtime::Handle;
 use tokio::time::timeout;
 use tracing::warn;
 use utoipa::ToSchema;
-use ws_core::AppState;
+use ws_core::{AppState, CancellationToken};
 use ws_protocol::{MediaType, ObjectEntry, ObjectRole, ObjectVerifier};
 use ws_storage::ByteRange;
 use ws_video::{Limit, Object, ObjectKind, POST_MAX_DURATION_SECS, Refusal, VideoInput};
@@ -25,7 +24,7 @@ use ws_video::{Limit, Object, ObjectKind, POST_MAX_DURATION_SECS, Refusal, Video
 use crate::derivation::{DerivationError, hub, store_derived};
 use crate::error::Code;
 use crate::hosted::{HostedMedia, StorageFuture};
-use crate::store::{CLAIM_SECS, Job, claim, settle, storage};
+use crate::store::{CLAIM_SECS, Job, MAX_ATTEMPTS, claim, settle, storage};
 
 /// How many tasks of a hub process should call [`scan_next_video`], which is
 /// how many scans it runs at once. One holds at most 36 MiB of its original.
@@ -111,11 +110,12 @@ pub async fn scan_next_video(state: &AppState) -> Result<bool, DerivationError> 
     let Some(job) = claim(state.pool()).await? else {
         return Ok(false);
     };
-    // The thread stops once this is dropped, however that comes.
-    let wanted = Arc::new(());
+    let stop = CancellationToken::new();
+    // Also when this call is dropped.
+    let _stop = stop.clone().drop_guard();
     let mut work = {
-        let (state, job, wanted) = (state.clone(), job.clone(), Arc::downgrade(&wanted));
-        tokio::task::spawn_blocking(move || scan(&state, &job, &wanted))
+        let (state, job, stop) = (state.clone(), job.clone(), stop.clone());
+        tokio::task::spawn_blocking(move || scan(&state, &job, &stop))
     };
     let started = Instant::now();
     let ended = loop {
@@ -125,8 +125,12 @@ pub async fn scan_next_video(state: &AppState) -> Result<bool, DerivationError> 
         let working = (ScanState::Waiting, None, None);
         let keep = settle(state.pool(), &job, CLAIM_SECS, working);
         if started.elapsed() > MAX_SCAN || !matches!(keep.await, Ok(true)) {
-            drop(wanted);
-            break work.await;
+            stop.cancel();
+            // A thread that hangs all the same keeps no slot of the process.
+            break match timeout(BEAT, &mut work).await {
+                Ok(ended) => ended,
+                Err(_) => Ok(Err(End::Again("the scan does not stop".to_owned()))),
+            };
         }
     };
     let outcome = match ended.unwrap_or_else(|err| Err(End::Again(err.to_string()))) {
@@ -134,7 +138,11 @@ pub async fn scan_next_video(state: &AppState) -> Result<bool, DerivationError> 
         Err(End::Not(state, code)) => (state, Some(code), None),
         Err(End::Again(why)) => {
             warn!(why, "media: a video scan failed and is tried again");
-            (ScanState::Waiting, None, None)
+            if job.attempt < MAX_ATTEMPTS {
+                (ScanState::Waiting, None, None)
+            } else {
+                (ScanState::Stopped, Some(Code::ScanFailed), None)
+            }
         }
     };
     let pause = job.attempt.saturating_mul(PAUSE_SECS);
@@ -144,8 +152,8 @@ pub async fn scan_next_video(state: &AppState) -> Result<bool, DerivationError> 
 
 /// The scan of `job`, on a thread that may block. Gives the objects it stored,
 /// in the order of the derivation.
-fn scan(state: &AppState, job: &Job, wanted: &Weak<()>) -> Result<Vec<ObjectEntry>, End> {
-    let source = Source::open(state, job, wanted)?;
+fn scan(state: &AppState, job: &Job, stop: &CancellationToken) -> Result<Vec<ObjectEntry>, End> {
+    let source = Source::open(state, job, stop)?;
     source.repackage(state).map_err(|refusal| match refusal {
         Refusal::Io(why) => source.failed.take().unwrap_or(End::Again(why)),
         refusal => End::Not(ScanState::Refused, code_of(&refusal)),
@@ -157,8 +165,8 @@ struct Source<'a> {
     job: &'a Job,
     hosted: &'a HostedMedia,
     size: u64,
-    /// Gone once nobody waits for the scan any more.
-    wanted: &'a Weak<()>,
+    /// Cancelled once nobody waits for the scan any more.
+    stop: &'a CancellationToken,
     /// The blocks read last, with where each starts.
     blocks: RefCell<VecDeque<(u64, Rc<Vec<u8>>)>>,
     /// Why the first read or write that failed did, which `ws-video` passes
@@ -168,14 +176,14 @@ struct Source<'a> {
 
 impl<'a> Source<'a> {
     /// Opens the original and checks its bytes against its content id.
-    fn open(state: &'a AppState, job: &'a Job, wanted: &'a Weak<()>) -> Result<Self, End> {
+    fn open(state: &'a AppState, job: &'a Job, stop: &'a CancellationToken) -> Result<Self, End> {
         let hosted = hub(state).map_err(ended_by)?.hosted;
-        let size = ask(hosted.storage.object_size(job.id))?;
+        let size = ask(stop, hosted.storage.object_size(job.id))?;
         let source = Self {
             job,
             hosted,
             size,
-            wanted,
+            stop,
             blocks: RefCell::default(),
             failed: RefCell::default(),
         };
@@ -195,19 +203,18 @@ impl<'a> Source<'a> {
     /// The block that starts at `start`, a multiple of [`BLOCK`] before the
     /// end.
     fn block(&self, start: u64) -> Result<Rc<Vec<u8>>, End> {
-        if self.wanted.strong_count() == 0 {
-            return Err(End::Again("the scan lost its job or its time".to_owned()));
-        }
         let mut blocks = self.blocks.borrow_mut();
         if let Some((_, block)) = blocks.iter().find(|(at, _)| *at == start) {
             return Ok(Rc::clone(block));
         }
         let end = self.size.min(start + BLOCK);
         let range = ByteRange { start, end };
-        let block = Rc::new(ask(self.hosted.storage.read_range(self.job.id, range))?);
+        // Before the read, so no more than these are ever in memory.
         if blocks.len() == BLOCKS {
             blocks.pop_front();
         }
+        let read = self.hosted.storage.read_range(self.job.id, range);
+        let block = Rc::new(ask(self.stop, read)?);
         blocks.push_back((start, Rc::clone(&block)));
         Ok(block)
     }
@@ -269,10 +276,11 @@ impl VideoInput for Source<'_> {
     }
 }
 
-/// Waits for the provider's answer about the original.
-fn ask<T>(answer: StorageFuture<'_, Option<T>>) -> Result<T, End> {
-    let found = Handle::current().block_on(answer);
+/// Waits for the provider's answer about the original, until `stop`.
+fn ask<T>(stop: &CancellationToken, answer: StorageFuture<'_, Option<T>>) -> Result<T, End> {
+    let found = Handle::current().block_on(stop.run_until_cancelled(answer));
     found
+        .ok_or_else(|| End::Again("the scan lost its job or its time".to_owned()))?
         .map_err(|failure| ended_by(storage(failure)))?
         .ok_or(End::Not(ScanState::Stopped, Code::ObjectsMissing))
 }

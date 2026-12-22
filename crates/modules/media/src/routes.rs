@@ -895,13 +895,20 @@ async fn scan_view(
     };
     let account = signed.caller().account();
     let kept = hub(state)?.kept_scan(&account, id, media_type).await?;
-    let (state, code) = kept.ok_or(not_found)?;
-    Ok(Json(ScanView {
+    Ok(Json(view_of(id, media_type, kept.ok_or(not_found)?)))
+}
+
+fn view_of(
+    id: ContentId,
+    media_type: MediaType,
+    (state, code): (ScanState, Option<Code>),
+) -> ScanView {
+    ScanView {
         content_id: id.to_text(),
         media_type: media_type.code(),
         state,
         code: code.map(|code| code.as_str().to_owned()),
-    }))
+    }
 }
 
 /// Report an uploaded video or file of sound.
@@ -945,8 +952,8 @@ async fn put_scan(
         Failure::about(Code::ObjectsMissing, detail, vec![id])
     })?;
     let account = signed.caller().account();
-    hub(&state)?.queue_scan(account, id, media_type).await?;
-    scan_view(&state, &signed, (id, held)).await
+    let kept = hub(&state)?.queue_scan(account, id, media_type).await?;
+    Ok(Json(view_of(id, media_type, kept)))
 }
 
 /// Read where the scan of a video or a file of sound stands.

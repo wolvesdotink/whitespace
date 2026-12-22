@@ -197,7 +197,7 @@ The envelope lists every object with its content id, size, media type and role, 
 
 ## Settings
 
-The binary reads them, see the top-level README for the whole list. Hosted storage runs when `WS_STORAGE_DIR`, `WS_STORAGE_PROVIDER_ID`, `WS_STORAGE_BASE_URL` and `WS_HUB_GRANT_KEY_SEED` are set. When no setting of this table other than `WS_HUB_GRANT_KEY_SEED` is set, hosted storage is off, and all four routes under `/media` and the delist list of a storage provider return 503 `hosted_storage_off` for otherwise valid requests. When any setting of this table other than `WS_HUB_GRANT_KEY_SEED` is set and one of those four is missing, the hub refuses to start, names the first missing one and lists all four. `WS_HUB_GRANT_KEY_SEED` alone does not turn hosted storage on: the key directory certifies the grant key also without hosted storage.
+The binary reads them, see the top-level README for the whole list. Hosted storage runs when `WS_STORAGE_DIR`, `WS_STORAGE_PROVIDER_ID`, `WS_STORAGE_BASE_URL` and `WS_HUB_GRANT_KEY_SEED` are set. When no setting of this table other than `WS_HUB_GRANT_KEY_SEED` is set, hosted storage is off, and every route under `/media` and the delist list of a storage provider return 503 `hosted_storage_off` for otherwise valid requests. When any setting of this table other than `WS_HUB_GRANT_KEY_SEED` is set and one of those four is missing, the hub refuses to start, names the first missing one and lists all four. `WS_HUB_GRANT_KEY_SEED` alone does not turn hosted storage on: the key directory certifies the grant key also without hosted storage.
 
 | Variable | Default | Meaning |
 |---|---|---|
