@@ -1,11 +1,12 @@
-//! Upgrading a database from the release before account deletion.
+//! Upgrading a database from an earlier release.
 //!
-//! The test builds the schema of that release: ws-core's first migration
-//! and the first migration of every module. It stores events of all ten
-//! topics that release published, the way its `publish` stored them,
-//! without the accounts they name, and gives them deliveries in every
-//! state. Then it upgrades with the registry, as a new process does when
-//! it starts.
+//! The test of the release before account deletion builds the schema of that
+//! release: ws-core's first migration and the first migration of every
+//! module. It stores events of all ten topics that release published, the way
+//! its `publish` stored them, without the accounts they name, and gives them
+//! deliveries in every state. Then it upgrades with the registry, as a new
+//! process does when it starts. The test of profile removals does the same
+//! with the moderation module as it was before removals named fields.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -175,6 +176,65 @@ async fn events_naming(pool: &PgPool, account: &AccountId) -> i64 {
         .fetch_one(pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_earlier_removal_of_a_profile_names_the_handle_it_took(pool: PgPool) {
+    ws_core::migrate_core_through(&pool, 1)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    let (module, migrations) = registry
+        .migrations()
+        .find(|(module, _)| *module == "moderation")
+        .unwrap_or_else(|| panic!("no moderation module"));
+    let earlier = migrations.partition_point(|m| m.version() < 16);
+    ws_core::migrate(&pool, module, &migrations[..earlier])
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::raw_sql(
+        "CREATE TEMP TABLE old (n int, kind text, outcome text, withheld boolean);
+         INSERT INTO old VALUES (1, 'profile', 'removed', true), (2, 'profile', 'removed', false),
+             (3, 'profile', 'no_action', false), (4, 'post', 'removed', true);
+         INSERT INTO moderation.cases
+             (case_id, kind, author, content_id, state, opened_at, handle, display_name)
+             SELECT decode(repeat('0' || n, 16), 'hex'), kind, decode(repeat('a1', 16), 'hex'),
+                 decode(repeat('0' || n, 33), 'hex'), 'closed', 1,
+                 CASE kind WHEN 'profile' THEN 'moss' END, CASE kind WHEN 'profile' THEN 'Moss' END
+             FROM old;
+         INSERT INTO moderation.decisions
+             (case_id, outcome, ground, rule, explanation, started_by, automated, reach, staff,
+              decided_at, withheld)
+             SELECT decode(repeat('0' || n, 16), 'hex'), outcome,
+                 CASE outcome WHEN 'removed' THEN 'guideline' END,
+                 CASE outcome WHEN 'removed' THEN 'spam' END,
+                 'Spam.', 'report', false, 'platform', decode(repeat('b2', 16), 'hex'), 1, withheld
+             FROM old;
+         DROP TABLE old",
+    )
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    registry
+        .migrate(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    let fields: Vec<(Vec<String>, Vec<String>)> =
+        sqlx::query_as("SELECT fields, withheld_fields FROM moderation.decisions ORDER BY case_id")
+            .fetch_all(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    let handle = || vec!["handle".to_owned()];
+    assert_eq!(
+        fields,
+        [
+            (handle(), handle()),
+            (handle(), vec![]),
+            (vec![], vec![]),
+            (vec![], vec![])
+        ]
+    );
 }
 
 #[sqlx::test(migrations = false)]

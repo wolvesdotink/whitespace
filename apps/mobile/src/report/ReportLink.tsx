@@ -1,4 +1,5 @@
 import { PillButton } from "@whitespace/ui";
+import type { Href } from "expo-router";
 import { useIntl } from "react-intl";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
@@ -20,15 +21,34 @@ export function ReportLink({
   commentId?: string;
   author: string;
 }) {
+  return (
+    <ReportPageLink
+      href={reportHref(postId, commentId)}
+      labels={commentId === undefined ? "report" : "reportComment"}
+      name={author}
+    />
+  );
+}
+
+/** The way to the report form at `href`. `name` says whose content or which page it reports. */
+export function ReportPageLink({
+  href,
+  labels,
+  name,
+}: {
+  href: Href;
+  labels: "report" | "reportComment" | "reportProfile";
+  name: string;
+}) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const labels = commentId === undefined ? NAMED_LABELS.report : NAMED_LABELS.reportComment;
+  const words = NAMED_LABELS[labels];
   return (
     <PillButton
       testID="report-link"
-      label={intl.formatMessage({ id: labels.label })}
-      name={intl.formatMessage({ id: labels.name }, { name: isolate(author) })}
-      {...linkTo(reportHref(postId, commentId))}
+      label={intl.formatMessage({ id: words.label })}
+      name={intl.formatMessage({ id: words.name }, { name: isolate(name) })}
+      {...linkTo(href)}
     />
   );
 }

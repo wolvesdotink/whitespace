@@ -26,6 +26,8 @@ export const NAMED_LABELS = {
   reportComment: { label: "report.open", name: "report.openCommentName" },
   /** The button that asks to report another account's story, with its author in its name. */
   reportStory: { label: "report.open", name: "report.openStoryName" },
+  /** The link that reports another account's profile, with its display name in its name. */
+  reportProfile: { label: "report.open", name: "report.openProfileName" },
   /** The buttons that hide a comment under the own post and show it again, with its writer in their names. */
   hideComment: { label: "comments.hide", name: "comments.hideName" },
   showComment: { label: "comments.showAgain", name: "comments.showAgainName" },

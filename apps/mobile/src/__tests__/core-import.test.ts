@@ -25,7 +25,8 @@ function sources(directory: string): string[] {
   return readdirSync(directory).flatMap((name) => {
     const path = join(directory, name);
     if (statSync(path).isDirectory()) return SKIPPED.has(name) ? [] : sources(path);
-    return /\.tsx?$/.test(name) ? [path] : [];
+    // Metro takes a `.native` file for iOS and Android alone.
+    return /(?<!\.native)\.tsx?$/.test(name) ? [path] : [];
   });
 }
 

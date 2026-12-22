@@ -1,6 +1,6 @@
 // What the session layer needs from the platform. The web build passes the
-// WebAssembly client core; a native binding will pass its own module with
-// the same interface, and nothing above this layer changes.
+// WebAssembly client core and the phone builds the native one, behind the
+// same interface.
 
 import type { FetchFunction } from "@whitespace/api-client";
 import type * as Core from "@whitespace/crypto";
@@ -8,9 +8,11 @@ import type { SecretStore } from "@whitespace/crypto";
 import type { ImageDecoder } from "../images/read";
 import type { DeviceSeen } from "../notifications/seen";
 import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
+import type { PushPlatform } from "../push/push";
 import type { DeviceOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import type { HubConfig } from "./config";
+import type { DeviceValue } from "./deviceValue";
 import type { Ended, ProgressStore } from "./progress";
 
 /** The functions of `@whitespace/crypto` the session layer calls. */
@@ -62,8 +64,6 @@ export type CryptoCore = Pick<
 
 /** Why this build cannot hold an account. */
 export type Unavailable =
-  /** iOS and Android: the native binding of the client core does not exist yet. */
-  | "native_binding"
   /** The engine has no WebAssembly at all. */
   | "no_webassembly"
   /**
@@ -109,6 +109,12 @@ export type SessionEnvironment =
       readonly opened: DeviceOpened;
       /** The highest notification id the signed-in account was shown on this device. */
       readonly seen: DeviceSeen;
+      /** The device keys whose sign-in the person dismissed on this device. */
+      readonly dismissed: DeviceValue<readonly string[]>;
+      /** What the person chose about pushes on this device (`push/push.ts`). */
+      readonly pushChoice: DeviceValue<string>;
+      /** How this device takes a push. Without it, as on the phones for now, it takes none. */
+      readonly push?: PushPlatform;
       readonly hub: HubConfig;
       /** The transport for every hub request, with a timeout. */
       readonly fetch: FetchFunction;
