@@ -8,7 +8,7 @@ use aws_lc_rs::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, OnceCell};
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout_at};
 use tracing::error;
 use ws_core::{PushError, PushKind, PushProvider, Wake, WakeFuture};
 use ws_fetch::{Answer, HubClient};
@@ -34,8 +34,9 @@ const REQUEST_SECS: u64 = 3600;
 const MARGIN_SECS: u64 = 300;
 
 /// The words of an answer that help an operator. The log gets no other.
-const REASONS: [&str; 4] = [
+const REASONS: [&str; 5] = [
     "INVALID_ARGUMENT",
+    "QUOTA_EXCEEDED",
     "SENDER_ID_MISMATCH",
     "UNREGISTERED",
     "invalid_grant",
@@ -142,7 +143,8 @@ impl GooglePush {
     /// The access token in use, or a new one, which one push asks for while
     /// the others wait.
     async fn access_token(&self, deadline: Instant) -> Result<String, PushError> {
-        let mut kept = self.access.lock().await;
+        let lock = timeout_at(deadline, self.access.lock());
+        let mut kept = lock.await.map_err(|_| failed("the access token"))?;
         if let Some((token, until)) = &*kept
             && Instant::now() < *until
         {
@@ -167,7 +169,7 @@ impl GooglePush {
         if answer.status != 200 {
             let body: Value = serde_json::from_slice(&answer.body).unwrap_or_default();
             let word = body.get("error").and_then(Value::as_str);
-            return Err(refusal("Google", answer.status, word, &REASONS));
+            return Err(refusal("Google", answer.status, known(word)));
         }
         let granted: Granted =
             serde_json::from_slice(&answer.body).map_err(|_| failed("no access token"))?;
@@ -180,7 +182,8 @@ impl GooglePush {
     async fn push(&self, address: &str) -> Result<Wake, PushError> {
         let deadline = Instant::now().checked_add(PUSH_TIME);
         let deadline = deadline.ok_or_else(|| failed("the clock"))?;
-        let authorization = format!("Bearer {}", self.access_token(deadline).await?);
+        let token = self.access_token(deadline).await?;
+        let authorization = format!("Bearer {token}");
         let headers = [
             ("authorization", authorization.as_str()),
             ("content-type", "application/json"),
@@ -192,12 +195,20 @@ impl GooglePush {
         let body = json!({"message": {"fid": address, "android": android}}).to_string();
         let path = format!("/v1/projects/{}/messages:send", self.project);
         let answer = self.messages.post(&path, &headers, body, deadline).await?;
-        if answer.status == 401 {
+        if answer.status == 401
+            // Whoever holds the lock replaces the token already.
+            && let Ok(mut kept) = self.access.try_lock()
+        {
             // Withdrawn before its end. The next push asks for another.
-            *self.access.lock().await = None;
+            kept.take_if(|(used, _)| *used == token);
         }
         outcome(&answer)
     }
+}
+
+/// The word, if it is one of [`REASONS`].
+fn known(word: Option<&str>) -> Option<&'static str> {
+    REASONS.into_iter().find(|reason| Some(*reason) == word)
 }
 
 /// What an answer says, by the `ErrorCode` page of the FCM reference. Only a
@@ -210,10 +221,10 @@ fn outcome(answer: &Answer) -> Result<Wake, PushError> {
     let word = details
         .and_then(|details| details.iter().find_map(|detail| detail.get("errorCode")))
         .and_then(Value::as_str);
-    match (answer.status, word) {
+    match (answer.status, known(word)) {
         (200, _) => Ok(Wake::Taken),
         (404, Some("UNREGISTERED")) => Ok(Wake::Gone),
-        (status, word) => Err(refusal("Google", status, word, &REASONS)),
+        (status, reason) => Err(refusal("Google", status, reason)),
     }
 }
 

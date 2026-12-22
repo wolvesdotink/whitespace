@@ -47,6 +47,7 @@ use ws_core::PushError;
 use zeroize::Zeroizing;
 
 pub use apple::ApplePush;
+use apple::TOO_MANY_TOKENS;
 pub use google::GooglePush;
 
 /// The names of the app's two texts, which its translations define.
@@ -80,12 +81,12 @@ fn failed(why: impl Into<String>) -> PushError {
     PushError(why.into())
 }
 
-/// The error for an answer that keeps the target, with its `word` if that
-/// is `known`. What may come from the settings is logged for the operator.
-fn refusal(service: &str, status: u16, word: Option<&str>, known: &[&str]) -> PushError {
-    let reason = word.filter(|word| known.contains(word));
+/// The error for an answer that keeps the target, with its word if the
+/// sender knows it. What may come from the settings is logged for the
+/// operator. A phone that got too many pushes says nothing of the hub.
+fn refusal(service: &str, status: u16, reason: Option<&'static str>) -> PushError {
     let reason = reason.unwrap_or("no known reason");
-    if (400..500).contains(&status) && status != 429 {
+    if (400..500).contains(&status) && (status != 429 || reason == TOO_MANY_TOKENS) {
         error!(
             service,
             status, reason, "a push service refuses this hub's settings, or one phone's address"

@@ -118,9 +118,14 @@ async fn an_iphone_gets_a_signed_push_that_names_two_texts_and_nothing_else() {
     let alert = json!({"title-loc-key": "push_title", "loc-key": "push_body"});
     assert_eq!(body, json!({"aps": {"alert": alert, "sound": "default"}}));
 
-    // Apple takes a token for an hour, and a new one every 20 minutes.
-    assert_eq!(push.provider_token(made + 20 * 60).unwrap(), token);
-    assert_ne!(push.provider_token(made + 59 * 60).unwrap(), token);
+    // Apple takes a token for an hour, and a new one every 20 minutes. The
+    // clock of the system was set back meanwhile.
+    let after = |mins: u64| {
+        let at = tokio::time::Instant::now() + Duration::from_secs(mins * 60);
+        push.provider_token(made - 5, at).unwrap()
+    };
+    assert_eq!(after(20), token);
+    assert_ne!(after(59), token);
 }
 
 /// Only the word that the installation is gone ends a target. What a wrong
@@ -133,6 +138,11 @@ async fn apple_ends_a_target_only_when_the_installation_is_gone() {
         (400, "BadDeviceToken", Some("BadDeviceToken")),
         (403, "InvalidProviderToken", Some("InvalidProviderToken")),
         (403, "a word of a stranger", unknown),
+        (
+            429,
+            "TooManyProviderTokenUpdates",
+            Some("TooManyProviderTokenUpdates"),
+        ),
         (503, "Shutdown", unknown),
     ];
     let mut push = sender(&settings().0).unwrap().unwrap();

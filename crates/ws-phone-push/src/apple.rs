@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
@@ -27,16 +28,23 @@ const SANDBOX: &str = "https://api.sandbox.push.apple.com";
 
 /// How long a provider token is used. Apple refuses one older than an hour,
 /// and a new one within 20 minutes of the last.
-const TOKEN_SECS: u64 = 40 * 60;
+const TOKEN_TIME: Duration = Duration::from_secs(40 * 60);
+const MIN_TOKEN_TIME: Duration = Duration::from_secs(20 * 60);
+
+/// Apple's words for a token it takes no longer, and for too many new ones.
+const EXPIRED: &str = "ExpiredProviderToken";
+pub(crate) const TOO_MANY_TOKENS: &str = "TooManyProviderTokenUpdates";
 
 /// The words of an answer that help an operator. The log gets no other.
-const REASONS: [&str; 7] = [
+const REASONS: [&str; 9] = [
     "BadDeviceToken",
     "BadEnvironmentKeyIdInToken",
     "BadTopic",
     "DeviceTokenNotForTopic",
-    "ExpiredProviderToken",
+    EXPIRED,
     "InvalidProviderToken",
+    TOO_MANY_TOKENS,
+    "TooManyRequests",
     "TopicDisallowed",
 ];
 
@@ -48,7 +56,7 @@ pub struct ApplePush {
     topic: String,
     pub(crate) client: Http2Client,
     /// The provider token in use and when it was made.
-    token: Mutex<Option<(String, u64)>>,
+    token: Mutex<Option<(String, Instant)>>,
 }
 
 impl ApplePush {
@@ -61,11 +69,15 @@ impl ApplePush {
     pub fn from_vars(get: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, InvalidSetting> {
         let key = get(KEY).map(Zeroizing::new);
         let others = [KEY_ID, TEAM_ID, TOPIC].map(|var| (var, get(var)));
-        let environment = get(ENVIRONMENT);
+        let refused = |var, reason| InvalidSetting { var, reason };
+        let host = match get(ENVIRONMENT).as_deref() {
+            None | Some("production") => PRODUCTION,
+            Some("sandbox") => SANDBOX,
+            Some(_) => return Err(refused(ENVIRONMENT, "is neither production nor sandbox")),
+        };
         if key.is_none() && others.iter().all(|(_, value)| value.is_none()) {
             return Ok(None);
         }
-        let refused = |var, reason| InvalidSetting { var, reason };
         let missing = |var| refused(var, "is not set, and another WS_APPLE_PUSH setting is");
         let key = key_file(&key.ok_or_else(|| missing(KEY))?)
             .and_then(|file| private_key(&file))
@@ -86,11 +98,6 @@ impl ApplePush {
         if !topic.contains('.') || !topic.bytes().all(plain) {
             return Err(refused(TOPIC, "is no bundle id like org.example.app"));
         }
-        let host = match environment.as_deref() {
-            None | Some("production") => PRODUCTION,
-            Some("sandbox") => SANDBOX,
-            Some(_) => return Err(refused(ENVIRONMENT, "is neither production nor sandbox")),
-        };
         Ok(Some(Self {
             key,
             key_id,
@@ -101,11 +108,12 @@ impl ApplePush {
         }))
     }
 
-    /// The provider token to use at `now`.
-    pub(crate) fn provider_token(&self, now: u64) -> Result<String, PushError> {
+    /// The provider token to use at `at`, when the clock of the system says
+    /// `now`. A clock that is set back does not end a token.
+    pub(crate) fn provider_token(&self, now: u64, at: Instant) -> Result<String, PushError> {
         let mut kept = self.token.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((token, made)) = &*kept
-            && now.checked_sub(*made).is_some_and(|age| age < TOKEN_SECS)
+            && at.duration_since(*made) < TOKEN_TIME
         {
             return Ok(token.clone());
         }
@@ -117,13 +125,13 @@ impl ApplePush {
                 Some(signature.as_ref().to_vec())
             },
         )?;
-        *kept = Some((made.clone(), now));
+        *kept = Some((made.clone(), at));
         Ok(made)
     }
 
     async fn push(&self, address: &str) -> Result<Wake, PushError> {
         let now = now()?;
-        let authorization = format!("bearer {}", self.provider_token(now)?);
+        let authorization = format!("bearer {}", self.provider_token(now, Instant::now())?);
         let expiration = now.saturating_add(KEPT_SECS).to_string();
         let headers = [
             ("authorization", authorization.as_str()),
@@ -142,7 +150,14 @@ impl ApplePush {
         let sent = self
             .client
             .post(&path, &headers, body.into(), MAX_ANSWER, deadline);
-        outcome(&sent.await.map_err(|err| failed(err.code()))?)
+        let answer = sent.await.map_err(|err| failed(err.code()))?;
+        let said = outcome(&answer);
+        if word(&answer) == Some(EXPIRED) {
+            // Apple refuses a new token within 20 minutes of the last.
+            let mut kept = self.token.lock().unwrap_or_else(PoisonError::into_inner);
+            kept.take_if(|(_, made)| made.elapsed() > MIN_TOKEN_TIME);
+        }
+        said
     }
 }
 
@@ -156,9 +171,14 @@ fn outcome(answer: &Answer) -> Result<Wake, PushError> {
         410 => return Ok(Wake::Gone),
         _ => {}
     }
-    let body: Value = serde_json::from_slice(&answer.body).unwrap_or_default();
-    let word = body.get("reason").and_then(Value::as_str);
-    Err(refusal("Apple", status, word, &REASONS))
+    Err(refusal("Apple", status, word(answer)))
+}
+
+/// The word for a refusal, if it is one of [`REASONS`].
+fn word(answer: &Answer) -> Option<&'static str> {
+    let body: Value = serde_json::from_slice(&answer.body).ok()?;
+    let said = body.get("reason")?.as_str()?;
+    REASONS.into_iter().find(|reason| *reason == said)
 }
 
 impl PushProvider for ApplePush {

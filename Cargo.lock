@@ -4795,7 +4795,6 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "serde_json",
- "thiserror",
  "tokio",
  "tracing",
  "ws-core",
