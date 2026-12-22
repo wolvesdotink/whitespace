@@ -329,13 +329,14 @@ fn counted(file: &[u8], seconds: u32) -> (Result<(), Refusal>, usize, u64) {
 fn a_file_that_does_not_fit_is_refused_before_the_first_object() {
     let too_large = Refusal::OverLimit(Limit::SyncGap);
     // Eleven seconds, or the bitrate is too high.
-    let base = slow("no_audio.mp4", 30, |f| {
+    let base = slow("no_audio.mp4", 3, |f| {
         f.at("mdhd").put(12, 1400);
         edit(f, "trak", 0, 1024);
     });
-    // The boxes of a segment of 30 pictures.
-    let room = MAX_SEGMENT_BYTES as usize - (96 + 30 * 16);
-    let rest: usize = samples(&base, "trak")[1..].iter().map(Vec::len).sum();
+    // The first three pictures and their boxes fill a segment, so the next
+    // three do not join them.
+    let room = MAX_SEGMENT_BYTES as usize - (96 + 3 * 16);
+    let rest: usize = samples(&base, "trak")[1..3].iter().map(Vec::len).sum();
     let sized = |more: usize| {
         resampled(&base, |number, sample| match number {
             1 => unit(&[vec![0x65], vec![1; room - rest - 5 + more]].concat()),
@@ -343,7 +344,7 @@ fn a_file_that_does_not_fit_is_refused_before_the_first_object() {
         })
     };
     let most = counted(&sized(0), POST_MAX_DURATION_SECS);
-    assert_eq!(most, (Ok(()), 4, MAX_SEGMENT_BYTES));
+    assert_eq!(most, (Ok(()), 6, MAX_SEGMENT_BYTES));
     let file = sized(1);
     let refused = counted(&file, POST_MAX_DURATION_SECS);
     assert_eq!(refused, (Err(too_large.clone()), 0, 0));
