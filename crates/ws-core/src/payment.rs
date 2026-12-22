@@ -336,6 +336,9 @@ pub enum WebhookEvent {
         /// The payout.
         payout_id: PayoutId,
     },
+    /// Anything else the provider tells. The hub does nothing with it but
+    /// says that it arrived, or the provider would repeat it for days.
+    Other,
 }
 
 /// A webhook event whose signature was verified.
@@ -472,7 +475,9 @@ pub trait PaymentProvider: Any + Send + Sync + 'static {
         owner: &'a BalanceOwner,
         created_after: i64,
     ) -> ProviderFuture<'a, Vec<Payout>>;
-    /// Verifies the signature of a webhook and parses its event.
+    /// Verifies the signature of a webhook over the raw bytes and parses its
+    /// event. `Refused` stands for a wrong signature and for a payload that
+    /// is none of the provider's.
     fn verify_webhook<'a>(
         &'a self,
         payload: &'a [u8],

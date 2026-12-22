@@ -11,10 +11,12 @@
 
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use tracing::warn;
 use uuid::Uuid;
 use ws_core::{
     BalanceTransaction, BalanceTransactionKind, Charge, CommissionRate, Dispute, LookupError,
     Money, Payout, PayoutStatus, Refund, Transfer, TransferId, WebhookEventId,
+    loggable_database_error,
 };
 use ws_protocol::{AccountId, UnixTime};
 
@@ -33,6 +35,19 @@ pub enum Error {
     /// The stored records contradict each other.
     #[error("{0}")]
     Internal(&'static str),
+}
+
+impl Error {
+    /// What the log may say of it: no value of a statement.
+    pub(crate) fn loggable(&self) -> String {
+        match self {
+            Self::Database(error) | Self::Rate(LookupError::Database(error)) => {
+                loggable_database_error(error)
+            }
+            Self::Rate(_) => "the commission rate could not be read".to_owned(),
+            Self::Internal(what) => (*what).to_owned(),
+        }
+    }
 }
 
 /// Who a payment is for.
@@ -173,6 +188,8 @@ pub async fn apply(
     .await?;
     let Some(id) = locked else {
         return Ok(if is_charge {
+            let event = event.map(WebhookEventId::as_str);
+            warn!(event, "payments: a charge is for no payment of the hub");
             Outcome::of(Some("the charge is for no payment of the hub"))
         } else {
             Outcome::Waits
@@ -186,6 +203,9 @@ pub async fn apply(
     book.see(seen, rates.rate(&mut tx).await?, now);
     save(&mut tx, id, &book, entered, now).await?;
     tx.commit().await?;
+    if let Some(why) = book.staff {
+        warn!(payment = %id, why, "payments: staff must look at a payment");
+    }
     let reverse = book.to_reverse().map(|id| TransferId::new(id.to_owned()));
     Ok(Outcome::Applied {
         reverse: reverse.collect(),
@@ -257,6 +277,13 @@ pub async fn apply_balance_transaction(
         insert(conn, None, moved.currency.code(), &[&entry], seconds(now)).await?;
     }
     Ok(Outcome::of(None))
+}
+
+/// The database's clock: one clock for every process of the hub.
+pub(crate) async fn clock(pool: &PgPool) -> Result<UnixTime, sqlx::Error> {
+    let query = "SELECT extract(epoch FROM now())::bigint";
+    let now: i64 = sqlx::query_scalar(query).fetch_one(pool).await?;
+    Ok(UnixTime::from_secs(now.unsigned_abs()))
 }
 
 /// A time as the tables hold it.
