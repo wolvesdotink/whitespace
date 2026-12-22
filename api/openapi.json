@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Whitespace API",
-    "description": "The HTTP API of the Whitespace hub. Every error response is an RFC 9457 problem details object with the media type application/problem+json. Pages on any origin may call it: every answer carries `Access-Control-Allow-Origin: *` and exposes `Date`, `Location`, `Retry-After`, `WWW-Authenticate`, `Allow` and `X-Request-Id`, and none allows credentials. A CORS preflight, `OPTIONS` with `Access-Control-Request-Method`, for a method of a path gets 204 with the path's methods, `Access-Control-Allow-Headers: whitespace-signature, content-type, x-request-id` and `Access-Control-Max-Age: 7200`; for another method it gets 405, and for an unknown path 404. A preflight for a route's path counts in the rate limit class `preflight`, one for an unknown path in `other`.",
+    "description": "The HTTP API of the Whitespace hub. Every error response is an RFC 9457 problem details object with the media type application/problem+json. Pages on any origin may call it: every answer carries `Access-Control-Allow-Origin: *` and exposes `Date`, `Location`, `Retry-After`, `WWW-Authenticate`, `Allow` and `X-Request-Id`, and none allows credentials. A CORS preflight, `OPTIONS` with `Access-Control-Request-Method`, for a method of a path gets 204 with the path's methods, `Access-Control-Allow-Headers: whitespace-signature, content-type, whitespace-reading-pass, x-request-id` and `Access-Control-Max-Age: 7200`; for another method it gets 405, and for an unknown path 404. A preflight for a route's path counts in the rate limit class `preflight`, one for an unknown path in `other`.",
     "license": {
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
@@ -71,6 +71,16 @@
               }
             }
           },
+          "401": {
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
             "description": "`post_not_found`: the hub serves no post with this id: it never published one, deleted it, or deleted its account.",
             "content": {
@@ -122,6 +132,12 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
         "x-whitespace-limit-class": "post_read"
       }
     },
@@ -2849,6 +2865,187 @@
           }
         },
         "x-whitespace-limit-class": "device_keys"
+      }
+    },
+    "/identity/readers": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Who can read what you publish.",
+        "operationId": "get_readers",
+        "responses": {
+          "200": {
+            "description": "The setting.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadersSetting"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "put": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Set who can read what you publish.",
+        "description": "It holds from the answer on, for everything the account published\nbefore and publishes after: its profile, posts and stories, the comments\nunder its posts, and its comments under the posts of others. With\n`signed_in`, a read of them without a reading pass leaves them out of\nlists and answers a direct read with `sign_in_required`. Copies made\nbefore stay where they are. Photos stay readable for whoever has their\naddress at the storage provider.",
+        "operationId": "put_readers",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadersSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The setting as the hub now holds it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadersSetting"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body is not JSON with exactly the members of ReadersSetting. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `block`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "block"
+      }
+    },
+    "/identity/reading-pass": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Fetch a reading pass.",
+        "description": "The public reads take it in the `Whitespace-Reading-Pass` header and\nthen also return what accounts keep for people who are signed in.\nEverybody who asks in the same hour gets the same pass, so it does not\ntell the hub whose read it opens. It opens reads for one to two hours.",
+        "operationId": "reading_pass",
+        "responses": {
+          "200": {
+            "description": "The pass of this hour.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingPass"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
       }
     },
     "/identity/reservations": {
@@ -9302,6 +9499,16 @@
               }
             }
           },
+          "401": {
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "429": {
             "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds.",
             "content": {
@@ -9343,6 +9550,12 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
         "x-whitespace-limit-class": "post_read"
       }
     },
@@ -9398,6 +9611,16 @@
               }
             }
           },
+          "401": {
+            "description": "`reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "429": {
             "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds.",
             "content": {
@@ -9439,6 +9662,12 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
         "x-whitespace-limit-class": "post_read"
       }
     },
@@ -9741,6 +9970,16 @@
               }
             }
           },
+          "401": {
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
             "description": "`post_not_found`: the hub serves no post with this id.",
             "content": {
@@ -9792,6 +10031,12 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
         "x-whitespace-limit-class": "post_read"
       },
       "put": {
@@ -10058,7 +10303,13 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`public, no-cache`"
+                "description": "`public, no-cache`, or `no-store` with a reading pass"
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`whitespace-reading-pass`"
               }
             },
             "content": {
@@ -10076,9 +10327,25 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`public, max-age=60`"
+                "description": "`public, max-age=60`, or `no-store` with a reading pass"
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`whitespace-reading-pass`"
               }
             },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10094,7 +10361,13 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`public, max-age=60`"
+                "description": "`public, max-age=60`, or `no-store` with a reading pass"
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`whitespace-reading-pass`"
               }
             },
             "content": {
@@ -10116,6 +10389,12 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
         "x-whitespace-limit-class": "handle_lookup"
       }
     },
@@ -10444,7 +10723,13 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`public, no-cache`"
+                "description": "`public, no-cache`, or `no-store` with a reading pass"
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`whitespace-reading-pass`"
               }
             },
             "content": {
@@ -10462,9 +10747,25 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`public, max-age=60`"
+                "description": "`public, max-age=60`, or `no-store` with a reading pass"
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`whitespace-reading-pass`"
               }
             },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`reading_pass_refused`: the reading pass ended or is not one of this hub.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10484,6 +10785,12 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
         "x-whitespace-limit-class": "profile_search"
       }
     },
@@ -10514,13 +10821,29 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`public, no-cache`"
+                "description": "`public, no-cache`, or `no-store` with a reading pass"
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`whitespace-reading-pass`"
               }
             },
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ProfileView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -10532,9 +10855,75 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`public, max-age=60`"
+                "description": "`public, max-age=60`, or `no-store` with a reading pass"
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`whitespace-reading-pass`"
               }
             },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
+        "x-whitespace-limit-class": "handle_lookup"
+      }
+    },
+    "/profiles/{handle}/account": {
+      "get": {
+        "tags": [
+          "profiles"
+        ],
+        "summary": "Read which account has a handle.",
+        "description": "Public, no signature. A device that signs in with a recovery phrase\nfinds its account here before it has a key to sign with, so the route\nalso answers for an account that shows its profile only to people who\nare signed in. It returns nothing of the profile, and answers 404 as\n`GET /profiles/{handle}` does.",
+        "operationId": "account_of",
+        "parameters": [
+          {
+            "name": "handle",
+            "in": "path",
+            "description": "The handle, in any case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandleAccount"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`profile_not_found`: no profile has this handle.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14188,6 +14577,64 @@
         "x-whitespace-limit-class": "staff"
       }
     },
+    "/staff/reading-pass": {
+      "get": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "A reading pass, as `GET /identity/reading-pass` gives an account.\nRequires `moderate`.",
+        "description": "A moderator reads the post of a case through the public route, and\nstaff have no account that could fetch a pass.",
+        "operationId": "staff_reading_pass",
+        "responses": {
+          "200": {
+            "description": "The pass of this hour.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingPass"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
     "/storage/v1/providers/{provider_id}/delistings": {
       "get": {
         "tags": [
@@ -14313,6 +14760,16 @@
               }
             }
           },
+          "401": {
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "429": {
             "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds.",
             "content": {
@@ -14354,6 +14811,12 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
         "x-whitespace-limit-class": "post_read"
       }
     },
@@ -16925,6 +17388,19 @@
           "group_id": {
             "type": "string",
             "description": "The group id, 64 hex digits."
+          }
+        }
+      },
+      "HandleAccount": {
+        "type": "object",
+        "description": "The account that has a handle.",
+        "required": [
+          "account"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account id, 32 lowercase hex digits."
           }
         }
       },
@@ -19936,6 +20412,48 @@
           "platform"
         ]
       },
+      "Readers": {
+        "type": "string",
+        "description": "Who may read what an account publishes.",
+        "enum": [
+          "everybody",
+          "signed_in"
+        ]
+      },
+      "ReadersSetting": {
+        "type": "object",
+        "description": "The setting who may read what the caller's account publishes.",
+        "required": [
+          "readers"
+        ],
+        "properties": {
+          "readers": {
+            "$ref": "#/components/schemas/Readers",
+            "description": "Who may read it."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReadingPass": {
+        "type": "object",
+        "description": "A reading pass, as a signed request gets it.",
+        "required": [
+          "pass",
+          "renew_in"
+        ],
+        "properties": {
+          "pass": {
+            "type": "string",
+            "description": "The value of the `Whitespace-Reading-Pass` header, the same for\neverybody who asks in the same hour."
+          },
+          "renew_in": {
+            "type": "integer",
+            "format": "int32",
+            "description": "In how many seconds to fetch the next one. This one still opens\nreads for some minutes after that.",
+            "minimum": 0
+          }
+        }
+      },
       "ReceiptView": {
         "type": "object",
         "description": "What the hub recorded when it accepted a manifest.",
@@ -20976,6 +21494,12 @@
       }
     },
     "securitySchemes": {
+      "whitespace_reading_pass": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "Whitespace-Reading-Pass",
+        "description": "The pass that a signed `GET /identity/reading-pass` answers, on a public read. With it the read returns what accounts keep for people who are signed in. It is the same for everybody in the same hour and names no account."
+      },
       "whitespace_signature": {
         "type": "apiKey",
         "in": "header",

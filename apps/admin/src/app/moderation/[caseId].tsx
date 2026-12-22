@@ -249,7 +249,7 @@ function CaseBody({
   const postId = view.content.post_id ?? null;
   const author = authorOf(view.content);
   const post = usePost(client, hub, kind === "post" ? view : null, reversed);
-  const under = usePostUnder(hub, kind === "comment" ? postId : null);
+  const under = usePostUnder(client, hub, kind === "comment" ? postId : null);
   const decision = view.decision ?? null;
   const comment = useComment(client, hub, kind === "comment" ? view : null, reversed);
   const story = useStory(client, hub, kind === "story" ? view : null, reversed);

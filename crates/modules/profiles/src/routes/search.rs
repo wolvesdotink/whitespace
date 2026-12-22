@@ -5,7 +5,7 @@ use axum::extract::{RawQuery, State};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 use utoipa::ToSchema;
-use ws_core::{AppState, Problem};
+use ws_core::{AppState, Problem, Reader};
 use ws_protocol::identity::CanonicalQuery;
 
 use super::{ProfileView, profile_view, standing};
@@ -128,12 +128,16 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
         ("cursor" = Option<String>, Query, description = "The cursor of the next page, from a previous answer."),
         ("limit" = Option<u32>, Query, description = "How many profiles per page, 1 to 50, default 20."),
     ),
+    security((), ("whitespace_reading_pass" = [])),
     responses(
         (
             status = 200,
             description = "The matching profiles.",
             body = SearchPage,
-            headers(("Cache-Control" = String, description = "`public, no-cache`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, no-cache`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
         (
             status = 400,
@@ -146,12 +150,17 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
                            `invalid_limit`: limit is not a whole number from 1 to 50.",
             body = Problem,
             content_type = "application/problem+json",
-            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, max-age=60`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
+        (status = 401, description = ws_core::READING_PASS_REFUSED, body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(super) async fn search_profiles(
     State(state): State<AppState>,
+    reader: Reader,
     raw_query: RawQuery,
 ) -> Result<Json<SearchPage>, Failure> {
     let query = CanonicalQuery::parse(raw_query.0.as_deref().unwrap_or_default())
@@ -171,8 +180,16 @@ pub(super) async fn search_profiles(
         })
         .transpose()?;
 
-    let (profiles, next) =
-        store::search(state.pool(), standing(&state)?, &q, sort, after, limit).await?;
+    let (profiles, next) = store::search(
+        state.pool(),
+        standing(&state)?,
+        &reader,
+        &q,
+        sort,
+        after,
+        limit,
+    )
+    .await?;
     Ok(Json(SearchPage {
         profiles: profiles.into_iter().map(profile_view).collect(),
         next_cursor: next.map(|cursor| cursor.encode()),

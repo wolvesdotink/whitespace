@@ -67,7 +67,8 @@ The shown image carries the author's alt text as its name, marked as theirs. Its
 
 | What | When | What it tells the hub |
 | --- | --- | --- |
-| For a comment case, the post it stands under, `GET /posts/{post_id}`, unsigned | the case opens | the post's id, from the moderator's address, at the time of the signed case read |
+| For a comment case, the reading pass, `GET /staff/reading-pass`, signed | with the first read of the post a comment stands under, and again after 55 minutes | that this member opens the post of a case, which the signed case read told already |
+| For a comment case, the post it stands under, `GET /posts/{post_id}`, unsigned, with the pass, so an author who shows posts only to people who are signed in is no obstacle | the case opens | the post's id, from the moderator's address, at the time of the signed case read |
 | The post author's root key statement, unsigned | with each read of a post the hub answers with its content | the author's account id, likewise |
 | For a comment case, the writer's root key statement, unsigned | with each read of the comment the hub answers with its text | the writer's account id, which the signed read of the comment named already |
 | For a story case, the author's root key statement, unsigned | with each read of the story the hub answers with its content | the author's account id, which the signed case read named already |

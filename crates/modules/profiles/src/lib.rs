@@ -84,9 +84,11 @@
 //! `max-age=60`, can still be served until they expire. A public read that
 //! finds no profile or gets a malformed account id answers with
 //! `public, max-age=60`. The answer for a held handle is cached exactly
-//! like the answer for a handle never used. Every answer to a signed route, and a public read
-//! that failed for a reason that may pass, carries `no-store`. So does a
-//! public 400 or 404 that the module did not build itself.
+//! like the answer for a handle never used. Every answer to a signed route,
+//! to a public read with a reading pass, and to a public read that failed
+//! for a reason that may pass, carries `no-store`. So does a public 400 or
+//! 404 that the module did not build itself. `Vary` names the header of the
+//! reading pass on every public read.
 //!
 //! A path parameter that is not UTF-8 once its percent escapes are
 //! decoded gets the module's own answer: `profile_not_found` for a handle,

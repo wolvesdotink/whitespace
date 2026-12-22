@@ -566,7 +566,7 @@ async fn every_route_is_described_with_its_codes(pool: PgPool) {
             let operation = &paths[path][method];
             assert!(operation.is_object(), "{method} {path} is not described");
             assert_eq!(operation["tags"][0], "posts", "{method} {path}");
-            let signed = operation["security"].is_array();
+            let signed = !operation["security"][0]["whitespace_signature"].is_null();
             assert_eq!(
                 signed,
                 matches!((*method, path), ("put" | "delete", _) | (_, "/posts/feed")),

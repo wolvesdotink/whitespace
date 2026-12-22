@@ -3,7 +3,12 @@
 // signs, and the panels that show them. Their strings are other people's
 // words, shown as plain text and kept in state only.
 
-import { type ApiClient, createApiClient, type FetchFunction } from "@whitespace/api-client";
+import {
+  type ApiClient,
+  createApiClient,
+  type FetchFunction,
+  type ReadingPasses,
+} from "@whitespace/api-client";
 import {
   type CasePostRead,
   directoryAddresses,
@@ -87,13 +92,18 @@ function readContent<T>(
   hub: Hub,
   read: (tools: Tools) => Promise<T>,
   land: (answer: T, open: Open) => void,
+  readingPasses?: ReadingPasses,
 ): () => void {
   const abort = new AbortController();
   let viewer: ViewerState | null = null;
   const run = async () => {
     const crypto = await loadCrypto();
     viewer = crypto.createViewerState(hub.rootKey);
-    const client = createApiClient({ baseUrl: hub.baseUrl, fetch: noStore });
+    const client = createApiClient({
+      baseUrl: hub.baseUrl,
+      fetch: noStore,
+      ...(readingPasses !== undefined && { readingPasses }),
+    });
     const deps = {
       download: (image, addresses, signal) =>
         downloadImage({ crypto, image, addresses, signal, fetch: noStore }),
@@ -115,14 +125,18 @@ function readContent<T>(
 
 /**
  * The post `postId` a reported comment stands under, read through the public
- * route, unsigned, and verified as the post of the account it names itself;
- * nothing is read for a `postId` of `null`. The viewer state that verified it
- * also checks the provider entries its images are fetched by, so it lives as
+ * route, unsigned with the staff's reading pass, and verified as the post of
+ * the account it names itself; nothing is read for a `postId` of `null`. The
+ * viewer state that verified it also checks the provider entries its images are fetched by, so it lives as
  * long as the case screen. Every read bypasses the browser's HTTP cache: the
  * author's root key is cacheable for hours and its address names the
  * author, and an image's bytes are the moderator's to see and drop.
  */
-export function usePostUnder(hub: Hub, postId: string | null): Reading<PostRead> {
+export function usePostUnder(
+  staff: StaffClient,
+  hub: Hub,
+  postId: string | null,
+): Reading<PostRead> {
   const [state, setState] = useState<Reading<PostRead>>(UNREAD);
   useEffect(() => {
     if (postId === null) return;
@@ -130,8 +144,9 @@ export function usePostUnder(hub: Hub, postId: string | null): Reading<PostRead>
       hub,
       ({ client, viewer, signal }) => readPost({ client, viewer, postId, signal }),
       (shown, open) => setState({ shown, open }),
+      staff.readingPasses,
     );
-  }, [hub, postId]);
+  }, [staff, hub, postId]);
   return state;
 }
 
