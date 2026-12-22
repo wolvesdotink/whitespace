@@ -194,9 +194,7 @@ export function statementText(statement: Statement): StatementText {
   // An appeal's decision: one sentence for each outcome.
   if (outcome === "appeal_upheld" || outcome === "appeal_rejected") {
     const id: MessageId =
-      outcome === "appeal_upheld"
-        ? "statements.appealUpheld"
-        : "statements.appealRejected";
+      outcome === "appeal_upheld" ? "statements.appealUpheld" : "statements.appealRejected";
     decision.push({ id, values: { date: dateOf(statement.decided_at) } });
     known.push(startedBy === "appeal");
     if (startedBy === "appeal") facts.push({ id: "statements.startedByAppeal" });
