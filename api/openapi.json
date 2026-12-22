@@ -6107,6 +6107,172 @@
         "x-whitespace-limit-class": "staff"
       }
     },
+    "/moderation/open-reports": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Report a post, a comment, a story or a profile without an account.",
+        "description": "Takes what `POST /moderation/reports` takes, by the same rules, with a\n`request_id` the client chose, and not signed. The answer carries a code,\nthe only way to read what became of the report: the hub stores its digest,\nsends no email and cannot give the code again. The same `request_id` again\nanswers the first report with the same code and changes nothing.",
+        "operationId": "post_open_report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The hub took a report with this `request_id` before: that report, unchanged, with its code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReceived"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The hub took the report now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReceived"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: as for `POST /moderation/reports`, or `request_id` is missing or does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`, `comment_not_found`, `story_not_found` or `profile_not_found`, as for `POST /moderation/reports`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any valid report.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_report`, as for `POST /moderation/reports`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `open_report`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "open_report"
+      }
+    },
+    "/moderation/open-reports/state": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Read what became of a report without an account.",
+        "description": "The one report the code stands for, as `GET /moderation/reports` gives an\naccount its own, with `complaint` `by_contact` once decided. A `POST`, so\nthat the code stands in no address.",
+        "operationId": "read_open_report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The report, alone in the list of its kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnReportList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body is not JSON of this shape, or the code does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`report_not_found`: no report has this code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any with a code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "post_read"
+      }
+    },
     "/moderation/reports": {
       "get": {
         "tags": [
@@ -15318,6 +15484,21 @@
           },
           {
             "type": "object",
+            "description": "The reader reported without an account and complains to the\noperator's contact point, naming the report's id: no route takes a\ncomplaint with a code.",
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "by_contact"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "The platform does not take a complaint about this decision: an\nappeal's decision, which the appeal itself was the complaint\nagainst the reviewer's verdict.",
             "required": [
               "state"
@@ -17903,6 +18084,13 @@
             ],
             "description": "The post id, 66 lowercase hex digits, as the posts routes name a\npost: the post reported, or the post the reported comment stands\nunder."
           },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a report without an account only, and then required: 32 bytes the\nclient draws from a cryptographically secure random source for this\nreport, 64 lowercase hex digits. The code follows from it, so the\nclient keeps it secret, sends it again with a repeat after a lost\nanswer, and never uses it for another report."
+          },
           "story_id": {
             "type": [
               "string",
@@ -19689,6 +19877,20 @@
           "other"
         ]
       },
+      "ReportCode": {
+        "type": "object",
+        "description": "The code of a report without an account.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The code, 32 lowercase hex digits, as the confirmation gave it."
+          }
+        },
+        "additionalProperties": false
+      },
       "ReportReceived": {
         "type": "object",
         "description": "The reporter's confirmation: the report's id and when the hub received\nit.",
@@ -19697,6 +19899,13 @@
           "received_at"
         ],
         "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only for a report without an account: the code that reads what became\nof it, 32 lowercase hex digits. The hub stores its digest alone and\ncannot give it again."
+          },
           "received_at": {
             "type": "integer",
             "format": "int64",
@@ -19716,7 +19925,8 @@
           "received_at",
           "category",
           "ground",
-          "explanation"
+          "explanation",
+          "without_account"
         ],
         "properties": {
           "category": {
@@ -19750,6 +19960,10 @@
           "report_id": {
             "type": "string",
             "description": "The report id, 32 lowercase hex digits."
+          },
+          "without_account": {
+            "type": "boolean",
+            "description": "Whether the reporter sent it without an account."
           }
         }
       },

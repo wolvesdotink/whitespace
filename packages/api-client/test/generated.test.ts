@@ -63,8 +63,9 @@ describe("generated files", () => {
     // before any device key exists, or are public reads. The directory's
     // answers are signed envelopes a verifier checks itself. The platform's
     // costs are the same for everyone, and so are a post's published
-    // comments and an account's live stories. The payment provider signs its
-    // webhook itself. A new unsigned operation fails here on purpose, so that
+    // comments and an account's live stories. A report without an account is
+    // sent by nobody the hub knows, and read by its code. The payment provider
+    // signs its webhook itself. A new unsigned operation fails here on purpose, so that
     // someone looks at it.
     expect(
       Object.keys(actual)
@@ -94,6 +95,8 @@ describe("generated files", () => {
       "post /identity/accounts/{account}/revocations",
       "post /identity/accounts/{account}/sign-outs",
       "post /identity/reservations",
+      "post /moderation/open-reports",
+      "post /moderation/open-reports/state",
       "post /payments/webhook",
     ]);
   });

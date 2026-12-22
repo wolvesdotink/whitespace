@@ -2,12 +2,14 @@
 
 use axum::extract::Path;
 use axum::extract::rejection::PathRejection;
+use serde::de::DeserializeOwned;
 use ws_core::SignedRequest;
+use ws_crypto::{ContentHash, derive_key};
 use ws_protocol::{AccountId, ContentId};
 
 use super::bodies::{NewComplaint, NewDecision, NewRemoval, NewReport};
 use crate::error::{Code, Failure};
-use crate::store::{self, Basis, Position, Reported, Ruling, TimePosition};
+use crate::store::{self, Basis, Person, Position, Reported, Ruling, TimePosition};
 use crate::{Category, Ground, Outcome, hex};
 
 /// The most characters, Unicode scalar values, an explanation may have.
@@ -15,11 +17,11 @@ pub const EXPLANATION_MAX_CHARS: usize = 2000;
 
 /// The most characters of a reporter's name: room for any personal name,
 /// and a bound on what a report stores.
-const NAME_MAX_CHARS: usize = 200;
+pub(super) const NAME_MAX_CHARS: usize = 200;
 
 /// The most characters of an email address: the longest path of RFC 5321,
 /// section 4.5.3.1.3.
-const EMAIL_MAX_CHARS: usize = 254;
+pub(super) const EMAIL_MAX_CHARS: usize = 254;
 
 /// The most characters of the law a removal names: room for a provision
 /// with the name of its act, and a bound on what a decision stores.
@@ -179,6 +181,41 @@ pub(super) fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
         explanation: body.explanation,
         contact,
     })
+}
+
+/// What stands for a report without an account: the code its reporter gets,
+/// which follows from the `request_id` their client chose, so that a repeat
+/// after a lost answer gets the same one. Only the hub's answer gives the
+/// code: who holds one knows that the hub took the report.
+pub(super) fn code_of(request_id: Option<&str>) -> Result<[u8; 16], Failure> {
+    let bytes = request_id
+        .and_then(|text| parse_hex::<32>(text.as_bytes()))
+        .ok_or_else(|| {
+            malformed("A report without an account has a request_id of 64 lowercase hex digits.")
+        })?;
+    let key = derive_key("whitespace/moderation/v1/report-code", &[&bytes]);
+    let (code, _) = key
+        .export_bytes()
+        .split_first_chunk()
+        .ok_or(Failure::Internal("a derived key is shorter than a code"))?;
+    Ok(*code)
+}
+
+/// The person `code` stands for.
+pub(super) fn person_of(code: &[u8; 16]) -> Person {
+    Person::Code(*ContentHash::of(code).as_bytes())
+}
+
+/// The person a body names by their code.
+pub(super) fn parse_code(code: &str) -> Result<Person, Failure> {
+    parse_hex(code.as_bytes())
+        .map(|code| person_of(&code))
+        .ok_or_else(|| malformed("A code is 32 lowercase hex digits."))
+}
+
+/// The body of a request nobody signed. The refusal quotes nothing of it.
+pub(super) fn unsigned_json<T: DeserializeOwned>(body: &[u8]) -> Result<T, Failure> {
+    serde_json::from_slice(body).map_err(|_| malformed("The body is not JSON of this shape."))
 }
 
 /// The decision a body states, or the refusal of its first broken rule.
