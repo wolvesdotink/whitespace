@@ -33,16 +33,20 @@ export type StatementText = {
 
 /**
  * What `statement` removed, for the one decision this version has words
- * for: a post, a comment or a story that was removed; null for any other. Every
+ * for: a post, a comment, a story or a profile that was removed; null for any other. Every
  * sentence about the removal and the content itself, and the read of the
  * content, depend on it. The sentences take it as the value `content`.
  */
-export function removedContent(statement: Statement): "post" | "comment" | "story" | null {
+export function removedContent(
+  statement: Statement,
+): "post" | "comment" | "story" | "profile" | null {
   // Read as strings: a newer hub may send what the generated types do not name.
   const outcome: string = statement.outcome;
   const kind: string = statement.content.kind;
   if (outcome !== "removed") return null;
-  return kind === "post" || kind === "comment" || kind === "story" ? kind : null;
+  return kind === "post" || kind === "comment" || kind === "story" || kind === "profile"
+    ? kind
+    : null;
 }
 
 /**
@@ -164,6 +168,7 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "rule",
   "explanation",
   "media_delisted",
+  "profile",
   "complaint",
   "reversed_at",
 ]);
@@ -179,7 +184,8 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
  * to the past, and its duration goes, since the reversal ended it. Photos
  * a removal delisted stay off, and the text says so. A comment has no
  * photos, so its statement says nothing of them. A story is removed until
- * its own end, whatever the hub's null in `ends_at` says of the decision.
+ * its own end, whatever the hub's null in `ends_at` says of the decision. A
+ * profile has no photos either, and its owner can show another at any time.
  */
 export function statementText(statement: Statement): StatementText {
   // Read as strings: a newer hub may send what the generated types do not name.
@@ -254,8 +260,11 @@ export function statementText(statement: Statement): StatementText {
       id: statement.automated ? "statements.automated" : "statements.byPerson",
       values: { content },
     });
-    if (content === "comment") {
+    if (content === "comment" || content === "profile") {
       known.push(!statement.media_delisted);
+      if (content === "profile" && reversedAt === null) {
+        facts.push({ id: "statements.profileWayBack" });
+      }
     } else {
       facts.push({
         id: statement.media_delisted ? "statements.mediaDelisted" : "statements.mediaKept",

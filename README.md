@@ -45,7 +45,7 @@ crates/       Rust library crates
     comments  Signed comments under posts: their review, the writer's own view and each post's published list
     staff     The people who run the platform: their staff keys, roles and permissions, and the check of staff requests
     stories   Text stories: publishing, an account's live stories until each ends, the followed accounts with one, deleting
-    moderation Reports of posts, comments and stories, the cases moderators work on and their decisions
+    moderation Reports of posts, comments, stories and profiles, the cases moderators work on and their decisions
     notifications Each account's list of what was done to it or decided about it
     messaging MLS key packages, the commits and messages of encrypted groups, the queue of each device
     payments  The record of money: payments, an append-only ledger and the intents to transfer, the webhook of the payment provider, and the transfer worker
@@ -348,7 +348,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `cost_read` | `GET /costs/months` | 600/60 | | The cost page reads one page as it opens, and its answer may be cached for an hour, so 10 a second per address is plenty for a shared address. Each read sums the entries of at most 120 months in the database and reads one row per month, category, day and kind |
 | `comment_write` | `PUT` and `DELETE /comments/{comment_id}` | 6000/60 | 20/600 | Each comment sent verifies a signature, is signed by the hub media key and costs a call to the reviewer, the hub's main cost per comment. 20, then one every 30 seconds per account, covers a lively conversation and bounds what one account costs in reviews. A retried send of a comment the hub holds costs no review but spends the budget, and so does a refused one |
 | `comment_hide` | `PUT` and `DELETE /comments/{comment_id}/hidden`, `PUT` and `DELETE /comments/by-post/{post_id}/closed` | 6000/60 | 120/600 | A post's author hiding a comment, showing it again, or toggling the comments switch changes one row and costs no review. 120, then one every 5 seconds, lets an author clear a pile of comments under a post without spending the budget for writing comments |
-| `staff` | every `GET`, `POST`, `PUT` and `DELETE /staff/...`, `GET /moderation/cases`, `GET /moderation/cases/{case_id}`, `GET /moderation/cases/{case_id}/comment`, `POST /moderation/cases/{case_id}/decision`, `GET /moderation/complaints`, `POST /moderation/complaints/{complaint_id}/decision`, `POST /costs/entries` | 600/60 | | Staff requests, signed by staff keys. Staff are not accounts, so the budget is spent against the client address alone. A handful of staff make few requests, so 10 a second per address leaves room for an office behind one address and bounds the signature checks one address can cause |
+| `staff` | every `GET`, `POST`, `PUT` and `DELETE /staff/...`, `GET /moderation/cases`, `GET /moderation/cases/{case_id}`, `GET /moderation/cases/{case_id}/comment`, `GET /moderation/cases/{case_id}/story`, `GET /moderation/cases/{case_id}/profile`, `POST /moderation/cases/{case_id}/decision`, `GET /moderation/complaints`, `POST /moderation/complaints/{complaint_id}/decision`, `POST /costs/entries` | 600/60 | | Staff requests, signed by staff keys. Staff are not accounts, so the budget is spent against the client address alone. A handful of staff make few requests, so 10 a second per address leaves room for an office behind one address and bounds the signature checks one address can cause |
 | `report` | `POST /moderation/reports`, `POST /moderation/appeals`, `POST /moderation/complaints` | 6000/60 | 10/3600 | Each report, appeal or complaint is a row a moderator reads. A person reports a few posts a day at most; 10, then one every 6 minutes per account, leaves room for a bad day and stops one account from flooding the queue. A repeated report of the same post spends the budget too |
 | `organisation_write` | `POST /organisations` | 6000/60 | 10/600 | Creating an organisation inserts rows and locks the caller's standing. 10, then one a minute, is enough for anyone and bounds the rows one account adds. A class of its own so creating organisations does not stop the person from editing their profile |
 | `project_write` | `POST /projects`, `POST /projects/{id}/archive` | 6000/60 | 10/600 | Creating a project inserts rows and locks the caller's standing, the same cost as creating an organisation, and archiving one happens once. A class of its own so creating projects does not stop the person from creating organisations |
@@ -481,7 +481,7 @@ The profiles module in `crates/modules/profiles` keeps the public face of an acc
 | Route | Signed | Does |
 |---|---|---|
 | `PUT /profiles/me` | yes | Creates or replaces the caller's profile |
-| `GET /profiles/me` | yes | Returns the caller's profile, with its held handles and when the handle can change again |
+| `GET /profiles/me` | yes | Returns the caller's profile, with its held handles, when the handle can change again and the case that removed it |
 | `DELETE /profiles/me` | yes | Deletes the caller's profile and holds its handle |
 | `GET /profiles/{handle}` | no | Returns a profile by handle, in any case |
 | `GET /profiles/by-account/{account}` | no | Returns a profile by account id |
@@ -603,18 +603,19 @@ The service `ws-ops` (`bins/ws-ops`) checks staff requests with the same verifie
 
 ## Moderation
 
-The moderation module in `crates/modules/moderation` holds reports and the cases they open, in the Postgres schema `moderation`. A signed-in person reports a published post, a comment anyone can see under one, or a live story, as illegal or against the guideline, by [moderation requests](docs/protocol/moderation.md); a report of illegal content is a notice of article 16 of the Digital Services Act. Each post, comment and story has at most one open case, which every report of it joins. A moderator's removal withholds it, and its author or writer reads the statement of reasons.
+The moderation module in `crates/modules/moderation` holds reports and the cases they open, in the Postgres schema `moderation`. A signed-in person reports a published post, a comment anyone can see under one, a live story or a profile, as illegal or against the guideline, by [moderation requests](docs/protocol/moderation.md); a report of illegal content is a notice of article 16 of the Digital Services Act. Each post, comment and story has at most one open case, which every report of it joins, and a profile one for each set of words it was reported with. A moderator's removal withholds it, and its author or writer reads the statement of reasons.
 
 | Route | Signed | Does |
 |---|---|---|
-| `POST /moderation/reports` | yes | Report a post, a comment or a live story. The answer is the reporter's confirmation; the same report again answers the first |
+| `POST /moderation/reports` | yes | Report a post, a comment, a live story or a profile. The answer is the reporter's confirmation; the same report again answers the first |
 | `POST /moderation/appeals` | yes | Appeal a held or rephrase comment. The appeal opens a case a moderator decides |
 | `GET /moderation/cases` | by a moderator | The open cases, those with an `illegal` report first, then oldest first, in pages |
 | `GET /moderation/cases/{case_id}` | by a moderator | One case with its reports, and an entry in the staff log |
 | `GET /moderation/cases/{case_id}/comment` | by a moderator | The comment a case names, in any state, or that it is gone, and an entry in the staff log |
 | `GET /moderation/cases/{case_id}/story` | by a moderator | The story a case names, also after its end, or that it is gone, and an entry in the staff log |
+| `GET /moderation/cases/{case_id}/profile` | by a moderator | The reported words of a profile beside what it says now, and an entry in the staff log |
 | `POST /moderation/cases/{case_id}/decision` | by a moderator | Decide a case: no action, or the content is no longer shown. The decision closes the case and writes an entry in the staff log |
-| `GET /moderation/statements` | yes | The statements of reasons of the removals of the caller's own posts, comments and stories, newest first, in pages |
+| `GET /moderation/statements` | yes | The statements of reasons of the removals of the caller's own posts, comments, stories and profile, newest first, in pages |
 | `GET /moderation/reports` | yes | The caller's own reports, each with the decision of its case, newest first, in pages |
 | `POST /moderation/complaints` | yes | Complain about a decision: its author by the case id of a statement, a reporter by their report id, at any time |
 | `GET /moderation/complaints` | by a moderator | The open complaints, oldest first, in pages |

@@ -1,6 +1,6 @@
 //! The events of the moderation module that other modules consume.
 //!
-//! [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`],
+//! [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`], [`ProfileRemoved`],
 //! [`ReportDecided`] and [`ComplaintDecided`] live here, like [`PostDeleted`](crate::PostDeleted),
 //! so that the posts and notifications modules can subscribe to them without
 //! depending on the moderation module.
@@ -137,6 +137,40 @@ impl Event for StoryRemoved {
         self.account
             .as_deref()
             .and_then(crate::usage::parse_account)
+            .into_iter()
+            .collect()
+    }
+}
+
+/// `moderation.profile_removed`: a moderator decided in the case `case_id`
+/// that the profile of `account` is no longer shown.
+///
+/// The moderation module publishes it in the transaction that records the
+/// decision and withholds the profile through
+/// [`PublishedProfiles::withhold`](crate::PublishedProfiles::withhold), so
+/// the event exists if and only if a decision withheld a profile. It holds
+/// none of the profile's words: the owner reads the statement with this
+/// case id at `GET /moderation/statements`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileRemoved {
+    /// The case id, as 32 lowercase hex digits.
+    pub case_id: String,
+    /// The account of the profile, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl ProfileRemoved {
+    /// The case id, or `None` if the payload does not hold one.
+    pub fn case(&self) -> Option<[u8; 16]> {
+        crate::usage::parse_account(&self.case_id).map(|id| *id.as_bytes())
+    }
+}
+
+impl Event for ProfileRemoved {
+    const TOPIC: &'static str = "moderation.profile_removed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.account)
             .into_iter()
             .collect()
     }
