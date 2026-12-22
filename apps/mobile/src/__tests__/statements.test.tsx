@@ -304,6 +304,7 @@ describe("the page", () => {
   it.each<[string, Change, boolean]>([
     ["another outcome", { outcome: "suspended" }, false],
     ["another content", { content: { kind: "story", author: OWN, story_id: POST } }, false],
+    ["a profile", { content: { kind: "profile", author: OWN } }, false],
     ["a removal that was reversed", REVERSED, true],
   ])("reads no post and shows no removed post for %s", async (_, change, complete) => {
     const memory = memoryApi({ statements: [statement(change)] });

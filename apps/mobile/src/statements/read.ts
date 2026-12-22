@@ -63,10 +63,11 @@ async function readWithheld(api: AccountApi, { kind, id }: Withheld): Promise<Co
 }
 
 /**
- * Reads one page of statements about posts, comments and stories, as one
- * list in the hub's order, newest first and by case id within a second; then
+ * Reads one page of statements about posts, comments, stories and the
+ * profile, as one list in the hub's order, newest first and by case id within a second; then
  * the content of each that is still withheld, a few at once. The hub serves
- * a withheld story to nobody, so there is nothing to read of one.
+ * a withheld story to nobody, and the statement about a profile holds its
+ * words, so there is nothing to read of either.
  */
 export async function readStatementsPage(
   api: AccountApi,
@@ -74,9 +75,10 @@ export async function readStatementsPage(
 ): Promise<Outcome<Page<StatementEntry>>> {
   const answer = await api.readStatements(cursor);
   if (!answer.ok) return answer;
-  const { statements, commentStatements, storyStatements, nextCursor } = answer.value;
+  const { statements, commentStatements, storyStatements, profileStatements, nextCursor } =
+    answer.value;
   const merged = newestFirst(
-    [statements, commentStatements, storyStatements],
+    [statements, commentStatements, storyStatements, profileStatements],
     (statement) => statement.decided_at,
     (statement) => statement.case_id,
   );

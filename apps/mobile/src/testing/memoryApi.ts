@@ -405,6 +405,7 @@ export function memoryApi(
           statements: of("post"),
           commentStatements: of("comment"),
           storyStatements: of("story"),
+          profileStatements: of("profile"),
           nextCursor,
         },
       };
