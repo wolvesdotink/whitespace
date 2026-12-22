@@ -113,7 +113,7 @@ export type Calculation = {
   readonly since: CalendarDay;
   readonly costs: Money;
   readonly borne: Money;
-  /** What the reserve lacks, or below zero what it holds beyond its target. */
+  /** The part of what the reserve lacks that this rate asks for, or below zero what it holds beyond its target. */
   readonly topUp: Money;
   readonly support: Money;
   /** The costs, `borne` and `topUp` less the support: what the commission has to bring. */

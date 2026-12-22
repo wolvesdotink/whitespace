@@ -209,7 +209,7 @@ describe("a month on the cost page", () => {
   });
 });
 
-/** The rate of 4.61 percent that follows from October to December 2026. */
+/** The rate of 3.81 percent that follows from October to December 2026. */
 const CALCULATION = {
   quarter: "2026-10",
   calculated_on: "2027-01-15",
@@ -223,8 +223,8 @@ const CALCULATION = {
   founders_minor: "0",
   reserve_minor: "2583100",
   reserve_target_minor: "3013800",
-  reserve_top_up_minor: "430700",
-  needed_minor: "1847600",
+  reserve_top_up_minor: "107675",
+  needed_minor: "1524575",
   volume_minor: "40000000",
 };
 
@@ -279,10 +279,10 @@ describe("the payments on the cost page", () => {
   });
 
   it("says how the rate follows from the numbers, and when it can change, in German too", async () => {
-    await renderCosts(serve(paying(461, CALCULATION)), "de");
+    await renderCosts(serve(paying(381, CALCULATION)), "de");
     const panel = await screen.findByTestId("cost-commission");
     const shown = texts(panel);
-    expect(shown[0]).toBe("Provision: 4,61 %");
+    expect(shown[0]).toBe("Provision: 3,81 %");
     expect(shown[2]).toMatch(/seit dem 1\. Februar 2027\. .* Oktober 2026 bis Dezember 2026,/);
     expect(shown.slice(3, 16)).toEqual([
       de["costs.rateCosts"],
@@ -290,14 +290,14 @@ describe("the payments on the cost page", () => {
       de["costs.borne"],
       "69,00 €",
       de["costs.reserveMissing"],
-      "4.307,00 €",
+      "1.076,75 €",
       de["costs.support"],
       "-900,00 €",
       de["costs.rateNeeded"],
-      "18.476,00 €",
+      "15.245,75 €",
       de["costs.rateVolume"],
       "400.000,00 €",
-      "Was sie einbringen muss, geteilt durch diese Zahlungen und abgerundet, ergibt 4,61 %.",
+      "Was sie einbringen muss, geteilt durch diese Zahlungen und abgerundet, ergibt 3,81 %.",
     ]);
     expect(shown.at(-1)).toMatch(/frühestens ab dem 1\. Mai 2027\. .* Januar 2027 bis März 2027 /);
   });
@@ -306,9 +306,9 @@ describe("the payments on the cost page", () => {
     ["at the upper limit", 1000, {}, /keep 10% of these payments or more/],
     ["with no payments counted", 1000, { volume_minor: "0" }, /No payments are counted/],
     ["with nothing to bring in", 0, { needed_minor: "-1" }, /so there is no commission/],
-    ["with a reserve above its target", 461, { reserve_top_up_minor: "-1" }, /More in the reserve/],
-    ["after which a set one comes", 461, {}, /from May 1, 2027 and is 6\.85%\./],
-    ["with a late cost", 461, { late_costs_minor: "4000" }, /entered late/],
+    ["with a reserve above its target", 381, { reserve_top_up_minor: "-1" }, /More in the reserve/],
+    ["after which a set one comes", 381, {}, /from May 1, 2027 and is 6\.85%\./],
+    ["with a late cost", 381, { late_costs_minor: "4000" }, /entered late/],
   ])("explains a rate %s", async (_, rate, numbers, words) => {
     await renderCosts(serve(paying(rate, { ...CALCULATION, ...numbers }, null, 685)));
     expect(texts(await screen.findByTestId("cost-commission")).join("\n")).toMatch(words);

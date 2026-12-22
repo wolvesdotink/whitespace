@@ -390,7 +390,7 @@
   "costs.rateNextSet": "The next rate applies from {day} and is {rate}. It comes from the numbers of {from} to {to}.",
   "costs.rateCosts": "Costs entered",
   "costs.borne": "Payment fees and losses Whitespace paid",
-  "costs.reserveMissing": "Missing in the reserve",
+  "costs.reserveMissing": "For the reserve, a fourth of what it lacks",
   "costs.reserveOver": "More in the reserve than needed",
   "costs.rateNeeded": "What the commission has to bring in",
   "costs.rateVolume": "Payments that carry the commission",

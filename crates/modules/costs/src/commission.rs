@@ -386,8 +386,9 @@ pub(crate) struct RateCalculation {
     /// What the reserve is to hold: `reserve_months` months of the quarter's
     /// `costs_minor` and `borne_minor`, rounded down.
     pub reserve_target_minor: String,
-    /// `reserve_target_minor` less `reserve_minor`. Below zero, the reserve
-    /// holds more than it is to, which lowers the rate.
+    /// A fourth of what `reserve_minor` lacks to `reserve_target_minor`,
+    /// rounded up. Below zero, all that the reserve holds beyond it, which
+    /// lowers the rate.
     pub reserve_top_up_minor: String,
     /// What the commission has to bring: `costs_minor`, `borne_minor` and
     /// `reserve_top_up_minor`, less `support_minor`.
@@ -452,7 +453,7 @@ pub(crate) async fn in_force(
             founders_minor: c.founders.to_string(),
             reserve_minor: c.reserve.to_string(),
             reserve_target_minor: c.reserve_target.to_string(),
-            reserve_top_up_minor: (c.reserve_target - c.reserve).to_string(),
+            reserve_top_up_minor: c.top_up.to_string(),
             needed_minor: c.needed.to_string(),
             volume_minor: c.volume.to_string(),
         }),

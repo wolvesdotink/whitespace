@@ -390,7 +390,7 @@
   "costs.rateNextSet": "Der nächste Satz gilt ab dem {day} und beträgt {rate}. Er folgt aus den Zahlen von {from} bis {to}.",
   "costs.rateCosts": "Eingetragene Kosten",
   "costs.borne": "Zahlungsgebühren und Verluste, die Whitespace bezahlt hat",
-  "costs.reserveMissing": "Fehlt in der Rücklage",
+  "costs.reserveMissing": "Für die Rücklage, ein Viertel von dem, was ihr fehlt",
   "costs.reserveOver": "Mehr in der Rücklage als nötig",
   "costs.rateNeeded": "Was die Provision einbringen muss",
   "costs.rateVolume": "Zahlungen, für die die Provision gilt",

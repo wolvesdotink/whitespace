@@ -149,25 +149,25 @@ async fn the_page_shows_the_payments_and_the_rate_that_follows_from_them(pool: P
     assert_eq!(rates, ["rate 1000 from 2026-07"]);
     enter(&site, "2027-01-20", &["2026-12"], "100.00").await;
     let rates = settle(&site, &payments, "2027-01-20").await;
-    assert_eq!(rates, ["rate 685 from 2026-10"]);
+    assert_eq!(rates, ["rate 482 from 2026-10"]);
     // All charges of a month have one rate.
     assert_eq!(rate(&site).await, BasisPoints::new(1000).unwrap());
     let page = site.months("").await.body;
-    let next = json!({"quarter": "2026-10", "from": "2027-02-01", "rate_basis_points": 685});
+    let next = json!({"quarter": "2026-10", "from": "2027-02-01", "rate_basis_points": 482});
     assert_eq!(page["commission"]["next"], next);
     assert_eq!(page["commission"]["rate_basis_points"], 1000);
     site.set_ledger_day(day("2027-02-01")).await;
-    assert_eq!(rate(&site).await, BasisPoints::new(685).unwrap());
+    assert_eq!(rate(&site).await, BasisPoints::new(482).unwrap());
     let calculation = json!({
         "quarter": "2026-10", "calculated_on": "2027-01-20", "since": "2027-02-01",
         "costs_minor": "30000", "borne_minor": "0", "late_costs_minor": "0",
         "commission_minor": "70000", "support_minor": "1000", "volume_minor": "700000",
         "reserve_before_minor": "0", "founders_minor": "0", "reserve_minor": "41000",
-        "reserve_target_minor": "60000", "reserve_top_up_minor": "19000", "needed_minor": "48000",
+        "reserve_target_minor": "60000", "reserve_top_up_minor": "4750", "needed_minor": "33750",
     });
     let page = site.months("").await.body;
     assert_eq!(page["commission"]["calculation"], calculation);
-    assert_eq!(page["commission"]["rate_basis_points"], 685);
+    assert_eq!(page["commission"]["rate_basis_points"], 482);
     let next = json!({"quarter": "2027-01", "from": "2027-05-01", "rate_basis_points": null});
     assert_eq!(page["commission"]["next"], next);
 
@@ -214,7 +214,7 @@ async fn a_hub_that_starts_within_a_quarter_gets_its_rate_from_the_next(pool: Pg
     payments.add("2027-02-11", Kind::Charge, 300_000);
     enter(&site, "2027-04-10", &["2027-02", "2027-03"], "100.00").await;
     let rates = settle(&site, &payments, "2027-04-15").await;
-    assert_eq!(rates.last().unwrap(), "rate 833 from 2027-01");
+    assert_eq!(rates.last().unwrap(), "rate 583 from 2027-01");
     site.set_ledger_day(day("2027-05-01")).await;
     let first = &site.months("").await.body["commission"]["calculation"];
     assert_eq!(first["reserve_before_minor"], "10000");

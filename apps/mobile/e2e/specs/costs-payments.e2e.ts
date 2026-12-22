@@ -17,10 +17,10 @@ const STORED = `{
     {"month": "2025-10-01", "volume": 1200000, "commission": 120000, "support": null, "borne": 2300}
   ],
   "rates": [
-    {"quarter": "2025-07-01", "set_on": "2025-10-15", "rate": 461, "ceiling": 1000,
+    {"quarter": "2025-07-01", "set_on": "2025-10-15", "rate": 381, "ceiling": 1000,
      "reserve_months": 6, "costs": 1500000, "late_costs": 0, "borne": 6900, "commission": 4000000,
      "support": 90000, "volume": 40000000, "reserve_before": 0, "founders": 0, "reserve": 2583100,
-     "reserve_target": 3013800, "needed": 1847600, "ledger_total": 1500000}
+     "reserve_target": 3013800, "top_up": 107675, "needed": 1524575, "ledger_total": 1500000}
   ]
 }`;
 
@@ -39,8 +39,8 @@ test("anyone reads what came in, what waits and how the rate follows @desktop", 
 }) => {
   await openApp(page, "/platform-costs");
   const rate = page.getByTestId("cost-commission");
-  await expect(rate.getByRole("heading", { level: 2, name: "Commission: 4.61%" })).toBeVisible();
-  await expect(rate.getByText("€18,476.00")).toBeVisible();
+  await expect(rate.getByRole("heading", { level: 2, name: "Commission: 3.81%" })).toBeVisible();
+  await expect(rate.getByText("€15,245.75")).toBeVisible();
   await expect(rate.getByText(/^It has applied since November 1, 2025\./)).toBeVisible();
 
   const october = page.getByTestId("cost-month-2025-10");
