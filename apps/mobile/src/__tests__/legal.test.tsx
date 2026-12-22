@@ -31,6 +31,8 @@ const TERMS: LegalText = {
         { text: "us", href: "mailto:help@example.org" },
         { text: " or ", href: null },
         { text: "a script", href: "javascript:alert(1)" },
+        { text: " or ", href: null },
+        { text: "a bank", href: "https://bank.example@evil.example" },
       ],
     },
     { kind: "list", items: [[{ text: "Be 16 or older", href: null }]] },
@@ -86,8 +88,8 @@ it("draws a text as text, and opens a link to a safe address only on a press", a
   expect(screen.getByRole("heading", { name: en["legal.terms"] })).toBeOnTheScreen();
   expect(screen.getByText("Applies from January 1, 2027.")).toBeOnTheScreen();
   expect(screen.getByText("Be 16 or older")).toBeOnTheScreen();
-  expect(screen.getByText("<b>Ask</b> us or a script")).toBeOnTheScreen();
-  // The address that would run code is no link.
+  expect(screen.getByText("<b>Ask</b> us or a script or a bank")).toBeOnTheScreen();
+  // An address that would run code or hides its host is no link.
   expect(screen.getAllByRole("link")).toHaveLength(1);
   expect(opened).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole("link", { name: "us" }));

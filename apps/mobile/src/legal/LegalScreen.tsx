@@ -3,7 +3,7 @@ import type { MessageId } from "@whitespace/i18n";
 import { IconButton, Panel, Text, TextLink, useTheme } from "@whitespace/ui";
 import { Stack } from "expo-router";
 import { useIntl } from "react-intl";
-import { Linking, View } from "react-native";
+import { Linking, Platform, View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useLeave } from "../people/useLeave";
@@ -110,8 +110,16 @@ function Block({ block }: { block: components["schemas"]["LegalBlock"] }) {
 }
 
 // The hub refuses other addresses too, but an anchor to `javascript:` would
-// run code in the app's origin, so the app does not take the hub's word.
-const ADDRESS = /^(?:https:\/\/|mailto:|tel:)[\x21-\x7e]+$/;
+// run code in the app's origin, and one with a user name hides its host, so
+// the app does not take the hub's word.
+const ADDRESS =
+  /^(?:https:\/\/[a-z0-9][a-z0-9.-]*(?::\d+)?(?:[/?#]|$)|(?:mailto|tel):(?=.))[\x21-\x5b\x5d-\x7e]*$/i;
+
+/** Leaves the app for `href`. A new tab for an email address would stay empty. */
+function openAddress(href: string): void {
+  if (Platform.OS === "web" && !/^https:/i.test(href)) window.location.assign(href);
+  else void Linking.openURL(href).catch(() => undefined);
+}
 
 /** A text with its links. A link to any other kind of address shows as text. */
 function Runs({ runs }: { runs: readonly Run[] }) {
@@ -123,7 +131,7 @@ function Runs({ runs }: { runs: readonly Run[] }) {
             // biome-ignore lint/suspicious/noArrayIndexKey: the runs of a text never move.
             key={index}
             href={href}
-            onPress={() => void Linking.openURL(href).catch(() => undefined)}
+            onPress={() => openAddress(href)}
           >
             {text}
           </TextLink>

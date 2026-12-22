@@ -232,7 +232,7 @@ fn runs(text: &str) -> Result<Vec<LegalRun>, String> {
         if words.trim().is_empty() || !is_address(href) {
             return Err(format!(
                 "the link [{words}]({href}) needs words and an https://, mailto: or tel: address \
-                 in ASCII without spaces"
+                 in ASCII, without spaces, backslashes or a user name"
             ));
         }
         if open > 0 {
@@ -254,10 +254,24 @@ fn runs(text: &str) -> Result<Vec<LegalRun>, String> {
 /// Whether a link may go to `href`. The app checks the same again before it
 /// draws one.
 fn is_address(href: &str) -> bool {
-    ["https://", "mailto:", "tel:"].iter().any(|scheme| {
-        href.strip_prefix(scheme)
-            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_graphic()))
-    })
+    let some = ["mailto:", "tel:"]
+        .iter()
+        .any(|scheme| href.strip_prefix(scheme).is_some_and(|to| !to.is_empty()));
+    let web = href.strip_prefix("https://").is_some_and(names_a_host);
+    (some || web) && href.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
+}
+
+/// Whether an address continues with a host and nothing before it: in
+/// `https://bank.example@evil.example` the reader takes a name for the host.
+fn names_a_host(rest: &str) -> bool {
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let (host, port) = authority.split_once(':').unwrap_or((authority, "443"));
+    host.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        && !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// A legal text of the operator.
@@ -311,7 +325,7 @@ mod tests {
     fn a_file_becomes_the_closed_set_of_blocks_and_all_else_stays_text() {
         let source = "Applies from: 2027-01-01\r\n\r\n# Reach us\n## By post\nExample street 1\n\
                       12345 Exampletown\n\n- [Write](mailto:help@example.org) or\n  call\n\n\
-                      - <b>[1]</b> [x](https://example.org/a) ](\n";
+                      - <b>[1]</b> [x](https://example.org:443/@a) ](\n";
         let text = parse(LegalLanguage::En, source).unwrap_or_else(|err| panic!("{err}"));
         let blocks = json!([
             {"kind": "heading", "text": "Reach us"},
@@ -326,7 +340,7 @@ mod tests {
                 ],
                 [
                     {"text": "<b>[1]</b> ", "href": null},
-                    {"text": "x", "href": "https://example.org/a"},
+                    {"text": "x", "href": "https://example.org:443/@a"},
                     {"text": " ](", "href": null},
                 ],
             ]},
@@ -348,6 +362,14 @@ mod tests {
             (
                 "Applies from: 2027-01-01\n[x](https://a.example/a b)",
                 "/a b",
+            ),
+            (
+                "Applies from: 2027-01-01\n[x](https://bank.example@evil.example)",
+                "@evil.example",
+            ),
+            (
+                "Applies from: 2027-01-01\n[x](https://bank.example\\@evil.example)",
+                "@evil.example",
             ),
             (
                 "Applies from: 2027-01-01\n- [ ](https://a.example)",
