@@ -1322,4 +1322,8 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   const suspended = intl.formatMessage({ id: "case.suspended" }, { until: until * 1000 });
   await expect(page.getByText(suspended)).toBeVisible();
   await checkStep(page, "suspended author's case", shoot);
+  const log = await admin.owner.log();
+  if (!log.ok) throw new Error(log.error.message);
+  const suspensions = log.data.entries.filter(({ action }) => action === "account_suspend");
+  expect(suspensions).toMatchObject([{ actor: staffId, resource: second.caseId }]);
 });
