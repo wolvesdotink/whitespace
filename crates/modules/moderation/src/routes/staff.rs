@@ -8,23 +8,24 @@ use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ws_core::{
-    AppState, CommentStanding, LookupError, Problem, StaffRequest, StoryStanding, require,
+    AppState, CommentStanding, HeldContent, LookupError, PostStanding, Problem, StaffRequest,
+    StoryStanding, require,
 };
-use ws_protocol::{KeyId, UnixTime};
+use ws_protocol::{ContentId, KeyId, UnixTime};
 
 use super::bodies::{
-    CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseProfile, CaseProfileState,
-    CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList,
-    ComplaintSummary, ComplaintView, Contact, DecisionView, NewComplaintDecision, NewDecision,
-    ReportView,
+    CaseComment, CaseCommentState, CaseDirectory, CaseList, CasePost, CasePostState, CaseProfile,
+    CaseProfileState, CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView,
+    ComplaintList, ComplaintSummary, ComplaintView, Contact, DecisionView, NewComplaintDecision,
+    NewDecision, ReportView,
 };
 use super::parse::{
     EXPLANATION_MAX_CHARS, bounded, case_id_of, cursor, invalid_cursor, malformed, next_cursor,
     one_cursor, parse_decision, parse_hex, parse_removal, read_cursor,
 };
 use super::{
-    PROBLEM, answer, comments, content_ref, profiles, restrictions, staff_log, standing, stories,
-    wired, words_view,
+    PROBLEM, answer, comments, content_ref, posts, profiles, restrictions, staff_log, standing,
+    stories, wired, words_view,
 };
 use crate::error::{Code, Failure};
 use crate::hex;
@@ -194,6 +195,84 @@ async fn directory(
     })
 }
 
+/// What goes beside the signed bytes of `held`: its manifest, the objects of
+/// it the hub delisted, and the directory answers to verify them all.
+async fn beside<S>(
+    state: &AppState,
+    held: &HeldContent<S>,
+) -> Result<(Option<String>, Vec<String>, CaseDirectory), Failure> {
+    let manifest = held.manifest.as_ref();
+    let mut signers = vec![held.signer_key_id];
+    signers.extend(manifest.map(|m| m.signer_key_id));
+    signers.dedup();
+    let delisted = manifest.map_or(&[][..], |m| &m.delisted);
+    Ok((
+        manifest.map(|m| base64(&m.envelope)),
+        delisted.iter().map(ContentId::to_text).collect(),
+        directory(state, &signers, held.media_key_id).await?,
+    ))
+}
+
+/// The post a case is about. Requires `moderate`.
+///
+/// The post as the hub holds it now, also while a removal withholds it, with
+/// its signed bytes and the directory answers to verify them as for `GET
+/// /posts/{post_id}`, or `gone` with nothing. `state` says what moderation
+/// decisions left of it. Every read writes an entry `case_read` to the staff
+/// log before it answers.
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}/post",
+    tag = "moderation",
+    params(("case_id" = String, Path, description = "The case id, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The post.", body = CasePost),
+        (status = 400, description = "`malformed`: the case id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `post_not_found`: the case is about no post, also when it is about a comment under one.", body = Problem, content_type = PROBLEM),
+        (status = 503, description = "`hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn get_case_post(
+    State(state): State<AppState>,
+    case_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<CasePost>, Failure> {
+    let case_id = case_id_of(case_id)?;
+    let manifests = wired(state.manifest_records(), "the app has no manifest records")?;
+    let (author, held) = store::read_case_post(
+        state.pool(),
+        staff_log(&state)?,
+        (posts(&state)?, manifests),
+        standing(&state)?,
+        staff.caller(),
+        case_id,
+    )
+    .await?;
+    let mut post = CasePost {
+        author: author.map(|author| hex(author.as_bytes())),
+        state: CasePostState::Gone,
+        post: None,
+        record: None,
+        manifest: None,
+        delisted: Vec::new(),
+        directory: CaseDirectory::default(),
+    };
+    if let Some(held) = held {
+        post.state = match held.standing {
+            PostStanding::Published => CasePostState::Published,
+            PostStanding::Withheld => CasePostState::Withheld,
+            PostStanding::WithheldDeleted => CasePostState::WithheldDeleted,
+        };
+        post.post = Some(base64(&held.envelope));
+        post.record = Some(base64(&held.record));
+        (post.manifest, post.delisted, post.directory) = beside(&state, &held).await?;
+    }
+    Ok(Json(post))
+}
+
 /// The comment a case names. Requires `moderate`.
 ///
 /// The comment as the hub holds it now, published, hidden by the post's
@@ -311,25 +390,20 @@ pub(super) async fn get_case_story(
             directory: CaseDirectory::default(),
         }));
     };
-    let mut signers = vec![held.signer_key_id];
-    signers.extend(held.manifest.as_ref().map(|m| m.signer_key_id));
-    signers.dedup();
+    let state_now = match held.standing {
+        StoryStanding::Live => CaseStoryState::Live,
+        StoryStanding::Withheld => CaseStoryState::Withheld,
+        StoryStanding::Ended => CaseStoryState::Ended,
+    };
+    let (manifest, delisted, directory) = beside(&state, &held).await?;
     Ok(Json(CaseStory {
         author,
-        state: match held.standing {
-            StoryStanding::Live => CaseStoryState::Live,
-            StoryStanding::Withheld => CaseStoryState::Withheld,
-            StoryStanding::Ended => CaseStoryState::Ended,
-        },
+        state: state_now,
         story: Some(base64(&held.envelope)),
         record: Some(base64(&held.record)),
-        manifest: held.manifest.as_ref().map(|m| base64(&m.envelope)),
-        delisted: held
-            .manifest
-            .iter()
-            .flat_map(|m| m.delisted.iter().map(ws_protocol::ContentId::to_text))
-            .collect(),
-        directory: directory(&state, &signers, held.media_key_id).await?,
+        manifest,
+        delisted,
+        directory,
     }))
 }
 

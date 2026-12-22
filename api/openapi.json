@@ -5595,6 +5595,105 @@
         "x-whitespace-limit-class": "staff"
       }
     },
+    "/moderation/cases/{case_id}/post": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "The post a case is about. Requires `moderate`.",
+        "description": "The post as the hub holds it now, also while a removal withholds it, with\nits signed bytes and the directory answers to verify them as for `GET\n/posts/{post_id}`, or `gone` with nothing. `state` says what moderation\ndecisions left of it. Every read writes an entry `case_read` to the staff\nlog before it answers.",
+        "operationId": "get_case_post",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "description": "The case id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The post.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CasePost"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the case id does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`case_not_found`: no case has this id. `post_not_found`: the case is about no post, also when it is about a comment under one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
     "/moderation/cases/{case_id}/profile": {
       "get": {
         "tags": [
@@ -14993,7 +15092,7 @@
       },
       "CaseDirectory": {
         "type": "object",
-        "description": "The key directory's answers a moderator needs to verify the comment or\nthe story a case names, as the public reads serve them (section 9 of\ndocs/protocol/comments.md and of docs/protocol/stories.md).",
+        "description": "The key directory's answers a moderator needs to verify the post, the\ncomment or the story a case names, as the public reads serve them\n(section 11 of docs/protocol/posts.md, section 9 of\ndocs/protocol/comments.md and of docs/protocol/stories.md).",
         "required": [
           "key_standings",
           "hub_key_certificates"
@@ -15037,6 +15136,70 @@
             "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
           }
         }
+      },
+      "CasePost": {
+        "type": "object",
+        "description": "The post a case is about, as the hub holds it now. The hub does not vouch\nfor it: a client verifies the signatures as for `GET /posts/{post_id}`.",
+        "required": [
+          "state",
+          "delisted",
+          "directory"
+        ],
+        "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The post's author, the `author` of the case, 32 lowercase hex\ndigits, or null once the hub deleted that account."
+          },
+          "delisted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The content ids of the manifest's objects the hub delisted, whose\nbytes its provider no longer serves."
+          },
+          "directory": {
+            "$ref": "#/components/schemas/CaseDirectory",
+            "description": "The directory answers to verify the post, empty when gone."
+          },
+          "manifest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The manifest envelope of a post with images in base64url without\npadding, null for one without and when gone."
+          },
+          "post": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The post envelope in base64url without padding, null when gone."
+          },
+          "record": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The publication record in base64url without padding, null when gone."
+          },
+          "state": {
+            "$ref": "#/components/schemas/CasePostState",
+            "description": "What moderation decisions left of the post."
+          }
+        }
+      },
+      "CasePostState": {
+        "type": "string",
+        "description": "What moderation decisions left of the post a case names.",
+        "enum": [
+          "published",
+          "withheld",
+          "withheld_deleted",
+          "gone"
+        ]
       },
       "CaseProfile": {
         "type": "object",

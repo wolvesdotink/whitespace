@@ -191,8 +191,9 @@ pub enum CaseCommentState {
     Gone,
 }
 
-/// The key directory's answers a moderator needs to verify the comment or
-/// the story a case names, as the public reads serve them (section 9 of
+/// The key directory's answers a moderator needs to verify the post, the
+/// comment or the story a case names, as the public reads serve them
+/// (section 11 of docs/protocol/posts.md, section 9 of
 /// docs/protocol/comments.md and of docs/protocol/stories.md).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct CaseDirectory {
@@ -228,6 +229,47 @@ pub struct CaseComment {
     /// published.
     pub published_at: Option<u64>,
     /// The directory answers to verify the comment, empty when gone.
+    pub directory: CaseDirectory,
+}
+
+/// What moderation decisions left of the post a case names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CasePostState {
+    /// No removal withholds the post itself: the hub serves it wherever it
+    /// serves the posts of its author's account.
+    Published,
+    /// A moderator's removal withholds it: its author alone reads it, and
+    /// staff through its case.
+    Withheld,
+    /// A removal withholds it, and its author deleted it since. The hub
+    /// keeps it for a complaint, and a reversal of the removal deletes it.
+    WithheldDeleted,
+    /// The author or the account deletion removed it. The hub holds nothing
+    /// of it, and neither does the answer.
+    Gone,
+}
+
+/// The post a case is about, as the hub holds it now. The hub does not vouch
+/// for it: a client verifies the signatures as for `GET /posts/{post_id}`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CasePost {
+    /// The post's author, the `author` of the case, 32 lowercase hex
+    /// digits, or null once the hub deleted that account.
+    pub author: Option<String>,
+    /// What moderation decisions left of the post.
+    pub state: CasePostState,
+    /// The post envelope in base64url without padding, null when gone.
+    pub post: Option<String>,
+    /// The publication record in base64url without padding, null when gone.
+    pub record: Option<String>,
+    /// The manifest envelope of a post with images in base64url without
+    /// padding, null for one without and when gone.
+    pub manifest: Option<String>,
+    /// The content ids of the manifest's objects the hub delisted, whose
+    /// bytes its provider no longer serves.
+    pub delisted: Vec<String>,
+    /// The directory answers to verify the post, empty when gone.
     pub directory: CaseDirectory,
 }
 

@@ -96,7 +96,7 @@ The answer, 201 for a new report and 200 when the hub took a report with this `r
  "next_cursor": null}
 ```
 
-A case of a comment names the comment's writer as `author`, the post it stands under as `post_id`, and the comment as `comment_id`, which a case of a post does not have: `{"kind": "comment", "author": "6a1d...0f", "post_id": "01a4...9e", "comment_id": "01d6...0c"}`. The case does not copy the comment; staff read it at `GET /moderation/cases/{case_id}/comment` (section 3.1). A case of a story and one of a profile name theirs as sections 3.2 and 3.3 show.
+A case of a comment names the comment's writer as `author`, the post it stands under as `post_id`, and the comment as `comment_id`, which a case of a post does not have: `{"kind": "comment", "author": "6a1d...0f", "post_id": "01a4...9e", "comment_id": "01d6...0c"}`. The case does not copy the comment; staff read it at `GET /moderation/cases/{case_id}/comment` (section 3.1), and a post at `GET /moderation/cases/{case_id}/post` (section 3.4). A case of a story and one of a profile name theirs as sections 3.2 and 3.3 show.
 
 `author` is null once the hub deleted that account: the case stays, here and in section 3, and names nobody. A client shows that the account was deleted.
 
@@ -167,6 +167,22 @@ A case of a profile names its account: `{"kind": "profile", "author": "6a1d...0f
 - `reported` holds the words the profile had when the case opened. The case and its decision are about these. A client MUST show them as the reported words, and MUST say so when `now` differs, since a removal then withholds nothing (section 4). `reported` is null once the hub deleted the account: the words go with it.
 
 `malformed`, `case_not_found`, the staff refusals and the entry `case_read` are those of section 3; a case of anything else answers `profile_not_found` (404).
+
+### 3.4 The post a case is about
+
+`GET /moderation/cases/{case_id}/post`, for a case of a post, gives staff with `moderate` the post as the hub holds it now:
+
+```json
+{"author": "5f0c...21", "state": "withheld", "post": "d3NzcAFA...", "record": "d3NzcAFB...",
+ "manifest": null, "delisted": [],
+ "directory": {"key_standings": ["d3NzcAFC..."], "hub_key_certificates": ["d3NzcAFD..."]}}
+```
+
+- `state` is `published`, no removal withholds it; `withheld`, by a removal; `withheld_deleted`, by a removal, and its author deleted it since, so that a reversal of the removal deletes it (section 8.4); or `gone`, deleted by its author while no removal withheld it, or with their account. Of a post that is gone the answer holds nothing: `post`, `record` and `manifest` are null and the lists empty. `published` does not say that `GET /posts/{post_id}` serves the post, which also depends on its account and its keys.
+- `post`, `record`, `manifest`, `delisted` and `directory` are what `GET /posts/{post_id}` serves as `post`, `publication`, `manifest`, `delisted` and `directory`. The hub does not vouch for the post: a client verifies it by section 11 of [posts](posts.md), as the post and the author the case names, and MUST show nothing of one that fails.
+- The hub holds no image. A client MUST NOT fetch an object that `delisted` names, and MUST say so when a provider no longer serves one.
+
+`malformed`, `case_not_found`, the staff refusals, `hub_key_unusable`, `busy` and the entry `case_read` are those of section 3.1; a case of anything else, also one of a comment under a post, answers `post_not_found` (404).
 
 ## 4. Deciding a case
 
