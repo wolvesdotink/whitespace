@@ -4800,6 +4800,12 @@ export interface components {
         /** @description One project in a list. */
         ProjectEntry: {
             /**
+             * Format: int64
+             * @description When the project was archived, in seconds since the Unix epoch, or
+             *     null.
+             */
+            archived_at?: number | null;
+            /**
              * @description The id, 32 lowercase hex digits.
              * @example 8f14e45fceea167a5a36dedd4bea2543
              */

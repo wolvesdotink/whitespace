@@ -50,14 +50,22 @@ import {
 } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { type KeyValue, storedOpened } from "../stories/opened";
-import { memoryOrganisations, type StoredOrganisation } from "./memoryOrganisations";
+import {
+  memoryOrganisations,
+  memoryProjects,
+  type PagesMethod,
+  type StoredOrganisation,
+  type StoredProject,
+} from "./memoryPages";
 import { memoryStorage } from "./memoryStorage";
 
 export const OWN = "a".repeat(32);
 
 type Method = Exclude<
-  keyof AccountApi,
+  keyof AccountApi | PagesMethod,
   | "account"
+  | "organisations"
+  | "projects"
   | "photos"
   | "preparePost"
   | "publishPost"
@@ -177,6 +185,8 @@ export type World = {
   notifications: Notification[];
   /** Every organisation on the hub, by id; the own account sees those it is a member of. */
   organisations: Map<string, StoredOrganisation>;
+  /** Every project, in the same way. */
+  projects: Map<string, StoredProject>;
 };
 
 export function profileOf(
@@ -278,6 +288,7 @@ export function memoryApi(
     reports: world.reports ?? [],
     notifications: world.notifications ?? [],
     organisations: world.organisations ?? new Map(),
+    projects: world.projects ?? new Map(),
   };
   /** The id of every comment the hub received, retries included, in order. */
   const sentComments: string[] = [];
@@ -372,7 +383,8 @@ export function memoryApi(
   };
 
   const api: AccountApi = {
-    ...memoryOrganisations(OWN, state.organisations, { requests, queued, page }),
+    organisations: memoryOrganisations(state.organisations, { own: OWN, requests, queued, page }),
+    projects: memoryProjects(state.projects, { own: OWN, requests, queued, page }),
     account: OWN,
     readProfile: async () =>
       (await queued<OwnProfile | null>("readProfile")) ?? { ok: true, value: null },

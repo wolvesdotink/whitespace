@@ -15484,6 +15484,14 @@
           "role"
         ],
         "properties": {
+          "archived_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the project was archived, in seconds since the Unix epoch, or\nnull."
+          },
           "id": {
             "type": "string",
             "description": "The id, 32 lowercase hex digits.",
