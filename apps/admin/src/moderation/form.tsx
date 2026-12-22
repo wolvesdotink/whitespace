@@ -217,7 +217,7 @@ export function Choice<T extends string>({
   options: readonly {
     readonly value: T;
     readonly label: string;
-    readonly hint?: AdminMessageId | null;
+    readonly hint?: string | null;
   }[];
   chosen: T | null;
   onChoose: (value: T) => void;
@@ -226,7 +226,6 @@ export function Choice<T extends string>({
   /** The name screen readers hear for the group and each option. */
   name?: (text: string) => string;
 }) {
-  const t = useText();
   const theme = useTheme();
   const id = useId();
   return (
@@ -255,7 +254,7 @@ export function Choice<T extends string>({
               tone="muted"
               nativeID={`${id}-${option.value}`}
             >
-              {t(option.hint)}
+              {option.hint}
             </Text>
           ),
       )}

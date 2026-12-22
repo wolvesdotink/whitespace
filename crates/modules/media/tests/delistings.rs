@@ -20,7 +20,7 @@ async fn open_list(site: &Site) {
     open.execute(&site.pool).await.unwrap();
 }
 
-/// A list with `count` delisted objects that no poll has seen yet.
+/// A list with `count` delisted objects without a number yet.
 async fn open_list_of(site: &Site, count: i32) {
     open_list(site).await;
     let granted = "INSERT INTO media.provider_objects (provider_id, content_id)
@@ -36,8 +36,10 @@ fn path(provider: &str, query: &str) -> String {
     format!("/storage/v1/providers/{provider}/delistings?{query}")
 }
 
-/// The page after `after`, verified as the provider verifies it.
+/// The page after `after` once the hub put on the list what is due,
+/// verified as the provider verifies it.
 async fn page(site: &Site, after: u64) -> DelistPage {
+    site.renew().await;
     let path = path(&hex(PROVIDER.as_bytes()), &format!("after={after}"));
     let request = request("GET", &path, None, Body::empty());
     let response = site.router.clone().oneshot(request).await.unwrap();
@@ -53,13 +55,20 @@ async fn page(site: &Site, after: u64) -> DelistPage {
     page.unwrap().contents().clone()
 }
 
-/// A post whose one image, `seed`, was granted to the provider.
-async fn post(site: &Site, creator: &Creator, seed: u8) -> (ContentId, ContentId) {
-    let bytes = object(seed, 100);
-    let id = site.storage.put(&bytes);
+/// An object at the provider for which the hub gave a grant.
+async fn granted(site: &Site, creator: &Creator, seed: u8) -> ContentId {
+    let id = site.storage.put(&object(seed, 100));
     site.grant(creator.account, id, 100, 1, 1)
         .await
         .assert_status(StatusCode::OK);
+    id
+}
+
+/// A post of one image, `seed`, which the provider holds without a grant:
+/// the hub only leased it there.
+async fn post(site: &Site, creator: &Creator, seed: u8) -> (ContentId, ContentId) {
+    let bytes = object(seed, 100);
+    let id = site.storage.put(&bytes);
     let envelope = creator.manifest(&[&bytes]);
     site.register(creator, &envelope)
         .await
@@ -78,33 +87,35 @@ async fn a_decision_that_commits_late_still_reaches_the_provider(pool: PgPool) {
     let (first_post, first) = post(&site, &creator, 1).await;
     let (second_post, second) = post(&site, &creator, 2).await;
     post(&site, &creator, 3).await;
-    // An object the hub delisted but never granted to this provider.
-    let other = "INSERT INTO media.delisted VALUES ('\\x01'::bytea || sha256('other'))";
-    sqlx::query(other).execute(&site.pool).await.unwrap();
+    let third = granted(&site, &creator, 4).await;
+    // One object the provider has, and one it never had.
+    let others = "INSERT INTO media.delisted VALUES ($1), ('\\x01'::bytea || sha256('other'))";
+    let others = sqlx::query(others).bind(&third.to_bytes()[..]);
+    others.execute(&site.pool).await.unwrap();
 
     let mut late = site.pool.begin().await.unwrap();
     let mut early = site.pool.begin().await.unwrap();
     let delister = Delister(TestPosts);
     let listed = delister.delist_media(&mut late, &first_post);
     listed.await.unwrap();
-    assert!(page(&site, 0).await.content_ids().is_empty());
+    assert_eq!(page(&site, 0).await.content_ids(), [third]);
     let listed = delister.delist_media(&mut early, &second_post);
     listed.await.unwrap();
     early.commit().await.unwrap();
     let read = page(&site, 0).await;
-    assert_eq!(read.content_ids(), [second]);
+    assert_eq!(read.content_ids(), [third, second]);
 
     late.commit().await.unwrap();
     let next = page(&site, read.next()).await;
     assert_eq!(next.content_ids(), [first]);
-    assert_eq!(page(&site, 0).await.content_ids(), [second, first]);
+    assert_eq!(page(&site, 0).await.content_ids(), [third, second, first]);
     assert_eq!(page(&site, next.next()).await.next(), next.next());
 }
 
-/// Two polls at once: the other one has numbered an entry and not
+/// Two processes at once: the other one has numbered an entry and not
 /// committed yet.
 #[sqlx::test(migrations = false)]
-async fn two_polls_never_number_one_entry_twice(pool: PgPool) {
+async fn two_processes_never_number_one_entry_twice(pool: PgPool) {
     let site = Site::start(pool).await;
     open_list_of(&site, 2).await;
     let mut other = site.pool.begin().await.unwrap();

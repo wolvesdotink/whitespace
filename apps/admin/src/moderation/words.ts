@@ -2,7 +2,14 @@
 // hub's answers, so the logic has cases of its own without a browser.
 
 import type { components } from "@whitespace/api-client";
-import type { CaseCommentRead, PostBlock, PostRead, PublishedComment } from "@whitespace/crypto";
+import type {
+  CaseCommentRead,
+  CaseStoryRead,
+  PostBlock,
+  PostRead,
+  PublishedComment,
+  VerifiedStory,
+} from "@whitespace/crypto";
 import { ADMIN_MESSAGES, type AdminMessageId } from "@whitespace/i18n/admin";
 import type { IntlShape } from "react-intl";
 import { type Refusal, refusalOf } from "../staff/refusal";
@@ -13,17 +20,25 @@ export type Decision = components["schemas"]["DecisionView"];
 export type ContentRef = components["schemas"]["ContentRef"];
 
 /** What a case names, of the kinds this version can show. */
-export type Kind = "post" | "comment";
+export type Kind = "post" | "comment" | "story";
 
 /**
  * What a case names, or `null` for a kind this version does not know, and
- * for a comment without its id. The kind is read as a string, see
+ * for a comment or a story without its id. The kind is read as a string, see
  * `wordFor`: a later hub may add kinds.
  */
 export function kindOf(content: ContentRef): Kind | null {
   const kind: string = content.kind;
-  if (kind === "post") return kind;
-  return kind === "comment" && content.comment_id != null ? kind : null;
+  switch (kind) {
+    case "post":
+      return kind;
+    case "comment":
+      return content.comment_id == null ? null : kind;
+    case "story":
+      return content.story_id == null ? null : kind;
+    default:
+      return null;
+  }
 }
 
 /**
@@ -177,6 +192,60 @@ export function appealCommentNotice(
   return ["case.appeal_comment_notice", { state }];
 }
 
+/**
+ * What the page shows of the reported story, from the hub's staff read of
+ * it: the story with the hub's state, or why it shows none.
+ */
+export type StoryShown =
+  | {
+      readonly kind: "story";
+      readonly story: VerifiedStory;
+      /** Read as a string, as a comment's. */
+      readonly state: string;
+      readonly delisted: readonly string[];
+    }
+  | { readonly kind: "gone" }
+  /** It names a picture whose manifest the hub no longer holds, so nothing can check it. */
+  | { readonly kind: "no_manifest"; readonly state: string }
+  | { readonly kind: "unverified" }
+  | { readonly kind: "failed"; readonly refusal: Refusal };
+
+export function storyShown(read: CaseStoryRead): StoryShown {
+  if (!read.ok) return { kind: "failed", refusal: refusalOf(read.error) };
+  const { state, story, delisted } = read;
+  if (state === "gone") return { kind: "gone" };
+  if (story !== null) return { kind: "story", story, state, delisted };
+  return read.withoutManifest ? { kind: "no_manifest", state } : { kind: "unverified" };
+}
+
+/** The sentence the page shows with the story, or in its place. */
+export function storySentence(
+  shown: StoryShown,
+): readonly [AdminMessageId | Refusal, Record<string, string>] {
+  switch (shown.kind) {
+    case "story":
+      return ["case.story_state", { state: shown.state }];
+    case "gone":
+      return ["case.story_absent", {}];
+    case "no_manifest":
+      return ["case.story_no_manifest", {}];
+    case "unverified":
+      return ["case.story_unverified", {}];
+    case "failed":
+      return [shown.refusal, {}];
+  }
+}
+
+/**
+ * What a case names and what this page shows of it, as the forms need it.
+ * `read` and `shown` are `null` while the read runs, and `seen` counts the
+ * images that showed in this visit of the case.
+ */
+export type Shown =
+  | { readonly kind: "post"; readonly read: PostRead | null; readonly seen: number }
+  | { readonly kind: "comment"; readonly shown: CommentShown | null }
+  | { readonly kind: "story"; readonly shown: StoryShown | null; readonly seen: number };
+
 const NOT_SERVED = {
   withheld: "case.post_withheld",
   removed: "case.post_removed",
@@ -205,7 +274,7 @@ export function reversedOf(view: CaseView): boolean {
  * What a decision did beyond what the moderator gave, on content of
  * `kind`: for no action, that a complaint reversed it with a removal
  * (`reversed`); for a removal, that it withholds the content, or that a
- * complaint reversed it, and that it orders a post's media delisted,
+ * complaint reversed it, and that it orders its media delisted,
  * which a reversal leaves; or, for a removal of content already gone
  * (`withheld` false), that it withheld and delisted nothing, whatever it
  * chose.

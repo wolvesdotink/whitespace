@@ -1,4 +1,4 @@
-// The images of a reported post, as pure functions: what one press of
+// The images of a reported post or story, as pure functions: what one press of
 // "Show" ends in, from the download through the header check to the
 // decoder, and which images the hub delisted. Nothing here fetches before
 // the case screen calls `openImage`, which it does only on that press.
@@ -11,7 +11,7 @@ import type {
 } from "@whitespace/crypto";
 import { headerSize, withinScanLimit } from "@whitespace/crypto/image-header";
 import type { DecodedImage, ImageDecoder } from "@whitespace/crypto/web-decoder";
-import type { Decision } from "./words";
+import type { Decision, StoryShown } from "./words";
 
 /** Why an image is not shown. */
 export type ImageFailure =
@@ -142,16 +142,20 @@ function failureOf(attempts: Attempts, elsewhere: boolean): ImageFailure {
 }
 
 /**
- * The originals of `post` the hub delisted: those its answer names, and
- * every original once a decision of this case delisted the post's media,
- * since the case screen does not read the post again.
+ * The originals of a post or a story the hub delisted: those its answer
+ * names, and every original once a decision of this case delisted its
+ * media, since the case screen does not read it again.
  */
-export function delistedOf(post: PostRead | null, decision: Decision | null): ReadonlySet<string> {
-  if (post?.kind !== "verified") return new Set();
-  if (decision?.delist_media === true && decision.withheld) {
-    return new Set(
-      post.post.blocks.flatMap((b) => (b.imageOriginal === null ? [] : [b.imageOriginal])),
-    );
-  }
-  return new Set(post.delisted);
+export function delistedOf(
+  read: PostRead | StoryShown | null,
+  decision: Decision | null,
+): ReadonlySet<string> {
+  if (read?.kind !== "verified" && read?.kind !== "story") return new Set();
+  if (decision?.delist_media !== true || !decision.withheld) return new Set(read.delisted);
+  const shown = read.kind === "story" ? [read.story.content] : read.post.blocks;
+  return new Set(
+    shown.flatMap((part) =>
+      "imageOriginal" in part && part.imageOriginal !== null ? [part.imageOriginal] : [],
+    ),
+  );
 }

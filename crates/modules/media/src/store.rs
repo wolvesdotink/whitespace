@@ -96,12 +96,13 @@
 //!   without a lock. So two decisions that list a shared object take it in
 //!   one order: the second waits for the first
 //!   to end, then finds the entry and goes on.
-//! - A poll of a provider's delist list that finds an entry without a
-//!   sequence number takes the provider's row of `media.delist_feeds`,
-//!   then the rows of `media.provider_objects` it numbers, in a
-//!   transaction that takes nothing else. A grant inserts into
-//!   `media.provider_objects` as its last statement: there it can wait for
-//!   another grant of the same object, which then only commits.
+//! - The handler of a removal and each renewal pass give the new entries of
+//!   a provider's delist list their sequence numbers: they take the
+//!   provider's row of `media.delist_feeds`, then the rows of
+//!   `media.provider_objects`, in a transaction that takes nothing else. A
+//!   grant, the storing of a derived object and a registration insert into
+//!   `media.provider_objects` as their last statement, in the order of the
+//!   content ids: there one can wait for another that names the same object.
 //! - The first and the last transaction of a connect take 2, then 4, then
 //!   the account's row of `media.node_accounts`, and the last one then the
 //!   node's rows of `media.delist_feeds` and `media.nodes`, in this order.
@@ -670,28 +671,30 @@ pub(crate) async fn grant(
     .bind(db_time(issued.expires_at)?)
     .execute(&mut *tx)
     .await?;
-    record_granted(&mut tx, provider, request.object).await?;
+    record_at_provider(&mut tx, &provider, &[request.object]).await?;
     tx.commit().await?;
     Ok(issued)
 }
 
-/// Records that the hub granted `object` to `provider`, whose delist list
-/// holds what the hub granted to it. The hosted provider has none: it
-/// learns delistings inside the hub. The last statement of a grant, see
-/// the module docs.
-async fn record_granted(
+/// Records that `provider` got a grant or a lease for `objects`, so its
+/// delist list names those the hub delists. Does nothing for a provider
+/// without a list, as the hosted one, which learns delistings inside the
+/// hub.
+async fn record_at_provider(
     conn: &mut PgConnection,
-    provider: ProviderId,
-    object: ContentId,
+    provider: &ProviderId,
+    objects: &[ContentId],
 ) -> Result<(), Failure> {
+    let ids: Vec<Vec<u8>> = objects.iter().map(|id| id.to_bytes().to_vec()).collect();
     sqlx::query(
         "INSERT INTO media.provider_objects (provider_id, content_id)
-         SELECT provider_id, $2 FROM media.delist_feeds WHERE provider_id = $1
+         SELECT provider_id, id FROM media.delist_feeds, UNNEST($2::bytea[]) AS id
+         WHERE provider_id = $1 ORDER BY id
          ON CONFLICT DO NOTHING",
     )
     .bind(&provider.as_bytes()[..])
-    .bind(&object.to_bytes()[..])
-    .execute(&mut *conn)
+    .bind(ids)
+    .execute(conn)
     .await?;
     Ok(())
 }
@@ -1646,6 +1649,7 @@ pub(crate) async fn list_media(
 /// The delivery of a removal that delists media (section 16), and a part of
 /// each renewal pass. Lists every object the hub ever derived from an
 /// original that is on the delist list, whether or not a manifest names it,
+/// puts what is new on the lists of the providers the hub does not run,
 /// and tells the hosted provider of every content id on the list it was not
 /// told of, with [`ws_storage::delist_content`], which stops serving the
 /// object and lists its bytes for deletion, whatever its leases, and marks
@@ -1672,6 +1676,7 @@ pub(crate) async fn tell_provider(pool: &PgPool) -> Result<(), Failure> {
     )
     .execute(pool)
     .await?;
+    number_delisted(pool).await?;
     let untold: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT content_id FROM media.delisted WHERE NOT provider_told ORDER BY content_id",
     )
@@ -1699,10 +1704,8 @@ pub(crate) async fn tell_provider(pool: &PgPool) -> Result<(), Failure> {
 /// without a list, and a cursor that is neither 0 nor an entry's sequence
 /// number, before it writes or signs anything.
 ///
-/// An entry gets its sequence number here and not in the decision that
-/// delists it: numbers follow what is committed, so of two decisions that
-/// commit out of order, or a decision that commits before a grant it did
-/// not see, the later one gets the later number, and no page skips it.
+/// Writes nothing and reads by index alone, whatever the length of the
+/// lists: anyone may ask, as often as the rate limit allows.
 pub(crate) async fn delist_page(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -1729,16 +1732,6 @@ pub(crate) async fn delist_page(
     .await?;
     if !known {
         return Err(unknown());
-    }
-    let unnumbered: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM media.provider_objects JOIN media.delisted USING (content_id)
-                        WHERE provider_id = $1 AND delist_seq IS NULL)",
-    )
-    .bind(id)
-    .fetch_one(pool)
-    .await?;
-    if unnumbered {
-        number_delisted(pool, id).await?;
     }
     // One entry more than a page holds says whether more follow.
     let mut rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
@@ -1767,31 +1760,44 @@ pub(crate) async fn delist_page(
     Ok(page.as_bytes().to_vec())
 }
 
-/// Gives every delisted object of `provider` without a sequence number the
-/// next ones, under the lock of the provider's row in `media.delist_feeds`,
-/// so that one transaction at a time does and its numbers become visible
-/// before anyone gives higher ones.
-async fn number_delisted(pool: &PgPool, provider: &[u8]) -> Result<(), Failure> {
-    let mut tx = begin(pool).await?;
-    // Not `FOR UPDATE`, for which a grant's foreign key check would wait.
-    sqlx::query("SELECT FROM media.delist_feeds WHERE provider_id = $1 FOR NO KEY UPDATE")
+/// Gives every delisted object without a sequence number the next one of
+/// its provider's list, under the lock of the provider's row in
+/// `media.delist_feeds`, so that one transaction at a time does and its
+/// numbers become visible before anyone gives higher ones.
+///
+/// The decision that delists does not give them: numbers follow what is
+/// committed, so of two decisions that commit out of order, or a decision
+/// that commits before a grant it did not see, the later one gets the later
+/// number, and no page skips it.
+async fn number_delisted(pool: &PgPool) -> Result<(), Failure> {
+    let behind: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT DISTINCT provider_id FROM media.provider_objects
+         JOIN media.delisted USING (content_id) WHERE delist_seq IS NULL",
+    )
+    .fetch_all(pool)
+    .await?;
+    for provider in &behind {
+        let mut tx = begin(pool).await?;
+        // Not `FOR UPDATE`, for which a grant's foreign key check would wait.
+        sqlx::query("SELECT FROM media.delist_feeds WHERE provider_id = $1 FOR NO KEY UPDATE")
+            .bind(provider)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "WITH due AS (
+                 SELECT content_id, row_number() OVER (ORDER BY content_id) AS place
+                 FROM media.provider_objects JOIN media.delisted USING (content_id)
+                 WHERE provider_id = $1 AND delist_seq IS NULL)
+             UPDATE media.provider_objects o
+             SET delist_seq = due.place + (SELECT coalesce(max(delist_seq), 0)
+                                           FROM media.provider_objects WHERE provider_id = $1)
+             FROM due WHERE o.provider_id = $1 AND o.content_id = due.content_id",
+        )
         .bind(provider)
         .execute(&mut *tx)
         .await?;
-    sqlx::query(
-        "WITH due AS (
-             SELECT content_id, row_number() OVER (ORDER BY content_id) AS place
-             FROM media.provider_objects JOIN media.delisted USING (content_id)
-             WHERE provider_id = $1 AND delist_seq IS NULL)
-         UPDATE media.provider_objects o
-         SET delist_seq = due.place + (SELECT coalesce(max(delist_seq), 0)
-                                       FROM media.provider_objects WHERE provider_id = $1)
-         FROM due WHERE o.provider_id = $1 AND o.content_id = due.content_id",
-    )
-    .bind(provider)
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
+        tx.commit().await?;
+    }
     Ok(())
 }
 
@@ -1937,7 +1943,8 @@ async fn record(
     publish_event(tx, &event)
         .await
         .map_err(|_| Failure::Internal("publishing an event failed"))?;
-    Ok(())
+    let objects: Vec<ContentId> = manifest.objects().iter().map(ObjectEntry::id).collect();
+    record_at_provider(tx, &lease.provider, &objects).await
 }
 
 // Deletion.

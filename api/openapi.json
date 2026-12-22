@@ -6667,6 +6667,73 @@
         "x-whitespace-limit-class": "invitation_write"
       }
     },
+    "/payments/webhook": {
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Take an event of the payment provider",
+        "description": "Only the payment provider calls this route. The hub verifies the\nsignature in the header `Stripe-Signature` over the raw body, reads the\nobject the event names from the provider and brings its records to that\nstate, so an event that comes twice, late or in another order does no\nharm.",
+        "operationId": "receive_event",
+        "requestBody": {
+          "description": "The event as the provider signed it, at most 256 KiB.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The hub's records hold what the event is about, or the hub needs nothing of it."
+          },
+          "400": {
+            "description": "`bad_webhook_signature`: the signature does not verify. Nothing was stored.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 256 KiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `payment_webhook`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`send_again`: the hub cannot act on the event yet, or the provider or the database did not answer. `payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "payment_webhook"
+      }
+    },
     "/posts/by-account/{account}": {
       "get": {
         "tags": [
@@ -11620,7 +11687,7 @@
           "media"
         ],
         "summary": "Read a page of a storage provider's delist list.",
-        "description": "A storage provider the hub does not run polls this route to learn which\nof its objects the hub delisted (section 7.1 of\ndocs/protocol/storage-http.md). The answer is one signed envelope, which\nthe provider verifies by section 16.2 of docs/protocol/storage.md: at\nmost 1024 content ids, in the order the hub numbered them. The list\nstarts at cursor 0, and only grows.\n\nThe request is not signed: anyone who knows a provider id can read\nwhich objects granted to that provider the hub delisted.",
+        "description": "A storage provider the hub does not run polls this route to learn which\nof its objects the hub delisted (section 7.1 of\ndocs/protocol/storage-http.md). The answer is one signed envelope, which\nthe provider verifies by section 16.2 of docs/protocol/storage.md: at\nmost 1024 content ids, in the order the hub numbered them. The list\nstarts at cursor 0, and only grows.\n\nThe request is not signed: anyone who knows a provider id can read\nwhich objects granted to that provider or leased there the hub delisted.",
         "operationId": "get_delistings",
         "parameters": [
           {

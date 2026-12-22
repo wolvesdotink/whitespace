@@ -2,16 +2,27 @@
 // sends nothing, "Send report" sends one signed request, the confirmation
 // gives the day and the reference, staff read the report in the case, a
 // second report of the post answers the first, and nothing the person
-// entered stays in the browser.
+// entered stays in the browser. A person reports the story on screen and
+// reads its removal.
 
-import { loadCrypto, StaffClient, type StaffKey } from "@whitespace/crypto";
-import { MESSAGES } from "@whitespace/i18n";
+import {
+  loadCrypto,
+  publishStory,
+  StaffClient,
+  type StaffKey,
+  systemClock,
+} from "@whitespace/crypto";
+import { imageAuthor } from "@whitespace/crypto/test-author";
+import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { createIntl } from "react-intl";
 import { test as base, expect } from "../fixtures";
+import type { Stack } from "../harness/stack";
 import {
   isolated,
   newProfile,
+  openAccount,
   openAccountPage,
+  openApp,
   secondAccount,
   signedInAccount,
   writePost,
@@ -41,9 +52,17 @@ const NAME = "Rae Reporter";
 const EMAIL = "rae@example.org";
 
 /** Message `id` with the day of `seconds`, in the browser's zone. */
-function onDay(id: "report.received" | "report.repeat", seconds: number): string {
+function onDay(id: MessageId, seconds: number): string {
   const intl = createIntl({ locale: "en", messages: MESSAGES.en, timeZone: "UTC" });
-  return intl.formatMessage({ id }, { date: new Date(seconds * 1000) });
+  return intl.formatMessage({ id }, { date: new Date(seconds * 1000), content: "story" });
+}
+
+/** The hub's first owner, who moderates. */
+function ownerOf(stack: Stack, ownerKey: StaffKey): StaffClient {
+  if (stack.firstOwner === undefined) throw new Error("the hub enrolled no first owner");
+  const hubRootKey = Buffer.from(stack.hubRootKey, "base64url");
+  const signer = ownerKey.staffSigner({ hubRootKey, staffId: stack.firstOwner });
+  return new StaffClient({ baseUrl: stack.hubUrl, signer, allowCleartextSigning: true });
 }
 
 test("a person reports a post as illegal and reads the confirmation, which a second report repeats", async ({
@@ -125,10 +144,7 @@ test("a person reports a post as illegal and reads the confirmation, which a sec
   for (const typed of [NAME, EMAIL, REASONS]) expect(kept).not.toContain(typed);
 
   // Staff read the report in the case, with its category, text and name.
-  if (stack.firstOwner === undefined) throw new Error("the hub enrolled no first owner");
-  const rootKey = Buffer.from(stack.hubRootKey, "base64url");
-  const signer = ownerKey.staffSigner({ hubRootKey: rootKey, staffId: stack.firstOwner });
-  const owner = new StaffClient({ baseUrl: stack.hubUrl, signer, allowCleartextSigning: true });
+  const owner = ownerOf(stack, ownerKey);
   const queue = await owner.cases();
   if (!queue.ok) throw new Error(queue.error.message);
   const read = await owner.readCase(queue.data.cases[0]?.case_id ?? "");
@@ -160,4 +176,76 @@ test("a person reports a post as illegal and reads the confirmation, which a sec
   await expect(form.getByTestId("report-reference")).toHaveText(
     text("report.reference", { reportId: first.report_id }),
   );
+});
+
+test("a person reports the story on screen, comes back to it, and reads its removal @desktop", async ({
+  page,
+  stack,
+  ownerKey,
+  shoot,
+}) => {
+  const rootKey = Buffer.from(stack.hubRootKey, "base64url");
+  const profile = newProfile("Ada Author");
+  const author = await imageAuthor(await loadCrypto(), { url: stack.hubUrl, rootKey }, profile);
+  const words = "Fog over the harbour.";
+  const story = author.session.signStory(words, { language: "en", createdAt: systemClock() });
+  expect(await publishStory({ client: author.client, story })).toEqual({ ok: true });
+  await signedInAccount(page);
+  await openApp(page, `/account-stories/${author.account}`);
+  const sent = recordHubRequests(page);
+  const report = page.getByRole("button", {
+    name: text("report.openStoryName", { name: isolated(profile.name) }),
+  });
+  const question = page.getByTestId("confirm");
+  const form = page.getByTestId("report");
+  const fill = async () => {
+    await question.getByRole("button", { name: text("report.open") }).click();
+    await expect(page.locator(":focus")).toHaveText(text("report.storyTitle"));
+    await form.getByRole("button", { name: text("report.category.harassment") }).click();
+    await form.getByRole("button", { name: text("report.ground.guideline") }).click();
+    await form.getByLabel(text("report.explanation")).fill(REASONS);
+  };
+  await report.click();
+  await expectNoHorizontalOverflow(page, "question about a story");
+  await shoot(page, "question about a story");
+  await walkScreen(page, "question about a story");
+  await expectAccessible(page, "question about a story");
+  await fill();
+  expect(new URL(page.url()).pathname).toBe(`/report/story/${story.storyIdText}`);
+  expect(sent).toEqual([]);
+  await form.getByRole("button", { name: text("report.send") }).click();
+  const result = form.getByTestId("report-result");
+  await expect(result).toBeFocused();
+  expect(sent).toEqual([{ method: "POST", path: "/moderation/reports", signed: true }]);
+  await form.getByRole("button", { name: text("common.back") }).click();
+  await expect(page.getByTestId("story").getByText(words, { exact: true })).toBeVisible();
+
+  const owner = ownerOf(stack, ownerKey);
+  const queue = await owner.cases();
+  if (!queue.ok) throw new Error(queue.error.message);
+  const open = queue.data.cases.find(({ content }) => content.story_id === story.storyIdText);
+  const decided = await owner.decide(open?.case_id ?? "", {
+    outcome: "removed",
+    ground: "guideline",
+    rule: "harassment",
+    explanation: "The story attacks a person.",
+  });
+  if (!decided.ok) throw new Error(decided.error.message);
+
+  // The viewer still shows the story it read; the hub takes no report of it.
+  await report.click();
+  await fill();
+  await form.getByRole("button", { name: text("report.send") }).click();
+  await expect(result).toHaveText(text("report.storyGone"));
+
+  await openApp(page, "/profile");
+  await openAccount(page);
+  await page.getByRole("button", { name: text("reports.link") }).click();
+  for (const sentence of [
+    onDay("reports.removed", decided.data.decided_at),
+    text("reports.guideline", { content: "story" }),
+    text("reports.story", { storyId: story.storyIdText }),
+  ]) {
+    await expect(form.getByText(sentence, { exact: true })).toBeVisible();
+  }
 });

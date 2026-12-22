@@ -867,7 +867,7 @@ fn cursor(query: Option<&str>) -> Option<u64> {
 /// starts at cursor 0, and only grows.
 ///
 /// The request is not signed: anyone who knows a provider id can read
-/// which objects granted to that provider the hub delisted.
+/// which objects granted to that provider or leased there the hub delisted.
 #[utoipa::path(
     get,
     path = "/storage/v1/providers/{provider_id}/delistings",

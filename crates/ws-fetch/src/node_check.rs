@@ -197,6 +197,10 @@ impl<'a> Node<'a> {
     async fn confirm(&self, provider: ProviderId) -> Result<(), NodeCheckError> {
         let request = self.request("/provider", MAX_DESCRIPTION);
         let answer = self.send(request, None).await?;
+        // A proxy answers so for a node that does not run.
+        if matches!(answer.status, 502..=504) {
+            return Err(NodeCheckError::Unreachable(FetchError::Unavailable));
+        }
         let description = ProviderDescription::from_bytes(&answer.body);
         let is_the_provider = answer.status == 200
             && description.is_ok_and(|it| it.provider() == provider && it.versions().contains(&1));

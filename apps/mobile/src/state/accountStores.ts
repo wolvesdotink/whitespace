@@ -59,7 +59,7 @@ export type AccountStores = {
   readonly storyRow: StoryRowStore;
   /** The stories this account opened on this device, which draw the row's ring. */
   readonly opened: OpenedStories;
-  /** The statements of reasons about this account's posts and comments, each with its post or comment. */
+  /** The statements of reasons about this account's content, each with the content it is about, if the hub still serves it. */
   readonly statements: PagedList<StatementEntry>;
   /** The account's reports with the decision of each. */
   readonly reports: PagedList<ReportEntry>;

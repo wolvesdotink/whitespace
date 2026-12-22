@@ -36,7 +36,7 @@ const REASONS = "The post still threatens a neighbour by name.";
 /** A sentence with a day the hub gave in seconds, in the browser's zone. */
 function onDay(id: MessageId, seconds: number): string {
   const intl = createIntl({ locale: "en", messages: MESSAGES.en, timeZone: "UTC" });
-  return intl.formatMessage({ id }, { date: new Date(seconds * 1000) });
+  return intl.formatMessage({ id }, { date: new Date(seconds * 1000), content: "post" });
 }
 
 test("a reporter reads what became of their report, with the redress, complains from the page, and reads the removal in its place @desktop", async ({
@@ -183,7 +183,7 @@ test("a reporter reads what became of their report, with the redress, complains 
   for (const sentence of [
     onDay("reports.reversed", reversal.decided_at),
     onDay("reports.replaced", reversal.decided_at),
-    text("reports.replacedGuideline"),
+    text("reports.replacedGuideline", { content: "post" }),
     onDay("reports.noAction", decidedAt),
     onDay("statements.complaintReversed", reversal.decided_at),
   ]) {

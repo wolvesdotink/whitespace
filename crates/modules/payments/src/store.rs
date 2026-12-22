@@ -2,24 +2,31 @@
 //!
 //! # Locks
 //!
-//! [`apply`] is one transaction at `READ COMMITTED`. It stores the event's
-//! id, then locks the payment's row, then reads the payment's entries,
+//! [`apply`] and [`change`] are one transaction at `READ COMMITTED` each.
+//! `apply` stores the event's id, then locks the payment's row, then reads the payment's entries,
 //! claims and intents, so it sees everything the last holder of the lock
 //! wrote. If it answers [`Outcome::Waits`], the transaction rolls back. A
 //! payout and a balance transaction belong to no payment: the unique index
 //! of the ledger alone lets each in once.
 
+use serde::Deserialize;
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use tracing::warn;
 use uuid::Uuid;
 use ws_core::{
-    BalanceTransaction, BalanceTransactionKind, Charge, CommissionRate, Dispute, LookupError,
-    Money, Payout, PayoutStatus, Refund, Transfer, TransferId, WebhookEventId,
+    BalanceTransaction, BalanceTransactionKind, Charge, CommissionRate, ConnectedAccountId,
+    Dispute, LookupError, Money, Payout, PayoutStatus, Refund, Transfer, WebhookEventId,
+    loggable_database_error,
 };
 use ws_protocol::{AccountId, UnixTime};
 
 use crate::book::{Book, Entry};
-use crate::words::{Account, Kind};
+use crate::words::{Account, Kind, State};
+
+/// For how many seconds the hub asks again for a reversal the provider
+/// refuses: the 90 days of the decision.
+const REVERSE_FOR: i64 = 90 * 24 * 60 * 60;
 
 /// Why the module could not do its work. Nothing was written.
 #[derive(Debug, thiserror::Error)]
@@ -33,6 +40,19 @@ pub enum Error {
     /// The stored records contradict each other.
     #[error("{0}")]
     Internal(&'static str),
+}
+
+impl Error {
+    /// What the log may say of it: no value of a statement.
+    pub(crate) fn loggable(&self) -> String {
+        match self {
+            Self::Database(error) | Self::Rate(LookupError::Database(error)) => {
+                loggable_database_error(error)
+            }
+            Self::Rate(_) => "the commission rate could not be read".to_owned(),
+            Self::Internal(what) => (*what).to_owned(),
+        }
+    }
 }
 
 /// Who a payment is for.
@@ -84,10 +104,7 @@ impl Seen {
 pub enum Outcome {
     /// The ledger holds what the object asks for.
     Applied {
-        /// The payment's transfers that have to be reversed at the provider
-        /// and are not yet, those the provider refused to reverse included.
-        reverse: Vec<TransferId>,
-        /// Why staff must look at it, for the log.
+        /// Why staff must look at it. The log and [`needs_staff`] say so too.
         staff: Option<&'static str>,
     },
     /// The hub acted on the event before.
@@ -95,15 +112,6 @@ pub enum Outcome {
     /// The hub knows no settled charge for the object yet. Nothing is
     /// stored, the event's id included: read the object again later.
     Waits,
-}
-
-impl Outcome {
-    const fn of(staff: Option<&'static str>) -> Self {
-        Self::Applied {
-            reverse: Vec::new(),
-            staff,
-        }
-    }
 }
 
 /// Stores the payment `id` of `amount`, before its checkout exists. A repeat
@@ -144,6 +152,45 @@ pub async fn open_payment(
     Ok(same)
 }
 
+/// Stores the provider's connected account of `account`, to which the
+/// transfers to it go from now on.
+pub async fn connect_account(
+    conn: &mut PgConnection,
+    account: AccountId,
+    connected: &ConnectedAccountId,
+) -> Result<(), Error> {
+    sqlx::query(
+        "INSERT INTO payments.payees (account, connected_account) VALUES ($1, $2) \
+         ON CONFLICT (account) DO UPDATE SET connected_account = EXCLUDED.connected_account",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(connected.as_str())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The payments staff must look at, each with a reason: what [`apply`] could
+/// not decide, a transfer the provider refused, and a transfer it refused to
+/// reverse until the hub stopped asking.
+pub async fn needs_staff(
+    conn: &mut PgConnection,
+    now: UnixTime,
+) -> Result<Vec<(Uuid, String)>, Error> {
+    let cases = sqlx::query_as(
+        "SELECT id, staff FROM payments.payments WHERE staff IS NOT NULL \
+         UNION ALL SELECT payment_id, 'the provider refused the transfer' \
+             FROM payments.transfer_intents WHERE state = 'failed' \
+         UNION ALL SELECT payment_id, 'the provider refused to reverse the transfer' \
+             FROM payments.transfer_intents WHERE reverse_from <= $1 \
+         ORDER BY 1, 2",
+    )
+    .bind(seconds(now).saturating_sub(REVERSE_FOR))
+    .fetch_all(conn)
+    .await?;
+    Ok(cases)
+}
+
 /// Brings the ledger and the transfer intents of a payment to what `seen`
 /// says. It converges: any number of calls in any order lead to a ledger
 /// that agrees with the provider.
@@ -159,26 +206,22 @@ pub async fn apply(
     now: UnixTime,
 ) -> Result<Outcome, Error> {
     let now = seconds(now);
-    let Some(mut tx) = begin(pool, event, now).await? else {
+    let mut tx = begin(pool).await?;
+    if !is_new(&mut tx, event, now).await? {
         return Ok(Outcome::Repeated);
-    };
+    }
     let is_charge = matches!(seen, Seen::Charge(_));
-    // A charge id is never a UUID, so a name fits one of the two.
-    let locked: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM payments.payments WHERE id = $1 OR charge_id = $2 FOR UPDATE",
-    )
-    .bind(seen.payment().parse::<Uuid>().ok())
-    .bind(seen.payment())
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(id) = locked else {
+    let Some((id, mut book)) = lock(&mut tx, seen.payment()).await? else {
         return Ok(if is_charge {
-            Outcome::of(Some("the charge is for no payment of the hub"))
+            let event = event.map(WebhookEventId::as_str);
+            warn!(event, "payments: a charge is for no payment of the hub");
+            Outcome::Applied {
+                staff: Some("the charge is for no payment of the hub"),
+            }
         } else {
             Outcome::Waits
         });
     };
-    let mut book = load(&mut tx, id).await?;
     if !is_charge && !book.is_charged() {
         return Ok(Outcome::Waits);
     }
@@ -186,11 +229,83 @@ pub async fn apply(
     book.see(seen, rates.rate(&mut tx).await?, now);
     save(&mut tx, id, &book, entered, now).await?;
     tx.commit().await?;
-    let reverse = book.to_reverse().map(|id| TransferId::new(id.to_owned()));
-    Ok(Outcome::Applied {
-        reverse: reverse.collect(),
-        staff: book.staff,
-    })
+    if let Some(why) = book.staff {
+        warn!(payment = %id, why, "payments: staff must look at a payment");
+    }
+    Ok(Outcome::Applied { staff: book.staff })
+}
+
+/// Changes a payment's book under its lock and stores it. Answers what
+/// `with` answered.
+pub(crate) async fn change<T>(
+    pool: &PgPool,
+    payment: Uuid,
+    now: UnixTime,
+    with: impl FnOnce(&mut Book, i64) -> T,
+) -> Result<T, Error> {
+    let now = seconds(now);
+    let mut tx = begin(pool).await?;
+    let (id, mut book) = lock(&mut tx, &payment.to_string())
+        .await?
+        .ok_or(Error::Internal("an intent has no payment"))?;
+    let entered = book.entries.len();
+    let answer = with(&mut book, now);
+    save(&mut tx, id, &book, entered, now).await?;
+    tx.commit().await?;
+    Ok(answer)
+}
+
+/// An intent the worker has claimed.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Claimed {
+    pub(crate) id: Uuid,
+    pub(crate) payment_id: Uuid,
+    pub(crate) state: State,
+    /// The transfer the provider confirmed.
+    pub(crate) transfer_id: Option<String>,
+    /// The payee's connected account.
+    pub(crate) connected_account: Option<String>,
+}
+
+/// Claims the intent that has waited longest for the worker, and keeps every
+/// worker from it for `lease` seconds. It is one statement, so no lock
+/// outlives it.
+pub(crate) async fn claim(
+    pool: &PgPool,
+    now: UnixTime,
+    lease: i64,
+) -> Result<Option<Claimed>, Error> {
+    let now = seconds(now);
+    let claimed: Option<Json<Claimed>> = sqlx::query_scalar(
+        "UPDATE payments.transfer_intents i SET next_try = $1 + $2 \
+         FROM payments.payments p LEFT JOIN payments.payees y ON y.payee = p.payee \
+         WHERE p.id = i.payment_id AND i.id = ( \
+             SELECT id FROM payments.transfer_intents \
+             WHERE next_try <= $1 AND (state IN ('scheduled', 'sent') OR reverse_from > $3) \
+             ORDER BY next_try LIMIT 1 FOR UPDATE SKIP LOCKED) \
+         RETURNING to_jsonb(i) || jsonb_build_object('connected_account', y.connected_account)",
+    )
+    .bind(now)
+    .bind(lease)
+    .bind(now.saturating_sub(REVERSE_FOR))
+    .fetch_optional(pool)
+    .await?;
+    Ok(claimed.map(|Json(claimed)| claimed))
+}
+
+/// Lets the worker leave an intent alone for `wait` seconds.
+pub(crate) async fn postpone(
+    pool: &PgPool,
+    id: Uuid,
+    now: UnixTime,
+    wait: i64,
+) -> Result<(), Error> {
+    sqlx::query("UPDATE payments.transfer_intents SET next_try = $2 WHERE id = $1")
+        .bind(id)
+        .bind(seconds(now).saturating_add(wait))
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 /// Enters a payout of the platform's own balance, never one of a connected
@@ -202,9 +317,10 @@ pub async fn apply_platform_payout(
     now: UnixTime,
 ) -> Result<Outcome, Error> {
     let now = seconds(now);
-    let Some(mut tx) = begin(pool, event, now).await? else {
+    let mut tx = begin(pool).await?;
+    if !is_new(&mut tx, event, now).await? {
         return Ok(Outcome::Repeated);
-    };
+    }
     let amount = minor(payout.amount)?;
     let (bank, balance) = (Account::PlatformBank, Account::ProviderBalance);
     let id = payout.id.as_str();
@@ -217,7 +333,7 @@ pub async fn apply_platform_payout(
     let currency = payout.amount.currency().code();
     insert(&mut tx, None, currency, entries, now).await?;
     tx.commit().await?;
-    Ok(Outcome::of(None))
+    Ok(Outcome::Applied { staff: None })
 }
 
 /// Enters a movement of the platform's balance that names no other object:
@@ -240,9 +356,11 @@ pub async fn apply_balance_transaction(
         | Of::TransferReversal
         | Of::Dispute
         | Of::Payout
-        | Of::ConnectedReserve => return Ok(Outcome::of(None)),
+        | Of::ConnectedReserve => return Ok(Outcome::Applied { staff: None }),
         Of::Other(_) => {
-            return Ok(Outcome::of(Some("the balance moved for an unknown reason")));
+            return Ok(Outcome::Applied {
+                staff: Some("the balance moved for an unknown reason"),
+            });
         }
     };
     let change = moved.amount.saturating_sub(moved.fee);
@@ -256,7 +374,14 @@ pub async fn apply_balance_transaction(
         let conn = &mut *pool.acquire().await?;
         insert(conn, None, moved.currency.code(), &[&entry], seconds(now)).await?;
     }
-    Ok(Outcome::of(None))
+    Ok(Outcome::Applied { staff: None })
+}
+
+/// The database's clock: one clock for every process of the hub.
+pub(crate) async fn clock(pool: &PgPool) -> Result<UnixTime, sqlx::Error> {
+    let query = "SELECT extract(epoch FROM now())::bigint";
+    let now: i64 = sqlx::query_scalar(query).fetch_one(pool).await?;
+    Ok(UnixTime::from_secs(now.unsigned_abs()))
 }
 
 /// A time as the tables hold it.
@@ -269,34 +394,51 @@ fn minor(amount: Money) -> Result<i64, Error> {
     i64::try_from(amount.amount()).map_err(|_| Error::Internal("an amount is too large"))
 }
 
-/// Begins a transaction that stores the event's id, or answers `None` if the
-/// hub acted on the event before.
-async fn begin(
-    pool: &PgPool,
-    event: Option<&WebhookEventId>,
-    now: i64,
-) -> Result<Option<Transaction<'static, Postgres>>, sqlx::Error> {
+/// Begins a transaction in which a statement sees what the last holder of a
+/// lock wrote.
+async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         .execute(&mut *tx)
         .await?;
+    Ok(tx)
+}
+
+/// Stores the event's id. Answers `false` if the hub acted on the event
+/// before.
+async fn is_new(
+    conn: &mut PgConnection,
+    event: Option<&WebhookEventId>,
+    now: i64,
+) -> Result<bool, sqlx::Error> {
     let Some(event) = event else {
-        return Ok(Some(tx));
+        return Ok(true);
     };
     let stored = sqlx::query(
         "INSERT INTO payments.events (id, received_at) VALUES ($1, $2) ON CONFLICT DO NOTHING",
     )
     .bind(event.as_str())
     .bind(now)
-    .execute(&mut *tx)
+    .execute(conn)
     .await?;
-    Ok((stored.rows_affected() == 1).then_some(tx))
+    Ok(stored.rows_affected() == 1)
 }
 
-/// Reads the book of a payment the caller locked in an earlier statement:
-/// one that waits for the lock itself would still read what was there
-/// before.
-async fn load(conn: &mut PgConnection, id: Uuid) -> Result<Book, sqlx::Error> {
+/// Locks the payment that `name` names, its id or its charge, and reads its
+/// book. The read is a statement after the lock: one that waits for the lock
+/// itself would still read what was there before.
+async fn lock(conn: &mut PgConnection, name: &str) -> Result<Option<(Uuid, Book)>, sqlx::Error> {
+    // A charge id is never a UUID, so a name fits one of the two.
+    let locked: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM payments.payments WHERE id = $1 OR charge_id = $2 FOR UPDATE",
+    )
+    .bind(name.parse::<Uuid>().ok())
+    .bind(name)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(id) = locked else {
+        return Ok(None);
+    };
     let Json(book) = sqlx::query_scalar(
         "SELECT to_jsonb(p) || jsonb_build_object( \
              'entries', (SELECT coalesce(jsonb_agg(e ORDER BY e.id), '[]') \
@@ -310,7 +452,7 @@ async fn load(conn: &mut PgConnection, id: Uuid) -> Result<Book, sqlx::Error> {
     .bind(id)
     .fetch_one(conn)
     .await?;
-    Ok(book)
+    Ok(Some((id, book)))
 }
 
 /// Writes the book back: the entries after the first `entered`, and the
@@ -326,11 +468,16 @@ async fn save(
     if insert(conn, Some(id), &book.currency, &new, now).await? != new.len() {
         return Err(Error::Internal("the ledger has an entry its payment lacks"));
     }
-    sqlx::query("UPDATE payments.payments SET charge_id = $2 WHERE id = $1")
-        .bind(id)
-        .bind(&book.charge_id)
-        .execute(&mut *conn)
-        .await?;
+    // A later read can find nothing to tell, but only staff know whether an
+    // earlier reason is dealt with.
+    sqlx::query(
+        "UPDATE payments.payments SET charge_id = $2, staff = coalesce($3, staff) WHERE id = $1",
+    )
+    .bind(id)
+    .bind(&book.charge_id)
+    .bind(book.staff)
+    .execute(&mut *conn)
+    .await?;
     sqlx::query(
         "INSERT INTO payments.claims (id, payment_id, stage) \
          SELECT key, $2, value FROM jsonb_each_text($1) \
@@ -342,11 +489,14 @@ async fn save(
     .await?;
     sqlx::query(
         "INSERT INTO payments.transfer_intents \
-             (id, payment_id, amount, state, due_at, transfer_id) \
-         SELECT id, $2, amount, state, due_at, transfer_id \
+             (id, payment_id, amount, state, attempt, sent_at, due_at, next_try, transfer_id, \
+              reverse_from) \
+         SELECT id, $2, amount, state, attempt, sent_at, due_at, due_at, transfer_id, \
+              reverse_from \
          FROM jsonb_populate_recordset(NULL::payments.transfer_intents, $1) \
-         ON CONFLICT (id) DO UPDATE \
-             SET state = EXCLUDED.state, transfer_id = EXCLUDED.transfer_id",
+         ON CONFLICT (id) DO UPDATE SET (state, attempt, sent_at, transfer_id, reverse_from) = \
+             (EXCLUDED.state, EXCLUDED.attempt, EXCLUDED.sent_at, EXCLUDED.transfer_id, \
+              EXCLUDED.reverse_from)",
     )
     .bind(Json(&book.intents))
     .bind(id)
