@@ -95,22 +95,25 @@ pub enum DraftBlock {
     },
 }
 
-/// What a person means to publish: blocks in order and the language of
-/// the text.
+/// What a person means to publish: blocks in order, the language of the
+/// text and the label.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PostDraft {
     /// The blocks, 1 to 32.
     pub blocks: Vec<DraftBlock>,
     /// A BCP 47 tag in lowercase, or `None`.
     pub language: Option<String>,
+    /// Whether the post carries the paid-partnership label (posts section 13).
+    pub paid_partnership: bool,
 }
 
 impl PostDraft {
-    /// A draft of one text block.
+    /// A draft of one text block, without the label.
     pub fn text(text: &str, language: Option<String>) -> Self {
         Self {
             blocks: vec![DraftBlock::Text { text: text.into() }],
             language,
+            paid_partnership: false,
         }
     }
 }
@@ -247,7 +250,8 @@ pub(crate) fn build(
     };
     let post = Post::new(account, created_at, manifest.map(|(id, _)| id), blocks)
         .map_err(DraftFault::whole)?
-        .with_language(language);
+        .with_language(language)
+        .with_paid_partnership(draft.paid_partnership);
     post.check_publishable(manifest.map(|(_, m)| m))
         .map_err(|e| DraftFault {
             code: ClientError::from(e).code(),

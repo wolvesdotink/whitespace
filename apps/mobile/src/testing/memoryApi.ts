@@ -23,6 +23,7 @@ import { subjectOf } from "../reports/reports";
 import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
   type AccountApi,
+  type AccountStories,
   type CommentsPage,
   type ComplaintAbout,
   type ComplaintReceived,
@@ -200,8 +201,15 @@ export function profileOf(
   return { account, handle, display_name, bio, created_at: 1_800_000_000 };
 }
 
-export function textPost(id: string, author: string, text: string, publishedAt: number): Post {
-  return { id, kind: "text", author, parts: [{ kind: "text", text }], language: "en", publishedAt };
+type VerifiedPost = Extract<Post, { kind: "text" }>;
+
+export function textPost(
+  id: string,
+  author: string,
+  text: string,
+  publishedAt: number,
+): VerifiedPost {
+  return imagePost(id, author, [text], publishedAt);
 }
 
 /** The directory lookup of every `photo`: the memory API's `readImage` does not ask it. */
@@ -237,7 +245,7 @@ export function imagePost(
   author: string,
   parts: readonly (string | PostImage | { readonly kind: "unsupported" })[],
   publishedAt: number,
-): Post {
+): VerifiedPost {
   return {
     id,
     kind: "text",
@@ -247,6 +255,7 @@ export function imagePost(
       return "kind" in part ? part : { kind: "image", image: part };
     }),
     language: "en",
+    paidPartnership: false,
     publishedAt,
   };
 }
@@ -302,7 +311,7 @@ export function memoryApi(
   /** The signal of each read of comments, in order. */
   const commentSignals: AbortSignal[] = [];
   /** What each signed story says, by its id. */
-  const signedStories = new Map<string, Pick<Story, "content" | "language">>();
+  const signedStories = new Map<string, Pick<Story, "content" | "language" | "paidPartnership">>();
   /** Every run of `publishImageStory`, as the app asked for it, in order. */
   const imageStoryRuns: ImageStoryRun[] = [];
   const imageStorySteps: (ImageStoryStep | undefined | Promise<ImageStoryStep | undefined>)[] = [];
@@ -364,7 +373,9 @@ export function memoryApi(
       .sort((a, b) => publishedOf(b) - publishedOf(a));
 
   /** The id stands for the signed bytes: a text signed twice is two stories, as with a real signature. */
-  const signStory = (story: Pick<Story, "content" | "language">): SignedStory => {
+  const signStory = (
+    story: Pick<Story, "content" | "language" | "paidPartnership">,
+  ): SignedStory => {
     const id = `story-${signedStories.size + 1}`;
     signedStories.set(id, story);
     return {
@@ -674,13 +685,13 @@ export function memoryApi(
     readStories: async (account, signal) => {
       requests.push(`GET /stories/by-account/${account}`);
       storySignals.push(signal);
-      const answer = queued<{ stories: Story[]; failed: boolean }>("readStories");
+      const answer = queued<AccountStories>("readStories");
       if (answer !== undefined) return answer;
       // The client core leaves out a story that ended by the viewer's clock.
       const stories = (state.stories.get(account) ?? []).filter(
         (story) => state.time < storyStopsAt(story),
       );
-      return { ok: true, value: { stories, failed: false } };
+      return { ok: true, value: { stories, failed: false, unsupported: false } };
     },
     readStoryRow: async () => {
       requests.push("GET /stories/following");
@@ -705,9 +716,13 @@ export function memoryApi(
       };
     },
     storyTime: () => state.time,
-    signStory: (text, language) => ({
+    signStory: (text, language, paidPartnership) => ({
       ok: true,
-      value: signStory({ content: { kind: "text", text: constructText(text) }, language }),
+      value: signStory({
+        content: { kind: "text", text: constructText(text) },
+        language,
+        paidPartnership,
+      }),
     }),
     publishStory: async (signed) => {
       const id = signed.storyIdText;
@@ -722,7 +737,7 @@ export function memoryApi(
       imageStoryRuns.push(run);
       const step = await imageStorySteps.shift();
       if (run.signal.aborted) return { kind: "aborted" };
-      const { photo: copy, altText, language, resumable: before } = run;
+      const { photo: copy, altText, language, paidPartnership, resumable: before } = run;
       const held: ImageStoryResumable = {
         contentId: copy.contentId,
         signer: "",
@@ -735,7 +750,7 @@ export function memoryApi(
       // As the core: a story signed before goes out as it was signed.
       const image = photo(copy.contentId, copy.width / copy.height, constructText(altText));
       const story = before?.story ?? {
-        signed: signStory({ content: { kind: "image", image }, language }),
+        signed: signStory({ content: { kind: "image", image }, language, paidPartnership }),
         createdAt: unixSecondsFromMillis(state.time * 1000),
       };
       const id = story.signed.storyIdText;
@@ -926,6 +941,7 @@ export function memoryApi(
         abandoned: false,
         blocks,
         language: post.language,
+        paidPartnership: post.paidPartnership,
         provider: null,
         uploads: from?.uploads ?? {},
         manifest: null,
@@ -1034,7 +1050,9 @@ export function memoryApi(
                 block.image.altText,
               ),
         );
-        state.posts.set(OWN, [imagePost(post.id, OWN, parts, newest), ...own]);
+        const { paidPartnership } = pending;
+        const stored = { ...imagePost(post.id, OWN, parts, newest), paidPartnership };
+        state.posts.set(OWN, [stored, ...own]);
       }
       if (step?.kind === "stored_then_lost") {
         await next({ post: { ...post, sentAt: 1_800_000_000 } });

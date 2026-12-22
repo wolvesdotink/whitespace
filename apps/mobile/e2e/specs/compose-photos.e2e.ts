@@ -127,6 +127,9 @@ test("picked photos show as the post will, and reach the profile and a follower'
   // Nothing left the device yet.
   expect(sent).toEqual([]);
 
+  await page.getByRole("checkbox", { name: text("compose.advertising") }).click();
+  await shoot(page, "composer with a post that is advertising");
+
   await postButton(page).click();
   const timeline = page.getByTestId("own-timeline");
   await expect(timeline.getByText("Two views, and no place in them.")).toBeVisible({
@@ -151,6 +154,12 @@ test("picked photos show as the post will, and reach the profile and a follower'
     follower.page.getByTestId("home-feed").getByText("Two views, and no place in them."),
   ).toBeVisible({ timeout: 20_000 });
   await expectDrawn(follower.page, "home-feed", ALT_CAMERA);
+  const label = text("advertising.label");
+  await expect(
+    follower.page
+      .getByRole("article", { name: `${author.name}, ${label}, ` })
+      .getByText(label, { exact: true }),
+  ).toBeInViewport();
   await shoot(follower.page, "follower's feed with the photo post");
 });
 
