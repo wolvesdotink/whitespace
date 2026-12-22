@@ -1,7 +1,8 @@
 //! The Whitespace HTTP API server.
 //!
 //! [`app`] builds the complete router: health endpoints, the OpenAPI
-//! document at `/openapi.json`, every module's routes under `/{module}`, and
+//! document at `/openapi.json`, every module's routes under `/{module}`,
+//! the routes at the paths a protocol fixes, and
 //! the middleware that gives the API one behaviour for request ids, logging,
 //! limits and errors. [`state`] builds the state the routes share, with the
 //! verifier of signed requests. [`run`] is the process: configuration,
@@ -586,9 +587,9 @@ pub fn with_hosted_media(state: AppState, media: HostedMedia) -> AppState {
 /// timeout, which a long download passes, and not the problem layer. The
 /// provider's router has its own limits and answers by
 /// `docs/protocol/storage-http.md`. Module names are identifiers without
-/// a hyphen, so no module route can collide with the path, and the hub's
-/// delist endpoint of section 7.1 of the binding, under `/storage`, stays
-/// free.
+/// a hyphen, so no module route can collide with the path, and neither does
+/// the media module's delist list of section 7.1 of the binding, under
+/// `/storage`.
 pub fn mount_storage(app: Router, storage: Router) -> Router {
     app.nest_service(STORAGE_PATH, storage)
 }

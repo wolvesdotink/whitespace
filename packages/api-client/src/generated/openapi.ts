@@ -3633,6 +3633,11 @@ export interface components {
              */
             deleted_at: number;
         };
+        /**
+         * Format: binary
+         * @description The body of a delist page in the API description: bytes, not text.
+         */
+        DelistPageBytes: string;
         /** @description What the hub derived from an original of a manifest. */
         DerivationView: {
             /**

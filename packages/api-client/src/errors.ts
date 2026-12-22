@@ -403,6 +403,7 @@ export const mediaProblemCodes = [
   "storage_full",
   "manifest_deleted",
   "manifest_not_found",
+  "not_found",
   "manifest_in_use",
   "hosted_storage_off",
   "unavailable",

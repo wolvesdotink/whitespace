@@ -691,7 +691,11 @@ async fn every_route_is_described(pool: PgPool) {
     let paths: Vec<&String> = site.openapi.paths.paths.keys().collect();
     assert_eq!(
         paths,
-        vec!["/media/grants", "/media/manifests/{manifest_id}"],
+        vec![
+            "/media/grants",
+            "/media/manifests/{manifest_id}",
+            "/storage/v1/providers/{provider_id}/delistings",
+        ],
         "{paths:?}"
     );
 }
