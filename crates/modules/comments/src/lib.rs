@@ -222,7 +222,8 @@ fn lookup_error(failure: error::Failure) -> LookupError {
     match failure {
         error::Failure::Database(err) => LookupError::Database(err),
         error::Failure::Internal(what) => LookupError::Internal(what),
-        error::Failure::Refused { .. }
+        error::Failure::SignInRequired
+        | error::Failure::Refused { .. }
         | error::Failure::HubKeyUnusable(_)
         | error::Failure::Busy => {
             LookupError::Internal("a call into the comments failed otherwise")
