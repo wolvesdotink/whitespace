@@ -1,0 +1,6 @@
+[Timer]
+OnCalendar=*-*-* 02:30:00 UTC
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

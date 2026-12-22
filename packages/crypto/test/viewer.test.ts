@@ -204,7 +204,7 @@ function changeToSuccessor(): string {
 
 test("a replaced phrase signs nobody in", async () => {
   const served: Record<string, object> = {
-    profiles: { account: toHex(f.account) },
+    "account-lookups": { account: toHex(f.account) },
     "hub-keys": { certificates: f.hubKeyCertificates.map(toBase64Url) },
     "root-key": {
       statement: toBase64Url(f.successorStatement),
@@ -213,14 +213,14 @@ test("a replaced phrase signs nobody in", async () => {
   };
   const result = await signInWithPhrase(crypto, {
     baseUrl: "http://127.0.0.1",
-    fetch: async (url) => Response.json(served[/hub-keys|root-key|profiles/.exec(url)?.[0] ?? ""]),
+    fetch: async (url) =>
+      Response.json(served[/hub-keys|root-key|account-lookups/.exec(url)?.[0] ?? ""]),
     hubRootKey: f.hubRootKey,
     store: new MemorySecretStore(),
     clock: fixed,
-    handle: "sam",
     phrase: crypto.restoreRootKey(f.storedRootKey).phrase(),
   });
-  expect(result).toEqual({ ok: false, step: "other_root_key" });
+  expect(result).toEqual({ ok: false, step: "unverified", code: "root_key_changed" });
 });
 
 test("a reader follows the root key changes the hub serves with the statement", async () => {

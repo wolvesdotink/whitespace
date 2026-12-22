@@ -91,6 +91,7 @@ test("the export downloads one checked file and keeps nothing in the browser @de
   await expect(accountScreen.locator("h2")).toHaveText([
     text("account.dataTitle"),
     text("recovery.title"),
+    text("push.heading"),
     text("organisations.title"),
     text("projects.title"),
     text("statements.accountTitle"),

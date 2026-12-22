@@ -27,9 +27,11 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Announcements } from "../components/Announcements";
 import { UnloadGuard } from "../compose/UnloadGuard";
 import { COSTS_PATH } from "../costs/routes";
+import { AccountNotices } from "../devices/AccountNotices";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { LEGAL_PATH } from "../legal/routes";
 import { DocumentTitle } from "../navigation/DocumentTitle";
+import { OPEN_REPORT_PATH } from "../report/openReport";
 import { needsOnboarding, SessionProvider, useSession } from "../session/SessionProvider";
 import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
 
@@ -210,10 +212,12 @@ function Navigation() {
   // plain cover lies over the tabs, so they do not flash up before onboarding.
   const onboarding = needsOnboarding(state);
   const signedIn = state.status === "signed_in" && !onboarding;
-  // The cost page and the legal texts read nothing of this device, so the
-  // cover leaves them be: a link to one does not wait for the client core.
+  // The public pages read nothing of this device, so the cover leaves them
+  // be: a link to one does not wait for the client core.
   const pathname = usePathname();
-  const open = pathname === COSTS_PATH || pathname.startsWith(LEGAL_PATH);
+  const open =
+    [COSTS_PATH, OPEN_REPORT_PATH].some((path) => path === pathname) ||
+    pathname.startsWith(LEGAL_PATH);
   const loading = state.status === "loading" && !open;
   const covered = useRef<ComponentRef<typeof View>>(null);
   // `aria-hidden` hides the tabs from screen readers but leaves their links
@@ -226,6 +230,7 @@ function Navigation() {
   return (
     <NavigationThemeProvider value={theme}>
       <StatusBar style={STATUS_BAR_STYLE} />
+      {signedIn && <AccountNotices key={state.record} api={state.api} />}
       <View
         ref={covered}
         style={{ flex: 1 }}
@@ -310,6 +315,10 @@ function Routes({
         <Stack.Screen
           name="blocked-accounts"
           options={{ title: intl.formatMessage({ id: "block.listTitle" }) }}
+        />
+        <Stack.Screen
+          name="signed-in-devices"
+          options={{ title: intl.formatMessage({ id: "devices.title" }) }}
         />
         <Stack.Screen
           name="likes/[post]"
@@ -425,8 +434,8 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "deleteAccount.title" }) }}
         />
       </Stack.Protected>
-      {/* The platform's costs and its operator's legal texts are public:
-          open in every state. A guard
+      {/* The platform's costs, its operator's legal texts and a report
+          without an account are public: open in every state. A guard
           that closes falls back to the first open route in the router's
           order (groups, then shorter names), so a public route needs a
           name longer than "welcome". */}
@@ -435,6 +444,10 @@ function Routes({
         options={{ title: intl.formatMessage({ id: "costs.title" }) }}
       />
       <Stack.Screen name="legal-texts/[document]" />
+      <Stack.Screen
+        name="report-content"
+        options={{ title: intl.formatMessage({ id: "openReport.title" }) }}
+      />
     </Stack>
   );
 }

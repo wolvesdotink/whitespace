@@ -8,7 +8,7 @@ export default function SignInScreen() {
   const router = useRouter();
   return (
     <SignIn
-      onSignIn={(handle, phrase) => actions.signIn(handle, phrase)}
+      onSignIn={(phrase) => actions.signIn(phrase)}
       onBack={() => (router.canGoBack() ? router.back() : router.replace("/welcome"))}
     />
   );

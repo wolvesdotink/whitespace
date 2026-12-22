@@ -201,10 +201,16 @@ test("a follower opens an account's new story from the row above the feed, and t
   expect(new URL(page.url()).href).not.toContain(story.storyIdText);
   expect(
     new Set(
-      sent.map(({ method, path }) => `${method} ${path.replace(author.account, "{account}")}`),
+      sent.map(({ method, path }) => {
+        const own = path.replace(/^\/identity\/accounts\/[0-9a-f]{32}/, "/identity/accounts/{own}");
+        return `${method} ${own.replace(author.account, "{account}")}`;
+      }),
     ),
   ).toEqual(
     new Set([
+      "GET /identity/accounts/{own}/keys",
+      "GET /notifications/push",
+      "GET /identity/reading-pass",
       "GET /posts/feed",
       "GET /stories/following",
       "GET /profiles/by-account/{account}",

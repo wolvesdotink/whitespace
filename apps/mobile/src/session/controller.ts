@@ -7,6 +7,7 @@ import {
   type components,
   createApiClient,
   type FetchFunction,
+  ReadingPasses,
 } from "@whitespace/api-client";
 import type {
   Abandoned,
@@ -42,7 +43,10 @@ import type {
 } from "@whitespace/crypto";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { problemOfImageStory } from "../compose/refusals";
+import type { Device } from "../devices/devices";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
+import { MINIMUM_AGE } from "../legal/routes";
+import type { LegalText } from "../legal/useLegalText";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import {
@@ -53,6 +57,7 @@ import {
   preparePhoto,
 } from "../photos/prepare";
 import { type ProjectsApi, projectsApi } from "../projects/api";
+import { NO_PUSH, type PushPlatform } from "../push/push";
 import type { OpenedStorage } from "../stories/opened";
 import {
   checkBundle,
@@ -61,6 +66,7 @@ import {
   exportFileName,
 } from "./accountExport";
 import type { HubConfig } from "./config";
+import type { AccountValue } from "./deviceValue";
 import type { CryptoCore, SessionEnvironment, Unavailable } from "./environment-types";
 import {
   isCommentTextCode,
@@ -159,7 +165,8 @@ export type StatementsPage = {
  */
 export type OwnReport =
   | components["schemas"]["OwnReport"]
-  | components["schemas"]["OwnStoryReport"];
+  | components["schemas"]["OwnStoryReport"]
+  | components["schemas"]["OwnProfileReport"];
 
 export type ReportsPage = {
   /** The reports of posts, newest first. */
@@ -676,6 +683,21 @@ export interface AccountApi {
   /** The highest notification id this device showed the account (`notifications/seen.ts`). */
   seenStorage(): SeenStorage;
   /**
+   * The account's device keys as the hub lists them, which nothing signs:
+   * this device's, then those that act, then those that ended, newest first.
+   */
+  readDevices(): Promise<Outcome<readonly Device[]>>;
+  /** The keys whose sign-in the person dismissed on this device (`devices/devices.ts`). */
+  dismissedStorage(): AccountValue<readonly string[]>;
+  /** What the hub can wake, and whether it wakes this device. */
+  readPush(): Promise<Outcome<components["schemas"]["PushSettings"]>>;
+  /** Registers a browser's `endpoint` for this device. `false`: the hub takes none of that service. */
+  registerPush(endpoint: string): Promise<Outcome<boolean>>;
+  removePush(): Promise<Outcome<null>>;
+  /** What the person chose about pushes on this device (`push/push.ts`). */
+  pushChoice(): AccountValue<string>;
+  readonly push: PushPlatform;
+  /**
    * Picking photos and writing their copies, where the platform can: the
    * web build. The native builds have neither yet, and offer text alone.
    */
@@ -861,8 +883,8 @@ export class SessionController {
 
   #set(state: SessionState): void {
     const before = this.#state;
-    // The opened stories and the remembered notification id go when this
-    // tab's session ends, however it ends: by its own sign-out or deletion,
+    // What this device remembers of the account goes when this tab's session
+    // ends, however it ends: by its own sign-out or deletion,
     // or by another tab's, which this tab hears of later and may have
     // written after. From here on `live` is
     // false for the session, so nothing writes them back.
@@ -870,11 +892,27 @@ export class SessionController {
       before.status === "signed_in" &&
       !(state.status === "signed_in" && state.record === before.record)
     ) {
-      this.#ready?.opened.clear(before.account);
-      this.#ready?.seen.clear(before.account);
+      this.#forget(before.account);
+    }
+    // However the account left, no push to this browser has a reader any
+    // more. The hub ends its own part with the sign-out or the deletion.
+    if (before.status !== state.status && ["none", "signed_out"].includes(state.status)) {
+      this.#ready?.push?.end().catch(() => {});
     }
     this.#state = state;
     for (const listener of this.#listeners) listener();
+  }
+
+  /**
+   * Erases what this device remembers of an account that leaves it: every
+   * value kept beside the record but the onboarding progress, which can
+   * hold why the account left.
+   */
+  #forget(account: string): void {
+    this.#ready?.opened.clear(account);
+    this.#ready?.seen.clear(account);
+    this.#ready?.dismissed.clear(account);
+    this.#ready?.pushChoice.clear(account);
   }
 
   /** Loads the client core and reads the stored record. Safe to call more than once. */
@@ -996,13 +1034,20 @@ export class SessionController {
     });
   }
 
-  /** Creates an account: the root key, the device key and the registration with the hub. */
-  create(): Promise<void> {
+  /**
+   * Creates an account: the root key, the device key and the registration
+   * with the hub. `terms` is the text the person accepted, and is missing
+   * only when the hub publishes none.
+   */
+  create(terms?: LegalText): Promise<void> {
     return this.#action("none", async (env, crypto) => {
       this.#set({ status: "none", busy: true, problem: null });
       let result: CreateAccountResult;
       try {
-        result = await env.core.createAccount(crypto, this.#options(env));
+        result = await env.core.createAccount(crypto, {
+          ...this.#options(env),
+          ...(terms && { terms: { text: terms, minimumAge: MINIMUM_AGE } }),
+        });
       } catch (error: unknown) {
         // Another tab created a record first, or the store failed. The
         // record on disk decides what comes next.
@@ -1020,23 +1065,16 @@ export class SessionController {
   }
 
   /**
-   * Signs in to an existing account with its handle and recovery phrase.
+   * Signs in to an existing account with its recovery phrase.
    * Resolves why nothing was enrolled, for the screen that asked. Once the
    * enrolment is stored, its outcome is the state's, as after `create`.
    */
-  async signIn(handle: string, phrase: string): Promise<Problem | null> {
-    const bare = handle.trim().replace(/^@/, "");
-    // No handle, and in an address another route or no segment of its own.
-    if (/^(\.{0,2}|me|search)$/i.test(bare)) return { kind: "sign_in", why: "no_account" };
+  async signIn(phrase: string): Promise<Problem | null> {
     let problem: Problem | null = null;
     await this.#action("none", async (env, crypto) => {
       let result: SignInResult;
       try {
-        result = await env.core.signInWithPhrase(crypto, {
-          ...this.#options(env),
-          handle: bare,
-          phrase,
-        });
+        result = await env.core.signInWithPhrase(crypto, { ...this.#options(env), phrase });
       } catch (error: unknown) {
         problem = raceOrProblem(error);
         await this.#settle({ problem, resumePending: false });
@@ -1146,10 +1184,13 @@ export class SessionController {
           if (removed) {
             await forgetViewerState(env);
             // A record whose header still reads names its account. Of one
-            // that does not read, the step stays; it names an account no
-            // record holds, so nothing reads it again.
+            // that does not read, the step and the other values stay; they
+            // name an account no record holds, so nothing reads them again.
             const account = (await recordIn(env.core, snapshot))?.account;
-            if (account !== undefined) env.progress.clear(account);
+            if (account !== undefined) {
+              env.progress.clear(account);
+              this.#forget(account);
+            }
           }
         }
         await this.#settle({ resumePending: false });
@@ -1231,7 +1272,7 @@ export class SessionController {
     const state = this.#state;
     if (state.status !== "signed_in") return;
     this.#putOff = state.record;
-    this.#set({ ...state, step: this.#stepOf(state.account, state.phraseDue) });
+    this.#set({ ...state, step: this.#stepOf(state.account) });
   }
 
   /** The profile exists, so onboarding is over. */
@@ -1563,17 +1604,15 @@ export class SessionController {
   }
 
   /**
-   * How far `account` got through onboarding. Without a stored step, a
-   * device that has the root key made the account and goes on to the
-   * profile. One without it signed in with the phrase, which found the
-   * account by its profile, so nothing is left to do.
+   * How far `account` got through onboarding. Without a stored step it is
+   * at the profile, also after signing in: that step asks the hub whether
+   * the account has one, and ends by itself if it does.
    */
-  #stepOf(account: string, holdsRootKey: boolean): OnboardingStep {
+  #stepOf(account: string): OnboardingStep {
     const stored = this.#ready?.progress.get(account) ?? null;
     if (stored !== null) return stored;
-    const step = holdsRootKey ? "profile" : "done";
-    this.#ready?.progress.set(account, step);
-    return step;
+    this.#ready?.progress.set(account, "profile");
+    return "profile";
   }
 
   /**
@@ -1626,6 +1665,21 @@ export class SessionController {
                     ? "creation"
                     : "sign_in",
               );
+      // The hub's refusal closed the reservation, so these keys can never
+      // have an account, and the person reads the terms again. If another tab
+      // got the account first, the app goes on with it.
+      if (problem.kind === "terms_changed" && result.step === "account") {
+        if (result.record.state !== "pending") {
+          await this.#settle({ resumePending: false });
+          return;
+        }
+        try {
+          await env.core.discardPendingAccount(env.store, result.record);
+        } catch (error: unknown) {
+          await this.#settle({ problem: problemOfThrown(error), resumePending: false });
+          return;
+        }
+      }
       await this.#settle({ problem, resumePending: false });
       return;
     }
@@ -1764,7 +1818,7 @@ export class SessionController {
   #phraseGone(): void {
     const state = this.#state;
     if (state.status !== "signed_in" || !state.phraseDue) return;
-    const step = state.step === "recovery" ? this.#stepOf(state.account, true) : state.step;
+    const step = state.step === "recovery" ? this.#stepOf(state.account) : state.step;
     this.#set({ ...state, step, phraseDue: false });
   }
 
@@ -1810,14 +1864,15 @@ export class SessionController {
       return;
     }
     this.#session = session;
-    const client = createApiClient({
+    const client: ApiClient = createApiClient({
       baseUrl: env.hub.baseUrl,
       fetch: env.fetch,
+      readingPasses: new ReadingPasses(() => client.get("/identity/reading-pass")),
       signer: session.signer(() => env.core.unixSecondsFromMillis(this.#now())),
       allowCleartextSigning: env.hub.allowCleartextSigning,
     });
     const phraseDue = record.rootKey === "held";
-    const step = this.#stepOf(record.account, phraseDue);
+    const step = this.#stepOf(record.account);
     const kept = this.#kept?.record === record.id ? this.#kept.value : null;
     this.#set({
       status: "signed_in",
@@ -1946,6 +2001,14 @@ export class SessionController {
     /** Verifies a page of other accounts' posts: the list of one account, or `null` for a mix. */
     const verifyOthers = (page: PostPage, list: string | null) =>
       this.#verifyOthers(env, crypto, hub, page, { own: account, list }, live, stored, lookupOf);
+    /**
+     * A value of this device that a session which ended no longer writes,
+     * so a late write cannot bring back what its end erased (`#set`).
+     */
+    const whileLive = <T>(stored: AccountValue<T>): AccountValue<T> => ({
+      read: stored.read,
+      write: (value) => live() && stored.write(value),
+    });
     const api: AccountApi = {
       organisations: organisationsApi(hub),
       projects: projectsApi(hub),
@@ -2604,19 +2667,51 @@ export class SessionController {
       pendingStore: () => new env.core.MemoryPendingStore(),
       openedStorage: () => {
         const stored = env.opened.of(account);
-        // A session that ended writes nothing, so a late open cannot bring
-        // back what its end erased (`#set`).
         return { read: stored.read, write: (ids) => live() && stored.write(ids) };
       },
-      seenStorage: () => {
-        const stored = env.seen.of(account);
-        return {
-          read: stored.read,
-          write: (id) => {
-            if (live()) stored.write(id);
-          },
-        };
+      seenStorage: () => whileLive(env.seen.of(account)),
+      readDevices: async () => {
+        const session = this.#session;
+        if (!live() || session === undefined) {
+          return { ok: false, problem: { kind: "unexpected" } };
+        }
+        const own = env.core.toHex(session.deviceKeyId);
+        const answer = await hub.get("/identity/accounts/{account}/keys", { path: { account } });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const devices = answer.data.devices.map(({ key_id, recorded_at, revocation: end }) => ({
+          id: key_id,
+          own: key_id === own,
+          signedInAt: recorded_at,
+          ended: end ? { at: end.recorded_at, signedOut: end.kind === "sign_out" } : null,
+        }));
+        const group = (device: Device) => (device.own ? 0 : device.ended === null ? 1 : 2);
+        devices.sort((a, b) => group(a) - group(b) || b.signedInAt - a.signedInAt);
+        return { ok: true, value: devices };
       },
+      dismissedStorage: () => whileLive(env.dismissed.of(account)),
+      readPush: async () => {
+        const answer = await hub.get("/notifications/push");
+        return answer.ok
+          ? { ok: true, value: answer.data }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      registerPush: async (endpoint) => {
+        const answer = await hub.put("/notifications/push", { body: { kind: "web", endpoint } });
+        if (answer.ok) return { ok: true, value: true };
+        const error = answer.error;
+        return error.kind === "problem" &&
+          (error.is("push_address_refused") || error.is("push_kind_unavailable"))
+          ? { ok: true, value: false }
+          : { ok: false, problem: problemOf(error, "signed") };
+      },
+      removePush: async () => {
+        const answer = await hub.delete("/notifications/push");
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      pushChoice: () => whileLive(env.pushChoice.of(account)),
+      push: env.push ?? NO_PUSH,
       deletePost: async (postId) => {
         const answer = await hub.delete("/posts/{post_id}", { path: { post_id: postId } });
         if (answer.ok) return { ok: true, value: null };

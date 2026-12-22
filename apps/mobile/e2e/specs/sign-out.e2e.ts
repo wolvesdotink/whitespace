@@ -15,18 +15,16 @@ test("signing out on the account screen leaves nothing of the account in the bro
   page,
   shoot,
 }) => {
-  const { handle } = await signedInAccount(page);
+  await signedInAccount(page);
   await openProfile(page);
   await openAccount(page);
   await expect(page.getByRole("heading", { name: text("account.title") })).toBeVisible();
   await shoot(page, "account");
   await page.getByRole("button", { name: text("account.signOut") }).click();
-  await expect(page.getByTestId("confirm-question")).toContainText(
-    text("account.confirm", { handle: `\u2068@${handle}\u2069` }),
-  );
+  await expect(page.getByTestId("confirm-question")).toContainText(text("account.confirm"));
   await shoot(page, "account confirm");
   const atHub = hubSignOut(page);
-  await (await signOutConfirm(page)).click();
+  await signOutConfirm(page).click();
   const signedOut = await atHub;
   expect(signedOut.status, "a first sign-out of the key").toBe(201);
   expect(signedOut.receipt).toMatchObject({ kind: "sign_out" });
