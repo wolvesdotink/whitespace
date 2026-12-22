@@ -304,7 +304,10 @@ export class DraftStore {
    * publishes.
    */
   addPhotos(picked: readonly PickedPhoto[]): Promise<void> {
-    if (!this.#open() || this.#api.photos === undefined) return Promise.resolve();
+    if (!this.#open() || this.#api.photos === undefined) {
+      for (const { blob } of picked) blob.release?.();
+      return Promise.resolve();
+    }
     const room = Math.max(0, MAX_PHOTOS - this.#draft.photos.length);
     const taken = picked.slice(0, room);
     for (const { blob } of picked.slice(room)) blob.release?.();

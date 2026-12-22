@@ -38,7 +38,11 @@ async function cacheFile(bytes: Uint8Array): Promise<File> {
 }
 
 function discard(file: File): void {
-  if (file.exists) file.delete();
+  try {
+    file.delete();
+  } catch {
+    // It is gone: the system clears the cache folder too.
+  }
 }
 
 async function readPart(file: File, start: number, end: number): Promise<Uint8Array<ArrayBuffer>> {
@@ -181,9 +185,9 @@ export const nativePhotoEncoder: PhotoEncoder = async (source, mediaType, crop) 
     const shown = new File(saved.uri);
     // The bytes stay in memory: what is hashed is what is sent, whatever
     // happens to the file, which only the preview draws.
-    const bytes = withoutMetadata(await shown.bytes());
-    const { width, height } = saved;
     const release = () => discard(shown);
+    const bytes = await shown.bytes().then(withoutMetadata, () => null);
+    const { width, height } = saved;
     if (bytes === null) {
       release();
       return null;

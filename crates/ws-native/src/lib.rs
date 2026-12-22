@@ -88,6 +88,13 @@ pub fn unlock(device: &[u8; 32], root: &[u8; 32], folder: PathBuf) {
     *VAULT.write().unwrap_or_else(PoisonError::into_inner) = Some(vault);
 }
 
+/// Drops the storage keys. Until [`unlock`] nothing is sealed or opened, so
+/// while the platform replaces a key nothing is sealed under the old one.
+#[uniffi::export]
+pub fn lock() {
+    *VAULT.write().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
 fn with_vault<T>(run: impl FnOnce(&Vault) -> Result<T>) -> Result<T> {
     let vault = VAULT.read().unwrap_or_else(PoisonError::into_inner);
     run(vault.as_ref().ok_or(ErrorCode::Unexpected)?)

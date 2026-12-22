@@ -2666,6 +2666,10 @@ export class SessionController {
             hub: env.core.toHex(crypto.hubAudience(env.hub.hubRootKey)),
           });
           if (checked === null) return { ok: false, problem: { kind: "export_failed" } };
+          // The person can have left the screen or the account meanwhile.
+          if (!live() || signal?.aborted === true) {
+            return { ok: false, problem: { kind: "unexpected" } };
+          }
           const name = exportFileName(account, checked.exportedAt);
           const saved = await save({ name, mediaType: EXPORT_MEDIA_TYPE, bytes: bundle });
           return { ok: true, value: saved === false ? null : { name, ...checked } };

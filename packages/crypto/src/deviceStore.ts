@@ -4,7 +4,7 @@
 
 // Installs the player that opens the native library, so it comes first.
 import "@ubjs/react-native";
-import { readFile, writeFile } from "./generated/native/index";
+import { lock, readFile, writeFile } from "./generated/native/index";
 import { type SecretStore, sameBytes } from "./store.ts";
 
 /** Small texts under a name, with the methods of the browser's `Storage`. */
@@ -16,7 +16,7 @@ export interface Vault {
   unlock(): void;
   /**
    * Deletes the key that sealed the root key from the Keychain or Keystore,
-   * and makes a new one. No copy of a root key sealed before opens again; the
+   * and unlocks with a new one. No copy of a root key sealed before opens again; the
    * device key and the files stay. Write the account record without its root
    * key first: a record that still holds it would read as damaged. Repeating
    * the call is safe, also without a root key.
@@ -33,7 +33,7 @@ const ROOT_KEY_MARK = "root-key-sealed";
 
 /**
  * The device's store. The vault unlocks before the first access, and again
- * after a failure, such as on a locked phone. The app has one JavaScript realm and one process, and each file call
+ * after a failure, such as on a locked iPhone. The app has one JavaScript realm and one process, and each file call
  * is synchronous, so nothing comes between the read and the write of
  * `replace`.
  */
@@ -75,9 +75,16 @@ export function deviceStore(vault: Vault): {
         return same;
       },
       forgetRootKey: async (expected) => {
-        if (!isStill("account", expected) || read(ROOT_KEY_MARK) === null) return;
+        if (!isStill("account", expected)) return false;
+        if (read(ROOT_KEY_MARK) === null) return true;
+        // The vault can fail after it deleted the key. The library must not
+        // seal another root key under it then, so it gets its keys anew.
+        unlocked = false;
+        lock();
         vault.forgetRootKey();
+        unlocked = true;
         write(ROOT_KEY_MARK, null);
+        return true;
       },
     },
     values: {

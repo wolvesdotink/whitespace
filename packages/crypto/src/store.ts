@@ -58,9 +58,10 @@ export interface SecretStore {
    * `replace` it acts in one step and only if the value under `account` is
    * still `expected`, which the caller knows to hold no root key. It does
    * nothing if no record was written since it last succeeded, so a caller
-   * repeats it freely.
+   * repeats it freely. Resolves `false`, with nothing done, only if the value
+   * is no longer `expected`.
    */
-  forgetRootKey?(expected: Uint8Array | null): Promise<void>;
+  forgetRootKey?(expected: Uint8Array | null): Promise<boolean>;
 }
 
 /** @internal */

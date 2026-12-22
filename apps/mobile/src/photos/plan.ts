@@ -200,6 +200,21 @@ export function matches(width: number, height: number, aspect: AspectRatioCode):
   return 2 * Math.abs(width * b - height * a) <= Math.max(a, b);
 }
 
+/** Whether a viewer needs this application segment: the ones the hub accepts, apart from Exif. */
+function drawsWith(marker: number, body: Uint8Array): boolean {
+  switch (marker) {
+    // A header without a thumbnail: its last two bytes are the thumbnail's size.
+    case 0xe0:
+      return ascii(body, 0, "JFIF\0") && body.length === 14 && body[12] === 0 && body[13] === 0;
+    case 0xe2:
+      return ascii(body, 0, "ICC_PROFILE\0");
+    case 0xee:
+      return ascii(body, 0, "Adobe") && body.length === 12;
+    default:
+      return false;
+  }
+}
+
 /**
  * Whether the last part of an image file is there, so a download that broke
  * off is refused and not published half grey: some decoders fill what is
@@ -234,20 +249,27 @@ export function complete(bytes: Uint8Array, mediaType: DecodedType): boolean {
 
 /**
  * `jpeg` without what an encoder wrote beside the picture, or `null` for
- * bytes that are no JPEG. iOS adds an Exif and a Photoshop block to every
- * JPEG, and the hub takes no file with the second one. Only what a viewer
- * needs stays: the JFIF header (APP0), the colour profile (APP2) and the
- * colour transform (APP14), so also a platform that copied a photo's place
- * or camera into the new file would not get it out of the app.
+ * bytes that are no JPEG, also when a segment is cut off. iOS adds an Exif
+ * and a Photoshop segment to every JPEG, and the hub takes no file with the
+ * second one. Of the application segments and comments only what a viewer
+ * needs stays: the JFIF header, the colour profile and the colour
+ * transform, so also a platform that copied a photo's place, camera or
+ * thumbnail into the new file would not get it out of the app.
  */
 export function withoutMetadata(jpeg: Uint8Array): Uint8Array | null {
   if (!startsWith(jpeg, 0, [0xff, 0xd8])) return null;
   const kept = [jpeg.subarray(0, 2)];
   let at = 2;
-  // A block with a wrong length is followed by no marker, which ends the loop.
-  while (startsWith(jpeg, at, [0xff])) {
+  while (at + 4 <= jpeg.length && jpeg[at] === 0xff) {
     const marker = jpeg[at + 1] ?? 0;
-    const end = at + 2 + (((jpeg[at + 2] ?? 0) << 8) | (jpeg[at + 3] ?? 0));
+    // A fill byte before the marker.
+    if (marker === 0xff) {
+      at += 1;
+      continue;
+    }
+    const length = ((jpeg[at + 2] ?? 0) << 8) | (jpeg[at + 3] ?? 0);
+    const end = at + 2 + length;
+    if (length < 2 || end > jpeg.length) return null;
     // From the start of the scan on there is only the picture.
     if (marker === 0xda) {
       kept.push(jpeg.subarray(at));
@@ -259,9 +281,8 @@ export function withoutMetadata(jpeg: Uint8Array): Uint8Array | null {
       }
       return copy;
     }
-    const application = marker >= 0xe0 && marker <= 0xef;
-    const dropped = marker === 0xfe || (application && ![0xe0, 0xe2, 0xee].includes(marker));
-    if (!dropped) kept.push(jpeg.subarray(at, end));
+    const beside = marker === 0xfe || (marker >= 0xe0 && marker <= 0xef);
+    if (!beside || drawsWith(marker, jpeg.subarray(at + 4, end))) kept.push(jpeg.subarray(at, end));
     at = end;
   }
   return null;

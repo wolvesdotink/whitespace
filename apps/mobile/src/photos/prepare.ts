@@ -56,7 +56,7 @@ export type EncodedPhoto = {
  * `nativePhotos.ts`.
  */
 export type PhotoEncoder = (
-  source: Uint8Array,
+  source: Uint8Array<ArrayBuffer>,
   mediaType: DecodedType,
   crop: (width: number, height: number) => Crop,
 ) => Promise<EncodedPhoto | null>;
