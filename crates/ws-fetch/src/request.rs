@@ -17,6 +17,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::time::{Instant, timeout_at};
 use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
 
 use crate::address::CheckedAddress;
 use crate::ranges::is_global;
@@ -28,7 +29,7 @@ mod tests;
 // The times are those of decision 0005, rule 5.
 
 /// DNS resolution, TCP and TLS together.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The response head, after the request body was sent.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
@@ -100,12 +101,15 @@ pub enum FetchError {
     /// TLS cannot be set up.
     #[error("TLS cannot be set up")]
     TlsSetup,
-    /// The connection broke or the node is unreachable.
-    #[error("the node is unreachable")]
+    /// The connection broke or the other side is unreachable.
+    #[error("the connection broke or could not be made")]
     Unavailable,
     /// More than 32 addresses were resolved.
     #[error("too many resolved addresses")]
     TooManyAddresses,
+    /// The base given to [`HubClient`](crate::HubClient) is not allowed.
+    #[error("the hub's address is neither https nor http to a loopback address")]
+    HubAddress,
 }
 
 impl FetchError {
@@ -127,17 +131,20 @@ impl FetchError {
             Self::TlsSetup => "tls_setup",
             Self::Unavailable => "unavailable",
             Self::TooManyAddresses => "too_many_addresses",
+            Self::HubAddress => "hub_address",
         }
     }
 }
 
-/// The node's answer, capped and checked.
+/// The other side's answer, capped and checked.
 #[derive(Debug)]
 pub struct Answer {
     /// The HTTP status code.
     pub status: u16,
     /// The `Content-Type` header, if present.
     pub content_type: Option<HeaderValue>,
+    /// The `Retry-After` header, if present and in whole seconds.
+    pub retry_after: Option<Duration>,
     /// The body, at most the caller's cap.
     pub body: Bytes,
 }
@@ -239,11 +246,11 @@ impl FetchRequest<'_> {
     }
 }
 
-type IoFuture<'a, T> = Pin<Box<dyn Future<Output = std::io::Result<T>> + Send + 'a>>;
+pub(crate) type IoFuture<'a, T> = Pin<Box<dyn Future<Output = std::io::Result<T>> + Send + 'a>>;
 
 /// What the fetcher asks the system for. Tests replace it; the address and
 /// range rules hold for whatever it answers.
-trait Network: Send + Sync {
+pub(crate) trait Network: Send + Sync {
     /// The addresses of the DNS name `name`.
     fn resolve<'a>(&'a self, name: &'a str) -> IoFuture<'a, Vec<IpAddr>>;
 
@@ -251,7 +258,7 @@ trait Network: Send + Sync {
     fn connect(&self, addr: SocketAddr) -> IoFuture<'_, TcpStream>;
 }
 
-struct System;
+pub(crate) struct System;
 
 impl Network for System {
     fn resolve<'a>(&'a self, name: &'a str) -> IoFuture<'a, Vec<IpAddr>> {
@@ -332,44 +339,56 @@ impl Fetcher {
         if !addrs.iter().copied().all(is_global) {
             return Err(FetchError::AddressNotGlobal);
         }
-        let tcp = self
-            .connect_first(&addrs, end.min(deadline), deadline)
-            .await?;
-        let server = ServerName::try_from(name.to_owned()).map_err(|_| FetchError::Tls)?;
-        within(self.tls.connect(server, tcp), end, deadline, late)
-            .await?
-            .map_err(|_| FetchError::Tls)
-    }
-
-    /// The first of `addrs` that takes a connection. Each gets an equal
-    /// share of the time left until `end`, so one that never answers leaves
-    /// time for the next.
-    async fn connect_first(
-        &self,
-        addrs: &[IpAddr],
-        end: Instant,
-        deadline: Instant,
-    ) -> Result<TcpStream, FetchError> {
-        let mut failed = FetchError::ConnectTimeout;
-        for (addr, left) in addrs.iter().zip((1..=addrs.len()).rev()) {
-            let time = end.saturating_duration_since(Instant::now());
-            let share = u32::try_from(left)
-                .ok()
-                .and_then(|left| time.checked_div(left))
-                .unwrap_or(time);
-            let tcp = self.network.connect(SocketAddr::new(*addr, 443));
-            match within(tcp, after(share), deadline, FetchError::ConnectTimeout).await {
-                Ok(Ok(stream)) => return Ok(stream),
-                Ok(Err(_)) => failed = FetchError::Unavailable,
-                Err(late) => failed = late,
-            }
-        }
-        Err(failed)
+        let addrs: Vec<_> = addrs.iter().map(|ip| SocketAddr::new(*ip, 443)).collect();
+        let tcp = connect_first(&*self.network, &addrs, end.min(deadline), deadline).await?;
+        handshake(&self.tls, name, tcp, end, deadline).await
     }
 }
 
+/// The first of `addrs` that takes a connection. Each gets an equal share
+/// of the time left until `end`, so one that never answers leaves time for
+/// the next.
+pub(crate) async fn connect_first(
+    network: &dyn Network,
+    addrs: &[SocketAddr],
+    end: Instant,
+    deadline: Instant,
+) -> Result<TcpStream, FetchError> {
+    let mut failed = FetchError::ConnectTimeout;
+    for (addr, left) in addrs.iter().zip((1..=addrs.len()).rev()) {
+        let time = end.saturating_duration_since(Instant::now());
+        let share = u32::try_from(left)
+            .ok()
+            .and_then(|left| time.checked_div(left))
+            .unwrap_or(time);
+        let tcp = network.connect(*addr);
+        match within(tcp, after(share), deadline, FetchError::ConnectTimeout).await {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(_)) => failed = FetchError::Unavailable,
+            Err(late) => failed = late,
+        }
+    }
+    Err(failed)
+}
+
+/// TLS over `tcp` with a server that has a certificate for `name`, until
+/// `end` or `deadline`.
+pub(crate) async fn handshake(
+    tls: &TlsConnector,
+    name: &str,
+    tcp: TcpStream,
+    end: Instant,
+    deadline: Instant,
+) -> Result<TlsStream<TcpStream>, FetchError> {
+    let server = ServerName::try_from(name.to_owned()).map_err(|_| FetchError::Tls)?;
+    let shaken = tls.connect(server, tcp);
+    within(shaken, end, deadline, FetchError::ConnectTimeout)
+        .await?
+        .map_err(|_| FetchError::Tls)
+}
+
 /// Sends `request` over a connected stream and reads the answer.
-async fn send_over(
+pub(crate) async fn send_over(
     stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
     request: Request<Full<Bytes>>,
     max_body: usize,
@@ -434,15 +453,19 @@ async fn send_over(
             collected.extend_from_slice(data);
         }
     }
+    let retry_after = head.headers.get(header::RETRY_AFTER);
     Ok(Answer {
         status: head.status.as_u16(),
+        retry_after: retry_after
+            .and_then(|value| value.to_str().ok()?.parse().ok())
+            .map(Duration::from_secs),
         content_type: head.headers.get(header::CONTENT_TYPE).cloned(),
         body: Bytes::from(collected),
     })
 }
 
 /// TLS 1.3 with aws-lc-rs, against the system's roots.
-fn build_tls_connector() -> Result<TlsConnector, FetchError> {
+pub(crate) fn build_tls_connector() -> Result<TlsConnector, FetchError> {
     let mut roots = rustls::RootCertStore::empty();
     let (added, _) =
         roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);

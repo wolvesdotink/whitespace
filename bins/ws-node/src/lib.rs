@@ -3,8 +3,8 @@
 //!
 //! [`run`] is the entry point for both the binary and the tests. It
 //! claims the provider state, runs restart recovery (a failure ends the
-//! start with an error), starts the delist poller and the sweep, and
-//! serves the router until `shutdown` is cancelled or the claim's
+//! start with an error), starts the reads of the hub's keys, the delist
+//! poller and the sweep, and serves the router until `shutdown` is cancelled or the claim's
 //! connection drops. [`adopt`] adopts existing unbound storage, as
 //! `ws-node --adopt-storage` runs. [`connect`] says whom the node serves,
 //! as `ws-node --connect` runs, also while the node serves.
@@ -13,8 +13,31 @@
 //! does not depend on `ws-app`'s module list, on any module crate or on
 //! `ws-api`.
 
+// Bytes from strangers reach this crate. In code outside tests, no index,
+// slice, arithmetic, cast or call in the lists of clippy.toml may panic or
+// wrap: use get, checked_*, try_from and iterators. See docs/engineering.md,
+// "Types that refuse wrong states".
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros
+    )
+)]
+
 pub mod config;
 pub mod connect;
+pub mod hub_keys;
 pub mod identity;
 
 use std::sync::Arc;
@@ -23,6 +46,7 @@ use std::time::Duration;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::AbortOnDropHandle;
 use tracing::{error, info, warn};
 use ws_protocol::ProviderId;
 use ws_storage::{
@@ -32,6 +56,7 @@ use ws_storage::{
 use ws_storage_http::StorageHttp;
 
 use crate::config::Config;
+use crate::hub_keys::NodeHubKeys;
 
 /// The drain timeout: how long the node waits for connections in flight
 /// after it stops accepting.
@@ -63,6 +88,9 @@ pub enum NodeError {
     /// The provider could not open, migrate, claim or recover.
     #[error("{0}")]
     Storage(#[from] ProviderError),
+    /// The hub keys the node stored could not be loaded.
+    #[error("hub keys: {0}")]
+    HubKeys(#[from] hub_keys::HubKeysError),
     /// The HTTP adapter refused the configuration.
     #[error("configuration: {0}")]
     Config(#[from] ws_storage_http::ConfigError),
@@ -122,8 +150,9 @@ async fn claim(
 /// `shutdown` is cancelled or the claim's connection drops.
 ///
 /// Recovery runs before the first request is served: a failure ends the
-/// start with an error. After recovery, the background tasks (the delist
-/// poller and the sweep) start and the node serves. On shutdown it stops
+/// start with an error. After recovery, the background tasks (the reads of
+/// the hub's keys, the delist poller and the sweep) start and the node
+/// serves. On shutdown it stops
 /// accepting, closes the connections that wait for a request and gives the
 /// requests in flight at most 30 seconds.
 ///
@@ -139,6 +168,8 @@ pub async fn run(
     shutdown: CancellationToken,
 ) -> Result<(), NodeError> {
     let (provider_id, backend, state, claim) = claim(config, &pool, ClaimMode::Bind).await?;
+    let hub_keys = NodeHubKeys::load(pool.clone(), state.clone(), &config.hub.base).await?;
+    let hub_keys = Arc::new(hub_keys);
     let options = ProviderOptions {
         uploads: UploadPolicy::new()
             .serve_only(Arc::new(connect::Connected(pool.clone())))
@@ -150,7 +181,7 @@ pub async fn run(
         provider_id,
         backend,
         state,
-        config.hub_keys.clone(),
+        Arc::clone(&hub_keys),
         OsClock,
         options,
     )?;
@@ -162,6 +193,7 @@ pub async fn run(
     };
     let http = StorageHttp::new(provider, http_config)?;
     let background = http.start();
+    let reads = AbortOnDropHandle::new(tokio::spawn(async move { hub_keys.keep_reading().await }));
     let addr = listener.local_addr().map_err(|source| NodeError::Listen {
         addr: config.addr,
         source,
@@ -180,7 +212,7 @@ pub async fn run(
     info!(local = %addr, "ws-node listening");
     http.serve_draining(listener, stop, DRAIN_TIMEOUT).await;
     info!("ws-node shutting down");
-    drop(background);
+    drop((background, reads));
     let close = tokio::time::timeout(CLOSE_TIMEOUT, claim.release()).await;
     if close.is_err() {
         warn!("releasing the claim did not finish in time");
