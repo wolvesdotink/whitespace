@@ -143,7 +143,7 @@ async fn the_export_holds_the_profile_and_the_held_handles(pool: sqlx::PgPool) {
             json!({"kind": "profile", "data": {
                 "handle": "fern",
                 "display_name": "Quill Fern",
-                "bio": null,
+                "bio": "Hello",
                 "created_at": T0,
                 "updated_at": T0 + 14 * DAY,
             }}),

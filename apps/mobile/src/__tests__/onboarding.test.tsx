@@ -497,6 +497,7 @@ describe("the profile step", () => {
       bio: "Walks.",
       created_at: 1,
       updated_at: 1,
+      removed_fields: [],
       held_handles: [],
       next_handle_change_at: null,
     });

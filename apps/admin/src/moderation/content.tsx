@@ -35,9 +35,11 @@ import {
   authorOf,
   type CaseView,
   type CommentShown,
+  changedOf,
   closed,
   commentSentence,
   commentShown,
+  fieldValues,
   type ProfileShown,
   type ProfileWords,
   plain,
@@ -468,6 +470,7 @@ export function ReportedProfile({
 }) {
   const t = useText();
   const { shown } = profile;
+  const changed = shown?.kind === "profile" ? changedOf(shown) : null;
   return (
     <>
       <Text variant="title" level={2}>
@@ -480,13 +483,16 @@ export function ReportedProfile({
           <>
             <Words words={shown.reported} />
             <Text>{t(...profileSentence(shown))}</Text>
-            {shown.changed !== null && (
+            {shown.withheld.length > 0 && (
+              <Text>{t("case.profile_withheld", fieldValues(t, shown.withheld))}</Text>
+            )}
+            {changed !== null && (
               <>
                 <Notice text={t("case.profile_changed")} />
                 <Text variant="title" level={3}>
                   {t("case.profile_now")}
                 </Text>
-                <Words words={shown.changed} />
+                <Words words={changed} />
               </>
             )}
           </>

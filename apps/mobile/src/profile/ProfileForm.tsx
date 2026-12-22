@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text, TextField } from "@whitespace/ui";
 import { useState } from "react";
 import { useIntl } from "react-intl";
@@ -26,10 +27,19 @@ export type ProfileFormProps = {
 
 type Errors = Partial<Record<ProfileField, Problem>>;
 
+/** The hint at a field whose value a moderation decision removed. */
+const REMOVED = {
+  handle: "profileForm.error.handleRemoved",
+  display_name: "profileForm.error.nameRemoved",
+  bio: "profileForm.error.bioRemoved",
+} as const satisfies Record<ProfileField, MessageId>;
+
 /**
  * The handle, the display name and, when editing, the bio. It checks what it
  * can before it sends, then turns each refusal of the hub into a sentence
- * under the field it concerns, such as a handle that is taken.
+ * under the field it concerns, such as a handle that is taken. A value that a
+ * moderation decision removed says so until the person changes it, and is not
+ * sent, since the hub would refuse it and with it the other fields.
  */
 export function ProfileForm({
   api,
@@ -58,6 +68,14 @@ export function ProfileForm({
     return intl.formatMessage({ id }, values);
   };
 
+  const typed = { handle, display_name: name, bio };
+  /** Whether `field` still holds a value that a decision removed. */
+  const isRemoved = (field: ProfileField) =>
+    typed[field] === initial?.[field] &&
+    initial.removed_fields.some((removed) => removed.field === field);
+  const hintOf = (field: ProfileField, hint: string) =>
+    isRemoved(field) ? intl.formatMessage({ id: REMOVED[field] }) : hint;
+
   const submit = async () => {
     if (busy) return;
     const found = checkProfile({ handle, displayName: name, ...(withBio && { bio }) });
@@ -72,11 +90,10 @@ export function ProfileForm({
     }
     setErrors({});
     setBusy(true);
-    const bioToSend = withBio ? bio : (initial?.bio ?? "");
     const saved = await api.saveProfile({
-      handle: normalizeHandle(handle),
-      display_name: name,
-      bio: bioToSend.trim() === "" ? null : bioToSend,
+      ...(!isRemoved("handle") && { handle: normalizeHandle(handle) }),
+      ...(!isRemoved("display_name") && { display_name: name }),
+      ...(withBio && !isRemoved("bio") && { bio: bio.trim() === "" ? null : bio }),
     });
     setBusy(false);
     if (saved.ok) {
@@ -125,7 +142,7 @@ export function ProfileForm({
           label={intl.formatMessage({ id: "profileForm.handle" })}
           value={handle}
           onChangeText={setHandle}
-          hint={handleHint}
+          hint={hintOf("handle", handleHint)}
           {...(handleError !== undefined && { error: handleError })}
           autoCapitalize="none"
           autoCorrect={false}
@@ -138,7 +155,7 @@ export function ProfileForm({
           label={intl.formatMessage({ id: "profileForm.name" })}
           value={name}
           onChangeText={setName}
-          hint={intl.formatMessage({ id: "profileForm.nameHint" })}
+          hint={hintOf("display_name", intl.formatMessage({ id: "profileForm.nameHint" }))}
           {...(nameError !== undefined && { error: nameError })}
           autoComplete="name"
           disabled={busy}
@@ -149,7 +166,7 @@ export function ProfileForm({
             label={intl.formatMessage({ id: "profileForm.bio" })}
             value={bio}
             onChangeText={setBio}
-            hint={intl.formatMessage({ id: "profileForm.bioHint" })}
+            hint={hintOf("bio", intl.formatMessage({ id: "profileForm.bioHint" }))}
             {...(bioError !== undefined && { error: bioError })}
             multiline
             disabled={busy}

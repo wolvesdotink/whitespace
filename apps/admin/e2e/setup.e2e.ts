@@ -10,7 +10,7 @@
 // removal, a reported comment removed and its writer's complaint
 // reversed, a reported story's picture opened, the story removed and its
 // author's complaint reversed, a reported profile read while it says other
-// words, removed, and its owner's complaint reversed, the servers and volumes read from the operations service,
+// words, its bio removed, and its owner's complaint reversed, the servers and volumes read from the operations service,
 // one server rebooted and its end read, a cost entered through the Costs section,
 // and a device forgotten again, leaving nothing of the case behind. Every step is walked with the keyboard and
 // checked by axe in light and dark, and at 360 wide.
@@ -911,8 +911,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   expect(await liveStories()).toHaveLength(1);
 
   // A reported profile whose owner changed the bio since: the page shows the
-  // reported words apart from the new ones, and says that a removal hides
-  // nothing.
+  // reported words apart from the new ones, and the form says at the bio
+  // that choosing it hides nothing.
   const reported = {
     handle: `mock${randomBytes(4).toString("hex")}`,
     display_name: "Not Quill",
@@ -932,11 +932,12 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByText(en["case.profile_changed"])).toBeVisible();
   await expect(page.getByText("I like maps.", { exact: true })).toBeVisible();
   const removeProfile = page.getByRole("button", { name: of("profile", "decide.outcome_removed") });
-  await expect(page.getByText(/so removing hides nothing/)).toBeVisible();
+  await removeProfile.click();
+  await expect(page.getByText(en["decide.field_changed"])).toHaveCount(1);
   await checkStep(page, "profile case, other words now", shoot);
 
-  // The owner takes the reported words back. The member removes the
-  // profile, which every public read then answers as missing.
+  // The owner takes the reported words back. The member removes the bio
+  // alone: the public read shows the profile without it.
   await profiled.save(reported);
   await page.getByRole("link", { name: en["case.back"] }).click();
   await profileRow.click();
@@ -945,6 +946,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByText(profileState("shown"))).toBeVisible();
   await expect(page.getByText(en["case.profile_changed"])).toHaveCount(0);
   await removeProfile.click();
+  await expect(page.getByText(en["decide.field_changed"])).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { checked: false })).toHaveCount(3);
+  await page.getByRole("checkbox", { name: en["case.profile_bio"] }).click();
   await page.getByRole("button", { name: en["decide.ground_guideline"] }).click();
   await page.getByRole("button", { name: en["category.harassment"] }).click();
   await page.getByRole("textbox", { name: en["decide.explanation"] }).fill("It mocks a person.");
@@ -952,24 +956,27 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await checkStep(page, "profile removal question", shoot);
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
   await expectAnnounced(page, "announcement", en["decide.done"]);
-  await expect(page.getByText(of("profile", "case.withheld"))).toBeVisible();
-  const profileStatus = async () =>
-    (await fetch(`${admin.stack.hubUrl}/profiles/by-account/${profiled.account}`)).status;
-  expect(await profileStatus()).toBe(404);
+  const bioAlone = { kind: "profile", fields: en["case.profile_bio"], handle: "no" };
+  const withheldBio = intl.formatMessage({ id: "case.withheld" }, bioAlone);
+  await expect(page.getByText(withheldBio)).toBeVisible();
+  const publicWords = async () =>
+    (await fetch(`${admin.stack.hubUrl}/profiles/by-account/${profiled.account}`)).json();
+  expect(await publicWords()).toMatchObject({ ...reported, bio: null });
 
-  // The owner complains, and the reversal shows the profile again.
+  // The owner complains, and the reversal shows the bio again.
   const ownerComplaint = await profiled.complain("Quill is my name too.");
   await page.getByRole("link", { name: en["case.back"] }).click();
   await page.getByTestId(`complaint-${ownerComplaint}`).click();
-  await expect(page.getByText(profileState("withheld"))).toBeVisible();
+  const hidden = page.getByText(intl.formatMessage({ id: "case.profile_withheld" }, bioAlone));
+  await expect(hidden).toBeVisible();
   await ofComplaint(en["complaint.reversed"]).click();
   await page.getByRole("textbox", { name: en["complaint.reasons"] }).fill("You were right.");
   await ofComplaint(en["decide.submit"]).click();
   await checkStep(page, "profile complaint question", shoot);
   await ofComplaint(en["complaint.confirm"]).click();
   await expectAnnounced(page, "announcement", en["complaint.done"]);
-  await expect(page.getByText(profileState("shown"))).toBeVisible();
-  expect(await profileStatus()).toBe(200);
+  await expect(hidden).toHaveCount(0);
+  expect(await publicWords()).toMatchObject(reported);
 
   // The member, an owner, reads the servers from the operations service,
   // whose stand-in for the provider lists one server that the declared

@@ -426,6 +426,11 @@ impl Module for Moderation {
                 "reports without an account",
                 include_str!("../migrations/0015_open_reports.sql"),
             ),
+            Migration::new(
+                16,
+                "fields of removed profiles",
+                include_str!("../migrations/0016_profile_fields.sql"),
+            ),
         ]
     }
 

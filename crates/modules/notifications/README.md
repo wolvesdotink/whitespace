@@ -52,9 +52,9 @@ The handler `notifications.notify_comment_removed` writes it, as `notify_post_re
 
 The handler `notifications.notify_story_removed` writes it, as `notify_post_removed` writes `post_removed`. A removal of a story that had ended withholds nothing and makes none.
 
-- `profile_removed`, with `case_id`: a moderator's decision removed the account's profile. The client leads the person to the statement with this case id at `GET /moderation/statements`, under `profile_statements`, which gives the removed words. The notification names neither the words, the reasons nor who reported.
+- `profile_removed`, with `case_id`: a moderator's decision removed the account's profile or a part of it. The client leads the person to the statement with this case id at `GET /moderation/statements`, under `profile_statements`, which gives the removed words. The notification names neither the words, the reasons nor who reported.
 
-The handler `notifications.notify_profile_removed` writes it, as `notify_comment_removed` writes `comment_removed`. A removal of a profile whose owner had changed it before the decision withholds nothing and makes none.
+The handler `notifications.notify_profile_removed` writes it, as `notify_comment_removed` writes `comment_removed`. A removal that names only what the owner had changed before the decision withholds nothing and makes none.
 
 - `account_suspended`, with `case_id`: a moderator's decision suspended the account for a time. The client leads the person to the statement with this case id at `GET /moderation/statements`, which says until when, why and how to contest it. The notification names none of these.
 

@@ -37,10 +37,10 @@ use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
     AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldPost, HeldProfile, HeldStory,
-    LookupFuture, ManifestRecords, MediaDelisting, ModuleRegistry, Problem, ProfileWords,
-    PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories, RequestVerifier,
-    StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier,
-    StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
+    LookupFuture, ManifestRecords, MediaDelisting, ModuleRegistry, Problem, ProfileField,
+    ProfileWords, PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories,
+    RequestVerifier, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
+    StaffRequestVerifier, StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -423,9 +423,10 @@ impl PublishedProfiles for NoProfiles {
         _: &'a mut PgConnection,
         _: &'a AccountId,
         _: &'a ProfileWords,
+        _: &'a [ProfileField],
         _: [u8; 16],
-    ) -> LookupFuture<'a, bool> {
-        Box::pin(async { Ok(false) })
+    ) -> LookupFuture<'a, Vec<ProfileField>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn lift<'a>(

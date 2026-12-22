@@ -39,6 +39,7 @@ import {
   type Field,
   type Format,
   type NewDecision,
+  offeredFields,
   offersDelisting,
   outcomeHintOf,
   questionOf,
@@ -51,11 +52,13 @@ import type { Stage } from "../moderation/form";
 import {
   type CaseView,
   type ContentRef,
+  changedOf,
   commentSentence,
   commentShown,
   type Decision,
   decisionNotes,
   type Kind,
+  type ProfileField,
   type ProfileWords,
   profileSentence,
   profileShown,
@@ -85,6 +88,7 @@ const readStory = (state: string, kind: "text" | "image" | null, withoutManifest
     delisted: [],
   }) as CaseStoryRead;
 const aPost: Shown = { kind: "post", read: null, seen: 0 };
+const aProfile: Shown = { kind: "profile", shown: null };
 const aComment: Shown = { kind: "comment", shown: null };
 const aStory = (state: string, kind: "text" | "image" | null): Shown => ({
   kind: "story",
@@ -127,10 +131,16 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
     aComment,
   ],
   [
-    "a profile's removal against the law, which holds no delisting",
-    draft({ ...illegal, delist: true }),
-    { ok: true, body: { ...illegal, explanation: why } },
-    { kind: "profile", shown: null },
+    "a profile's removal against the law, which names its parts in order and holds no delisting",
+    draft({ ...illegal, delist: true, fields: ["bio", "handle"] }),
+    { ok: true, body: { ...illegal, fields: ["handle", "bio"], explanation: why } },
+    aProfile,
+  ],
+  [
+    "a profile's removal without a part chosen",
+    draft(illegal),
+    { ok: false, fields: ["fields"] },
+    aProfile,
   ],
   [
     "a story's removal against the law, with delisting",
@@ -290,8 +300,20 @@ test.each<[string, NewDecision, string, Kind?]>([
   ],
   [
     "a profile's removal against the guideline",
-    { outcome: "removed", ground: "guideline", rule: "spam", explanation: why },
-    "Decide: remove the profile as against the guideline, rule: spam. This removes neither the account nor its posts.",
+    {
+      outcome: "removed",
+      fields: ["display_name", "bio"],
+      ground: "guideline",
+      rule: "spam",
+      explanation: why,
+    },
+    "Decide: remove the chosen parts of the profile as against the guideline, rule: spam. To remove: Name on the profile, Bio. The rest of the profile stays public. This removes neither the account nor its posts.",
+    "profile",
+  ],
+  [
+    "a removal of a handle against the law",
+    { ...illegal, fields: ["handle"], explanation: why },
+    "Decide: remove the chosen parts of the profile as against the law. To remove: Handle. Without its handle the whole profile is hidden, until the owner takes another one. This removes neither the account nor its posts.",
     "profile",
   ],
   [
@@ -330,13 +352,13 @@ test.each<[string, ApiError, Sent<Field>]>([
     problem(409, "no_prior_warning"),
     { kind: "refused", refusal: "decide.no_prior_warning", certain: true },
   ],
-  ...(["explanation", "ground", "law", "rule", "delist_media", "suspend_until"] as const).map(
-    (field): [string, ApiError, Sent<Field>] => [
-      `invalid_decision at /${field}`,
-      problem(422, "invalid_decision", `/${field}`),
-      { kind: "field", field },
-    ],
-  ),
+  ...(
+    ["explanation", "fields", "ground", "law", "rule", "delist_media", "suspend_until"] as const
+  ).map((field): [string, ApiError, Sent<Field>] => [
+    `invalid_decision at /${field}`,
+    problem(422, "invalid_decision", `/${field}`),
+    { kind: "field", field },
+  ]),
   [
     "invalid_decision at a pointer the form has no field for",
     problem(422, "invalid_decision", "/outcome"),
@@ -572,12 +594,15 @@ test.each<[string, CaseStoryRead, number, RegExp, RegExp, string | null, boolean
 // removal does, and whether it says that the words were not seen.
 type ProfileRead = Parameters<typeof profileShown>[0];
 const old: ProfileWords = { handle: "quill.fern", display_name: "Quill", bio: "Mocks." };
-const profile = (state: string, now: ProfileWords | null, reported: ProfileWords | null = old) =>
-  ({ ok: true, data: { state, reported, now } }) as ProfileRead;
+const profile = (
+  state: string,
+  now: ProfileWords | null,
+  reported: ProfileWords | null = old,
+  withheld_fields: ProfileField[] = [],
+) => ({ ok: true, data: { state, reported, now, withheld_fields } }) as ProfileRead;
 const shows = /everyone could see the profile/;
 const hides =
-  /^Removing hides the profile at once .+ The account, its posts and its comments stay\. .+ another handle/;
-const changedHint = /^The profile no longer says the reported words, so removing hides nothing/;
+  /^Removing hides what you choose at once .+ The account, its posts and its comments stay\./;
 const goneHint = /^The profile is gone, so removing hides nothing/;
 const [handle, name, bio] = [
   { ...old, handle: "fern" },
@@ -587,9 +612,17 @@ const [handle, name, bio] = [
 const failed: ProfileRead = { ok: false, error: new ApiNetworkError(false) };
 test.each<[string, ProfileRead, RegExp, ProfileWords | null, RegExp, boolean]>([
   ["with the reported words", profile("shown", { ...old }), shows, null, hides, false],
-  ["with another handle", profile("shown", handle), shows, handle, changedHint, false],
-  ["with another name", profile("shown", name), shows, name, changedHint, false],
-  ["without its bio", profile("shown", bio), shows, bio, changedHint, false],
+  ["with another handle", profile("shown", handle), shows, handle, hides, false],
+  ["with another name", profile("shown", name), shows, name, hides, false],
+  ["without its bio", profile("shown", bio), shows, bio, hides, false],
+  [
+    "reported by its handle alone",
+    profile("shown", old, name, ["display_name"]),
+    shows,
+    null,
+    hides,
+    false,
+  ],
   ["a removal hid", profile("withheld", { ...old }), /a removal hid/, null, hides, false],
   ["its owner deleted", profile("gone", null), /its owner deleted it/, null, goneHint, false],
   ["of no account", profile("gone", null, null), /account was deleted/, null, goneHint, true],
@@ -598,17 +631,27 @@ test.each<[string, ProfileRead, RegExp, ProfileWords | null, RegExp, boolean]>([
   const shown = profileShown(read);
   const content = { kind: "profile", shown } as const;
   expect(t(...profileSentence(shown))).toMatch(page);
-  expect(shown.kind === "profile" ? shown.changed : null).toEqual(changed);
+  expect(shown.kind === "profile" ? changedOf(shown) : null).toEqual(changed);
   expect(outcomeHintOf(t, "removed", content, false)).toMatch(removing);
   expect(unseenOf(t, content)?.includes("without having seen the reported words") ?? false).toBe(
     unseen,
   );
 });
 
+test("a profile reported without a bio offers no bio to remove", () => {
+  const content = { kind: "profile", shown: profileShown(profile("shown", bio, bio)) } as const;
+  expect(offeredFields(content)).toEqual(["handle", "display_name"]);
+});
+
 test.each([[true], [false]])(
   "a hint names a suspension only while one is on offer: %s",
   (offered) => {
-    const hint = outcomeHintOf(t, "removed", { kind: "profile", shown: { kind: "gone" } }, offered);
+    const hint = outcomeHintOf(
+      t,
+      "removed",
+      { kind: "story", shown: { kind: "gone" }, seen: 0 },
+      offered,
+    );
     expect(hint?.includes("no statement, unless you also suspend them.")).toBe(offered);
   },
 );
@@ -712,11 +755,27 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
   ],
   [
     "a removal of a profile that says other words, which suspended its owner",
-    decision({ outcome: "removed", withheld: false, suspended_until: NOW }),
+    decision({ outcome: "removed", withheld: false, fields: ["bio"], suspended_until: NOW }),
     false,
     [
       "Nothing was withheld: the profile no longer had the reported words, or was gone, when the case was decided.",
+      "Not hidden, because the profile no longer had the reported words there: Bio.",
       "With this decision the hub suspended the account of the profile's owner until Thursday, January 1, 2026, 12:00 AM.",
+    ],
+    "profile",
+  ],
+  [
+    "a removal of two parts of a profile that still said one",
+    decision({
+      outcome: "removed",
+      withheld: true,
+      fields: ["display_name", "bio"],
+      withheld_fields: ["display_name"],
+    }),
+    false,
+    [
+      "The decision hides from everyone but the profile's owner: Name on the profile. The rest of the profile stays public. It does not touch the account or its posts.",
+      "Not hidden, because the profile no longer had the reported words there: Bio.",
     ],
     "profile",
   ],
@@ -752,7 +811,7 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
     ],
   ],
 ])("a decision of %s says what it did", (_, given, reversed, expected, kind = "post") => {
-  expect(decisionNotes(given, reversed, kind).map(([id, values]) => t(id, values))).toEqual(
+  expect(decisionNotes(t, given, reversed, kind).map(([id, values]) => t(id, values))).toEqual(
     expected,
   );
 });
@@ -1049,7 +1108,7 @@ test.each<[string, NewComplaintDecision, Party, Reversal, boolean, string, Kind?
     "author",
     "lift",
     false,
-    `The case's decision no longer applies: the profile shows to everyone again at once if it still has the removed handle. If its owner took another handle or deleted the profile meanwhile, nothing comes back, and the removed handle is kept for the owner alone for 30 days. The owner reads your reasons. ${once}`,
+    `The case's decision no longer applies: what it removed shows to everyone again at once where the profile still has it. What the owner has replaced meanwhile stays replaced, and a removed handle the profile no longer has is kept for the owner alone for 30 days. The owner reads your reasons. ${once}`,
     "profile",
   ],
   [
