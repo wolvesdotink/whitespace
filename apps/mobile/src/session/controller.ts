@@ -76,6 +76,7 @@ import {
   searchProblemOf,
 } from "./problems";
 import type { Ended, GoneReason, OnboardingStep } from "./progress";
+import { uncached } from "./transport";
 
 export type OwnProfile = components["schemas"]["OwnProfileView"];
 export type ProfileInput = components["schemas"]["ProfileInput"];
@@ -1003,8 +1004,16 @@ export class SessionController {
     if (env === undefined || this.#crypto === undefined) return null;
     if (this.#visitor === undefined) {
       // No signer and no reading passes: the hub answers as it does anybody.
-      const client = createApiClient({ baseUrl: env.hub.baseUrl, fetch: env.fetch });
-      this.#visitor = { ...this.#accountApi(env, this.#crypto, client, null), account: null };
+      const client = createApiClient({ baseUrl: env.hub.baseUrl, fetch: uncached(env.fetch) });
+      const api = this.#accountApi(env, this.#crypto, client, null);
+      this.#visitor = {
+        ...api,
+        account: null,
+        readProfileByHandle: forVisitor(api.readProfileByHandle),
+        readPostsOf: forVisitor(api.readPostsOf),
+        readPost: forVisitor(api.readPost),
+        readComments: forVisitor(api.readComments),
+      };
     }
     return this.#visitor;
   }
@@ -3527,6 +3536,17 @@ export function constructText(text: string): string {
 }
 
 export type { HubConfig };
+
+/** `read` for a visitor: what they cannot read, they can once they have an account. */
+function forVisitor<A extends readonly unknown[], T>(
+  read: (...args: A) => Promise<Outcome<T>>,
+): (...args: A) => Promise<Outcome<T>> {
+  return async (...args) => {
+    const answer = await read(...args);
+    if (answer.ok || answer.problem.kind !== "sign_in_required") return answer;
+    return { ok: false, problem: { kind: "signed_in_only" } };
+  };
+}
 
 /** What `#readComments` reads: a page of the comments under `postId`, for `account`. */
 type CommentsRead = {

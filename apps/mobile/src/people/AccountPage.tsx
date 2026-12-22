@@ -97,8 +97,8 @@ export function AccountPage({
       );
       break;
     case "error":
-      if (api.account === null && state.problem.kind === "sign_in_required") {
-        body = <Text>{intl.formatMessage({ id: "visitor.signedInOnly" })}</Text>;
+      if (state.problem.kind === "signed_in_only") {
+        body = <ProblemNotice problem={state.problem} />;
         other = <VisitorLine />;
         break;
       }
