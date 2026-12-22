@@ -53,9 +53,57 @@ enum Op {
     Win,
     /// A dispute gets a status the hub does not know.
     DisputeUnknown,
+    /// The hub hears of what it has not seen only when the story ends.
+    HearLater,
     /// The hub reads and applies everything that changed.
     Deliver,
 }
+
+/// Stories that chance seldom tells.
+const STORIES: [&[Op]; 4] = {
+    use Op::{
+        Deliver, Dispute, HearLater, Lose, PayOut, Refund, RefundFails, RefundSettled, Reverse,
+        Transfer, Win,
+    };
+    [
+        // A transfer turns up after a late win made a new intent.
+        &[
+            Deliver,
+            Transfer,
+            HearLater,
+            Dispute(1000),
+            Lose,
+            Deliver,
+            Win,
+            Deliver,
+        ],
+        // The payee has the money when the late win comes.
+        &[
+            Deliver,
+            Transfer,
+            Deliver,
+            PayOut,
+            Dispute(1000),
+            Lose,
+            Deliver,
+            Reverse,
+            Deliver,
+            Win,
+        ],
+        // Staff refund again, and the hub hears of the first failure last.
+        &[Refund, Deliver, RefundFails, HearLater, Refund, Deliver],
+        // A dispute comes and is won after staff paid a failed refund.
+        &[
+            Refund,
+            RefundFails,
+            Deliver,
+            RefundSettled,
+            Dispute(1000),
+            Deliver,
+            Win,
+        ],
+    ]
+};
 
 const OPS: [Op; 16] = [
     Op::Transfer,
@@ -207,6 +255,8 @@ struct Story<'a> {
     /// What the provider answered and the hub has not applied yet, each with
     /// the event that told of it.
     unseen: Vec<(WebhookEventId, Seen)>,
+    /// What it hears of when the story ends.
+    later: Vec<(WebhookEventId, Seen)>,
     /// What the hub has applied.
     seen: Vec<Seen>,
     reverse: Vec<TransferId>,
@@ -251,6 +301,7 @@ impl<'a> Story<'a> {
             person,
             charge,
             unseen: Vec::new(),
+            later: Vec::new(),
             seen: Vec::new(),
             reverse: Vec::new(),
             staff: None,
@@ -311,7 +362,9 @@ impl<'a> Story<'a> {
             }
         }
         let story = format!("{:?}", self.log);
-        self.site.check_balance(&story).await;
+        if self.later.is_empty() {
+            self.site.check_balance(&story).await;
+        }
         // While a claim is open no transfer leaves, and while a dispute or a
         // refund has the money nobody owes it to the supporter as well.
         let refund = self.last_refund().await.map(|refund| refund.status);
@@ -419,6 +472,7 @@ impl<'a> Story<'a> {
                 self.end_dispute(DisputeStatus::Unknown("prevented".into()))
                     .await;
             }
+            Op::HearLater => self.later.append(&mut self.unseen),
             Op::Deliver => self.deliver().await,
         }
     }
@@ -539,6 +593,7 @@ impl<'a> Story<'a> {
 
     /// Lets everything that is open come to an end.
     async fn finish(&mut self) {
+        self.unseen.append(&mut self.later);
         self.run(Op::Deliver).await;
         let end = [Op::Win, Op::Lose][self.dice.below(2)];
         for op in [Op::InquiryCloses, end, Op::RefundTaken] {
@@ -607,30 +662,16 @@ impl<'a> Story<'a> {
 
 #[sqlx::test(migrations = false)]
 async fn every_order_of_events_leads_to_a_ledger_that_agrees_with_the_provider(pool: PgPool) {
-    use Op::{Deliver, Dispute, Lose, PayOut, Reverse, Transfer, Win};
     let mut site = Site::start(pool).await;
     for seed in 0..150 {
         site.platform_payout_fails().await;
         let mut story = Story::begin(&mut site, seed, seed % 5 != 0).await;
-        let ops: Vec<Op> = match seed % 6 {
-            // The hub may hear of the transfer only after the late win.
-            1 => vec![Deliver, Transfer, Dispute(1000), Lose, Win],
-            // The payee has the money when the late win comes.
-            2 => vec![
-                Deliver,
-                Transfer,
-                Deliver,
-                PayOut,
-                Dispute(1000),
-                Lose,
-                Deliver,
-                Reverse,
-                Deliver,
-                Win,
-            ],
-            _ => (0..14).map(|_| OPS[story.dice.below(OPS.len())]).collect(),
-        };
-        for op in ops {
+        let told = STORIES.get(usize::try_from(seed % 23).unwrap());
+        for op in told.copied().unwrap_or_default() {
+            story.run(*op).await;
+        }
+        for _ in 0..if told.is_some() { 0 } else { 14 } {
+            let op = OPS[story.dice.below(OPS.len())];
             story.run(op).await;
             if story.dice.below(2) == 0 {
                 story.run(Op::Deliver).await;
