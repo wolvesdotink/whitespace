@@ -67,7 +67,7 @@ and in `site.env`:
 - `APPLE_TEAM_ID`: the team id.
 - `ANDROID_CERTS`: the fingerprints in double quotes, with commas between them, the whole value in single quotes. Google signs what people install from the store, so its fingerprint from the Play Console has to be there. The upload key's fingerprint, which `release.sh` prints, is needed only for an `.apk` that was installed by hand.
 
-Caddy has not run this block yet: `deploy/prove` should, when it goes into the `deploy` branch. Apple's servers fetch the first file and hand it to the phones, so it has to be reachable from the internet, and a change can take a day.
+Caddy has not run this block yet: it goes into `deploy/files/Caddyfile` together with a proof in `deploy/prove`. Apple's servers fetch the first file and hand it to the phones, so it has to be reachable from the internet, and a change can take a day.
 
 ## Privacy answers
 
