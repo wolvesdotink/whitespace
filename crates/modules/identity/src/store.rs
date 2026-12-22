@@ -31,8 +31,10 @@
 //! clock after it holds them, because a reading taken before a wait is
 //! stale once the wait ends. It then decides, with that reading, whether to
 //! create, change or delete rows. Locks are taken in one order:
-//! reservation rows, then account rows, then device key rows, then the
+//! reservation rows, then the lock of [`lock_root_key`], then account rows, then device key rows, then the
 //! clock row, which [`hub_clock`] locks when it moves the clock forward.
+//! A creation inserts the text of the accepted terms after all of them, and
+//! waits there at most for another creation that needs no further lock.
 //! Another module that reads a key's standing through [`lock_key_standing`]
 //! and then the hub clock, in its own transaction, takes the same two in
 //! the same order, and so does one that reads a key's envelopes through
@@ -144,9 +146,7 @@ use std::collections::HashMap;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{ExportHeaderSigner, LookupError, RecordedRootKey};
 use ws_crypto::ContentHash;
-use ws_protocol::identity::{
-    DeviceState, RootKeyChange, SignedRootKeyChange, VerifiedRequest, VerifiedRootKeyChange,
-};
+use ws_protocol::identity::{DeviceState, RootKeyChange, VerifiedRequest, VerifiedRootKeyChange};
 use ws_protocol::limits::{
     MAX_CLOCK_SKEW_SECS, MAX_ROOT_KEY_CHANGE_AGE_SECS, MAX_ROOT_KEY_CHANGES, NEW_DEVICE_SECS,
 };
@@ -155,6 +155,7 @@ use ws_protocol::{AccountId, KeyId, UnixTime};
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::hooks::hook;
+use crate::terms::Accepted;
 
 /// How long a reserved account id waits for its first device certificate.
 pub const RESERVATION_LIFETIME_SECS: u64 = 600;
@@ -448,6 +449,54 @@ pub(crate) async fn root_key<'e>(
     )
 }
 
+/// The account whose current root key is `root_key`, if there is one. The
+/// unique index `accounts_root_key` lets there be no second.
+pub(crate) async fn account_of_root_key<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    root_key: &[u8],
+) -> Result<Option<AccountId>, Failure> {
+    let account: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT account FROM identity.accounts WHERE sha256(root_key) = sha256($1)",
+    )
+    .bind(root_key)
+    .fetch_optional(executor)
+    .await?;
+    account
+        .map(|bytes| {
+            <[u8; 16]>::try_from(bytes)
+                .map(AccountId::from_bytes)
+                .map_err(|_| Failure::Internal("account id of the wrong length in the database"))
+        })
+        .transpose()
+}
+
+/// The advisory lock class of a root key that becomes an account's.
+const ROOT_KEY_LOCK_CLASS: i32 = 0x6964_726b;
+
+/// Takes the lock on `root_key` becoming the root key of an account, for the
+/// rest of the transaction. Without it a change could wait for a creation at
+/// the index `accounts_root_key` while it holds the clock row, which the
+/// creation needs.
+async fn lock_root_key(conn: &mut PgConnection, root_key: &[u8]) -> Result<(), Failure> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext(encode(sha256($2), 'hex')))")
+        .bind(ROOT_KEY_LOCK_CLASS)
+        .bind(root_key)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Whether a recorded change of any account replaced `root_key`.
+async fn was_replaced(conn: &mut PgConnection, root_key: &[u8]) -> Result<bool, Failure> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM identity.root_key_changes
+                        WHERE replaced_root_key = sha256($1))",
+    )
+    .bind(root_key)
+    .fetch_one(conn)
+    .await?)
+}
+
 /// What happened to a device key that could not be inserted.
 enum Conflict {
     /// The key is certified for this account already, and not revoked.
@@ -690,12 +739,15 @@ pub(crate) enum Creation {
     NoReservation,
 }
 
-/// Creates `account` with `root_key` and its first device key, closes the
-/// reservation and accepts `request`, the enrolment request of section
-/// 10.8 signed by that device key, all in one transaction. A refusal
-/// leaves no account, device key or replay record of the request. A
-/// refusal after the hub clock reading commits that reading, as section
-/// 11 asks.
+/// Creates `account` with `root_key`, its first device key and the terms
+/// the person accepted, closes the reservation and accepts `request`, the
+/// enrolment request of section 10.8 signed by that device key, all in one
+/// transaction. Refuses with `account_exists` if the root key has another
+/// account or a change replaced it. A refusal leaves no account, device key or replay record of
+/// the request. A refusal after the hub clock reading commits that reading,
+/// as section 11 asks. If `accepted` is the refusal of the terms, that
+/// closes the reservation too: an earlier copy of the request has finished
+/// by then, and a later one creates nothing.
 ///
 /// Locks the reservation, then inserts the account and the device key,
 /// then reads the hub clock and checks the reservation's expiry and the
@@ -705,6 +757,7 @@ pub(crate) async fn create_account(
     account: &AccountId,
     root_key: &[u8],
     device: &NewDevice<'_>,
+    accepted: Result<Option<Accepted<'_>>, Failure>,
     request: &VerifiedRequest,
     env: &Env,
 ) -> Result<Creation, Failure> {
@@ -724,15 +777,27 @@ pub(crate) async fn create_account(
     };
     let expires_at = UnixTime::from_secs(from_db(expires_at)?);
 
-    sqlx::query(
+    lock_root_key(&mut tx, root_key).await?;
+    // Waits for a deletion or a root key change of another account with this
+    // root key to end. Neither ever needs what is held here.
+    let inserted = sqlx::query(
         "INSERT INTO identity.accounts (account, root_key, recorded_at, creation_key_id)
-         VALUES ($1, $2, 0, $3)",
+         VALUES ($1, $2, 0, $3)
+         ON CONFLICT DO NOTHING",
     )
     .bind(&account.as_bytes()[..])
     .bind(root_key)
     .bind(&device.key_id.as_bytes()[..])
     .execute(&mut *tx)
-    .await?;
+    .await?
+    .rows_affected();
+    if inserted == 0 || was_replaced(&mut tx, root_key).await? {
+        return Err(Failure::refuse(
+            Code::AccountExists,
+            Place::Content,
+            "This root key already has an account, or had one.",
+        ));
+    }
     if let Err(conflict) = insert_device(&mut tx, account, device, env).await? {
         // The reservation stays open for another device key. The clock
         // reading that the refusal acted on is stored.
@@ -750,12 +815,25 @@ pub(crate) async fn create_account(
             .err()
             .map(Err)
     };
-    if let Some(answer) = refusal {
+    if refusal.is_some() || accepted.is_err() {
         unstage_device(&mut tx, &device.key_id).await?;
         unstage_account(&mut tx, account).await?;
+    }
+    if let Some(answer) = refusal {
         tx.commit().await?;
         return answer;
     }
+    sqlx::query("DELETE FROM identity.reservations WHERE account = $1")
+        .bind(&account.as_bytes()[..])
+        .execute(&mut *tx)
+        .await?;
+    let accepted = match accepted {
+        Ok(accepted) => accepted,
+        Err(refusal) => {
+            tx.commit().await?;
+            return Err(refusal);
+        }
+    };
 
     sqlx::query("UPDATE identity.accounts SET recorded_at = $2 WHERE account = $1")
         .bind(&account.as_bytes()[..])
@@ -763,12 +841,11 @@ pub(crate) async fn create_account(
         .execute(&mut *tx)
         .await?;
     stamp_device(&mut tx, &device.key_id, clock).await?;
-    sqlx::query("DELETE FROM identity.reservations WHERE account = $1")
-        .bind(&account.as_bytes()[..])
-        .execute(&mut *tx)
-        .await?;
     // The key is new, so its first nonce cannot be a replay.
     record_nonce(&mut tx, request, clock).await??;
+    if let Some(accepted) = accepted {
+        record_acceptance(&mut tx, account, &accepted, clock).await?;
+    }
     tx.commit().await?;
     Ok(Creation::Created)
 }
@@ -780,6 +857,57 @@ async fn unstage_account(conn: &mut PgConnection, account: &AccountId) -> Result
         .execute(&mut *conn)
         .await?;
     Ok(())
+}
+
+/// Records what the person behind `account` accepted, and keeps its text.
+async fn record_acceptance(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    accepted: &Accepted<'_>,
+    clock: UnixTime,
+) -> Result<(), Failure> {
+    let text = accepted.text.as_bytes();
+    sqlx::query(
+        "INSERT INTO identity.terms_texts (version, body) VALUES (sha256($1), $1)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(text)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "INSERT INTO identity.terms_acceptances
+             (account, version, minimum_age, accepted_at, request_body, request_signature)
+         VALUES ($1, sha256($2), $3, $4, $5, $6)",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(text)
+    .bind(i16::from(accepted.minimum_age))
+    .bind(to_db(clock.as_secs())?)
+    .bind(accepted.request_body)
+    .bind(accepted.request_signature)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Version, text, age and time of an acceptance, then the body and the
+/// signature header of its request.
+pub(crate) type ExportedAcceptance = (Vec<u8>, String, i16, i64, Vec<u8>, Vec<u8>);
+
+/// The terms `account` accepted, `None` if the hub published none then.
+pub(crate) async fn exported_acceptance(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<ExportedAcceptance>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT a.version, convert_from(t.body, 'UTF8'), a.minimum_age, a.accepted_at,
+                a.request_body, a.request_signature
+         FROM identity.terms_acceptances a JOIN identity.terms_texts t ON t.version = a.version
+         WHERE a.account = $1",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_optional(conn)
+    .await?)
 }
 
 /// The account's creation: its root key, the certificate that created it,
@@ -1483,7 +1611,8 @@ pub(crate) async fn refuse_new_signer(
 /// not go on to answer for it once the change left it out. So the enrolments,
 /// revocations, deletions, requests and changes of the account each come
 /// before all of this or after it. Then reads the hub clock for C. A refusal
-/// commits that reading.
+/// commits that reading. The new root key is locked first, see
+/// [`lock_root_key`].
 ///
 /// Publishes [`ws_core::DeviceRevoked`] for each key that the change revokes,
 /// and [`ws_core::AccountKeysChanged`] once.
@@ -1498,6 +1627,7 @@ pub(crate) async fn record_root_key_change(
     let hash = ContentHash::of(change.as_bytes());
     hook!(env, ChangeVerified);
     let mut tx = begin(pool).await?;
+    lock_root_key(&mut tx, change.contents().new_root_key().as_bytes()).await?;
     let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
         "SELECT root_key, creation_key_id FROM identity.accounts WHERE account = $1
          FOR NO KEY UPDATE",
@@ -1538,14 +1668,16 @@ pub(crate) async fn record_root_key_change(
     };
     let kept = listed(DeviceState::GoesOn);
     sqlx::query(
-        "INSERT INTO identity.root_key_changes (account, number, envelope, hash, recorded_at)
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO identity.root_key_changes
+             (account, number, envelope, hash, recorded_at, replaced_root_key)
+         VALUES ($1, $2, $3, $4, $5, sha256($6))",
     )
     .bind(bytes)
     .bind(number)
     .bind(change.as_bytes())
     .bind(&hash.as_bytes()[..])
     .bind(at)
+    .bind(root_key)
     .execute(&mut *tx)
     .await?;
     sqlx::query("UPDATE identity.accounts SET root_key = $2, recorded_at = $3 WHERE account = $1")
@@ -1607,29 +1739,29 @@ async fn check_change(
 ) -> Result<Result<i32, Failure>, Failure> {
     let refuse = |code, detail: &str| Ok(Err(Failure::refuse(code, Place::Content, detail)));
     let fields = change.fields();
-    let before: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "SELECT envelope, hash FROM identity.root_key_changes WHERE account = $1 ORDER BY number",
+    let before: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT hash FROM identity.root_key_changes WHERE account = $1 ORDER BY number",
     )
     .bind(&account.as_bytes()[..])
     .fetch_all(&mut *conn)
     .await?;
     let previous = fields.previous_change.as_ref().map(|h| &h.as_bytes()[..]);
-    if previous != before.last().map(|(_, hash)| hash.as_slice()) {
+    if previous != before.last().map(Vec::as_slice) {
         return refuse(
             Code::BrokenChain,
             "The change does not name the account's last root key change.",
         );
     }
-    let new_root_key = KeyId::of(change.new_root_key());
-    for (envelope, _) in &before {
-        let earlier = SignedRootKeyChange::from_bytes(envelope)
-            .map_err(|_| Failure::Internal("a stored root key change does not parse"))?;
-        if earlier.signer_key_id() == new_root_key {
-            return refuse(
-                Code::BrokenChain,
-                "The new root key was the account's root key before.",
-            );
-        }
+    let new_root_key = change.new_root_key().as_bytes();
+    if account_of_root_key(&mut *conn, new_root_key)
+        .await?
+        .is_some()
+        || was_replaced(conn, new_root_key).await?
+    {
+        return refuse(
+            Code::RootKeyInUse,
+            "The new root key has an account already, or had one.",
+        );
     }
     if before.len() >= MAX_ROOT_KEY_CHANGES {
         return refuse(
@@ -2145,6 +2277,7 @@ async fn delete_locked(
         "DELETE FROM identity.suspensions WHERE account = $1",
         "DELETE FROM identity.root_key_changes WHERE account = $1",
         "DELETE FROM identity.device_keys WHERE account = $1",
+        "DELETE FROM identity.terms_acceptances WHERE account = $1",
         "DELETE FROM identity.accounts WHERE account = $1",
         "UPDATE identity.account_ids SET issued_at = NULL WHERE account = $1",
     ] {
@@ -2252,6 +2385,123 @@ pub(crate) async fn deleted_among(
             .fetch_all(&mut *conn)
             .await?;
     rows.iter().map(|b| account_id(b)).collect()
+}
+
+// Who may read what an account publishes, and the reading passes.
+
+/// Whether only signed-in people may read what `account` publishes, or
+/// `None` if the hub has no such account.
+pub(crate) async fn signed_in_only(
+    pool: &PgPool,
+    account: &AccountId,
+) -> Result<Option<bool>, Failure> {
+    Ok(
+        sqlx::query_scalar("SELECT signed_in_only FROM identity.accounts WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+/// Records whether only signed-in people may read what `account`
+/// publishes. False if the hub has no such account.
+pub(crate) async fn set_signed_in_only(
+    pool: &PgPool,
+    account: &AccountId,
+    only: bool,
+) -> Result<bool, Failure> {
+    let updated =
+        sqlx::query("UPDATE identity.accounts SET signed_in_only = $2 WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .bind(only)
+            .execute(pool)
+            .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+/// The accounts of `accounts` whose content only signed-in people may
+/// read, without locking.
+pub(crate) async fn signed_in_only_among(
+    conn: &mut PgConnection,
+    accounts: &[AccountId],
+) -> Result<Vec<AccountId>, Failure> {
+    let ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT account FROM identity.accounts WHERE account = ANY($1) AND signed_in_only",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter().map(|b| account_id(b)).collect()
+}
+
+/// In how many seconds a client fetches its next reading pass. A pass
+/// opens reads until the hour after its own has ended, so for at least
+/// 3600 seconds: a client then has 5 minutes for the next one.
+const RENEW_PASS_SECS: u32 = 3300;
+
+/// The hour of the hub clock, stored nowhere: a pass dates nothing.
+async fn hour(conn: &mut PgConnection, env: &Env) -> Result<i64, Failure> {
+    to_db(peek_hub_clock(conn, env).await?.as_secs() / 3600)
+}
+
+/// The reading pass of this hour. The first request of an hour draws it and
+/// removes the passes that ended.
+pub(crate) async fn reading_pass(
+    conn: &mut PgConnection,
+    env: &Env,
+) -> Result<ws_core::ReadingPass, Failure> {
+    let hour = hour(conn, env).await?;
+    let drawn: [u8; 32] =
+        ws_crypto::random_bytes().map_err(|_| Failure::Internal("the random source failed"))?;
+    let new = sqlx::query(
+        "INSERT INTO identity.reading_passes (hour, pass)
+         SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM identity.reading_passes WHERE hour = $1)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(hour)
+    .bind(&drawn[..])
+    .execute(&mut *conn)
+    .await?;
+    if new.rows_affected() == 1 {
+        sqlx::query("DELETE FROM identity.reading_passes WHERE hour < $1 - 1")
+            .bind(hour)
+            .execute(&mut *conn)
+            .await?;
+    }
+    let pass: Vec<u8> =
+        sqlx::query_scalar("SELECT pass FROM identity.reading_passes WHERE hour = $1")
+            .bind(hour)
+            .fetch_one(&mut *conn)
+            .await?;
+    Ok(ws_core::ReadingPass {
+        pass: crate::text::base64(&pass),
+        renew_in: RENEW_PASS_SECS,
+    })
+}
+
+/// Whether `pass` is the reading pass of this hour or the one before. It
+/// compares hashes, so the time it takes says nothing about a pass.
+pub(crate) async fn admits(
+    conn: &mut PgConnection,
+    env: &Env,
+    pass: &[u8],
+) -> Result<bool, Failure> {
+    let Some(pass) = std::str::from_utf8(pass)
+        .ok()
+        .and_then(crate::text::parse_base64)
+    else {
+        return Ok(false);
+    };
+    let hour = hour(conn, env).await?;
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM identity.reading_passes
+                        WHERE hour BETWEEN $1 - 1 AND $1 AND sha256(pass) = sha256($2))",
+    )
+    .bind(hour)
+    .bind(&pass)
+    .fetch_one(&mut *conn)
+    .await?)
 }
 
 // The account export.
@@ -2562,6 +2812,7 @@ pub(crate) struct ExportedAccount {
     pub(crate) root_key: Vec<u8>,
     pub(crate) recorded_at: u64,
     pub(crate) issued_at: Option<u64>,
+    pub(crate) signed_in_only: bool,
 }
 
 /// The account row and when its id was handed out.
@@ -2569,16 +2820,17 @@ pub(crate) async fn exported_account(
     conn: &mut PgConnection,
     account: &AccountId,
 ) -> Result<Option<ExportedAccount>, Failure> {
-    let row: Option<(Vec<u8>, i64, Option<i64>)> = sqlx::query_as(
-        "SELECT a.root_key, a.recorded_at, i.issued_at
+    let row: Option<(Vec<u8>, i64, Option<i64>, bool)> = sqlx::query_as(
+        "SELECT a.root_key, a.recorded_at, i.issued_at, a.signed_in_only
          FROM identity.accounts a JOIN identity.account_ids i ON i.account = a.account
          WHERE a.account = $1",
     )
     .bind(&account.as_bytes()[..])
     .fetch_optional(&mut *conn)
     .await?;
-    row.map(|(root_key, recorded_at, issued_at)| {
+    row.map(|(root_key, recorded_at, issued_at, signed_in_only)| {
         Ok(ExportedAccount {
+            signed_in_only,
             root_key,
             recorded_at: from_db(recorded_at)?,
             issued_at: issued_at.map(from_db).transpose()?,

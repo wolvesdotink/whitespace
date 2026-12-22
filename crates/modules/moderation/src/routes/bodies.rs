@@ -54,6 +54,21 @@ pub struct NewReport {
     /// sides. The hub sends it no mail yet.
     #[serde(default)]
     pub email: Option<String>,
+    /// For a report without an account only, and then required: 32 bytes the
+    /// client draws from a cryptographically secure random source for this
+    /// report, 64 lowercase hex digits. The code follows from it, so the
+    /// client keeps it secret, sends it again with a repeat after a lost
+    /// answer, and never uses it for another report.
+    #[serde(default)]
+    pub request_id: Option<String>,
+}
+
+/// The code of a report without an account.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReportCode {
+    /// The code, 32 lowercase hex digits, as the confirmation gave it.
+    pub code: String,
 }
 
 /// The reporter's confirmation: the report's id and when the hub received
@@ -64,6 +79,11 @@ pub struct ReportReceived {
     pub report_id: String,
     /// When the hub received the report, in seconds since the Unix epoch.
     pub received_at: i64,
+    /// Only for a report without an account: the code that reads what became
+    /// of it, 32 lowercase hex digits. The hub stores its digest alone and
+    /// cannot give it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 /// The content a case names.
@@ -146,6 +166,8 @@ pub struct ReportView {
     /// For an `illegal` report outside `child_sexual_abuse`, the name and
     /// email address the reporter gave; otherwise null.
     pub contact: Option<Contact>,
+    /// Whether the reporter sent it without an account.
+    pub without_account: bool,
 }
 
 /// Who the comment a case names is served to now.

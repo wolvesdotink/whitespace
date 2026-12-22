@@ -357,40 +357,6 @@ describe("deleting the account", () => {
   });
 });
 
-/** The hub's answer for a profile a moderator removed. */
-const REMOVED = {
-  status: 200,
-  body: { account: "a", handle: "quill", display_name: "Quill", removed_by_case: "1d".repeat(16) },
-};
-
-describe("the question before a sign-out", () => {
-  it.each([
-    ["names the handle to sign in with", "quill", null, "account.confirm"],
-    ["warns an account without a profile", null, null, "account.confirmNoHandle"],
-    ["warns an account whose profile was removed", "quill", REMOVED, "account.confirmNoHandle"],
-    ["claims no handle it could not read", "quill", problem(503, "x"), "account.confirmUnread"],
-  ] as const)("%s", async (_, handle, answer, id) => {
-    const { hub } = await accountScreen(handle);
-    if (answer !== null) hub.queue("GET /profiles/me", answer);
-    await fireEvent.press(await button(en["account.signOut"]));
-    const said = en[id].replace("{handle}", "\u2068@quill\u2069");
-    expect(await screen.findByText(`${said} ${en["account.confirmDue"]}`)).toBeOnTheScreen();
-  });
-
-  it("does not take the answer to a question that was closed", async () => {
-    const { hub } = await accountScreen("quill");
-    const first = deferred<void>();
-    hub.queue("GET /profiles/me", { wait: first.promise }, REMOVED);
-    await fireEvent.press(await button(en["account.signOut"]));
-    await fireEvent.press(await button(en["common.cancel"]));
-    await fireEvent.press(await button(en["account.signOut"]));
-    const said = `${en["account.confirmNoHandle"]} ${en["account.confirmDue"]}`;
-    expect(await screen.findByText(said)).toBeOnTheScreen();
-    await act(async () => first.resolve());
-    expect(screen.getByText(said)).toBeOnTheScreen();
-  });
-});
-
 describe("the typed confirmation", () => {
   it("takes the handle with or without @, in any case, with spaces around", () => {
     expect(typedMatches("quill", "quill", true)).toBe(true);

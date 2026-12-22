@@ -7,6 +7,7 @@
 const methods = ["get", "put", "post", "delete", "patch"] as const;
 const otherMethods = ["options", "head", "trace"];
 const signatureScheme = "whitespace_signature";
+const passScheme = "whitespace_reading_pass";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type JsonObject = { [key: string]: Json };
@@ -41,14 +42,14 @@ export function forApps(spec: JsonObject): JsonObject {
 /**
  * Whether an operation needs a `Whitespace-Signature` header. The operation's
  * own `security` wins over the top-level one, as OpenAPI says. Only "no
- * security" and "exactly the signature scheme" are understood. Anything else,
- * such as an optional signature or another scheme, stops the generator, so
- * the client never guesses.
+ * security", "exactly the signature scheme" and an optional reading pass
+ * (`takesPass`) are understood. Anything else, such as an optional signature
+ * or another scheme, stops the generator, so the client never guesses.
  */
 export function needsSignature(spec: JsonObject, operation: JsonObject, where: string): boolean {
   const security = member(operation, "security") ?? member(spec, "security") ?? [];
   if (!Array.isArray(security)) fail(where, "security is not a list");
-  if (security.length === 0) return false;
+  if (security.length === 0 || takesPass(operation)) return false;
   if (security.length !== 1) fail(where, "more than one security alternative");
   const requirement = security[0];
   if (!isObject(requirement)) fail(where, "a security requirement is not an object");
@@ -60,6 +61,11 @@ export function needsSignature(spec: JsonObject, operation: JsonObject, where: s
   return true;
 }
 
+/** Whether an operation is unsigned and takes a `Whitespace-Reading-Pass` header if there is one. */
+export function takesPass(operation: JsonObject): boolean {
+  return JSON.stringify(member(operation, "security")) === `[{},{"${passScheme}":[]}]`;
+}
+
 /**
  * How the client reads a success: JSON, a sealed export whose framing the
  * client checks (the account export), or no body.
@@ -68,6 +74,8 @@ export type SuccessBody = "json" | "sealed" | "none";
 
 export interface OperationEntry {
   signed: boolean;
+  /** Present where the operation takes a reading pass. */
+  pass?: true;
   success: Record<string, SuccessBody>;
 }
 
@@ -91,6 +99,7 @@ export function operationTable(spec: JsonObject): Record<string, Record<string, 
       checkRequestBody(operation, where);
       const entry: OperationEntry = {
         signed: needsSignature(spec, operation, where),
+        ...(takesPass(operation) && { pass: true }),
         success: successBodies(operation, where),
       };
       table[path] ??= {};

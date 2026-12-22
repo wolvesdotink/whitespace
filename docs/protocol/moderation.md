@@ -35,6 +35,8 @@ The answer, 201 for a new report and 200 when the account reported this content 
 
 Section 7 gives what became of the report.
 
+A person without an account sends the same body to `POST /moderation/open-reports`, see section 1.2.
+
 | Code | Status | When |
 |---|---|---|
 | `malformed` | 400 | The body is not JSON of this shape, has another member, names an unknown category or ground, names no content or more than one, or an id does not parse |
@@ -61,6 +63,27 @@ The writer of a comment in `held` or `rephrase` state appeals the reviewer's ver
 | `comment_not_found` | 404 | The caller has no held or rephrase comment of this id, or any other state |
 | `account_deleted` | 410 | The hub deleted the caller's account |
 
+### 1.2 Reporting without an account
+
+`POST /moderation/open-reports`, not signed: the body of section 1 by the same rules, with one member more, which `POST /moderation/reports` refuses as `malformed`:
+
+```json
+{"post_id": "01a4...9e", "category": "hate", "ground": "guideline",
+ "explanation": "Mocks a group.", "request_id": "6b1e...f2"}
+```
+
+- `request_id` is 64 lowercase hex digits: 32 bytes the client draws for this report from a cryptographically secure random source. The client MUST keep it secret, MUST send it again with a repeat after a lost answer, and MUST NOT use it for another report.
+
+The answer, 201 for a new report and 200 when the hub took a report with this `request_id` before (that report, unchanged, whatever the new body says and whatever became of the content):
+
+```json
+{"report_id": "3f0c...a1", "received_at": 1767225600, "code": "c07d...5b"}
+```
+
+`code` is 32 lowercase hex digits: the first 16 bytes of the BLAKE3 key derivation with the context `whitespace/moderation/v1/report-code` over the 32 bytes. The hub stores the code's BLAKE3 digest and nothing else of it, so nobody can give it again. A client MUST take the code from the answer and not derive it: the answer is what says that the hub took the report. It MUST tell the person to keep the code, and that no email comes. The refusals are those of section 1 but `account_deleted`, and `malformed` also when `request_id` is missing or does not parse.
+
+`POST /moderation/open-reports/state`, not signed, with `{"code": "c07d...5b"}` reads what became of the report: the answer of section 7 with this one report in the list of its kind, and `next_cursor` null. In a decision `complaint` is `by_contact` (section 8.2). `report_not_found` (404) says that no report has this code, `malformed` (400) that the body or the code does not parse. Both routes take a secret in the body, so that no address or log holds it, and answer 413 to a body larger than any valid one: 30472 bytes for a report, 256 for a code.
+
 ## 2. The queue
 
 `GET /moderation/cases`, with the optional query `cursor`, the `next_cursor` of the page before. Open cases, 50 a page, those with an `illegal` report first, then oldest first:
@@ -81,7 +104,7 @@ A case of a comment names the comment's writer as `author`, the post it stands u
 
 ## 3. One case
 
-`GET /moderation/cases/{case_id}`. The reports in the order received; `contact` is null but for an `illegal` report outside `child_sexual_abuse`. No answer names a reporter's or a complainant's account.
+`GET /moderation/cases/{case_id}`. The reports in the order received; `contact` is null but for an `illegal` report outside `child_sexual_abuse`; `without_account` says whether the report came by section 1.2. No answer names a reporter's or a complainant's account.
 
 ```json
 {"case_id": "9a3e...0c",
@@ -89,7 +112,8 @@ A case of a comment names the comment's writer as `author`, the post it stands u
  "started_by": "report", "state": "open", "opened_at": 1767225600,
  "reports": [{"report_id": "3f0c...a1", "received_at": 1767225600, "category": "hate",
               "ground": "illegal", "explanation": "Calls for violence against a group.",
-              "contact": {"name": "A. Reporter", "email": "reporter@example.org"}}],
+              "contact": {"name": "A. Reporter", "email": "reporter@example.org"},
+              "without_account": false}],
  "decision": null, "complaints": []}
 ```
 
@@ -174,7 +198,7 @@ The answer, 201 for a new decision and 200 when the same moderator sent this sam
 
 The hub adds what it knows without being told: `withheld`, whether the decision withheld the content, true for a removal of a post or a comment the hub still held and false for no action and for a removal of content its author deleted, or the hub deleted with its account or its post, before the decision; `started_by`, what started the case, `report` or `appeal`; `automated`, false, since a person decides; `reach`, `platform`, the decision holds everywhere; `ends_at`, null, the removal has no end; `suspended_until`, only in a decision that suspends, its `suspend_until`; `staff`, the deciding moderator's staff id; `decided_at`, when the hub recorded it. The decision closes the case, which leaves the queue. A new report of the same content opens a new case. A removed post is no longer served from the answer on: the decision withholds it as it is recorded, a report of it is refused with `post_not_found`, and its author's deletion changes nothing. A decision with `delist_media` delists the post's media from the answer on, and the hub's provider stops serving the bytes shortly after (section 5). A removal with `withheld` false still decides the case, and withholds and delists nothing.
 
-A decision with `suspend_until` suspends the author from the answer on. The hub refuses their signed requests that publish, comment, like, follow, upload or start a conversation, and those that change their profile, organisations or projects, with 403 `account_suspended`, whose member `until` is the end in seconds since the Unix epoch. They still read, delete what they published, report, block, write in the conversations they are in, complain, manage their devices, export and delete the account. The same 403 refuses a commit that brings another account into a conversation, the fetch of another account's key packages, and, in an organisation or a project, the removal of another member and of an invitation that neither names them nor came from them. What they published stays. The suspension ends by itself when the hub clock reaches `until`, or at once when their complaint reverses the decision (section 8.4). It needs a warning: an earlier removal of the author's content on the ground `illegal` that withheld it, stands, and was decided at or before the opening of this case. A decision suspends also when it withholds nothing because the author deleted the content first.
+A decision with `suspend_until` suspends the author from the answer on. The hub refuses their signed requests that publish, comment, like, follow, upload or start a conversation, and those that change their profile, organisations or projects, with 403 `account_suspended`, whose member `until` is the end in seconds since the Unix epoch. They still read, delete what they published, choose who may read it, report, block, write in the conversations they are in, complain, manage their devices, export and delete the account. The same 403 refuses a commit that brings another account into a conversation, the fetch of another account's key packages, and, in an organisation or a project, the removal of another member and of an invitation that neither names them nor came from them. What they published stays. The suspension ends by itself when the hub clock reaches `until`, or at once when their complaint reverses the decision (section 8.4). It needs a warning: an earlier removal of the author's content on the ground `illegal` that withheld it, stands, and was decided at or before the opening of this case. A decision suspends also when it withholds nothing because the author deleted the content first.
 
 A removed comment is served to nobody but its writer, and to staff through its case (section 3.1), from the answer on: it leaves the post's list and the post's author's list of hidden comments, the post's author cannot show it again, a report of it is refused with `comment_not_found`, and every route of the comments module answers it as a deleted comment, its writer's own reads and a new send of it included. Its writer reads it, with the `case_id`, at `GET /comments/withheld/{comment_id}`, and may still delete it, which takes it away for good. A comment that was published or hidden when the decision arrived is withheld; one its writer deleted, or one the hub removed with its post or an account, is not.
 
@@ -323,6 +347,7 @@ An account has one complaint per decision and party. Lodging writes no staff log
 `complaint` in a statement (section 6) and in a decided report (section 7) is an object whose `state` is one of:
 
 - `possible`: the signer lodged no complaint against this decision. A client MAY offer to complain. It MUST NOT promise when or how a complaint will be decided, and MUST NOT name a last day for it.
+- `by_contact`: the reporter has no account, and the hub takes no complaint with a code. A client MUST say that the person can complain free of charge at the operator's contact point with the report's id, MUST point there, and MUST NOT offer to complain in the app.
 - `lodged`, with `complaint_id` and `lodged_at`, what the confirmation of section 8.1 gave. A client MAY say that the platform received the complaint on that day and that a person, not a model, decides complaints. It MUST NOT promise that this complaint will be decided, or when, since the platform sets no time and a reporter's complaint against a removal can stay open, and MUST NOT say anything about an outcome.
 - `decided`, with `complaint_id`, `lodged_at`, `outcome`, `decided_at` and `reasons`. `outcome` is `upheld`, the decision stands, or `reversed`, the decision no longer applies; `decided_at` is when a moderator decided; `reasons` is the moderator's plain text, which a client shows as text. A client MUST say the outcome and show the reasons, and MUST say that the decision of the complaint is final on the platform: a person has one complaint per decision. It MUST NOT offer to complain again. A client MUST NOT say that the decision was made by automated means: a person decides every complaint.
 - `not_available`: the platform does not take a complaint against this decision. Today this is the decision of an appeal case: the appeal was the complaint against the reviewer's verdict. A client MUST NOT offer to complain.

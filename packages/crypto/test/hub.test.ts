@@ -254,13 +254,14 @@ posix("on Linux and macOS", () => {
     expect(dropped[0]?.owner).toMatch(owner);
   });
 
-  test("a hub gets no rate limit setting of the shell, only the test's own", async () => {
+  test("a hub gets no rate limit or legal texts of the shell, only the test's own", async () => {
     const envFile = join(dir, "env");
     const script = `require("node:fs").writeFileSync(${JSON.stringify(envFile)}, JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("WS_API_"))))); ${ready} ${exitOnStdinEnd}`;
     const { launch } = node(script, { env: { WS_API_RATE_LIMIT_FEED: "client=1/60" } });
     Object.assign(process.env, {
       WS_API_RATE_LIMIT_HANDLE_LOOKUP: "client=1/3600",
       WS_API_RATE_LIMIT_FEED: "off",
+      WS_API_LEGAL_TEXTS_DIR: "/no/such/folder",
     });
     try {
       const hub = await startHub(launch);
@@ -268,6 +269,7 @@ posix("on Linux and macOS", () => {
     } finally {
       Reflect.deleteProperty(process.env, "WS_API_RATE_LIMIT_HANDLE_LOOKUP");
       Reflect.deleteProperty(process.env, "WS_API_RATE_LIMIT_FEED");
+      Reflect.deleteProperty(process.env, "WS_API_LEGAL_TEXTS_DIR");
     }
     expect(JSON.parse(readFileSync(envFile, "utf8"))).toEqual({
       WS_API_RATE_LIMIT_FEED: "client=1/60",

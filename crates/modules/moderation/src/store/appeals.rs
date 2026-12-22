@@ -20,7 +20,7 @@ pub(crate) async fn appeal(
     comment_id: &ContentId,
 ) -> Result<Written<AppealReceived>, Failure> {
     let mut tx = begin(pool).await?;
-    lock_active(&mut tx, standing, appellant, &[]).await?;
+    lock_active(&mut tx, standing, Some(appellant), &[]).await?;
     let found = comments
         .appealable_comment(&mut tx, comment_id, appellant)
         .await?;

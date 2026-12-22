@@ -8,8 +8,8 @@ import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
 import { LegalLinks } from "../legal/LegalLinks";
-import { type LegalDocument, legalHref } from "../legal/routes";
-import { type LegalState, useLegalText } from "../legal/useLegalText";
+import { type LegalDocument, legalHref, MINIMUM_AGE } from "../legal/routes";
+import { type LegalState, type LegalText, useLegalText } from "../legal/useLegalText";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { ProfileForm } from "../profile/ProfileForm";
 import type { AccountApi, Outcome, SessionController, SessionState } from "../session/controller";
@@ -37,7 +37,7 @@ export function Onboarding({ state, actions }: { state: SessionState; actions: A
           busy={state.busy}
           {...(state.ended !== undefined && { ended: state.ended })}
           problem={state.problem}
-          onCreate={() => void actions.create()}
+          onCreate={(terms) => void actions.create(terms)}
         />
       );
     case "pending":
@@ -124,11 +124,16 @@ export function Welcome({
   /** How the account that was here until now left this device. */
   ended?: Ended;
   problem: Problem | null;
-  onCreate: () => void;
+  /** Gets the terms the person accepted, or nothing on a server that publishes none. */
+  onCreate: (terms?: LegalText) => void;
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   const { state: terms, retry } = useLegalText("terms");
+  // The hub refused the terms this screen holds. Each refusal is a new problem.
+  useEffect(() => {
+    if (problem?.kind === "terms_changed") retry();
+  }, [problem, retry]);
   const failed = terms.kind === "error";
   const label = busy ? "welcome.creating" : failed ? "common.tryAgain" : "welcome.create";
   return (
@@ -146,7 +151,9 @@ export function Welcome({
             <PillButton
               variant="primary"
               label={intl.formatMessage({ id: label })}
-              onPress={failed ? retry : onCreate}
+              onPress={
+                failed ? retry : () => onCreate(terms.kind === "ready" ? terms.text : undefined)
+              }
               disabled={busy}
             />
           )}
@@ -187,14 +194,16 @@ function Agreement({ terms }: { terms: LegalState }) {
     case "error":
       return <ProblemNotice problem={terms.problem} />;
     case "none":
-      return <Text>{intl.formatMessage({ id: "welcome.agreeNoTerms" })}</Text>;
+      return (
+        <Text>{intl.formatMessage({ id: "welcome.agreeNoTerms" }, { age: MINIMUM_AGE })}</Text>
+      );
     case "ready":
       return (
         <>
           <Text>
             {intl.formatMessage(
               { id: "welcome.agree" },
-              { terms: linkOf("terms"), privacy: linkOf("privacy") },
+              { age: MINIMUM_AGE, terms: linkOf("terms"), privacy: linkOf("privacy") },
             )}
           </Text>
           {terms.text.language !== intl.locale && (
@@ -437,7 +446,7 @@ export function ProfileSetup({ api, onDone }: { api: AccountApi; onDone: () => v
           {/* The same heading as the form's, so a screen reader that lands
               here hears which step this is before the line under it. */}
           <Text variant="title" role="heading">
-            {intl.formatMessage({ id: "profileSetup.title" })}
+            {intl.formatMessage({ id: "account.title" })}
           </Text>
           {read.kind === "reading" ? (
             <Text tone="muted" aria-live="polite">

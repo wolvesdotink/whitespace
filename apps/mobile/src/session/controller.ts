@@ -7,6 +7,7 @@ import {
   type components,
   createApiClient,
   type FetchFunction,
+  ReadingPasses,
 } from "@whitespace/api-client";
 import type {
   Abandoned,
@@ -44,6 +45,8 @@ import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { problemOfImageStory } from "../compose/refusals";
 import type { Device } from "../devices/devices";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
+import { MINIMUM_AGE } from "../legal/routes";
+import type { LegalText } from "../legal/useLegalText";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import {
@@ -163,7 +166,8 @@ export type StatementsPage = {
  */
 export type OwnReport =
   | components["schemas"]["OwnReport"]
-  | components["schemas"]["OwnStoryReport"];
+  | components["schemas"]["OwnStoryReport"]
+  | components["schemas"]["OwnProfileReport"];
 
 export type ReportsPage = {
   /** The reports of posts, newest first. */
@@ -1032,13 +1036,20 @@ export class SessionController {
     });
   }
 
-  /** Creates an account: the root key, the device key and the registration with the hub. */
-  create(): Promise<void> {
+  /**
+   * Creates an account: the root key, the device key and the registration
+   * with the hub. `terms` is the text the person accepted, and is missing
+   * only when the hub publishes none.
+   */
+  create(terms?: LegalText): Promise<void> {
     return this.#action("none", async (env, crypto) => {
       this.#set({ status: "none", busy: true, problem: null });
       let result: CreateAccountResult;
       try {
-        result = await env.core.createAccount(crypto, this.#options(env));
+        result = await env.core.createAccount(crypto, {
+          ...this.#options(env),
+          ...(terms && { terms: { text: terms, minimumAge: MINIMUM_AGE } }),
+        });
       } catch (error: unknown) {
         // Another tab created a record first, or the store failed. The
         // record on disk decides what comes next.
@@ -1056,23 +1067,16 @@ export class SessionController {
   }
 
   /**
-   * Signs in to an existing account with its handle and recovery phrase.
+   * Signs in to an existing account with its recovery phrase.
    * Resolves why nothing was enrolled, for the screen that asked. Once the
    * enrolment is stored, its outcome is the state's, as after `create`.
    */
-  async signIn(handle: string, phrase: string): Promise<Problem | null> {
-    const bare = handle.trim().replace(/^@/, "");
-    // No handle, and in an address another route or no segment of its own.
-    if (/^(\.{0,2}|me|search)$/i.test(bare)) return { kind: "sign_in", why: "no_account" };
+  async signIn(phrase: string): Promise<Problem | null> {
     let problem: Problem | null = null;
     await this.#action("none", async (env, crypto) => {
       let result: SignInResult;
       try {
-        result = await env.core.signInWithPhrase(crypto, {
-          ...this.#options(env),
-          handle: bare,
-          phrase,
-        });
+        result = await env.core.signInWithPhrase(crypto, { ...this.#options(env), phrase });
       } catch (error: unknown) {
         problem = raceOrProblem(error);
         await this.#settle({ problem, resumePending: false });
@@ -1270,7 +1274,7 @@ export class SessionController {
     const state = this.#state;
     if (state.status !== "signed_in") return;
     this.#putOff = state.record;
-    this.#set({ ...state, step: this.#stepOf(state.account, state.phraseDue) });
+    this.#set({ ...state, step: this.#stepOf(state.account) });
   }
 
   /** The profile exists, so onboarding is over. */
@@ -1597,17 +1601,15 @@ export class SessionController {
   }
 
   /**
-   * How far `account` got through onboarding. Without a stored step, a
-   * device that has the root key made the account and goes on to the
-   * profile. One without it signed in with the phrase, which found the
-   * account by its profile, so nothing is left to do.
+   * How far `account` got through onboarding. Without a stored step it is
+   * at the profile, also after signing in: that step asks the hub whether
+   * the account has one, and ends by itself if it does.
    */
-  #stepOf(account: string, holdsRootKey: boolean): OnboardingStep {
+  #stepOf(account: string): OnboardingStep {
     const stored = this.#ready?.progress.get(account) ?? null;
     if (stored !== null) return stored;
-    const step = holdsRootKey ? "profile" : "done";
-    this.#ready?.progress.set(account, step);
-    return step;
+    this.#ready?.progress.set(account, "profile");
+    return "profile";
   }
 
   /**
@@ -1660,6 +1662,21 @@ export class SessionController {
                     ? "creation"
                     : "sign_in",
               );
+      // The hub's refusal closed the reservation, so these keys can never
+      // have an account, and the person reads the terms again. If another tab
+      // got the account first, the app goes on with it.
+      if (problem.kind === "terms_changed" && result.step === "account") {
+        if (result.record.state !== "pending") {
+          await this.#settle({ resumePending: false });
+          return;
+        }
+        try {
+          await env.core.discardPendingAccount(env.store, result.record);
+        } catch (error: unknown) {
+          await this.#settle({ problem: problemOfThrown(error), resumePending: false });
+          return;
+        }
+      }
       await this.#settle({ problem, resumePending: false });
       return;
     }
@@ -1798,7 +1815,7 @@ export class SessionController {
   #phraseGone(): void {
     const state = this.#state;
     if (state.status !== "signed_in" || !state.phraseDue) return;
-    const step = state.step === "recovery" ? this.#stepOf(state.account, true) : state.step;
+    const step = state.step === "recovery" ? this.#stepOf(state.account) : state.step;
     this.#set({ ...state, step, phraseDue: false });
   }
 
@@ -1846,7 +1863,7 @@ export class SessionController {
     this.#session = session;
     const client = this.#signing(env, session);
     const phraseDue = record.rootKey === "held";
-    const step = this.#stepOf(record.account, phraseDue);
+    const step = this.#stepOf(record.account);
     const kept = this.#kept?.record === record.id ? this.#kept.value : null;
     this.#set({
       status: "signed_in",
@@ -1864,12 +1881,14 @@ export class SessionController {
 
   /** A client whose requests `session`'s device key signs. */
   #signing(env: Available, session: Session): ApiClient {
-    return createApiClient({
+    const client: ApiClient = createApiClient({
       baseUrl: env.hub.baseUrl,
       fetch: env.fetch,
+      readingPasses: new ReadingPasses(() => client.get("/identity/reading-pass")),
       signer: session.signer(() => env.core.unixSecondsFromMillis(this.#now())),
       allowCleartextSigning: env.hub.allowCleartextSigning,
     });
+    return client;
   }
 
   /**
