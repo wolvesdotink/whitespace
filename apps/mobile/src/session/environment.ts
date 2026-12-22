@@ -2,14 +2,17 @@
 // IndexedDB for the keys and the hub named by the build.
 
 import { webDecoder } from "@whitespace/crypto/web-decoder";
+import { storedDismissed } from "../devices/devices";
 import { storedSeen } from "../notifications/seen";
 import { webPhotoEncoder, webPickPhotos } from "../photos/webPhotos";
+import { storedPushChoice } from "../push/push";
+import { webPush } from "../push/webPush";
 import { storedOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import { buildHubSettings, readHubConfig } from "./config";
 import type { SessionChannel, SessionEnvironment } from "./environment-types";
 import { IndexedDbSecretStore } from "./indexedDbStore";
-import { localStorageProgress, memoryProgress } from "./progress";
+import { isReason, localStorageProgress, memoryProgress } from "./progress";
 import { timedFetch } from "./transport";
 
 /** The name of the channel the tabs of this origin tell each other about record changes on. */
@@ -22,14 +25,16 @@ export function defaultEnvironment(): SessionEnvironment {
   const hub = readHubConfig(buildHubSettings(), origin);
   if (!hub.ok) return { kind: "unavailable", reason: "no_hub" };
   const channel = broadcastChannel();
+  const storage = typeof localStorage === "undefined" ? undefined : localStorage;
   return {
     kind: "available",
     loadCore: () => import("@whitespace/crypto"),
     store: new IndexedDbSecretStore(indexedDB),
-    progress:
-      typeof localStorage === "undefined" ? memoryProgress() : localStorageProgress(localStorage),
-    opened: storedOpened(typeof localStorage === "undefined" ? undefined : localStorage),
-    seen: storedSeen(typeof localStorage === "undefined" ? undefined : localStorage),
+    progress: storage === undefined ? memoryProgress() : localStorageProgress(storage),
+    opened: storedOpened(storage),
+    seen: storedSeen(storage),
+    dismissed: storedDismissed(storage),
+    pushChoice: storedPushChoice(storage),
     hub: hub.config,
     fetch: timedFetch(),
     ...(typeof location !== "undefined" && { reload: () => location.reload() }),
@@ -39,6 +44,7 @@ export function defaultEnvironment(): SessionEnvironment {
       decodeImage: webDecoder,
       pickPhotos: webPickPhotos,
       encodePhoto: webPhotoEncoder,
+      push: webPush(),
     }),
     ...(channel !== undefined && { channel }),
   };
@@ -67,9 +73,10 @@ export function broadcastChannel(): (SessionChannel & { close(): void }) | undef
   if (typeof BroadcastChannel === "undefined") return undefined;
   const channel = new BroadcastChannel(CHANNEL_NAME);
   return {
-    post: () => channel.postMessage("record"),
+    post: (ended) => channel.postMessage(ended ?? "record"),
     listen: (onChange) => {
-      const handler = () => onChange();
+      const handler = ({ data }: MessageEvent<unknown>) =>
+        onChange(data === "signed_out" || isReason(data) ? data : undefined);
       channel.addEventListener("message", handler);
       return () => channel.removeEventListener("message", handler);
     },

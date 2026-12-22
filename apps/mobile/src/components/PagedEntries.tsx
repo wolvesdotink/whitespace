@@ -10,8 +10,9 @@ import { ProblemNotice } from "./ProblemNotice";
 export type EntriesWords = {
   readonly loading: MessageId;
   readonly empty: MessageId;
-  readonly more: MessageId;
-  readonly loadingMore: MessageId;
+  /** For a list the hub hands out in pages. */
+  readonly more?: MessageId;
+  readonly loadingMore?: MessageId;
 };
 
 /**
@@ -26,7 +27,7 @@ export function PagedEntries<T extends { readonly id: string }>({
   testID,
   children,
 }: {
-  list: PagedList<T>;
+  list: PagedList<T, unknown>;
   words: EntriesWords;
   testID: string;
   /** One panel for each entry. */
@@ -54,14 +55,14 @@ export function PagedEntries<T extends { readonly id: string }>({
         <Text testID={`${testID}-empty`}>{intl.formatMessage({ id: words.empty })}</Text>
       )}
       {items.map(children)}
-      {more.kind === "idle" && (
+      {more.kind === "idle" && words.more !== undefined && (
         <PillButton
           label={intl.formatMessage({ id: words.more })}
           onPress={() => void list.loadMore()}
           disabled={refreshing}
         />
       )}
-      {more.kind === "loading" && (
+      {more.kind === "loading" && words.loadingMore !== undefined && (
         <Text tone="muted" aria-live="polite">
           {intl.formatMessage({ id: words.loadingMore })}
         </Text>

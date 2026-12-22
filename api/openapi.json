@@ -2540,7 +2540,7 @@
           "identity"
         ],
         "summary": "List the device keys of an account.",
-        "description": "Every device key that no root key change ended, revoked ones too, with the\ntimes of section 9.7 of the identity protocol. The app shows them, and a\ndevice that replaces the recovery phrase reads them all from the first\npage. A key that is recorded in the second in which a page ends can be\nmissing from that read, and shows in the next.\n\nSigned by any device key that acts for any account: the app signs every\nrequest to the hub.",
+        "description": "Every device key that no root key change ended, revoked ones too, with the\ntimes of section 9.7 of the identity protocol. The app shows them, and a\ndevice that replaces the recovery phrase reads them all from the first\npage. A key that is recorded in the second in which a page ends can be\nmissing from that read, and shows in the next.\n\nOnly for the account's own devices.",
         "operationId": "account_keys",
         "parameters": [
           {
@@ -2593,18 +2593,8 @@
               }
             }
           },
-          "404": {
-            "description": "`unknown_account`: no account has this id.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "`account_deleted`: the hub deleted the account.",
+          "403": {
+            "description": "`wrong_account`: the request is signed for another account.",
             "content": {
               "application/problem+json": {
                 "schema": {

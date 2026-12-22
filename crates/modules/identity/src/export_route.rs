@@ -27,7 +27,7 @@ use crate::directory::IdentityDirectory;
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::hooks::hook;
-use crate::routes::{Shared, account_id};
+use crate::routes::{Shared, own_account};
 use crate::store::{self, ExportLock};
 use crate::text;
 use crate::verifier::IdentityVerifier;
@@ -189,15 +189,7 @@ pub(crate) async fn export(
     // The deadline covers the whole export from here on.
     let deadline = Instant::now() + shared.env.export.deadline;
     hook!(shared.env, ExportAccepted);
-    let account = account_id(&account)?;
-    if signed.caller().account() != account {
-        return Err(Failure::refuse(
-            Code::WrongAccount,
-            Place::Content,
-            "An account exports only itself.",
-        )
-        .into());
-    }
+    let account = own_account(&account, signed)?;
     // An account without budget is refused before the export takes its
     // own pool connection, a slot or a lock; the extractor has already read
     // the device key and recorded the nonce, as for every signed request.

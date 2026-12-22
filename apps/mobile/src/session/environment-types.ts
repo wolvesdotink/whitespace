@@ -8,16 +8,19 @@ import type { SecretStore } from "@whitespace/crypto";
 import type { ImageDecoder } from "../images/read";
 import type { DeviceSeen } from "../notifications/seen";
 import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
+import type { PushPlatform } from "../push/push";
 import type { DeviceOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import type { HubConfig } from "./config";
-import type { ProgressStore } from "./progress";
+import type { DeviceValue } from "./deviceValue";
+import type { Ended, ProgressStore } from "./progress";
 
 /** The functions of `@whitespace/crypto` the session layer calls. */
 export type CryptoCore = Pick<
   typeof Core,
   | "loadCrypto"
   | "createAccount"
+  | "signInWithPhrase"
   | "resumeAccount"
   | "finalizeAccount"
   | "discardPendingAccount"
@@ -28,6 +31,8 @@ export type CryptoCore = Pick<
   | "loadRootKey"
   | "loadRootPublicKey"
   | "deleteViewerState"
+  | "forgetRootKey"
+  | "openRootKey"
   | "loadViewerState"
   | "pinServedRootKey"
   | "saveViewerState"
@@ -85,10 +90,10 @@ export type Unavailable =
  * holds in memory, so each one reads the record again on a message.
  */
 export interface SessionChannel {
-  /** Says that this tab wrote the record. */
-  post(): void;
+  /** Says that this tab wrote the record, and how the account left if the record is gone. */
+  post(ended?: Ended): void;
   /** Calls `onChange` when another tab wrote it. Returns a function that stops listening. */
-  listen(onChange: () => void): () => void;
+  listen(onChange: (ended?: Ended) => void): () => void;
 }
 
 export type SessionEnvironment =
@@ -107,6 +112,12 @@ export type SessionEnvironment =
       readonly opened: DeviceOpened;
       /** The highest notification id the signed-in account was shown on this device. */
       readonly seen: DeviceSeen;
+      /** The device keys whose sign-in the person dismissed on this device. */
+      readonly dismissed: DeviceValue<readonly string[]>;
+      /** What the person chose about pushes on this device (`push/push.ts`). */
+      readonly pushChoice: DeviceValue<string>;
+      /** How this device takes a push. Without it, as on the phones for now, it takes none. */
+      readonly push?: PushPlatform;
       readonly hub: HubConfig;
       /** The transport for every hub request, with a timeout. */
       readonly fetch: FetchFunction;

@@ -312,6 +312,21 @@ pub(crate) fn account_id(text: &str) -> Result<AccountId, Failure> {
     text::parse_account(text).ok_or_else(|| malformed("An account id is 32 lowercase hex digits."))
 }
 
+/// The account a route names, for a request that one of its own device keys
+/// signed. `wrong_account` for every other id, whether or not an account has
+/// it.
+pub(crate) fn own_account(text: &str, signed: &SignedRequest) -> Result<AccountId, Failure> {
+    let account = account_id(text)?;
+    if signed.caller().account() != account {
+        return Err(Failure::refuse(
+            Code::WrongAccount,
+            Place::Content,
+            "Only a device of the account can ask for this.",
+        ));
+    }
+    Ok(account)
+}
+
 fn envelope(text: &str, what: &str) -> Result<Vec<u8>, Failure> {
     text::parse_base64(text)
         .ok_or_else(|| malformed(format!("The {what} is not base64url without padding.")))
@@ -660,8 +675,7 @@ async fn acknowledge(
 /// page. A key that is recorded in the second in which a page ends can be
 /// missing from that read, and shows in the next.
 ///
-/// Signed by any device key that acts for any account: the app signs every
-/// request to the hub.
+/// Only for the account's own devices.
 #[utoipa::path(
     get,
     path = "/accounts/{account}/keys",
@@ -691,14 +705,8 @@ async fn acknowledge(
             content_type = "application/problem+json",
         ),
         (
-            status = 404,
-            description = "`unknown_account`: no account has this id.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-        (
-            status = 410,
-            description = "`account_deleted`: the hub deleted the account.",
+            status = 403,
+            description = "`wrong_account`: the request is signed for another account.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -710,8 +718,7 @@ async fn account_keys(
     Path(account): Path<String>,
     signed: SignedRequest,
 ) -> Result<Json<AccountKeysView>, Problem> {
-    let account = account_id(&account)?;
-    root_key_of(&state, &account).await?;
+    let account = own_account(&account, &signed)?;
     let no_cursor = || malformed("The cursor is not the id of a device key of this account.");
     let cursors: Vec<&[u8]> = signed.query_values(b"cursor").collect();
     let after = match cursors.as_slice() {
@@ -1175,14 +1182,7 @@ async fn replace_root_key(
     account: &str,
     signed: &SignedRequest,
 ) -> Result<(StatusCode, Json<RootKeyChangeReceipt>), Failure> {
-    let account = account_id(account)?;
-    if signed.caller().account() != account {
-        return Err(Failure::refuse(
-            Code::WrongAccount,
-            Place::Content,
-            "Only a device of the account can replace its root key.",
-        ));
-    }
+    let account = own_account(account, signed)?;
     let request: NewRootKeyChange = json(signed.body())?;
     let bytes = envelope(&request.change, "root key change")?;
     // The root key first: a copy of this change that is recorded between the

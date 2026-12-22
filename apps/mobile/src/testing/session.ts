@@ -2,40 +2,48 @@
 // memory and a hub of the test's choice.
 
 import type { FetchFunction } from "@whitespace/api-client";
-import type { SecretStore } from "@whitespace/crypto";
 import * as core from "@whitespace/crypto";
-import { type DeviceSeen, storedSeen } from "../notifications/seen";
+import { storedDismissed } from "../devices/devices";
+import { storedSeen } from "../notifications/seen";
+import { storedPushChoice } from "../push/push";
 import { SessionController, type SessionState } from "../session/controller";
 import type { SessionChannel, SessionEnvironment } from "../session/environment-types";
-import { memoryProgress, type ProgressStore } from "../session/progress";
-import { type DeviceOpened, storedOpened } from "../stories/opened";
+import { memoryProgress } from "../session/progress";
+import { storedOpened } from "../stories/opened";
 import { memoryStorage } from "./memoryStorage";
 
-export type TestDevice = {
-  store: SecretStore;
-  progress: ProgressStore;
-  opened: DeviceOpened;
-  seen: DeviceSeen;
-};
+type Environment = Extract<SessionEnvironment, { kind: "available" }>;
 
-/**
- * A device: its key store, its onboarding progress, its opened stories and
- * its remembered notification id, which outlive one controller.
- */
+export type TestDevice = Pick<
+  Environment,
+  "store" | "progress" | "opened" | "seen" | "dismissed" | "pushChoice"
+>;
+
+/** A device: its key store and what it remembers, which outlive one controller. */
 export function newDevice(): TestDevice {
   return {
     store: new core.MemorySecretStore(),
     progress: memoryProgress(),
     opened: storedOpened(memoryStorage()),
     seen: storedSeen(memoryStorage()),
+    dismissed: storedDismissed(memoryStorage()),
+    pushChoice: storedPushChoice(memoryStorage()),
   };
 }
 
 /** What a test can add to or change in an environment. */
 export type EnvironmentExtras = Partial<
   Pick<
-    Extract<SessionEnvironment, { kind: "available" }>,
-    "channel" | "persist" | "store" | "now" | "saveFile" | "loadCore" | "pickPhotos" | "encodePhoto"
+    Environment,
+    | "channel"
+    | "push"
+    | "persist"
+    | "store"
+    | "now"
+    | "saveFile"
+    | "loadCore"
+    | "pickPhotos"
+    | "encodePhoto"
   >
 >;
 
@@ -48,10 +56,7 @@ export function environmentFor(
   return {
     kind: "available",
     loadCore: async () => core,
-    store: device.store,
-    progress: device.progress,
-    opened: device.opened,
-    seen: device.seen,
+    ...device,
     hub: {
       baseUrl,
       hubRootKey: hub.hubRootKey,
@@ -68,18 +73,20 @@ export function environmentFor(
  * never the one that sent it.
  */
 export function memoryChannels() {
-  const endpoints = new Set<{ onChange: (() => void) | undefined }>();
+  const endpoints = new Set<{ onChange: Parameters<SessionChannel["listen"]>[0] | undefined }>();
   return {
     /** One tab's end. */
     open(): SessionChannel {
-      const endpoint: { onChange: (() => void) | undefined } = { onChange: undefined };
+      const endpoint: { onChange: Parameters<SessionChannel["listen"]>[0] | undefined } = {
+        onChange: undefined,
+      };
       endpoints.add(endpoint);
       return {
-        post() {
+        post(ended) {
           for (const other of endpoints) {
             const onChange = other.onChange;
             // check-allow(test-clock): delivers the change on a later turn, as a real channel does.
-            if (other !== endpoint && onChange !== undefined) setTimeout(onChange, 0);
+            if (other !== endpoint && onChange !== undefined) setTimeout(onChange, 0, ended);
           }
         },
         listen(onChange) {

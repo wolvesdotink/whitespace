@@ -1124,21 +1124,17 @@ async fn sign_out_refuses_what_section_9_2_refuses(pool: PgPool) {
 // GET /identity/accounts/{account}/keys, and signed requests in general
 
 #[sqlx::test(migrations = false)]
-async fn keys_of_another_account_can_be_read(pool: PgPool) {
+async fn only_the_accounts_own_devices_read_its_keys(pool: PgPool) {
     let hub = Hub::start(pool).await;
     let reader = hub.create_account().await;
     let target = hub.create_account().await;
-    let request = hub.signed_keys_request(reader.id, &reader.device, target.id, T0);
-    let reply = hub.send(request).await;
-    let body = reply.assert_status(StatusCode::OK);
-    let device = hex(key_id(&target.device).as_bytes());
-    assert_eq!(body["devices"][0]["key_id"], device);
-
-    let unknown = AccountId::from_bytes([5; 16]);
-    let request = hub.signed_keys_request(reader.id, &reader.device, unknown, T0);
-    hub.send(request)
-        .await
-        .assert_refused(NOT_FOUND, "unknown_account");
+    // The answer does not say whether the account exists.
+    for named in [target.id, AccountId::from_bytes([5; 16])] {
+        let request = hub.signed_keys_request(reader.id, &reader.device, named, T0);
+        hub.send(request)
+            .await
+            .assert_refused(FORBIDDEN, "wrong_account");
+    }
 
     let path = "/identity/accounts/nothex/keys";
     let header = sign(

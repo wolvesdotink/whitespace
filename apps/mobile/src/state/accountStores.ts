@@ -3,10 +3,12 @@
 // a reload starts from nothing.
 
 import { useSyncExternalStore } from "react";
+import { type Device, devicesList } from "../devices/devices";
 import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
 import { NewNotifications } from "../notifications/seen";
 import type { OrganisationEntry } from "../organisations/api";
 import type { ProjectEntry } from "../projects/api";
+import { PushStore } from "../push/push";
 import { type ReportEntry, readReportsPage } from "../reports/reports";
 import type { AccountApi, Outcome, Post, PostsPage, PublicProfile } from "../session/controller";
 import { readStatementsPage, type StatementEntry } from "../statements/read";
@@ -74,6 +76,10 @@ export type AccountStores = {
   readonly projects: PagedList<ProjectEntry>;
   /** Whether the hub holds a notification newer than the highest this device showed. */
   readonly newNotifications: NewNotifications;
+  /** The devices that signed in to the account. */
+  readonly devices: PagedList<Device, readonly Device[]>;
+  /** Whether the hub wakes this browser. */
+  readonly push: PushStore;
 };
 
 const stores = new WeakMap<AccountApi, AccountStores>();
@@ -170,6 +176,8 @@ export function storesFor(api: AccountApi): AccountStores {
     organisations: new PagedList((cursor) => api.organisations.list(cursor)),
     projects: new PagedList((cursor) => api.projects.list(cursor)),
     newNotifications,
+    devices: devicesList(api),
+    push: new PushStore(api),
   };
   stores.set(api, made);
   return made;
