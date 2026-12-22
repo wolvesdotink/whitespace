@@ -119,7 +119,7 @@ fn connect(hub: &str, account: &str, url: &str) -> Result<(), Box<dyn Error>> {
         Ok(())
     })?;
     eprintln!(
-        "ws-node: this node now serves the account {account}. Paste the code above in the \
+        "ws-node: this node now serves the account {account}. Paste the connect code in the \
          app. It is good until {until}."
     );
     Ok(())
