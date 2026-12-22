@@ -414,6 +414,11 @@ impl Module for Moderation {
                 "decisions that suspend",
                 include_str!("../migrations/0014_suspensions.sql"),
             ),
+            Migration::new(
+                16,
+                "fields of removed profiles",
+                include_str!("../migrations/0016_profile_fields.sql"),
+            ),
         ]
     }
 

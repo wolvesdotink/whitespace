@@ -46,7 +46,8 @@ pub(crate) async fn statements(
         "SELECT c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio,
                 d.case_id, d.outcome, d.ground, d.law, d.rule, d.explanation, d.started_by,
                 d.automated, d.reach, d.ends_at,
-                d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until
+                d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until, d.fields,
+                d.withheld_fields
          FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
          WHERE c.author = $1
            AND (d.withheld OR d.suspended_until IS NOT NULL OR c.started_by = 'appeal')

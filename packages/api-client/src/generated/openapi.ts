@@ -1380,11 +1380,13 @@ export interface paths {
          *     it serves their manifest, and its provider stops serving them shortly
          *     after, also when the author's account is deleted in between. A comment and a
          *     profile have no media, and `delist_media` on their cases is refused. A
-         *     removed profile is shown to its owner alone, who shows another by saving
-         *     one with another handle. A removal of content its author or the account
-         *     deletion removed before, of a story that ended, or of a profile that says
-         *     other words than the case is about still decides the case, and answers
-         *     `withheld` false: nothing is withheld or delisted.
+         *     removal of a profile names in `fields` what is at fault. A removed display
+         *     name or bio is shown to its owner alone, with the handle in place of the
+         *     name, and with a removed handle the whole profile is, until its owner saves
+         *     another value. A removal of content its author or the account deletion
+         *     removed before, of a story that ended, or of fields that say other words
+         *     than the case is about still decides the case, and answers `withheld`
+         *     false: nothing is withheld or delisted.
          *
          *     A removal of illegal content with `suspend_until` also suspends the
          *     content's author until then: the hub refuses what would publish, follow or
@@ -1392,7 +1394,9 @@ export interface paths {
          *     What the author published stays. The suspension ends by itself, or at once
          *     when their complaint reverses the decision. Each decision writes an entry
          *     `case_decide` to the staff log, one that delists the media of content it
-         *     withheld also `media_delist`, and one that suspends `account_suspend`. The same moderator sending the same decision again
+         *     withheld also `media_delist`, one that suspends `account_suspend`, and one
+         *     of a profile `handle_remove`, `display_name_remove` or `bio_remove` for each
+         *     field it withheld. The same moderator sending the same decision again
          *     gets the first, unchanged; any other decision of a closed case is refused.
          */
         post: operations["decide_case"];
@@ -2269,24 +2273,25 @@ export interface paths {
          * Read your profile.
          * @description The profile with what only its account sees: when it last changed,
          *     when the handle can change again, the handles held for the account, and
-         *     the case whose decision removed the profile, if one did.
+         *     the fields a moderation decision removed, each with its case.
          */
         get: operations["get_own"];
         /**
-         * Create or replace your profile.
+         * Create or change your profile.
          * @description The account is the one that signed the request, never one named in the
          *     body or the path. The first call creates the profile and answers 201,
-         *     later calls replace it and answer 200. A call that changes nothing
-         *     answers 200 and records nothing.
+         *     later calls change the members they hold and answer 200. A call that
+         *     changes nothing answers 200 and records nothing.
          *
          *     A handle other than the current one is a handle change. The old handle
          *     is then held for this account for 30 days: nobody else can take it, and
          *     this account can take it back. After a change, the next one is possible
          *     after 14 days. The first handle of an account is not a change.
          *
-         *     While a moderation decision removes the profile, only a profile with
-         *     another handle is accepted, however recent the last change is, and it is
-         *     shown at once.
+         *     A value that a moderation decision removed is refused when a call holds
+         *     it, also while the profile still has it, and any other is shown at once.
+         *     Leave the member out to change another one. A removed handle can change
+         *     however recent the last change is.
          */
         put: operations["put_own"];
         post?: never;
@@ -3383,6 +3388,11 @@ export interface components {
             reported?: components["schemas"]["CaseProfileWords"] | null;
             /** @description Whether the hub shows the profile now. */
             state: components["schemas"]["CaseProfileState"];
+            /**
+             * @description The fields of `now` that a removal withholds, so that only the owner
+             *     reads them.
+             */
+            withheld_fields: components["schemas"]["ProfileField"][];
         };
         /**
          * @description Whether the hub shows the profile a case names now.
@@ -4011,6 +4021,11 @@ export interface components {
             ends_at?: number | null;
             /** @description The moderator's explanation. */
             explanation: string;
+            /**
+             * @description For the removal of a profile only: the fields it names, in the order
+             *     `handle`, `display_name`, `bio`. Absent for every other decision.
+             */
+            fields?: components["schemas"]["ProfileField"][];
             ground?: components["schemas"]["Ground"] | null;
             /** @description For the ground `illegal`, the law; otherwise null. */
             law?: string | null;
@@ -4034,11 +4049,16 @@ export interface components {
              * @description Whether the decision withheld the content: true for a removal of
              *     content the hub still held, false for no action, for a removal of
              *     content its author or the account deletion had removed before, for
-             *     one of a story that had ended, and for one of a profile that said
-             *     other words by then. A removal that withheld nothing delisted
-             *     nothing either.
+             *     one of a story that had ended, and for one of a profile whose named
+             *     fields all said other words by then. A removal that withheld nothing
+             *     delisted nothing either.
              */
             withheld: boolean;
+            /**
+             * @description Those of `fields` it withheld: the ones the profile still had the
+             *     words of. Absent when it withheld none.
+             */
+            withheld_fields?: components["schemas"]["ProfileField"][];
         };
         /** @description The body of `DELETE /messaging/key-packages`. */
         DeleteInput: {
@@ -4822,6 +4842,13 @@ export interface components {
              *     feed and tab.
              */
             explanation: string;
+            /**
+             * @description For the removal of a profile only, and then required: the fields at
+             *     fault. The hub withholds each that still says what the case is about,
+             *     and with the handle the whole profile. A profile without a bio has
+             *     none to name.
+             */
+            fields?: components["schemas"]["ProfileField"][];
             ground?: components["schemas"]["Ground"] | null;
             /**
              * @description For the ground `illegal` only, and then required: the law the
@@ -4927,6 +4954,11 @@ export interface components {
              *     characters but line feed and tab.
              */
             explanation: string;
+            /**
+             * @description For a profile only, and then required: the fields at fault, as a
+             *     case's removal names them.
+             */
+            fields?: components["schemas"]["ProfileField"][];
             ground?: components["schemas"]["Ground"] | null;
             /**
              * @description For the ground `illegal` only, and then required: the law the
@@ -5322,11 +5354,12 @@ export interface components {
              */
             next_handle_change_at?: number | null;
             /**
-             * @description The case whose decision removed this profile, 32 lowercase hex
-             *     digits, or null. While it is set, only this account reads the
-             *     profile. A profile saved with another handle is shown at once.
+             * @description The fields whose value a moderation decision removed, in the order
+             *     `handle`, `display_name`, `bio`. Only this account reads such a value,
+             *     and with a removed handle the whole profile. Another value saved in
+             *     its place is shown at once.
              */
-            removed_by_case?: string | null;
+            removed_fields: components["schemas"]["RemovedFieldView"][];
             /**
              * Format: int64
              * @description When the profile last changed, in seconds since the Unix epoch.
@@ -5566,10 +5599,17 @@ export interface components {
             until?: number | null;
         };
         /**
+         * @description A field of a profile: what an event says changed, and what a removal
+         *     takes away. The order is the one in which lists of fields name them.
+         * @enum {string}
+         */
+        ProfileField: "handle" | "display_name" | "bio";
+        /**
          * @description A profile, as the caller wants it to be.
          *
-         *     `PUT /profiles/me` replaces the whole profile, so a missing or null
-         *     `bio` removes the bio. Members other than these three are refused.
+         *     `PUT /profiles/me` changes the members it holds and keeps the others as
+         *     they are. A first profile needs a handle and a display name. Members
+         *     other than these three are refused.
          */
         ProfileInput: {
             /**
@@ -5578,7 +5618,8 @@ export interface components {
              *     most 4,800 code points as sent, where a CR LF pair counts as one.
              *     CR LF and CR become LF. The characters follow the rules of
              *     the display name, except that line breaks are allowed and no letter
-             *     is needed. Empty, or spaces and line breaks alone, means no bio.
+             *     is needed. Null, empty, or spaces and line breaks alone, means no
+             *     bio.
              */
             bio?: string | null;
             /**
@@ -5590,14 +5631,14 @@ export interface components {
              *     variation sequences and the joiners some scripts need.
              * @example Quill Fern
              */
-            display_name: string;
+            display_name?: string;
             /**
              * @description The handle, in any case. ASCII letters, digits, `_` and `.`, 3 to 30
              *     characters, starting and ending with a letter or digit, and no two
              *     full stops in a row. Stored in lowercase.
              * @example quill.fern
              */
-            handle: string;
+            handle?: string;
         };
         /**
          * @description A profile as anyone sees it.
@@ -5626,7 +5667,8 @@ export interface components {
              */
             created_at: number;
             /**
-             * @description The display name, in NFC. It may be in a right-to-left script and
+             * @description The display name, in NFC, or the handle once a moderation decision
+             *     removed the display name. It may be in a right-to-left script and
              *     holds no bidirectional control characters. Isolate it when you
              *     show it inside other text, for example with `<bdi>` in HTML or
              *     with U+2068 before it and U+2069 after it in plain text.
@@ -5955,6 +5997,13 @@ export interface components {
              */
             received_at: number;
         };
+        /** @description A field of the caller's profile that a moderation decision removed. */
+        RemovedFieldView: {
+            /** @description The case of the decision, 32 lowercase hex digits. */
+            case_id: string;
+            /** @description The field. */
+            field: components["schemas"]["ProfileField"];
+        };
         /** @description The removal that holds in place of a reversed decision of no action. */
         ReplacingRemoval: {
             /**
@@ -6154,7 +6203,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "complaint_decide" | "server_reboot" | "costs_enter";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter";
         /**
          * @description What started a case.
          * @enum {string}
@@ -6235,6 +6284,11 @@ export interface components {
              *     Once a complaint reversed the decision, the suspension is over.
              */
             suspended_until?: number | null;
+            /**
+             * @description For a profile only: the fields whose words the decision removed.
+             *     Absent when it removed none.
+             */
+            withheld_fields?: components["schemas"]["ProfileField"][];
         };
         /** @description What a person states before they can receive money. */
         StatementInput: {
@@ -13973,7 +14027,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The profile was replaced. */
+            /** @description The profile was changed. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13993,7 +14047,7 @@ export interface operations {
                     "application/json": components["schemas"]["OwnProfileView"];
                 };
             };
-            /** @description `malformed`: the body is not JSON with exactly the members of ProfileInput. Or the signature header does not parse. */
+            /** @description `malformed`: the body is not JSON with the members of ProfileInput alone, or a first profile lacks its handle or display name. Or the signature header does not parse. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -14011,7 +14065,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. `handle_removed`: a moderation decision removed the caller's profile with this handle. The `pointer` member is `/handle`. */
+            /** @description `handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. `handle_removed`: a moderation decision removed the caller's profile with this handle. `value_removed`: a moderation decision removed this display name or bio from the caller's profile. The `pointer` member names the field: `/handle`, `/display_name` or `/bio`. */
             409: {
                 headers: {
                     /** @description With `handle_change_too_soon` only: the time the handle can change again, as an HTTP-date. */

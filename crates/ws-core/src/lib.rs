@@ -203,7 +203,7 @@ pub use records::{
     CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment,
     HeldManifest, HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords,
     LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting,
-    ObjectHints, ProfileWords, PublishedComments, PublishedPosts, PublishedProfiles,
+    ObjectHints, ProfileField, ProfileWords, PublishedComments, PublishedPosts, PublishedProfiles,
     PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
     StoryCases, StoryStanding, without_blocked,
 };

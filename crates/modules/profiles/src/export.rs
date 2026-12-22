@@ -23,7 +23,7 @@ fn export_error(failure: Failure) -> ExportError {
 }
 
 /// Writes the account's profile, when it last changed its handle, the
-/// handles held for it and those a decision removed. The format is in the crate README.
+/// handles held for it, and what decisions removed. The format is in the crate README.
 pub(crate) struct ProfilesExport;
 
 async fn write(
@@ -54,23 +54,24 @@ async fn write(
         )
         .await?;
     }
+    for (field, value, case_id) in store::export_removed_values(conn, account)
+        .await
+        .map_err(export_error)?
+    {
+        sink.record(
+            "removed_value",
+            &json!({ "field": field, "value": value, "case_id": text::hex(&case_id) }),
+        )
+        .await?;
+    }
     let mut after = String::new();
     loop {
         let page = store::export_holds(conn, account, &after)
             .await
             .map_err(export_error)?;
         for held in &page {
-            let (kind, data) = match held.removed_by.as_deref() {
-                None => (
-                    "held_handle",
-                    json!({ "handle": held.handle, "held_until": held.held_until }),
-                ),
-                Some(case_id) => (
-                    "removed_handle",
-                    json!({ "handle": held.handle, "case_id": text::hex(case_id) }),
-                ),
-            };
-            sink.record(kind, &data).await?;
+            let data = json!({ "handle": held.handle, "held_until": held.held_until });
+            sink.record("held_handle", &data).await?;
         }
         match page.last() {
             Some(last) if page.len() == store::export_page_len() => {

@@ -260,9 +260,13 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
             "Only a removal of illegal content suspends its author.",
         ));
     }
+    let mut fields = body.fields;
+    fields.sort_unstable();
+    fields.dedup();
     Ok(store::Decision {
         ruling,
         explanation: body.explanation,
+        fields,
     })
 }
 
@@ -277,6 +281,7 @@ pub(super) fn parse_removal(body: NewRemoval) -> Result<store::Decision, Failure
         explanation: body.explanation,
         delist_media: body.delist_media,
         suspend_until: None,
+        fields: body.fields,
     };
     parse_decision(decision).map_err(|failure| match failure {
         Failure::Refused {

@@ -7,7 +7,9 @@ use ws_core::{
 };
 use ws_protocol::AccountId;
 
-use super::decisions::{Decision, Restrictions, decision_of, log_decision, refuse_delisting};
+use super::decisions::{
+    Decision, Restrictions, decision_of, log_decision, refuse_delisting, refuse_fields,
+};
 use super::reversal::{Removed, Reversal, remove_on_reversal};
 use super::{Content, PAGE, Written, begin, content, db_now, id16, lock_active, random_id};
 use crate::error::{Code, Failure};
@@ -286,6 +288,7 @@ async fn decide_complaint_once(
         (ComplaintOutcome::Reversed, Party::Reporter, Outcome::NoAction, removal) => {
             if let Some(removal) = removal {
                 refuse_delisting(&content, removal, "/removal/delist_media")?;
+                refuse_fields(&content, removal, "/removal/fields")?;
             }
             let reversal = Reversal {
                 complaint_id,
@@ -379,7 +382,7 @@ async fn decide_complaint_once(
             .map_err(|_| Failure::Internal("publishing an event failed"))?;
     }
     if let Some(made) = &removal {
-        log_decision(&mut tx, log, caller, made.case_id, made.delisted, false).await?;
+        log_decision(&mut tx, log, caller, made).await?;
     }
     let entry = StaffLogEntry {
         action: StaffAction::ComplaintDecide,

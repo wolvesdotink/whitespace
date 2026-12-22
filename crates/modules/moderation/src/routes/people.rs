@@ -125,6 +125,7 @@ fn statement_view(statement: store::Statement) -> Statement {
         case_id: hex(&statement.case_id),
         content: content_ref(&statement.content),
         profile: statement.content.words().cloned().map(words_view),
+        withheld_fields: decided.withheld.fields,
         outcome,
         reach: decided.reach,
         ends_at: decided.ends_at,
