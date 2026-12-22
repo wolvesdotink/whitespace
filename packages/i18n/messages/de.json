@@ -552,6 +552,7 @@
   "footprint.unreadableWeb": "Diese Version der Seite kann den Verbrauch deines Kontos nicht lesen. Lade die Seite neu, um die neueste Version zu bekommen.",
   "footprint.unreadableApp": "Diese Version der App kann den Verbrauch deines Kontos nicht lesen. Aktualisiere die App, um ihn zu sehen.",
   "comments.open": "Kommentare zu diesem Beitrag",
+  "comments.post": "Beitrag",
   "comments.title": "Kommentare",
   "comments.rule": "Älteste zuerst",
   "comments.loading": "Kommentare werden geladen …",

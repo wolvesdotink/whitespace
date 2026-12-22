@@ -9,7 +9,7 @@ import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { listMore, listStatus } from "../page/lists";
-import { BylineView, Timeline, type TimelineStatus } from "../page/Timeline";
+import { BylineView, Timeline } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
@@ -337,11 +337,9 @@ export function CommentsScreen({
     ),
   );
   const first = snapshot.first;
-  // Reading again cannot bring a post back, so its notice offers no retry.
   const gone = first.kind === "error" && first.problem.kind === "post_gone";
-  const status: TimelineStatus = gone
-    ? { kind: "error", message: intl.formatMessage({ id: "problem.postGone" }) }
-    : listStatus(snapshot, list, intl, LABELS);
+  // What stands under the post waits for it, so nothing moves down in use.
+  const settled = snapshot.meta !== undefined || first.kind === "error";
   // The two lists are read apart, so the hub can publish a comment between
   // the two answers: one the published list shows is left out here.
   const ownShown = useMemo((): OwnCommentsState => {
@@ -372,7 +370,7 @@ export function CommentsScreen({
             <Text variant="title" role="heading">
               {title}
             </Text>
-            {authored && !gone && (
+            {authored && settled && !gone && (
               <AuthorControls
                 api={api}
                 post={post}
@@ -394,18 +392,20 @@ export function CommentsScreen({
                 </Text>
               </View>
             )}
-            {!gone && !closed && <CommentWriter mode={mode} />}
-            <OwnComments
-              state={ownShown}
-              retry={reload}
-              onDelete={deleteComment}
-              onAppeal={appealComment}
-              onReplace={mode.replace}
-              replacing={replacing}
-              sending={mode.sending.kind === "sending"}
-              closed={closed}
-              gone={gone}
-            />
+            {settled && !gone && !closed && <CommentWriter mode={mode} />}
+            {settled && (
+              <OwnComments
+                state={ownShown}
+                retry={reload}
+                onDelete={deleteComment}
+                onAppeal={appealComment}
+                onReplace={mode.replace}
+                replacing={replacing}
+                sending={mode.sending.kind === "sending"}
+                closed={closed}
+                gone={gone}
+              />
+            )}
           </View>
         }
         startRef={start}
@@ -419,7 +419,7 @@ export function CommentsScreen({
           title: intl.formatMessage({ id: "comments.emptyTitle" }),
           body: intl.formatMessage({ id: "comments.emptyBody" }),
         }}
-        status={status}
+        status={listStatus(snapshot, list, intl, LABELS)}
         more={listMore(snapshot, list, intl, LABELS)}
       />
       <BottomBar>

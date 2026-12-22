@@ -16,6 +16,7 @@ import {
   useTheme,
   webElement,
 } from "@whitespace/ui";
+import { useIsFocused } from "expo-router";
 import {
   createContext,
   memo,
@@ -545,7 +546,7 @@ const TimelineEntry = memo(function TimelineEntry({
   );
 });
 
-/** One post outside a list, whole and always near, so its images are fetched while it shows. */
+/** One post outside a list, whole, with its images fetched while its screen is in view. */
 export function SinglePost({
   item,
   images,
@@ -555,14 +556,14 @@ export function SinglePost({
 }) {
   // As blocks, since the card of a long text shows only its start.
   const blocks = item.kind === "post" ? item.blocks : [{ kind: "text" as const, text: item.text }];
+  const focused = useIsFocused();
+  const near = useMemo(() => ({ subscribe: () => () => {}, has: () => focused }), [focused]);
   return (
-    <NearContext value={ALWAYS_NEAR}>
+    <NearContext value={near}>
       <PostEntry item={{ ...item, kind: "post", blocks }} images={images} />
     </NearContext>
   );
 }
-
-const ALWAYS_NEAR = { subscribe: () => () => {}, has: () => true };
 
 type HeaderItem = Pick<
   Extract<TimelineItem, { kind: "text" }>,

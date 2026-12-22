@@ -552,6 +552,7 @@
   "footprint.unreadableWeb": "This version of the page cannot read your account's usage. Reload the page to get the newest version.",
   "footprint.unreadableApp": "This version of the app cannot read your account's usage. Update the app to see it.",
   "comments.open": "Comments on this post",
+  "comments.post": "Post",
   "comments.title": "Comments",
   "comments.rule": "Oldest first",
   "comments.loading": "Loading comments…",
