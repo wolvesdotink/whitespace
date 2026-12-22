@@ -5,13 +5,15 @@
 
 import { headerSize } from "@whitespace/crypto/image-header";
 import type { ImageDecoder } from "@whitespace/crypto/web-decoder";
+import { requireNativeModule } from "expo";
 import { Directory, File, Paths } from "expo-file-system";
 import { ImageManipulator, type ImageRef, SaveFormat } from "expo-image-manipulator";
 import {
   launchImageLibraryAsync,
   UIImagePickerPreferredAssetRepresentationMode,
 } from "expo-image-picker";
-import { PUBLISH_QUALITY, withoutMetadata } from "./plan";
+import { Platform } from "react-native";
+import { PUBLISH_QUALITY, sniff, withoutMetadata } from "./plan";
 import type { FileBytes, PhotoEncoder, PickedPhoto } from "./prepare";
 
 const FOLDER = "whitespace-images";
@@ -39,30 +41,70 @@ function discard(file: File): void {
   if (file.exists) file.delete();
 }
 
-/** A picked file, read from the disk when its bytes are needed: ten large ones do not fit in memory. */
-function onDisk(file: File): FileBytes {
+async function readPart(file: File, start: number, end: number): Promise<Uint8Array<ArrayBuffer>> {
+  const handle = file.open();
+  try {
+    handle.offset = start;
+    return new Uint8Array(await handle.readBytes(end - start));
+  } finally {
+    handle.close();
+  }
+}
+
+type Size = { readonly width: number; readonly height: number };
+
+/**
+ * A picked file, read from the disk when its bytes are needed: ten large
+ * ones do not fit in memory. A HEIC photo reads as the JPEG that takes its
+ * place at the first read.
+ */
+function onDisk(picked: File, stated: Size): FileBytes {
+  let ready: Promise<File> | undefined;
+  const readable = () => {
+    ready ??= heicAsJpeg(picked, stated);
+    return ready;
+  };
   return {
-    size: file.size,
-    arrayBuffer: () => file.arrayBuffer(),
+    size: picked.size,
+    arrayBuffer: async () => (await readable()).arrayBuffer(),
     slice: (start, end) => ({
-      arrayBuffer: async () => {
-        const handle = file.open();
-        try {
-          handle.offset = start;
-          return new Uint8Array(await handle.readBytes(end - start)).buffer;
-        } finally {
-          handle.close();
-        }
-      },
+      arrayBuffer: async () => (await readPart(await readable(), start, end)).buffer,
     }),
-    release: () => discard(file),
+    release: () => {
+      discard(picked);
+      void ready?.then(discard);
+    },
   };
 }
 
 /**
+ * The JPEG the platform makes of a HEIC photo. Any other file stays as it
+ * is, and so does a HEIC photo the platform cannot decode, as Android
+ * before version 8: the app then refuses it by the name of its format.
+ */
+async function heicAsJpeg(file: File, stated: Size): Promise<File> {
+  const kind = sniff(await readPart(file, 0, 16));
+  if (kind.kind !== "other" || kind.format !== "HEIC" || !(stated.width * stated.height > 0)) {
+    return file;
+  }
+  try {
+    const decoded = await decode(file, stated, DECODE_PIXELS);
+    try {
+      const saved = await decoded.saveAsync({ format: SaveFormat.JPEG, compress: 1 });
+      discard(file);
+      return new File(saved.uri);
+    } finally {
+      decoded.release();
+    }
+  } catch {
+    return file;
+  }
+}
+
+/**
  * The system's photo picker, which runs outside the app and hands over only
- * the photos the person chose, so it needs no permission. iOS turns a HEIC
- * photo into a JPEG, metadata included, which the encoder leaves out.
+ * the photos the person chose, so it needs no permission. iOS hands over a
+ * HEIC photo as a JPEG, Android as it is.
  */
 export async function nativePickPhotos(multiple = true): Promise<readonly PickedPhoto[]> {
   const picked = await launchImageLibraryAsync({
@@ -71,9 +113,9 @@ export async function nativePickPhotos(multiple = true): Promise<readonly Picked
     orderedSelection: multiple,
     preferredAssetRepresentationMode: UIImagePickerPreferredAssetRepresentationMode.Compatible,
   });
-  return (picked.assets ?? []).map(({ uri, fileName }) => {
+  return (picked.assets ?? []).map(({ uri, fileName, width, height }) => {
     const file = new File(uri);
-    return { name: fileName ?? file.name, blob: onDisk(file) };
+    return { name: fileName ?? file.name, blob: onDisk(file, { width, height }) };
   });
 }
 
@@ -86,11 +128,27 @@ export async function nativePickPhotos(multiple = true): Promise<readonly Picked
 const DECODE_PIXELS = 14_000_000;
 
 /** Decodes the image in `file`, turned by its orientation, to at most `pixels`. */
-function decode(file: File, stated: { width: number; height: number }, pixels: number) {
+function decode(file: File, stated: Size, pixels: number) {
   const scale = Math.sqrt(pixels / (stated.width * stated.height));
   const side = Math.ceil(Math.max(stated.width, stated.height) * scale);
   const limits = scale < 1 ? { maxWidth: side, maxHeight: side } : undefined;
   return ImageManipulator.manipulate(file.uri, limits).renderAsync();
+}
+
+type White = {
+  behind(image: ImageRef): Promise<SharedImage & { release(): void }>;
+};
+type SharedImage = Exclude<Parameters<typeof ImageManipulator.manipulate>[0], string>;
+
+/** `image` over white on Android, whose JPEG encoder writes a transparent part black. iOS writes it white. */
+async function overWhite(image: ImageRef): Promise<ImageRef> {
+  if (Platform.OS !== "android") return image;
+  const white = await requireNativeModule<White>("WhitespaceWhite").behind(image);
+  try {
+    return await ImageManipulator.manipulate(white).renderAsync();
+  } finally {
+    white.release();
+  }
 }
 
 /**
@@ -107,7 +165,7 @@ export const nativePhotoEncoder: PhotoEncoder = async (source, mediaType, crop) 
     const decoded = await decode(input, stated, DECODE_PIXELS);
     bitmaps.push(decoded);
     const plan = crop(decoded.width, decoded.height);
-    const copy = await ImageManipulator.manipulate(decoded)
+    const cropped = await ImageManipulator.manipulate(decoded)
       .crop({
         originX: Math.floor(plan.x),
         originY: Math.floor(plan.y),
@@ -116,6 +174,8 @@ export const nativePhotoEncoder: PhotoEncoder = async (source, mediaType, crop) 
       })
       .resize({ width: plan.outWidth, height: plan.outHeight })
       .renderAsync();
+    bitmaps.push(cropped);
+    const copy = await overWhite(cropped);
     bitmaps.push(copy);
     const saved = await copy.saveAsync({ format: SaveFormat.JPEG, compress: PUBLISH_QUALITY });
     const shown = new File(saved.uri);

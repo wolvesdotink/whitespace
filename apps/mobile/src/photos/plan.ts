@@ -201,6 +201,38 @@ export function matches(width: number, height: number, aspect: AspectRatioCode):
 }
 
 /**
+ * Whether the last part of an image file is there, so a download that broke
+ * off is refused and not published half grey: some decoders fill what is
+ * missing without a word. What follows the picture, such as the video of a
+ * motion photo, does not count.
+ */
+export function complete(bytes: Uint8Array, mediaType: DecodedType): boolean {
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  switch (mediaType) {
+    case "image/jpeg": {
+      // The preview inside a photo's Exif block has an end of its own, so
+      // only the end after the start of the scan counts.
+      let scan = 2;
+      while (bytes[scan + 1] !== 0xda) {
+        if (scan + 4 > bytes.length) return false;
+        scan += bytes[scan + 1] === 0xff ? 1 : 2 + data.getUint16(scan + 2);
+      }
+      let end = bytes.lastIndexOf(0xd9);
+      while (end > scan && bytes[end - 1] !== 0xff) end = bytes.lastIndexOf(0xd9, end - 1);
+      return end > scan;
+    }
+    case "image/png": {
+      let at = 8;
+      while (at + 12 <= bytes.length && !ascii(bytes, at + 4, "IEND"))
+        at += 12 + data.getUint32(at);
+      return at + 12 <= bytes.length;
+    }
+    case "image/webp":
+      return data.getUint32(4, true) + 8 <= bytes.length;
+  }
+}
+
+/**
  * `jpeg` without what an encoder wrote beside the picture, or `null` for
  * bytes that are no JPEG. iOS adds an Exif and a Photoshop block to every
  * JPEG, and the hub takes no file with the second one. Only what a viewer

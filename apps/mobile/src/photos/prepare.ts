@@ -9,6 +9,7 @@ import type { AspectRatioCode } from "@whitespace/crypto";
 import { headerSize } from "@whitespace/crypto/image-header";
 import {
   type Crop,
+  complete,
   cropFor,
   type DecodedType,
   decodable,
@@ -87,7 +88,7 @@ export type PhotoRefusal =
   | { readonly kind: "too_many_pixels" }
   /** A copy whose shorter side would be under `PUBLISH_SHORT_SIDE`. */
   | { readonly kind: "too_small" }
-  /** A header that does not parse, or a file the platform could not decode or encode. */
+  /** A header that does not parse, a file that is cut off, or one the platform could not decode or encode. */
   | { readonly kind: "undecodable" };
 
 export type PhotoPrep =
@@ -131,6 +132,7 @@ export async function preparePhoto(
   if (!decodable(stated.width, stated.height)) {
     return { ok: false, refusal: { kind: "too_many_pixels" } };
   }
+  if (!complete(bytes, kind.mediaType)) return { ok: false, refusal: { kind: "undecodable" } };
   const asked: { plan?: { readonly aspect: AspectRatioCode; readonly crop: Crop } } = {};
   const encoded = await tools.encode(bytes, kind.mediaType, (width, height) => {
     const frame = aspect ?? nearestAspect(width, height);

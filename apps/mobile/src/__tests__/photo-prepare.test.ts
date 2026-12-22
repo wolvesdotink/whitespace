@@ -55,6 +55,34 @@ describe("a picked file", () => {
   });
 });
 
+const ascii = (text: string) => [...text].map((char) => char.charCodeAt(0));
+// A JPEG of 400 by 300: an Exif block with a preview that has its own end, the frame, the scan.
+const jpeg = Uint8Array.of(
+  ...[0xff, 0xd8, 0xff, 0xe1, 0, 8, 0xff, 0xd8, 1, 2, 0xff, 0xd9],
+  ...[0xff, 0xc0, 0, 8, 8, 300 >> 8, 300 & 255, 400 >> 8, 400 & 255, 1],
+  ...[0xff, 0xda, 0, 2, 7, 0xd9, 0xff, 0, 7, 0xff, 0xd9],
+);
+const webp = Uint8Array.of(
+  ...[...ascii("RIFF"), 24, 0, 0, 0, ...ascii("WEBPVP8X"), 10, 0, 0, 0],
+  ...[0, 0, 0, 0, 399 & 255, 399 >> 8, 0, 299 & 255, 299 >> 8, 0, 0, 0],
+);
+
+describe("a file that is cut off", () => {
+  it.each([
+    ["JPEG", jpeg, 2],
+    ["PNG", png(400, 300, 1), 12],
+    ["WebP", webp, 1],
+  ] as const)("is refused as unreadable, and whole it is taken: %s", async (_, whole, missing) => {
+    const { tools } = encoder(asJpeg);
+    expect(await preparePhoto(new Blob([whole]), null, tools)).toMatchObject({ ok: true });
+    const cut = new Blob([whole.slice(0, -missing)]);
+    expect(await preparePhoto(cut, null, tools)).toEqual({
+      ok: false,
+      refusal: { kind: "undecodable" },
+    });
+  });
+});
+
 describe("a refused file", () => {
   it.each([
     ["text", new Blob(["Not a photo at all"]), { kind: "not_image" }],

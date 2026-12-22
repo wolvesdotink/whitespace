@@ -93,6 +93,19 @@ describe("message files", () => {
     expect(missing).toEqual([]);
   });
 
+  // The phone builds show the same texts. Only these speak of a browser: the
+  // web build alone shows the first six, and the others name both.
+  it("speaks of the device, not of a browser, in every text a phone can show", () => {
+    const web = ["unavailable.wasm", "unavailable.storage", "recovery.pointEvict"];
+    const allowed = [...web, "recovery.notKept", "timeline.unsupported", "organisationPage.open"];
+    const wrong = Object.entries(catalogs).flatMap(([locale, messages]) =>
+      Object.entries(messages)
+        .filter(([id, text]) => /browser/i.test(text) && !allowed.some((a) => id.startsWith(a)))
+        .map(([id]) => `${locale} ${id}`),
+    );
+    expect(wrong).toEqual([]);
+  });
+
   const locales = Object.entries(apps).flatMap(([app, files]) =>
     Object.entries(files).map(([locale, messages]) => ({
       app,

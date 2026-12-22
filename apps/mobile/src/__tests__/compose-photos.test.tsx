@@ -5,6 +5,7 @@
 import { png, pngClaiming } from "@whitespace/crypto/test-png";
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { AccessibilityInfo } from "react-native";
 import { ComposeScreen } from "../compose/ComposeScreen";
 import type { AccountApi } from "../session/controller";
 import { endStores } from "../state/accountStores";
@@ -308,16 +309,14 @@ it("keeps Add photos on while the chooser is open or the copies are made, and op
   expect(screen.queryAllByLabelText(/^Photo \d of 3/)).toEqual([]);
 });
 
-it("shows a refusal of a photo at that photo", async () => {
+it("says a refusal of a photo above Post, naming the photo, and reads it out", async () => {
   const { memory, photos } = await setup();
   await pick(photos, picked("a.png", 1), picked("b.png", 2));
   memory.publishSteps({ kind: "refused", code: "image_location_metadata", block: 1, at: "upload" });
   await fireEvent.press(post());
-  const second = screen.getByTestId("compose-photo-2");
-  expect(await within(second).findByText(en["compose.photo.fault.metadata"])).toBeOnTheScreen();
-  expect(
-    within(screen.getByTestId("compose-photo-1")).queryByText(en["compose.photo.fault.metadata"]),
-  ).toBeNull();
+  const said = `Photo 2 of 2: ${en["compose.photo.fault.metadata"]}`;
+  expect(await within(screen.getByTestId("compose-status")).findByText(said)).toBeOnTheScreen();
+  expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(said);
 });
 
 it("shows a refusal of a description at its field", async () => {
