@@ -31,7 +31,7 @@ import { openGate } from "../../mobile/e2e/harness/gate";
 import { serveApp } from "../../mobile/e2e/harness/server";
 import type { Stack } from "../../mobile/e2e/harness/stack";
 import { writePolicy } from "../scripts/policy";
-import type { ContentRef } from "../src/moderation/words";
+import type { ContentRef, ProfileWords } from "../src/moderation/words";
 
 const appDir = join(__dirname, "..");
 
@@ -88,6 +88,18 @@ export interface Admin {
   reportStory(picture: Picture): Promise<{
     readonly caseId: string;
     readonly author: string;
+    complain(explanation: string): Promise<string>;
+  }>;
+  /**
+   * A new account saves a profile of `words`, and another reports it
+   * against the guideline. Answers the case it opened, the account, and how
+   * the owner saves other words, and complains once the case is decided,
+   * which answers the complaint's id.
+   */
+  reportProfile(words: ProfileWords): Promise<{
+    readonly caseId: string;
+    readonly account: string;
+    save(words: ProfileWords): Promise<void>;
     complain(explanation: string): Promise<string>;
   }>;
 }
@@ -354,7 +366,36 @@ export const test = base.extend<object, { admin: Admin }>({
               complain: (explanation) => lodge(author.client, { case_id: caseId }, explanation),
             };
           };
-          await use({ owner, ownerId, opsUrl: ops.url, stack, report, reportComment, reportStory });
+          const reportProfile: Admin["reportProfile"] = async (words) => {
+            const owned = await account(crypto, hub);
+            const { accountText } = owned.session;
+            const save = async (body: ProfileWords) => {
+              const saved = await owned.client.put("/profiles/me", { body });
+              if (!saved.ok) throw new Error(saved.error.message);
+            };
+            await save(words);
+            const reporter = await account(crypto, hub);
+            const sent = await reporter.client.post("/moderation/reports", {
+              body: {
+                account: accountText,
+                category: "harassment",
+                ground: "guideline",
+                explanation: "The profile mocks my name.",
+              },
+            });
+            if (!sent.ok) throw new Error(sent.error.message);
+            const caseId = await caseAbout(
+              ({ kind, author }) => kind === "profile" && author === accountText,
+            );
+            return {
+              caseId,
+              account: accountText,
+              save,
+              complain: (explanation) => lodge(owned.client, { case_id: caseId }, explanation),
+            };
+          };
+          const reports = { report, reportComment, reportStory, reportProfile };
+          await use({ owner, ownerId, opsUrl: ops.url, stack, ...reports });
         } finally {
           await ops.stop();
           await server.close();
