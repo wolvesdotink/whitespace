@@ -37,7 +37,7 @@ import {
   secondAccount,
   signedInAccount,
 } from "../support/app";
-import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
+import { expectAccessible, expectDrawn, expectNoHorizontalOverflow } from "../support/checks";
 import { holdPublications, loseAnswers, recordHubRequests } from "../support/hub";
 import {
   CAMERA_STRINGS,
@@ -95,23 +95,6 @@ async function pick(
   const chooser = page.waitForEvent("filechooser");
   await page.getByTestId("compose-add-photos").click();
   await (await chooser).setFiles([...files]);
-}
-
-/** Waits until the photo named `name` in `scope` draws a decoded `blob:` image. */
-async function expectDrawn(page: Page, scope: string, name: string): Promise<void> {
-  const photo = page.getByTestId(scope).getByRole("img", { name, exact: true });
-  await expect(photo).toBeVisible({ timeout: 20_000 });
-  // The browser loads an image only near the viewport.
-  await photo.scrollIntoViewIfNeeded();
-  await expect
-    .poll(() =>
-      photo.evaluate((element) =>
-        [...element.querySelectorAll("img")].some(
-          (img) => img.complete && img.naturalWidth > 0 && img.src.startsWith("blob:"),
-        ),
-      ),
-    )
-    .toBe(true);
 }
 
 test("picked photos show as the post will, and reach the profile and a follower's feed without their location @desktop", async ({

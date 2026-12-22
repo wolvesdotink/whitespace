@@ -3,6 +3,7 @@
 // and the hub name the block at fault, counted from 0, or the originals by
 // content id; the composer's blocks are its photos in order, then the text.
 
+import type { ImageStoryRefusalCode } from "@whitespace/crypto";
 import type { PostTextCode, Problem } from "../session/problems";
 
 /** Why the hub did not take a photo of the post, in words a person can act on. */
@@ -56,6 +57,7 @@ const SCREEN_PROBLEMS: Readonly<Record<string, Problem>> = {
   device_not_accepted: { kind: "device_not_accepted" },
   device_clock: { kind: "clock" },
   post_deleted: { kind: "post_deleted" },
+  account_deleted: { kind: "account_deleted" },
   account_not_served: { kind: "refused" },
   delisted: { kind: "refused" },
 };
@@ -92,4 +94,18 @@ export function placeOf(
   const fault = PHOTO_FAULTS[code];
   if (fault !== undefined && photo !== undefined) return { at: "photo", photo: photo.key, fault };
   return { at: "screen", problem: { kind: "unexpected" } };
+}
+
+/**
+ * What a refusal of a photo story with `code` means: `placeOf` for the one
+ * photo it is, in the words of a story. `held` says that the core still
+ * holds the signed story, which `expired` then ends for good.
+ */
+export function problemOfImageStory(code: ImageStoryRefusalCode, held: boolean): Problem {
+  if (code === "expired") return { kind: held ? "story_over" : "story_stale" };
+  if (code === "story_deleted") return { kind: "story_over" };
+  if (code === "storage_full") return { kind: "story_photo", fault: "no_room" };
+  const placed = placeOf(code, 0, [], [{ key: "", contentId: "" }]);
+  if (placed.at === "alt") return { kind: "story_text", code: placed.code };
+  return placed.at === "photo" ? { kind: "story_photo", fault: placed.fault } : placed.problem;
 }
