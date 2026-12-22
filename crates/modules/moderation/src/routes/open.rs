@@ -9,11 +9,22 @@ use axum::response::Response;
 use ws_core::{AppState, Problem};
 
 use super::bodies::{NewReport, OwnReportList, ReportCode, ReportReceived};
-use super::parse::{code_of, parse_code, parse_report, person_of, unsigned_json};
+use super::parse::{
+    EMAIL_MAX_CHARS, EXPLANATION_MAX_CHARS, NAME_MAX_CHARS, code_of, parse_code, parse_report,
+    person_of, unsigned_json,
+};
 use super::people::report_list;
 use super::{PROBLEM, answer, reporting};
 use crate::error::{Code, Failure};
 use crate::{hex, store};
+
+/// The largest body of a report: its texts with every character as the two
+/// `\u` escapes of 6 bytes JSON may write, and room for the other members.
+pub(super) const REPORT_BODY_LIMIT: usize =
+    (EXPLANATION_MAX_CHARS + NAME_MAX_CHARS + EMAIL_MAX_CHARS) * 12 + 1024;
+
+/// The largest body with a code, which has 32 digits.
+pub(super) const CODE_BODY_LIMIT: usize = 256;
 
 /// Report a post, a comment, a story or a profile without an account.
 ///
@@ -32,6 +43,7 @@ use crate::{hex, store};
         (status = 200, description = "The hub took a report with this `request_id` before: that report, unchanged, with its code.", body = ReportReceived),
         (status = 400, description = "`malformed`: as for `POST /moderation/reports`, or `request_id` is missing or does not parse.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`post_not_found`, `comment_not_found`, `story_not_found` or `profile_not_found`, as for `POST /moderation/reports`.", body = Problem, content_type = PROBLEM),
+        (status = 413, description = "The body is larger than any valid report.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_report`, as for `POST /moderation/reports`.", body = Problem, content_type = PROBLEM),
     ),
 )]
@@ -54,8 +66,8 @@ pub(super) async fn post_open_report(
 /// Read what became of a report without an account.
 ///
 /// The one report the code stands for, as `GET /moderation/reports` gives an
-/// account its own. `complaint` stays `possible`: no route takes one with a
-/// code. A `POST`, so that the code stands in no address.
+/// account its own, with `complaint` `by_contact` once decided. A `POST`, so
+/// that the code stands in no address.
 #[utoipa::path(
     post,
     path = "/open-reports/state",
@@ -65,6 +77,7 @@ pub(super) async fn post_open_report(
         (status = 200, description = "The report, alone in the list of its kind.", body = OwnReportList),
         (status = 400, description = "`malformed`: the body is not JSON of this shape, or the code does not parse.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`report_not_found`: no report has this code.", body = Problem, content_type = PROBLEM),
+        (status = 413, description = "The body is larger than any with a code.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn read_open_report(

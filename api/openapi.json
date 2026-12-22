@@ -6166,6 +6166,16 @@
               }
             }
           },
+          "413": {
+            "description": "The body is larger than any valid report.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`invalid_report`, as for `POST /moderation/reports`.",
             "content": {
@@ -6196,7 +6206,7 @@
           "moderation"
         ],
         "summary": "Read what became of a report without an account.",
-        "description": "The one report the code stands for, as `GET /moderation/reports` gives an\naccount its own. `complaint` stays `possible`: no route takes one with a\ncode. A `POST`, so that the code stands in no address.",
+        "description": "The one report the code stands for, as `GET /moderation/reports` gives an\naccount its own, with `complaint` `by_contact` once decided. A `POST`, so\nthat the code stands in no address.",
         "operationId": "read_open_report",
         "requestBody": {
           "content": {
@@ -6231,6 +6241,16 @@
           },
           "404": {
             "description": "`report_not_found`: no report has this code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any with a code.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15252,6 +15272,21 @@
                 "type": "string",
                 "enum": [
                   "possible"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The reader reported without an account and complains to the\noperator's contact point, naming the report's id: no route takes a\ncomplaint with a code.",
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "by_contact"
                 ]
               }
             }

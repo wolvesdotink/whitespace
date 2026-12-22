@@ -1581,8 +1581,8 @@ export interface paths {
         /**
          * Read what became of a report without an account.
          * @description The one report the code stands for, as `GET /moderation/reports` gives an
-         *     account its own. `complaint` stays `possible`: no route takes one with a
-         *     code. A `POST`, so that the code stands in no address.
+         *     account its own, with `complaint` `by_contact` once decided. A `POST`, so
+         *     that the code stands in no address.
          */
         post: operations["read_open_report"];
         delete?: never;
@@ -3640,6 +3640,9 @@ export interface components {
         Complaint: {
             /** @enum {string} */
             state: "possible";
+        } | {
+            /** @enum {string} */
+            state: "by_contact";
         } | {
             /** @enum {string} */
             state: "not_available";
@@ -11409,6 +11412,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The body is larger than any valid report. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `invalid_report`, as for `POST /moderation/reports`. */
             422: {
                 headers: {
@@ -11462,6 +11474,15 @@ export interface operations {
             };
             /** @description `report_not_found`: no report has this code. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any with a code. */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

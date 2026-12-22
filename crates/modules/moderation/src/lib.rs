@@ -248,6 +248,10 @@ pub enum Complaint {
     /// The reader can lodge a complaint at `POST /moderation/complaints`.
     /// The hub takes it at any time.
     Possible,
+    /// The reader reported without an account and complains to the
+    /// operator's contact point, naming the report's id: no route takes a
+    /// complaint with a code.
+    ByContact,
     /// The platform does not take a complaint about this decision: an
     /// appeal's decision, which the appeal itself was the complaint
     /// against the reviewer's verdict.

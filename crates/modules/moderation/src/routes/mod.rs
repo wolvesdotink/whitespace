@@ -9,6 +9,7 @@ mod people;
 mod staff;
 
 use axum::Json;
+use axum::extract::DefaultBodyLimit;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
@@ -45,14 +46,22 @@ pub use parse::EXPLANATION_MAX_CHARS;
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(LimitClass::Report, routes!(people::post_report)))
-        .routes(limited(
-            LimitClass::OpenReport,
-            routes!(open::post_open_report),
-        ))
-        .routes(limited(
-            LimitClass::PostRead,
-            routes!(open::read_open_report),
-        ))
+        .merge(
+            OpenApiRouter::default()
+                .routes(limited(
+                    LimitClass::OpenReport,
+                    routes!(open::post_open_report),
+                ))
+                .layer(DefaultBodyLimit::max(open::REPORT_BODY_LIMIT)),
+        )
+        .merge(
+            OpenApiRouter::default()
+                .routes(limited(
+                    LimitClass::PostRead,
+                    routes!(open::read_open_report),
+                ))
+                .layer(DefaultBodyLimit::max(open::CODE_BODY_LIMIT)),
+        )
         .routes(limited(LimitClass::Report, routes!(people::post_appeal)))
         .routes(limited(LimitClass::Staff, routes!(staff::list_cases)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case)))

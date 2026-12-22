@@ -192,7 +192,10 @@ pub(crate) async fn own_reports(
                     verdict: Verdict::parse(outcome, row.try_get("ground")?)?,
                     automated: row.try_get("automated")?,
                     decided_at: row.try_get("decided_at")?,
-                    complaint: complaint(lodged.get(case_id).cloned()),
+                    complaint: match reporter {
+                        Person::Account(_) => complaint(lodged.get(case_id).cloned()),
+                        Person::Code(_) => Complaint::ByContact,
+                    },
                     reversed_at: reversed.get(case_id).copied(),
                     replaced_by: replaced.get(case_id).copied(),
                 }),

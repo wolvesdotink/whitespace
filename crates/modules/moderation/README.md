@@ -18,8 +18,8 @@ It depends on no other module crate and reads no other module's tables. It reach
 | Route | Signed | Does | Answers |
 |---|---|---|---|
 | `POST /moderation/reports` | by an account | Reports a post, a comment, a live story or a profile: opens its case or joins the open one | 200, 201, 400, 401, 404, 410, 422 |
-| `POST /moderation/open-reports` | no | The same report without an account; the answer gives the code that stands for the reporter | 200, 201, 400, 404, 422 |
-| `POST /moderation/open-reports/state` | no | The report a code stands for, with the decision of its case | 200, 400, 404 |
+| `POST /moderation/open-reports` | no | The same report without an account; the answer gives the code that stands for the reporter | 200, 201, 400, 404, 413, 422 |
+| `POST /moderation/open-reports/state` | no | The report a code stands for, with the decision of its case | 200, 400, 404, 413 |
 | `POST /moderation/appeals` | by an account | Appeals a held or rephrase comment: opens an appeal case | 200, 201, 400, 401, 404, 410 |
 | `GET /moderation/cases` | by staff with `moderate` | The open cases, 50 a page | 200, 400, 401, 403 |
 | `GET /moderation/cases/{case_id}` | by staff with `moderate` | One case with its reports and its decision; writes `case_read` to the staff log | 200, 400, 401, 403, 404 |
@@ -168,7 +168,7 @@ Every other decision is refused with 404 `decision_not_found`: an id that does n
 
 ### What the people read
 
-The statements and the reporter's reports say in `complaint` where the reader's own complaint stands: `possible`, `lodged`, `decided` with the moderator's reasons, as article 20(5) asks, or `not_available` for an appeal's decision. The author's statement never shows a reporter's complaint, nor a reporter's entry another person's.
+The statements and the reporter's reports say in `complaint` where the reader's own complaint stands: `possible`, `lodged`, `decided` with the moderator's reasons, as article 20(5) asks, `by_contact` for a report without an account, or `not_available` for an appeal's decision. The author's statement never shows a reporter's complaint, nor a reporter's entry another person's.
 
 Both reads carry `reversed_at`, when a complaint reversed the decision, or null while it stands. When the reversed decision was one of no action, every reporter of its case also reads `replaced_by`, the removal that holds in its place: the ground, when, and `reversed_at` when the author's complaint reversed it in turn. It never names the removal's case, its reasons or the complaint.
 
@@ -199,7 +199,7 @@ The owner may change any of them.
 - **The code follows from a secret the client draws, `request_id`.** A repeat after a lost answer then gets the same report and the same code, though the hub stores neither. Rejected: a code the hub draws, which it could not give again, so that the person would hold a report and no code. The cost: a client with a weak random source gets a weak code.
 - **The code comes from the hub's answer, never from the client.** Whoever holds one knows that the hub took the report. Rejected: `request_id` as the code, which a client could show before any answer.
 - **No limit for all reports without an account together.** Each client address has the budget an account has, and reports of one content join one case. Rejected: a number an hour for the whole hub, with which a few networks could close to everyone a way to report that the law asks for. The cost: many addresses at once can still fill the queue, whose `illegal` reports come first whoever sent them.
-- **A reporter without an account complains by the operator's contact page.** Rejected for now: a route that takes a complaint with the code. Their `complaint` stays `possible`.
+- **A reporter without an account complains by the operator's contact page.** Rejected for now: a route that takes a complaint with the code. Their `complaint` is `by_contact`, which says so. Rejected: `possible`, whose route takes no such report.
 - **Categories.** `violence_or_threat`, `harassment`, `hate`, `sexual_content`, `child_sexual_abuse`, `self_harm`, `fraud`, `intellectual_property`, `privacy`, `spam`, `other`: a proposal. Rejected: a free text category, which no transparency number can count.
 - **A deleted reporter's notice stays.** The name and email address of an `illegal` report stay with the case after the reporter's account is deleted, because the notice must remain usable: the decision and a complaint rest on it. Rejected: deleting them with the account, which would leave a notice of illegal content that no longer meets article 16(2). How long a closed case keeps them needs the owner's and a lawyer's word.
 - **A case outlives its author, without the account id.** `author` is null once the account is deleted. Rejected: deleting the case, after which the platform could not show what it decided; and clearing the content id too, which would leave a decision about nothing.

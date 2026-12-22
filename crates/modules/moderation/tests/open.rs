@@ -3,7 +3,7 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{Site, account, guideline, illegal, possible, post, removal};
+use common::{Site, account, guideline, illegal, post, removal};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -60,7 +60,7 @@ async fn a_report_without_an_account_is_read_with_its_code_alone(pool: PgPool) {
 
     let (_, decided) = site.decide(&case_id, "staff moderate", &removal()).await;
     entry["decision"] = json!({"decided_at": decided["decided_at"], "outcome": "removed",
-                               "ground": "illegal", "automated": false, "complaint": possible(),
+                               "ground": "illegal", "automated": false, "complaint": {"state": "by_contact"},
                                "reversed_at": null, "replaced_by": null});
     assert_eq!(open(&site, "/state", &code).await.1, state(&entry));
 
@@ -122,6 +122,21 @@ async fn what_an_open_route_refuses(pool: PgPool) {
     ] {
         let (got, answer) = open(&site, path, &body).await;
         assert_eq!((got.as_u16(), &answer["code"]), (status, &json!(code)));
+    }
+    // Every character as two escapes is the longest way to write a report.
+    let mut longest = asked(illegal(published), 1);
+    longest["explanation"] = json!("\u{1f98a}".repeat(2000));
+    longest["name"] = json!("\u{1f98a}".repeat(200));
+    longest["email"] = json!(format!("{}@a", "\u{1f98a}".repeat(252)));
+    let longest = longest.to_string().replace('\u{1f98a}', "\\ud83e\\udd8a");
+    for (path, body, status) in [
+        ("", longest, 201),
+        ("", " ".repeat(33_000), 413),
+        ("/state", " ".repeat(300), 413),
+    ] {
+        let path = format!("/moderation/open-reports{path}");
+        let (got, _) = site.send("POST", &path, "", body.into_bytes()).await;
+        assert_eq!(got.as_u16(), status);
     }
     let signed = asked(guideline(published), 1);
     let (status, _) = site.report(account(10), &signed).await;

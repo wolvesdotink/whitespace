@@ -17,11 +17,11 @@ pub const EXPLANATION_MAX_CHARS: usize = 2000;
 
 /// The most characters of a reporter's name: room for any personal name,
 /// and a bound on what a report stores.
-const NAME_MAX_CHARS: usize = 200;
+pub(super) const NAME_MAX_CHARS: usize = 200;
 
 /// The most characters of an email address: the longest path of RFC 5321,
 /// section 4.5.3.1.3.
-const EMAIL_MAX_CHARS: usize = 254;
+pub(super) const EMAIL_MAX_CHARS: usize = 254;
 
 /// The most characters of the law a removal names: room for a provision
 /// with the name of its act, and a bound on what a decision stores.
