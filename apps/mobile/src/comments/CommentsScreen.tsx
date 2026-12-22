@@ -1,6 +1,6 @@
 import { Notice, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useFocusEffect } from "expo-router";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
@@ -21,7 +21,13 @@ import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/account
 import { PagedList } from "../state/pagedList";
 import { CommentAction } from "./CommentAction";
 import { CommentWriter, useCommentMode } from "./CommentWriter";
-import { canAppeal, OwnComments, type OwnCommentsState, useOwnComments } from "./OwnComments";
+import {
+  canAppeal,
+  canReplace,
+  OwnComments,
+  type OwnCommentsState,
+  useOwnComments,
+} from "./OwnComments";
 
 /**
  * An entry of the list: a comment that verified, with its writer's line, or
@@ -57,14 +63,22 @@ export function commentList(
   api: AccountApi,
   read: (cursor: string | null) => Promise<Outcome<CommentsPage | null>>,
 ) {
-  return new PagedList<Entry, CommentsMeta>(async (cursor) => {
+  const list = new PagedList<Entry, CommentsMeta>(async (cursor) => {
     const answer = await read(cursor);
     if (!answer.ok) return answer;
     if (answer.value === null) return { ok: false, problem: { kind: "post_gone" } };
     const { comments, failed, nextCursor, closed } = answer.value;
+    // A next page names a writer the list already shows without a request.
+    const known = new Map<string, Byline>();
+    if (cursor !== null) {
+      for (const entry of list.getSnapshot().items) {
+        if (entry.kind === "comment") known.set(entry.comment.writer, entry.byline);
+      }
+    }
     const bylines = await bylinesOf(
       api,
       comments.map((comment) => comment.writer),
+      known,
     );
     const items = comments.map(
       (comment): Entry => ({
@@ -83,77 +97,74 @@ export function commentList(
       },
     };
   });
+  return list;
 }
 
+/** What a list offers for one comment, given its writer's name. */
+type RowAction = (comment: PostComment, writer: string) => ReactNode;
+
 /**
- * The rows of a list of comments: each with its writer's line, its date,
- * what `action` offers for it, given the writer's name, and its text. The
- * first mark of comments that did not verify is a row with the notice, so
- * a page whose comments all failed is no empty list and still offers the
- * next page.
+ * One comment: its writer's line, its date, what `action` offers for it,
+ * and its text. Drawn again only when its entry or `action` changes.
  */
-export function useCommentRows(
-  entries: readonly Entry[],
-  action: (comment: PostComment, writer: string) => ReactNode,
-) {
+const CommentRow = memo(function CommentRow({
+  comment,
+  byline,
+  action,
+}: {
+  comment: PostComment;
+  byline: Byline;
+  action: RowAction;
+}) {
   const intl = useIntl();
   const theme = useTheme();
   const linkTo = useLinkTo();
-  const firstFailed = entries.find((entry) => entry.kind === "failed");
-  return useMemo(
-    () =>
-      entries.flatMap((entry) => {
-        if (entry.kind === "failed") {
-          return entry === firstFailed
-            ? [
-                {
-                  id: entry.id,
-                  kind: "row" as const,
-                  row: (
-                    <Notice
-                      testID="comments-failed"
-                      text={intl.formatMessage({ id: "comments.failed" })}
-                    />
-                  ),
-                },
-              ]
-            : [];
-        }
-        const byline = bylineOf(entry.byline, intl, (handle) =>
-          linkTo(pageHref(handle, entry.comment.writer)),
-        );
-        return [
-          {
-            id: entry.id,
-            kind: "row" as const,
-            row: (
-              <Panel gap="sm">
-                <BylineView byline={byline} />
-                <View
-                  style={{
-                    flexDirection: "row",
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                    gap: theme.space.sm,
-                  }}
-                >
-                  <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
-                    <Text variant="caption" tone="muted">
-                      {intl.formatDate(new Date(entry.comment.receivedAt * 1000), {
-                        dateStyle: "medium",
-                      })}
-                    </Text>
-                  </View>
-                  {action(entry.comment, byline.name)}
-                </View>
-                <Text variant="body">{entry.comment.text}</Text>
-              </Panel>
-            ),
-          },
-        ];
-      }),
-    [entries, firstFailed, intl, linkTo, theme, action],
+  const line = bylineOf(byline, intl, (handle) => linkTo(pageHref(handle, comment.writer)));
+  return (
+    <Panel gap="sm">
+      <BylineView byline={line} />
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: theme.space.sm,
+        }}
+      >
+        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
+          <Text variant="caption" tone="muted">
+            {intl.formatDate(new Date(comment.receivedAt * 1000), { dateStyle: "medium" })}
+          </Text>
+        </View>
+        {action(comment, line.name)}
+      </View>
+      <Text variant="body">{comment.text}</Text>
+    </Panel>
   );
+});
+
+/**
+ * The rows of a list of comments. The first mark of comments that did not
+ * verify is a row with the notice, so a page whose comments all failed is
+ * no empty list and still offers the next page.
+ */
+export function useCommentRows(entries: readonly Entry[], action: RowAction) {
+  const intl = useIntl();
+  return useMemo(() => {
+    const firstFailed = entries.find((entry) => entry.kind === "failed");
+    return entries
+      .filter((entry) => entry.kind === "comment" || entry === firstFailed)
+      .map((entry) => ({
+        id: entry.id,
+        kind: "row" as const,
+        row:
+          entry.kind === "comment" ? (
+            <CommentRow comment={entry.comment} byline={entry.byline} action={action} />
+          ) : (
+            <Notice testID="comments-failed" text={intl.formatMessage({ id: "comments.failed" })} />
+          ),
+      }));
+  }, [entries, intl, action]);
 }
 
 /**
@@ -236,20 +247,21 @@ export function CommentsScreen({
     }
   }, [sendProblem, list]);
 
-  const { remove, mark, tryReload } = own;
+  const { remove, mark, reload, tryReload } = own;
+  const { replacing, endReplace } = mode;
   const deleteComment = useCallback(
     async (id: string) => {
       const answer = await api.deleteComment(id);
       if (!answer.ok) return answer;
       remove(id);
       list.filter((entry) => entry.id !== id);
-      mode.endReplace(id);
+      endReplace(id);
       // The focused menu left with its comment.
       focus(start.current);
       announcer.say("commentMenu.deleted");
       return { ok: true } as const;
     },
-    [api, remove, list, announcer, mode],
+    [api, remove, list, announcer, endReplace],
   );
   const appealComment = useCallback(
     async (id: string) => {
@@ -346,29 +358,23 @@ export function CommentsScreen({
     : listStatus(snapshot, list, intl, LABELS);
   // The two lists are read apart, so the hub can publish a comment between
   // the two answers: one the published list shows is left out here.
-  const ownShown: OwnCommentsState =
-    own.state.kind === "ready"
-      ? {
-          ...own.state,
-          comments: own.state.comments.filter(
-            (comment) => !snapshot.items.some((entry) => entry.id === comment.id),
-          ),
-        }
-      : own.state;
+  const ownShown = useMemo((): OwnCommentsState => {
+    if (own.state.kind !== "ready") return own.state;
+    const published = new Set(snapshot.items.map((entry) => entry.id));
+    return {
+      ...own.state,
+      comments: own.state.comments.filter((comment) => !published.has(comment.id)),
+    };
+  }, [own.state, snapshot.items]);
   // Replacing ends when its comment can no longer be replaced, and when
   // comments go off, which takes the field and its "Cancel" away.
   useEffect(() => {
-    if (mode.replacing === null) return;
-    if (closed) {
-      mode.endReplace(mode.replacing);
-      return;
-    }
-    if (ownShown.kind !== "ready") return;
-    const found = ownShown.comments.find((c) => c.id === mode.replacing);
-    if (found === undefined || (found.state !== "rephrase" && found.state !== "unreviewable")) {
-      mode.endReplace(mode.replacing);
-    }
-  }, [ownShown, mode, closed]);
+    if (replacing === null) return;
+    const found =
+      ownShown.kind !== "ready" ||
+      ownShown.comments.some((comment) => comment.id === replacing && canReplace(comment));
+    if (closed || !found) endReplace(replacing);
+  }, [ownShown, replacing, endReplace, closed]);
   const title = intl.formatMessage({ id: "comments.title" });
   return (
     <View style={{ flex: 1 }} testID="comments">
@@ -430,10 +436,12 @@ export function CommentsScreen({
             {!gone && !closed && <CommentWriter mode={mode} />}
             <OwnComments
               state={ownShown}
-              retry={() => void own.reload()}
+              retry={reload}
               onDelete={deleteComment}
               onAppeal={appealComment}
-              mode={mode}
+              onReplace={mode.replace}
+              replacing={replacing}
+              sending={mode.sending.kind === "sending"}
               closed={closed}
               gone={gone}
             />

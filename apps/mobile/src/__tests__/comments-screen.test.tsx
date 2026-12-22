@@ -102,6 +102,7 @@ it.each([
 
 it("shows each comment with its writer and its text, oldest first, and pages on request", async () => {
   const memory = memoryApi(world(), { pageSize: 2 });
+  memory.world.comments.get(P)?.push(comment("k4", B, "The second writer again."));
   await renderComments(memory);
   expect(await screen.findByText("The light is lovely.")).toBeOnTheScreen();
   expect(screen.getAllByTestId("byline").map((row) => within(row).getAllByText(/./)[0])).toEqual([
@@ -114,6 +115,8 @@ it("shows each comment with its writer and its text, oldest first, and pages on 
   expect(await screen.findByText("No profile here.")).toBeOnTheScreen();
   expect(screen.getByText(en["people.noProfile"])).toBeOnTheScreen();
   expect(memory.count(`GET /comments/by-post/${P}`)).toBe(2);
+  // The next page names a writer the list shows without asking for their profile again.
+  expect(memory.count(`GET /profiles/by-account/${B}`)).toBe(1);
   await fireEvent.press(
     screen.getByRole("link", {
       name: `${inSentence(RTL_NAME)}, @${inSentence("noa")}, open their page`,

@@ -1,6 +1,6 @@
 import type { MessageId } from "@whitespace/i18n";
 import { excerptOf, Notice, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { type FocusTarget, refocus } from "../components/focus";
@@ -11,7 +11,6 @@ import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { PostMenu } from "../profile/PostMenu";
 import type { AccountApi, OwnComments as Own, OwnComment } from "../session/controller";
 import type { Problem } from "../session/problems";
-import type { CommentMode } from "./CommentWriter";
 
 /** The account's own comments under a post that are not published, as the hub last listed them. */
 export type OwnCommentsState =
@@ -44,6 +43,11 @@ function commentLabel(text: string): string {
 /** Whether an own comment offers the appeal: held or sent back, and never appealed. */
 export function canAppeal(comment: OwnComment): boolean {
   return comment.appeal === null && (comment.state === "held" || comment.state === "rephrase");
+}
+
+/** Whether an own comment can be sent in other words, or again: the hub takes it in `replaces`. */
+export function canReplace(comment: OwnComment): boolean {
+  return comment.state === "rephrase" || comment.state === "unreviewable";
 }
 
 /** Whether a refusal allows another try (a transient failure, not a permanent one). */
@@ -213,29 +217,34 @@ function AppealControl({
  * the hub listed own comments that did not open on this device, a sentence
  * says so, without a number.
  */
-export function OwnComments({
+export const OwnComments = memo(function OwnComments({
   state,
   retry,
   onDelete,
   onAppeal,
-  mode,
-  closed = false,
-  gone = false,
+  onReplace,
+  replacing,
+  sending,
+  closed,
+  gone,
 }: {
   state: OwnCommentsState;
   retry: () => void;
   onDelete: (id: string) => Promise<{ ok: true } | { ok: false; problem: Problem }>;
   onAppeal: (id: string) => Promise<{ ok: true } | { ok: false; problem: Problem }>;
-  mode: CommentMode;
-  closed?: boolean;
+  onReplace: (comment: OwnComment) => void;
+  /** The id of the comment being replaced. */
+  replacing: string | null;
+  /** While a send runs, no replacing starts. */
+  sending: boolean;
+  closed: boolean;
   /** The post is gone: nothing can be written under it, whatever `closed` says. */
-  gone?: boolean;
+  gone: boolean;
 }) {
   const intl = useIntl();
   const canWrite = !closed && !gone;
   const theme = useTheme();
   const linkTo = useLinkTo();
-  const isSending = mode.sending.kind === "sending";
   switch (state.kind) {
     case "loading":
       return null;
@@ -261,11 +270,8 @@ export function OwnComments({
             />
           )}
           {state.comments.map((comment) => {
-            const isReplacing = mode.replacing === comment.id;
-            const canReplace =
-              canWrite &&
-              !isReplacing &&
-              (comment.state === "rephrase" || comment.state === "unreviewable");
+            const isReplacing = replacing === comment.id;
+            const offersReplace = canWrite && !isReplacing && canReplace(comment);
             return (
               <Panel key={comment.id} gap="sm" testID="own-comment">
                 <View
@@ -288,7 +294,7 @@ export function OwnComments({
                       {intl.formatMessage({ id: "comments.replacingMark" })}
                     </Text>
                   )}
-                  {canReplace && (
+                  {offersReplace && (
                     <PillButton
                       testID="replace-comment"
                       label={intl.formatMessage({
@@ -305,8 +311,8 @@ export function OwnComments({
                           { text: isolate(commentLabel(comment.text)) },
                         ),
                       })}
-                      disabled={isSending}
-                      onPress={() => mode.replace(comment)}
+                      disabled={sending}
+                      onPress={() => onReplace(comment)}
                     />
                   )}
                   {canAppeal(comment) && (
@@ -344,4 +350,4 @@ export function OwnComments({
         </View>
       );
   }
-}
+});
