@@ -8,8 +8,9 @@ use serde_json::Value;
 use sqlx::PgConnection;
 use tracing::warn;
 use ws_core::{
-    AccountDeleted, AccountExport, AccountStanding, AppState, CommentRemoved, Delivery, Event,
-    ExportError, ExportFuture, ExportSink, HandlerError, PostRemoved, ReportDecided, Subscription,
+    AccountDeleted, AccountExport, AccountStanding, AppState, CommentRemoved, ComplaintDecided,
+    Delivery, Event, ExportError, ExportFuture, ExportSink, HandlerError, PostRemoved,
+    ReportDecided, Subscription,
 };
 use ws_protocol::AccountId;
 
@@ -45,6 +46,13 @@ impl Notice for ReportDecided {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let account = self.accounts().into_iter().next()?;
         Some((account, Subject::ReportDecided(self.report()?)))
+    }
+}
+
+impl Notice for ComplaintDecided {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let account = self.accounts().into_iter().next()?;
+        Some((account, Subject::ComplaintDecided(self.complaint()?)))
     }
 }
 
@@ -86,6 +94,8 @@ impl<E: Notice> Event for Raw<E> {
 /// content its author had deleted makes none.
 /// `moderation.report_decided` comes once for each report of a decided
 /// case that still names its reporter.
+/// `moderation.complaint_decided` comes once per complaint whose
+/// complainant's account still stands.
 pub(crate) fn notify<E: Notice>(name: &'static str) -> Subscription {
     Subscription::new(
         name,
