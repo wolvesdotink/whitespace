@@ -241,7 +241,8 @@ async fn a_removed_page_is_its_members_alone_until_every_removal_is_reversed(poo
     assert_eq!(site.decide(&second_case, removed()).await, json!(true));
 
     // Neither other words nor a new proof show it again.
-    let words = json!({"name": "Moss North", "description": ""});
+    let old = site.own(&admin, &format!("/organisations/{org}")).await;
+    let words = json!({"name": "Moss North", "description": "", "replaces": old});
     site.set(&org, "", words).await;
     let other = json!({"website": "https://moss.example"});
     site.set(&org, "/website", other).await;

@@ -88,9 +88,10 @@ impl Site {
             .await
     }
 
-    /// `PUT /organisations/{id}` as `caller`.
+    /// `PUT /organisations/{id}` as `caller`, who read the words of [`Site::org_of`].
     pub async fn set_words(&self, caller: u8, org: &str, name: &str, about: &str) -> Reply {
-        let body = json!({"name": name, "description": about});
+        let old = json!({"name": "Acme", "description": ""});
+        let body = json!({"name": name, "description": about, "replaces": old});
         self.tell("PUT", account(caller), &format!("/{org}"), body)
             .await
     }

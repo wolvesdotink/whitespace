@@ -344,27 +344,39 @@ pub(crate) async fn get(
     read(&mut tx, caller, org).await?.ok_or_else(not_a_member)
 }
 
-/// Sets the name and the description. A verified organisation stays verified,
-/// and a page that a moderator removed stays removed.
+/// Sets the name and the description, in this order in `new` and `replaced`,
+/// unless others than `replaced` stand. A verified organisation stays
+/// verified, and a page that a moderator removed stays removed.
 pub(crate) async fn set_words(
     pool: &PgPool,
     standing: &dyn AccountStanding,
     caller: &AccountId,
     org: &[u8; 16],
-    name: &str,
-    description: &str,
+    new: (&str, &str),
+    replaced: (&str, &str),
 ) -> Result<Organisation, Failure> {
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
     lock_for_owner(&mut tx, org, caller).await?;
+    let old = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;
+    // The new words may stand already, after an answer that was lost.
+    if ![replaced, new].contains(&(&old.name, &old.description)) {
+        return Err(Failure::refuse(
+            Code::WordsChanged,
+            "The name or the description changed since the caller read them.",
+        ));
+    }
     sqlx::query("UPDATE organisations.organisations SET name = $2, description = $3 WHERE id = $1")
         .bind(&org[..])
-        .bind(name)
-        .bind(description)
+        .bind(new.0)
+        .bind(new.1)
         .execute(&mut *tx)
         .await?;
-    let changed = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;
     tx.commit().await?;
-    Ok(changed)
+    Ok(Organisation {
+        name: new.0.to_owned(),
+        description: new.1.to_owned(),
+        ..old
+    })
 }
 
 /// An owner closes the organisation, whoever else belongs to it. Succeeds for

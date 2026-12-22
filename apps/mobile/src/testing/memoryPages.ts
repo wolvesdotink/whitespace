@@ -102,10 +102,14 @@ export function memoryOrganisations(
         ? { ok: true, value: { name, description, legalNotice, website, verifiedAt } }
         : gone;
     },
-    setWords: (id, { name, description }) =>
-      write("setWords", `PUT /organisations/${id}`, id, (stored) =>
-        viewOf(id, Object.assign(stored, { name, description }), "owner"),
-      ),
+    setWords: async (id, { name, description }, replaced) => {
+      const { name: old = replaced.name } = pages.get(id) ?? {};
+      return old === replaced.name || old === name
+        ? write("setWords", `PUT /organisations/${id}`, id, (stored) =>
+            viewOf(id, Object.assign(stored, { name, description }), "owner"),
+          )
+        : { ok: false, problem: { kind: "organisation", code: "words_changed" } };
+    },
     delete: (id) =>
       write("deleteOrganisation", `DELETE /organisations/${id}`, id, () => {
         pages.delete(id);

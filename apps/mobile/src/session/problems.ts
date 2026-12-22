@@ -116,6 +116,7 @@ const PAGE_MESSAGES = {
     invalid_legal_contact: "organisations.error.legalContact",
     invalid_website: "organisations.error.website",
     legal_notice_missing: "organisations.error.noticeMissing",
+    words_changed: "organisations.error.wordsChanged",
     website_missing: "organisations.error.websiteMissing",
     website_changed: "organisations.error.websiteChanged",
     website_unreachable: "organisations.error.websiteUnreachable",

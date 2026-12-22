@@ -913,6 +913,7 @@
   "organisations.error.legalContact": "Write the contact in up to 300 characters on at most 6 lines, with no tabs or invisible characters.",
   "organisations.error.website": "Write https:// and the name of the website in small letters, such as https://example.org, with nothing after it. Write a name with letters such as ü in its form that begins with xn--.",
   "organisations.error.noticeMissing": "Set the legal notice first. Then you can have the website checked.",
+  "organisations.error.wordsChanged": "The name or the description was changed in the meantime. Look at what stands at the top of this page now. If you save again, you replace it.",
   "organisations.error.websiteMissing": "Name the website first.",
   "organisations.error.websiteChanged": "The website or the legal notice was changed in the meantime. Look at what stands here now, then try again.",
   "organisations.error.websiteUnreachable": "Whitespace could not reach the website. Check that the address is right, that the site opens over https with a valid certificate and TLS 1.3, and that it answers within seconds.",

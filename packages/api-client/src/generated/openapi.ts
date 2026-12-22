@@ -1829,7 +1829,8 @@ export interface paths {
         /**
          * Change the name and the description.
          * @description An owner replaces both, by the rules of a new organisation. A verified
-         *     one stays verified, and its page shows the new words at once.
+         *     one stays verified, and its page shows the new words at once. If neither
+         *     the words named in `replaces` nor the new ones stand, nothing changes.
          */
         put: operations["set_words"];
         post?: never;
@@ -6276,6 +6277,13 @@ export interface components {
              */
             received_at: number;
         };
+        /** @description The name and the description as the caller last read them. */
+        ReplacedWords: {
+            /** @description The description. */
+            description: string;
+            /** @description The name. */
+            name: string;
+        };
         /** @description The removal that holds in place of a reversed decision of no action. */
         ReplacingRemoval: {
             /**
@@ -6899,6 +6907,8 @@ export interface components {
             description: string;
             /** @description The new name, by the rules of a new organisation. */
             name: string;
+            /** @description The words that the new ones replace. */
+            replaces: components["schemas"]["ReplacedWords"];
         };
     };
     responses: never;
@@ -12598,6 +12608,15 @@ export interface operations {
             };
             /** @description `not_found`. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `words_changed`. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

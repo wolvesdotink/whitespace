@@ -913,6 +913,7 @@
   "organisations.error.legalContact": "Schreib den Kontakt mit höchstens 300 Zeichen auf höchstens 6 Zeilen, ohne Tabulatoren oder unsichtbare Zeichen.",
   "organisations.error.website": "Schreib https:// und den Namen der Website in Kleinbuchstaben, etwa https://example.org, und nichts dahinter. Schreib einen Namen mit Buchstaben wie ü in der Form, die mit xn-- beginnt.",
   "organisations.error.noticeMissing": "Leg zuerst das Impressum an. Dann kannst du die Website prüfen lassen.",
+  "organisations.error.wordsChanged": "Der Name oder die Beschreibung wurde inzwischen geändert. Sieh dir an, was jetzt oben auf dieser Seite steht. Wenn du noch einmal speicherst, ersetzt du es.",
   "organisations.error.websiteMissing": "Gib zuerst die Website an.",
   "organisations.error.websiteChanged": "Die Website oder das Impressum wurde inzwischen geändert. Sieh dir an, was jetzt hier steht, und versuche es dann noch einmal.",
   "organisations.error.websiteUnreachable": "Whitespace konnte die Website nicht erreichen. Prüfe, ob die Adresse stimmt, ob sich die Seite über https mit gültigem Zertifikat und TLS 1.3 öffnet und ob sie in wenigen Sekunden antwortet.",

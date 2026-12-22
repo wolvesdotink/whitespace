@@ -758,6 +758,7 @@ export const organisationProblemCodes = [
   "invalid_legal_contact",
   "invalid_website",
   "legal_notice_missing",
+  "words_changed",
   "website_missing",
   "website_changed",
   "website_unreachable",
