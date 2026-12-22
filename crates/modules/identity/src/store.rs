@@ -978,15 +978,21 @@ pub(crate) async fn recorded_root_key(
 /// [`recorded_root_key`], with the account row locked shared, as
 /// [`lock_standing`] does, so a root key change and the deletion of the
 /// account wait until the caller's transaction ends. A caller that waited
-/// for one of them reads what it left, in a statement after the lock.
+/// for one of them reads what it left, in a statement after the lock. An
+/// account without a row to lock has no root key here, also if it is
+/// created before that statement.
 pub(crate) async fn lock_recorded_root_key(
     conn: &mut PgConnection,
     account: &AccountId,
 ) -> Result<Option<RecordedRootKey>, Failure> {
-    sqlx::query("SELECT 1 FROM identity.accounts WHERE account = $1 FOR SHARE")
-        .bind(&account.as_bytes()[..])
-        .execute(&mut *conn)
-        .await?;
+    let locked: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM identity.accounts WHERE account = $1 FOR SHARE")
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+    if locked.is_none() {
+        return Ok(None);
+    }
     recorded_root_key(conn, account).await
 }
 
