@@ -4,6 +4,7 @@
 
 import {
   type ApiClient,
+  type ApiError,
   type components,
   createApiClient,
   type FetchFunction,
@@ -79,6 +80,8 @@ import type { Ended, GoneReason, OnboardingStep } from "./progress";
 export type OwnProfile = components["schemas"]["OwnProfileView"];
 export type ProfileInput = components["schemas"]["ProfileInput"];
 /** The account's own numbers, which only it may see. */
+/** Who can see what an account publishes: `everybody`, or people who are `signed_in`. */
+export type Readers = components["schemas"]["Readers"];
 export type OwnNumbers = components["schemas"]["CountsView"];
 
 /** A profile as anyone sees it. */
@@ -689,6 +692,10 @@ export interface AccountApi {
    * not reused yet. Those last until they are reused or the tab closes.
    * `signal` stops it.
    */
+  /** Who can see what the account publishes, as the hub holds it. Signed. */
+  readReaders(): Promise<Outcome<Readers>>;
+  /** Changes it, and answers what the hub then holds. Repeating it is safe. */
+  setReaders(readers: Readers): Promise<Outcome<Readers>>;
   /** One page of the account's usage per finished UTC day, newest first. Signed. */
   readUsage(before: string | null): Promise<Outcome<components["schemas"]["UsagePage"]>>;
   exportAccount(signal?: AbortSignal): Promise<Outcome<ExportSummary>>;
@@ -1671,8 +1678,7 @@ export class SessionController {
     if (record === null) {
       // Another tab ended the session, if this one was signed in until now.
       // Its message can come after an earlier one already led here.
-      const left =
-        ended ?? told ?? (this.#state.status === "signed_in" ? "signed_out" : undefined);
+      const left = ended ?? told ?? (this.#state.status === "signed_in" ? "signed_out" : undefined);
       this.#set({
         status: "none",
         ...(left !== undefined && { ended: left }),
@@ -2609,6 +2615,9 @@ export class SessionController {
         }
         return { ok: false, problem: problemOf(answer.error, "signed") };
       },
+      readReaders: async () => readersOf(await hub.get("/identity/readers")),
+      setReaders: async (readers) =>
+        readersOf(await hub.put("/identity/readers", { body: { readers } })),
       readUsage: async (before) => {
         const answer = await hub.get("/costs/usage", {
           ...(before !== null && { query: { before } }),
@@ -3142,6 +3151,16 @@ function isEnrolment(input: string): boolean {
 
 function isNamed(error: unknown, name: string): boolean {
   return error instanceof Error && error.name === name;
+}
+
+function readersOf(
+  answer:
+    | { readonly ok: true; readonly data: components["schemas"]["ReadersSetting"] }
+    | { readonly ok: false; readonly error: ApiError },
+): Outcome<Readers> {
+  return answer.ok
+    ? { ok: true, value: answer.data.readers }
+    : { ok: false, problem: problemOf(answer.error, "signed") };
 }
 
 function isWrongHub(error: unknown): boolean {

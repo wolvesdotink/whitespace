@@ -405,6 +405,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "exportData.title" }) }}
         />
         <Stack.Screen
+          name="who-can-see"
+          options={{ title: intl.formatMessage({ id: "readers.title" }) }}
+        />
+        <Stack.Screen
           name="decisions"
           options={{ title: intl.formatMessage({ id: "statements.title" }) }}
         />
