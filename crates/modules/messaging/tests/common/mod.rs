@@ -96,14 +96,16 @@ impl AccountStanding for Others {
 }
 
 impl BlockCheck for Others {
-    fn blocked_between<'a>(
+    fn blocked_among<'a>(
         &'a self,
         _: &'a mut PgConnection,
-        a: &'a AccountId,
-        b: &'a AccountId,
-    ) -> LookupFuture<'a, bool> {
+        account: &'a AccountId,
+        others: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
         let blocks = &self.world().blocks;
-        answer(blocks.contains(&(*a, *b)) || blocks.contains(&(*b, *a)))
+        let blocked =
+            |b: &&AccountId| blocks.contains(&(*account, **b)) || blocks.contains(&(**b, *account));
+        answer(others.iter().filter(blocked).copied().collect())
     }
 }
 
