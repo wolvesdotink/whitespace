@@ -237,6 +237,13 @@ fn check(
             now,
         )
         .map_err(Failure::protocol)?;
+    // Step 2: the manifest's freshness at P.
+    if let Some(ref m) = manifest {
+        m.contents().check_publishable(published_at).map_err(|_| {
+            Failure::refuse(Code::Expired, "The manifest is too old for this story.")
+        })?;
+    }
+    // Step 3: the story's publish rule.
     story
         .contents()
         .check_publishable()
@@ -310,17 +317,17 @@ fn signers(signer: KeyId, receipt: Option<&ManifestReceipt>) -> Vec<KeyId> {
 /// `manifest_records` and checks that it belongs to the caller, has an
 /// expiry time, and is fresh enough.
 ///
-/// A retry is checked with the P it was published at, and refused with
-/// `expired` once the story has ended. A deleted story id is refused with
-/// `story_deleted` after the checks. A transaction that refuses commits
-/// anyway, having written nothing of its own, so the hub clock reading it
-/// acted on is stored.
+/// A retry does not recheck the manifest: it checks the signer's
+/// standing at the stored P, the account and the signature, and answers
+/// from the row. A deleted story id is refused with `story_deleted`, a
+/// live one answered with its record, an ended one with `expired`. Every
+/// refusal commits the transaction so the hub clock reading is stored.
 pub(crate) async fn publish(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     media_key: &dyn HubRecordSigner,
-    manifest_records: Option<&dyn ManifestRecords>,
+    manifest_records: &dyn ManifestRecords,
     account: AccountId,
     signed: &SignedStory,
 ) -> Result<Outcome, Failure> {
@@ -330,16 +337,67 @@ pub(crate) async fn publish(
     lock_story(&mut tx, &story_id).await?;
     hub.check_configuration(&mut tx).await?;
 
-    // For an image story, lock and read the manifest before the keys.
-    // A missing or deleted manifest is handed to verify_for_publication
-    // as Missing, so the signature is checked before manifest_mismatch.
+    // Read the earlier row before the manifest so a retry skips it.
+    let earlier: Option<(bool, i64, Option<Vec<u8>>)> = sqlx::query_as(
+        "SELECT deleted, published_at, record FROM stories.stories WHERE story_id = $1",
+    )
+    .bind(&story_id.to_bytes()[..])
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    if let Some((deleted, stored_at, record)) = earlier {
+        // A retry: check the signer's standing at the stored P, the
+        // account and the signature, and answer from the row. The
+        // manifest is not rechecked.
+        let published_at = time_from_db(stored_at)?;
+        let signer = signed.signer_key_id();
+        let standing = directory
+            .lock_device_key(&mut tx, &signer)
+            .await?
+            .filter(|_| {
+                hub.certified_hub_keys(std::slice::from_ref(&signer))
+                    .is_empty()
+            });
+        let now = directory.hub_clock(&mut tx).await?;
+        // For an image story the manifest is Missing: verify_for_publication
+        // checks the signature before returning manifest_mismatch, which the
+        // retry path treats as success.
+        let media = match manifest_id {
+            Some(id) => StoryMedia::Missing(id),
+            None => StoryMedia::None,
+        };
+        let outcome = match check(
+            signed,
+            standing.as_ref(),
+            &media,
+            account,
+            published_at,
+            now,
+        ) {
+            Err(Failure::Refused {
+                code: Code::ManifestMismatch,
+                ..
+            })
+            | Ok(_) => {
+                if deleted {
+                    Err(Failure::refuse(
+                        Code::StoryDeleted,
+                        "This story was deleted, and its id is never published again.",
+                    ))
+                } else {
+                    existing(hub, record, published_at, now).map(Outcome::Existing)
+                }
+            }
+            Err(failure) => Err(failure),
+        };
+        tx.commit().await?;
+        return outcome;
+    }
+
+    // New publication: lock and read the manifest, then all checks.
     let receipt = match manifest_id {
         None => None,
-        Some(id) => {
-            let records =
-                manifest_records.ok_or(Failure::Internal("the app has no manifest records"))?;
-            records.lock_manifest(&mut tx, &id).await?
-        }
+        Some(id) => manifest_records.lock_manifest(&mut tx, &id).await?,
     };
     let media = match (manifest_id, &receipt) {
         (None, _) => StoryMedia::None,
@@ -380,7 +438,6 @@ pub(crate) async fn publish(
             .and_then(|(_, s)| s.clone())
     };
     let standing = standing_of(&signer);
-    // Fill the manifest's signing key standing into media.
     let media = match media {
         StoryMedia::Image {
             receipt,
@@ -398,94 +455,63 @@ pub(crate) async fn publish(
 
     let now = directory.hub_clock(&mut tx).await?;
 
-    let earlier: Option<(bool, i64, Option<Vec<u8>>)> = sqlx::query_as(
-        "SELECT deleted, published_at, record FROM stories.stories WHERE story_id = $1",
-    )
-    .bind(&story_id.to_bytes()[..])
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    let published_at = match &earlier {
-        Some((_, at, _)) => time_from_db(*at)?,
-        None => now,
-    };
-
-    // All checks run inside the outcome, so the commit that stores the
-    // hub clock reading always runs. A retry skips the manifest checks.
-    let outcome = match (
-        check(
-            signed,
-            standing.as_ref(),
-            &media,
-            account,
-            published_at,
-            now,
-        ),
-        &earlier,
-    ) {
-        (Err(failure), _) => Err(failure),
-        // The manifest's freshness: P < created_at + 300, P < expires_at.
-        (Ok(checked), _)
-            if checked
-                .manifest
-                .as_ref()
-                .is_some_and(|m| m.contents().check_publishable(published_at).is_err())
-                && earlier.is_none() =>
-        {
-            Err(Failure::refuse(
-                Code::Expired,
-                "The manifest is too old for this story.",
-            ))
-        }
-        (Ok(checked), None) => {
-            // For an image story, check the frame and unused media.
-            if let (Some(verified_manifest), Some(image)) = (&checked.manifest, &checked.image) {
-                let records =
-                    manifest_records.ok_or(Failure::Internal("the app has no manifest records"))?;
+    // All checks run inside the outcome so the commit that stores the
+    // hub clock reading always runs.
+    let outcome = match check(signed, standing.as_ref(), &media, account, now, now) {
+        Err(failure) => Err(failure),
+        Ok(checked) => {
+            // Step 4: the frame, the aspect ratio and unused media.
+            let image_ok = if let (Some(verified_manifest), Some(image)) =
+                (&checked.manifest, &checked.image)
+            {
                 let mid =
                     manifest_id.ok_or(Failure::Internal("image story without manifest id"))?;
-                let object_hints = records
+                let object_hints = manifest_records
                     .image_hints(&mut tx, std::slice::from_ref(&mid))
                     .await?;
                 let hints: Vec<(ContentId, ImageHints)> = object_hints
                     .into_iter()
                     .map(|oh| (oh.content_id, oh.hints))
                     .collect();
-                check_image(image, verified_manifest, &hints)?;
-            }
-
-            let manifest_receipt = match &media {
-                StoryMedia::Image {
-                    manifest_id,
-                    receipt,
-                    ..
-                } => Some((*manifest_id, receipt.received_at)),
-                StoryMedia::None | StoryMedia::Missing(_) => None,
+                check_image(image, verified_manifest, &hints)
+            } else {
+                Ok(())
             };
-            let record = sign(media_key, story_id, account, manifest_receipt, now)?;
-            let manifest_id_bytes: Option<Vec<u8>> = manifest_id.map(|id| id.to_bytes().to_vec());
-            sqlx::query(
-                "INSERT INTO stories.stories
-                     (story_id, account, published_at, envelope, signer_key_id, record, manifest_id)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
-            )
-            .bind(&story_id.to_bytes()[..])
-            .bind(&account.as_bytes()[..])
-            .bind(time_to_db(now)?)
-            .bind(signed.as_bytes())
-            .bind(&signer.as_bytes()[..])
-            .bind(&record)
-            .bind(manifest_id_bytes.as_deref())
-            .execute(&mut *tx)
-            .await?;
-            Ok(Outcome::Published(record))
-        }
-        (Ok(_), Some((true, _, _))) => Err(Failure::refuse(
-            Code::StoryDeleted,
-            "This story was deleted, and its id is never published again.",
-        )),
-        (Ok(_), Some((false, _, record))) => {
-            existing(hub, record.clone(), published_at, now).map(Outcome::Existing)
+            match image_ok {
+                Err(failure) => Err(failure),
+                Ok(()) => {
+                    let manifest_receipt = match &media {
+                        StoryMedia::Image {
+                            manifest_id,
+                            receipt,
+                            ..
+                        } => Some((*manifest_id, receipt.received_at)),
+                        StoryMedia::None | StoryMedia::Missing(_) => None,
+                    };
+                    match sign(media_key, story_id, account, manifest_receipt, now) {
+                        Err(failure) => Err(failure),
+                        Ok(record) => {
+                            let manifest_id_bytes: Option<Vec<u8>> =
+                                manifest_id.map(|id| id.to_bytes().to_vec());
+                            sqlx::query(
+                                "INSERT INTO stories.stories
+                                     (story_id, account, published_at, envelope, signer_key_id, record, manifest_id)
+                                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                            )
+                            .bind(&story_id.to_bytes()[..])
+                            .bind(&account.as_bytes()[..])
+                            .bind(time_to_db(now)?)
+                            .bind(signed.as_bytes())
+                            .bind(&signer.as_bytes()[..])
+                            .bind(&record)
+                            .bind(manifest_id_bytes.as_deref())
+                            .execute(&mut *tx)
+                            .await?;
+                            Ok(Outcome::Published(record))
+                        }
+                    }
+                }
+            }
         }
     };
     tx.commit().await?;
@@ -742,13 +768,13 @@ pub(crate) async fn live(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
-    manifest_records: Option<&dyn ManifestRecords>,
+    manifest_records: &dyn ManifestRecords,
     account: AccountId,
 ) -> Result<Vec<Served>, Failure> {
     let mut tx = begin_snapshot(pool).await?;
     let now = directory.peek_hub_clock(&mut tx).await?;
     let stories = unended(&mut tx, &[account], now, MAX_LIVE_STORIES).await?;
-    let stories = servable(&mut tx, directory, hub, manifest_records, stories).await?;
+    let stories = servable(&mut tx, directory, hub, Some(manifest_records), stories).await?;
     let ids: Vec<Vec<u8>> = stories
         .iter()
         .map(|s| s.story_id.to_bytes().to_vec())
@@ -769,13 +795,11 @@ pub(crate) async fn live(
     manifest_ids.sort_unstable();
     manifest_ids.dedup();
 
-    let (hints, delisted) = if manifest_ids.is_empty() || manifest_records.is_none() {
+    let (hints, delisted) = if manifest_ids.is_empty() {
         (Vec::new(), Vec::new())
     } else {
-        let records =
-            manifest_records.ok_or(Failure::Internal("the app has no manifest records"))?;
-        let all_hints = records.image_hints(&mut tx, &manifest_ids).await?;
-        let all_delisted = records.delisted(&mut tx, &manifest_ids).await?;
+        let all_hints = manifest_records.image_hints(&mut tx, &manifest_ids).await?;
+        let all_delisted = manifest_records.delisted(&mut tx, &manifest_ids).await?;
         (all_hints, all_delisted)
     };
 
@@ -856,7 +880,7 @@ pub(crate) async fn following(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
-    manifest_records: Option<&dyn ManifestRecords>,
+    manifest_records: &dyn ManifestRecords,
     graph: &dyn FollowGraph,
     standing: &dyn AccountStanding,
     reader: &AccountId,
@@ -874,7 +898,14 @@ pub(crate) async fn following(
     let follows = graph.following(&mut tx, reader).await?;
     let now = directory.peek_hub_clock(&mut tx).await?;
     let newest = unended(&mut tx, &follows, now, 1).await?;
-    let mut found = servable(&mut tx, directory, hub, manifest_records, newest.clone()).await?;
+    let mut found = servable(
+        &mut tx,
+        directory,
+        hub,
+        Some(manifest_records),
+        newest.clone(),
+    )
+    .await?;
     let mut shown: HashSet<AccountId> = found.iter().map(|s| s.account).collect();
     // An account whose newest story is withheld may have an older one that
     // [`live`] serves: read those accounts as it reads them.
@@ -885,7 +916,7 @@ pub(crate) async fn following(
         .collect();
     if !withheld.is_empty() {
         let older = unended(&mut tx, &withheld, now, MAX_LIVE_STORIES).await?;
-        for story in servable(&mut tx, directory, hub, manifest_records, older).await? {
+        for story in servable(&mut tx, directory, hub, Some(manifest_records), older).await? {
             if shown.insert(story.account) {
                 found.push(story);
             }
@@ -913,16 +944,20 @@ pub(crate) fn may_serve(
     })
 }
 
-/// Whether a live story that is not deleted names `manifest_id`. Locks
-/// nothing, see [`ws_core::ManifestUsers`] for why that suffices.
+/// Whether a live story that is not deleted and not ended by `ended_at`
+/// names `manifest_id`. Locks nothing, see [`ws_core::ManifestUsers`]
+/// for why that suffices.
 pub(crate) async fn names_manifest(
     conn: &mut PgConnection,
     manifest_id: &ContentId,
+    ended_at: i64,
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM stories.stories WHERE manifest_id = $1 AND NOT deleted)",
+        "SELECT EXISTS (SELECT 1 FROM stories.stories \
+         WHERE manifest_id = $1 AND NOT deleted AND published_at > $2)",
     )
     .bind(&manifest_id.to_bytes()[..])
+    .bind(ended_at)
     .fetch_one(&mut *conn)
     .await
 }

@@ -55,8 +55,6 @@ ws-ffi.workspace = true
 # serves in tests/media.rs.
 ws-imaging.workspace = true
 ws-profiles.workspace = true
-# The removal of ended stories, run as the worker runs it, in
-# tests/stories.rs. The ChainedManifestUsers is wired in lib.rs.
 
 [lints]
 workspace = true

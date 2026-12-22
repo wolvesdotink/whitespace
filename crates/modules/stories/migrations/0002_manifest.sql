@@ -7,3 +7,6 @@ ALTER TABLE stories.stories ADD COLUMN manifest_id bytea CHECK (
     manifest_id IS NULL OR octet_length(manifest_id) = 33
 );
 ALTER TABLE stories.stories ADD CHECK (NOT deleted OR manifest_id IS NULL);
+
+-- The media module's question before it deletes a manifest.
+CREATE INDEX stories_by_manifest ON stories.stories (manifest_id) WHERE manifest_id IS NOT NULL;

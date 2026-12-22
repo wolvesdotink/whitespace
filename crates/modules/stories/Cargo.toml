@@ -1,6 +1,6 @@
 [package]
 name = "ws-stories"
-description = "The stories module of Whitespace: publishing signed text stories, serving them for 24 hours, and deleting them."
+description = "The stories module of Whitespace: publishing signed text and image stories, serving them for 24 hours, and deleting them."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

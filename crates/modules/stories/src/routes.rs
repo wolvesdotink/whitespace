@@ -268,8 +268,8 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
     wired(state.record_signer(), "the app has no signer of records")
 }
 
-fn manifest_records(state: &AppState) -> Option<&dyn ManifestRecords> {
-    state.manifest_records()
+fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
+    wired(state.manifest_records(), "the app has no manifest records")
 }
 
 /// Publish a story.
@@ -393,7 +393,7 @@ async fn put_story(
         directory(&state)?,
         hub(&state)?,
         media_key(&state)?,
-        manifest_records(&state),
+        manifest_records(&state)?,
         signed.caller().account(),
         &story,
     )
@@ -585,14 +585,13 @@ async fn account_stories(
 ) -> Result<Json<StoryPage>, Failure> {
     let account = path_account(account)?;
     nothing_else(query.0.is_some_and(|q| !q.is_empty()), &[])?;
-    let records =
-        manifest_records(&state).ok_or(Failure::Internal("the app has no manifest records"))?;
+    let records = manifest_records(&state)?;
     for _ in 0..READ_ATTEMPTS {
         let stories = store::live(
             state.pool(),
             directory(&state)?,
             hub(&state)?,
-            Some(records),
+            records,
             account,
         )
         .await?;
@@ -697,7 +696,7 @@ async fn following_stories(
         state.pool(),
         directory(&state)?,
         hub(&state)?,
-        manifest_records(&state),
+        manifest_records(&state)?,
         graph(&state)?,
         standing(&state)?,
         &signed.caller().account(),

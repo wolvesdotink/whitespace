@@ -313,6 +313,9 @@ impl Setup {
             .with_manifest_records(ws_media::MediaRecords)
             .with_manifest_users(ws_stories::ChainedManifestUsers::new(
                 ws_posts::PostsManifests,
+                ws_stories::StoriesManifests::new(ws_identity::IdentityDirectory::with_clock(
+                    clock.clone(),
+                )),
             ))
             .with_published_posts(ws_posts::PostsRecords)
             .with_published_comments(ws_comments::CommentRecords)
