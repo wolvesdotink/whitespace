@@ -273,7 +273,6 @@ struct Story<'a> {
     later: Vec<(WebhookEventId, Seen)>,
     /// What the hub has applied.
     seen: Vec<Seen>,
-    reverse: Vec<TransferId>,
     /// What the hub first wanted staff to see.
     staff: Option<&'static str>,
     refunds: Vec<RefundId>,
@@ -318,7 +317,6 @@ impl<'a> Story<'a> {
             unseen: Vec::new(),
             later: Vec::new(),
             seen: Vec::new(),
-            reverse: Vec::new(),
             staff: None,
             refunds: Vec::new(),
             disputes: Vec::new(),
@@ -367,8 +365,7 @@ impl<'a> Story<'a> {
             match self.site.apply(Some(&event), &seen).await {
                 Outcome::Waits => self.unseen.push((event, seen)),
                 Outcome::Repeated => panic!("{seen:?} never counted after {:?}", self.log),
-                Outcome::Applied { reverse, staff } => {
-                    self.reverse = reverse;
+                Outcome::Applied { staff } => {
                     self.staff = self.staff.or(staff);
                     let again = self.site.apply(Some(&event), &seen).await;
                     assert_eq!(again, Outcome::Repeated);
@@ -530,8 +527,12 @@ impl<'a> Story<'a> {
     }
 
     async fn reverse(&mut self) {
+        let query = "SELECT transfer_id FROM payments.transfer_intents \
+                     WHERE payment_id = $1 AND reverse_from IS NOT NULL";
+        let due = sqlx::query_scalar(query).bind(self.id);
+        let due: Vec<String> = due.fetch_all(&self.site.pool).await.unwrap();
         for transfer in self.transfers().await {
-            if transfer.reversal.is_none() && self.reverse.contains(&transfer.id) {
+            if transfer.reversal.is_none() && due.iter().any(|id| id == transfer.id.as_str()) {
                 let key = self.site.key();
                 let reversal = self.site.provider.reverse_transfer(&transfer.id, &key);
                 let refused = reversal.await.is_err();

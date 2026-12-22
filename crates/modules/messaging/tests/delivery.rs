@@ -770,6 +770,27 @@ async fn a_message_beside_a_commit_counts_before_it_or_not_at_all(pool: PgPool) 
     refused.assert_refused(403, "not_a_member");
 }
 
+/// The pool of a test has five connections, that of a hub ten.
+#[sqlx::test(migrations = false)]
+async fn a_flood_into_one_group_leaves_the_others_a_connection(pool: PgPool) {
+    let site = site(pool).await;
+    let [mut alice, mut bob] = [1, 2].map(|n| site.device(account(n)));
+    group(&site, &mut alice, 7, &mut [&mut bob]).await;
+    let [a, b, c, d] = [(); 4].map(|()| hello(&mut alice));
+    let flood = |message| send(&site, &alice, 7, message);
+    let held = hold_groups(&site).await;
+    let meanwhile = async {
+        site.lock_waiters(3).await;
+        assert_eq!(waiting(&site, &bob).await, []);
+        held.rollback().await.expect("rollback");
+    };
+    let sent = tokio::join!(flood(&a), flood(&b), flood(&c), flood(&d), meanwhile);
+    for reply in [sent.0, sent.1, sent.2, sent.3] {
+        reply.assert(StatusCode::NO_CONTENT);
+    }
+    assert_eq!(waiting(&site, &bob).await.len(), 4);
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_device_with_a_full_queue_falls_behind_and_nobody_else_hears_of_it(pool: PgPool) {
     let site = site(pool).await;
@@ -799,6 +820,9 @@ async fn a_device_with_a_full_queue_falls_behind_and_nobody_else_hears_of_it(poo
     assert_eq!(kinds(&bob).await, ["message"]);
     let behind = queue(&site, &bob).await["fell_behind"].clone();
     assert_eq!(behind, json!([hex(&[7; 32])]));
+    // He may have missed that a device was revoked.
+    let refused = say(&site, &mut bob, 7).await;
+    refused.assert_refused(409, "fell_behind");
 
     // The welcome that brings him back gets in, and so do a notice and the
     // commit that takes him out of the other group.
