@@ -115,6 +115,8 @@ export type World = {
   following: string[];
   /** Accounts that follow the own account, newest first. */
   followers: string[];
+  /** Accounts the own account blocks, newest first. */
+  blocked: string[];
   deleted: Set<string>;
   /**
    * What a download of an image answers, by content id: a read, or a
@@ -236,6 +238,7 @@ export function memoryApi(
     posts: world.posts ?? new Map(),
     following: world.following ?? [],
     followers: world.followers ?? [],
+    blocked: world.blocked ?? [],
     deleted: world.deleted ?? new Set(),
     images: world.images ?? new Map(),
     likes: world.likes ?? new Map(),
@@ -455,6 +458,33 @@ export function memoryApi(
       state.following = state.following.filter((other) => other !== account);
       if (on) state.following.unshift(account);
       return { ok: true, value: null };
+    },
+    readBlock: async (account) => {
+      requests.push(`GET /social/blocks/${account}`);
+      const answer = queued<boolean>("readBlock");
+      if (answer !== undefined) return answer;
+      return { ok: true, value: state.blocked.includes(account) };
+    },
+    setBlock: async (account, on) => {
+      requests.push(`${on ? "PUT" : "DELETE"} /social/blocks/${account}`);
+      const answer = queued<null>("setBlock");
+      if (answer !== undefined) return answer;
+      if (on) {
+        state.blocked = state.blocked.filter((other) => other !== account);
+        state.blocked.unshift(account);
+        state.following = state.following.filter((other) => other !== account);
+        state.followers = state.followers.filter((other) => other !== account);
+      } else {
+        state.blocked = state.blocked.filter((other) => other !== account);
+      }
+      return { ok: true, value: null };
+    },
+    readBlocks: async (cursor) => {
+      requests.push("GET /social/blocks");
+      const answer = queued<{ accounts: string[]; nextCursor: string | null }>("readBlocks");
+      if (answer !== undefined) return answer;
+      const { items, nextCursor } = page(state.blocked, cursor);
+      return { ok: true, value: { accounts: items, nextCursor } };
     },
     readPeople: async (list, cursor) => {
       requests.push(`GET /social/${list}`);

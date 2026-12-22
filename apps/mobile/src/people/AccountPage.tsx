@@ -1,6 +1,6 @@
 import { IconButton, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useIsFocused, useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { CommentsLink } from "../comments/CommentsLink";
@@ -19,6 +19,7 @@ import type { AccountApi, Post, PublicProfile } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
 import { StoriesLink } from "../stories/StoriesLink";
+import { BlockControl } from "./BlockControl";
 import { FollowControl } from "./FollowControl";
 import { type PageTarget, resolvePage } from "./resolvePage";
 import { pageHref } from "./routes";
@@ -172,7 +173,14 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
   const intl = useIntl();
   const theme = useTheme();
   const leave = useLeave();
-  const { followStore, images, likes } = storesFor(api);
+  const { followStore, blockStore, images, likes } = storesFor(api);
+  useEffect(() => blockStore.watch(profile.account), [blockStore, profile.account]);
+  const readBlock = useCallback(
+    () => blockStore.get(profile.account),
+    [blockStore, profile.account],
+  );
+  const blockState = useSyncExternalStore(blockStore.subscribe, readBlock, readBlock);
+  const blocked = blockState.kind === "ready" && blockState.on;
   const focused = useIsFocused();
   const start = useRef<FocusTarget>(null);
   // The page's posts live as long as the page: nothing keeps them after it closes.
@@ -269,7 +277,8 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
       />
       <BottomBar testID="account-actions">
         <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
-        <FollowControl store={followStore} account={profile.account} name={name} />
+        {!blocked && <FollowControl store={followStore} account={profile.account} name={name} />}
+        <BlockControl store={blockStore} account={profile.account} handle={profile.handle} />
       </BottomBar>
     </View>
   );

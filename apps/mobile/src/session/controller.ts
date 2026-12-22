@@ -412,6 +412,12 @@ export interface AccountApi {
   readFollow(account: string): Promise<Outcome<boolean>>;
   /** Follows `account`, or stops following it. Doing it twice changes nothing. */
   setFollow(account: string, on: boolean): Promise<Outcome<null>>;
+  /** Whether this account blocks `account`. */
+  readBlock(account: string): Promise<Outcome<boolean>>;
+  /** Blocks `account`, or lifts the block. Doing it twice changes nothing. */
+  setBlock(account: string, on: boolean): Promise<Outcome<null>>;
+  /** One page of the accounts this account blocks, newest block first. */
+  readBlocks(cursor: string | null): Promise<Outcome<AccountsPage>>;
   /** One page of one of the account's own lists. */
   readPeople(list: PeopleList, cursor: string | null): Promise<Outcome<AccountsPage>>;
   /** Removes `account` from the accounts that follow this one. */
@@ -1893,6 +1899,41 @@ export class SessionController {
         return answer.ok
           ? { ok: true, value: null }
           : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      readBlock: async (other) => {
+        if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
+        const answer = await hub.get("/social/blocks/{account}", { path: { account: other } });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const blocked: unknown = answer.data.blocked;
+        return typeof blocked === "boolean"
+          ? { ok: true, value: blocked }
+          : { ok: false, problem: { kind: "unexpected" } };
+      },
+      setBlock: async (other, on) => {
+        if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
+        const options = { path: { account: other } };
+        const answer = on
+          ? await hub.put("/social/blocks/{account}", options)
+          : await hub.delete("/social/blocks/{account}", options);
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      readBlocks: async (cursor) => {
+        const query = cursor === null ? {} : { cursor };
+        const answer = await hub.get("/social/blocks", { query });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const entries: unknown = answer.data.accounts;
+        const accounts = Array.isArray(entries)
+          ? entries.map((entry: { readonly account?: unknown } | null) => entry?.account)
+          : null;
+        if (accounts === null || !accounts.every(isAccountIdValue)) {
+          return { ok: false, problem: { kind: "unexpected" } };
+        }
+        return {
+          ok: true,
+          value: { accounts, nextCursor: answer.data.next_cursor ?? null },
+        };
       },
       readPeople: async (list, cursor) => {
         const query = cursor === null ? {} : { cursor };

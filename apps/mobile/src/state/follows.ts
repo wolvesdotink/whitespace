@@ -113,6 +113,15 @@ export class FollowStore {
     if (!this.#watchers.has(account)) this.#forget(account);
   }
 
+  /** Sets the follow to false without a request, after a block ended it. */
+  ended(account: string): void {
+    const current = this.#entries.get(account);
+    if (current?.kind === "ready" && current.on) {
+      this.#set(account, { ...current, on: false });
+      for (const listener of this.#changes) listener(account, false);
+    }
+  }
+
   #forget(account: string): void {
     const current = this.#entries.get(account);
     if (current?.kind === "ready" && current.busy) return;
