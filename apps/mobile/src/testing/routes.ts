@@ -6,7 +6,6 @@ import TabsLayout from "../app/(tabs)/_layout";
 import CreateScreen from "../app/(tabs)/create";
 import ExploreScreen from "../app/(tabs)/explore";
 import HomeScreen from "../app/(tabs)/index";
-import MessagesScreen from "../app/(tabs)/messages";
 import ProfileScreen from "../app/(tabs)/profile";
 import AccountScreen from "../app/account";
 import StoriesScreen from "../app/account-stories/[account]";
@@ -48,7 +47,6 @@ export const ROUTES = {
   "(tabs)/index": HomeScreen,
   "(tabs)/explore": ExploreScreen,
   "(tabs)/create": CreateScreen,
-  "(tabs)/messages": MessagesScreen,
   "(tabs)/profile": ProfileScreen,
   "edit-profile": EditProfileScreen,
   followers: FollowersScreen,
