@@ -42,6 +42,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .layer(DefaultBodyLimit::max(CREATE_BODY_LIMIT));
     let inv_writes = OpenApiRouter::default()
         .routes(limited(LimitClass::InvitationWrite, routes!(invite)))
+        .routes(limited(LimitClass::InvitationWrite, routes!(set_role)))
         .layer(DefaultBodyLimit::max(CREATE_BODY_LIMIT));
     let inv_actions = OpenApiRouter::default()
         .routes(limited(
@@ -51,6 +52,14 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(
             LimitClass::InvitationWrite,
             routes!(remove_invitation),
+        ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(remove_member),
+        ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(leave_organisation),
         ))
         .layer(DefaultBodyLimit::max(READ_BODY_LIMIT));
     let reads = OpenApiRouter::default()
@@ -156,6 +165,13 @@ pub struct InviteInput {
     /// The account to invite, 32 lowercase hex digits.
     pub account: String,
     /// The role: `member`, `editor`, `admin` or `owner`.
+    pub role: String,
+}
+
+/// The body of `PUT /organisations/{id}/members/{account}`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SetRoleInput {
+    /// The new role: `member`, `editor`, `admin` or `owner`.
     pub role: String,
 }
 
@@ -859,4 +875,156 @@ async fn list_org_invitations(
             .collect(),
         next_cursor: page.next,
     }))
+}
+
+/// Set a member's role.
+///
+/// An admin or owner sets the role of another member, or steps down
+/// from their own. Only an owner may change an owner or set the role
+/// to owner. Setting the role a member already has returns the
+/// membership unchanged.
+#[utoipa::path(
+    put, path = "/{id}/members/{account}", tag = "organisations",
+    params(
+        ("id" = String, Path, description = "The organisation, 32 hex digits."),
+        ("account" = String, Path, description = "The member, 32 hex digits."),
+    ),
+    request_body = SetRoleInput,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The membership after the change.", body = MemberEntry),
+        (status = 400, description = "`malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`last_owner`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`invalid_role`.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn set_role(
+    State(state): State<AppState>,
+    path: TwoPath,
+    signed: SignedRequest,
+) -> Result<Json<MemberEntry>, Failure> {
+    let (org_id, target_bytes) = path_two_ids(path)?;
+    no_query(&signed)?;
+    let input: SetRoleInput = serde_json::from_slice(signed.body())
+        .map_err(|_| malformed("The body is not a valid JSON object with role."))?;
+    let new_role = store::parse_role(&input.role).ok_or_else(|| {
+        Failure::refuse(Code::InvalidRole, "role is member, editor, admin or owner.")
+    })?;
+    let target = ws_protocol::AccountId::from_bytes(target_bytes);
+    let caller = signed.caller().account();
+    let result =
+        store::set_role(state.pool(), standing(&state)?, &caller, &org_id, &target, new_role)
+            .await?;
+    Ok(Json(MemberEntry {
+        account: text::hex(&result.account),
+        role: store::role_name(result.role).to_owned(),
+        joined_at: result.joined_at,
+    }))
+}
+
+/// Remove a member from an organisation.
+///
+/// An admin or owner removes a member whose role is not above their
+/// own. Only an owner removes an owner. A non-member caller always
+/// gets 204, so the route tells nobody whether the organisation
+/// exists.
+#[utoipa::path(
+    delete, path = "/{id}/members/{account}", tag = "organisations",
+    params(
+        ("id" = String, Path, description = "The organisation, 32 hex digits."),
+        ("account" = String, Path, description = "The member, 32 hex digits."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The member was removed."),
+        (status = 400, description = "`malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`last_owner`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn remove_member(
+    State(state): State<AppState>,
+    path: TwoPath,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let (org_id, target_bytes) = path_two_ids(path)?;
+    no_query(&signed)?;
+    let target = ws_protocol::AccountId::from_bytes(target_bytes);
+    let caller = signed.caller().account();
+    match store::remove_member(state.pool(), standing(&state)?, &caller, &org_id, &target).await? {
+        store::MemberRemoved::Done => Ok(StatusCode::NO_CONTENT),
+        store::MemberRemoved::Forbidden => Err(Failure::refuse(
+            Code::Forbidden,
+            "Only an admin or an owner may remove a member.",
+        )),
+        store::MemberRemoved::RoleAbove => Err(Failure::refuse(
+            Code::Forbidden,
+            "Only an owner may remove an owner.",
+        )),
+        store::MemberRemoved::LastOwner => Err(Failure::refuse(
+            Code::LastOwner,
+            "Make another member owner first.",
+        )),
+    }
+}
+
+/// Leave an organisation.
+///
+/// A member ends their own membership. The last owner cannot leave.
+/// Leaving when not a member answers 204.
+#[utoipa::path(
+    post, path = "/{id}/leave", tag = "organisations",
+    params(("id" = String, Path, description = "The organisation, 32 hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The caller left the organisation."),
+        (status = 400, description = "`malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`last_owner`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn leave_organisation(
+    State(state): State<AppState>,
+    org_id: OrgPath,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let org_id = path_org_id(org_id)?;
+    no_query(&signed)?;
+    let caller = signed.caller().account();
+    match store::leave_organisation(state.pool(), standing(&state)?, &caller, &org_id).await? {
+        store::Left::Done => Ok(StatusCode::NO_CONTENT),
+        store::Left::LastOwner => Err(Failure::refuse(
+            Code::LastOwner,
+            "Make another member owner first.",
+        )),
+    }
 }

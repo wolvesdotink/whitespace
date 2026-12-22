@@ -575,4 +575,49 @@ impl Site {
             .await
             .unwrap_or_else(|err| panic!("{err}"))
     }
+
+    /// `PUT /organisations/{org_id}/members/{account}` with a role body.
+    pub async fn set_role(
+        &self,
+        caller: AccountId,
+        org_id: &str,
+        target: &str,
+        role: &str,
+    ) -> Reply {
+        let body = serde_json::json!({"role": role});
+        self.call(
+            "PUT",
+            &format!("/organisations/{org_id}/members/{target}"),
+            Some(caller),
+            Body::from(serde_json::to_vec(&body).unwrap()),
+        )
+        .await
+    }
+
+    /// `DELETE /organisations/{org_id}/members/{account}`.
+    pub async fn remove_member(
+        &self,
+        caller: AccountId,
+        org_id: &str,
+        target: &str,
+    ) -> Reply {
+        self.call(
+            "DELETE",
+            &format!("/organisations/{org_id}/members/{target}"),
+            Some(caller),
+            Body::empty(),
+        )
+        .await
+    }
+
+    /// `POST /organisations/{org_id}/leave`.
+    pub async fn leave(&self, caller: AccountId, org_id: &str) -> Reply {
+        self.call(
+            "POST",
+            &format!("/organisations/{org_id}/leave"),
+            Some(caller),
+            Body::empty(),
+        )
+        .await
+    }
 }
