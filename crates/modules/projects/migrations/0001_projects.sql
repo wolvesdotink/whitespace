@@ -2,7 +2,9 @@
 --
 -- A project is 16 random bytes the hub assigns when it is created.
 -- A member has one role, stored as a small integer so that adding roles
--- needs no migration of existing rows.
+-- needs no migration of existing rows. The member_kind column tells
+-- whether a member is a person (0) or an organisation (1); only persons
+-- are written today.
 
 -- One row per project.
 CREATE TABLE projects (
@@ -26,19 +28,21 @@ CREATE TABLE creation_keys (
 CREATE INDEX creation_keys_by_project ON creation_keys (project);
 
 -- One row per membership. The role is an integer: 0 = contributor,
--- 1 = admin, 2 = owner. Today only 2 is written.
+-- 1 = admin, 2 = owner. Today only 2 is written. member_kind is 0 for
+-- a person and 1 for an organisation; only 0 is written today.
 CREATE TABLE members (
     project bytea NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
-    account bytea NOT NULL CHECK (octet_length(account) = 16),
+    member_kind smallint NOT NULL DEFAULT 0 CHECK (member_kind IN (0, 1)),
+    member bytea NOT NULL CHECK (octet_length(member) = 16),
     role smallint NOT NULL CHECK (role >= 0 AND role <= 2),
     joined_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (project, account)
+    PRIMARY KEY (project, member_kind, member)
 );
 
 -- One owner per project.
 CREATE UNIQUE INDEX one_owner_per_project ON members (project) WHERE role = 2;
 
--- The memberships of one account, for the list route: newest first,
+-- The memberships of one person, for the list route: newest first,
 -- project as tiebreaker for a strict total order.
-CREATE INDEX members_by_account
-    ON members (account, joined_at DESC, project DESC);
+CREATE INDEX members_by_person
+    ON members (member, joined_at DESC, project DESC) WHERE member_kind = 0;

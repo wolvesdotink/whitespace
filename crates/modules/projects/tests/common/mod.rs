@@ -25,6 +25,15 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Parses a 32-character hex string into 16 bytes.
+pub fn parse_hex_id(s: &str) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap();
+    }
+    out
+}
+
 /// The stand-in signature header for `account`.
 pub fn signature(account: AccountId) -> String {
     format!("test {}", hex(account.as_bytes()))
@@ -402,12 +411,36 @@ impl Site {
             .unwrap_or_else(|err| panic!("{err}"))
     }
 
-    /// The number of memberships of `account`.
+    /// The number of memberships of `account` (persons only).
     pub async fn membership_count(&self, account: AccountId) -> i64 {
-        sqlx::query_scalar("SELECT count(*) FROM projects.members WHERE account = $1")
+        sqlx::query_scalar(
+            "SELECT count(*) FROM projects.members WHERE member = $1 AND member_kind = 0",
+        )
+        .bind(&account.as_bytes()[..])
+        .fetch_one(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// The number of creation keys held by `account`.
+    pub async fn creation_key_count(&self, account: AccountId) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM projects.creation_keys WHERE account = $1")
             .bind(&account.as_bytes()[..])
             .fetch_one(&self.pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// Inserts a member row directly (no route adds members yet).
+    pub async fn insert_member(&self, project_id: &[u8; 16], account: AccountId, role: i16) {
+        sqlx::query(
+            "INSERT INTO projects.members (project, member_kind, member, role) VALUES ($1, 0, $2, $3)",
+        )
+        .bind(&project_id[..])
+        .bind(&account.as_bytes()[..])
+        .bind(role)
+        .execute(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
     }
 }

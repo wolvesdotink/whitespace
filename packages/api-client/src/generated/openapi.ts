@@ -2779,6 +2779,24 @@ export interface components {
              */
             name: string;
         };
+        /** @description The body of `POST /projects`. */
+        CreateProjectInput: {
+            /**
+             * @description 32 lowercase hex digits the client drew at random. A retry with
+             *     the same key returns the existing project.
+             */
+            creation_key: string;
+            /**
+             * @description The description: 0 to 300 grapheme clusters, at most 5 line
+             *     breaks, same character rules as a bio.
+             */
+            description?: string;
+            /**
+             * @description The name: 1 to 60 grapheme clusters, at least one letter, number
+             *     or emoji, same character rules as a display name.
+             */
+            name: string;
+        };
         /**
          * @description A decision as the hub holds it: what the moderator gave, and what the
          *     hub adds.
@@ -9193,7 +9211,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateInput"];
+                "application/json": components["schemas"]["CreateProjectInput"];
             };
         };
         responses: {

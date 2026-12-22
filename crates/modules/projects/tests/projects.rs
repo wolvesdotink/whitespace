@@ -5,7 +5,7 @@ mod common;
 
 use axum::body::Body;
 use axum::http::StatusCode;
-use common::{Site, TestStanding, account, hex};
+use common::{Site, TestStanding, account, hex, parse_hex_id};
 use sqlx::PgPool;
 
 fn key(seed: u8) -> String {
@@ -53,6 +53,19 @@ async fn a_non_member_and_a_missing_id_get_the_same_response(pool: PgPool) {
     let bob = account(2);
     let reply = site.create(alice, "Alpha", "A project", &key(1)).await;
     let proj_id = reply.body["id"].as_str().unwrap().to_owned();
+
+    // The owner reads the project.
+    let owner_read = site.get_one(alice, &proj_id).await;
+    let body = owner_read.assert_status(StatusCode::OK);
+    assert_eq!(body["id"], proj_id);
+    assert_eq!(body["name"], "Alpha");
+    assert_eq!(body["description"], "A project");
+    assert!(body["created_at"].as_i64().is_some());
+    assert_eq!(body["is_private"], true);
+    assert_eq!(body["role"], "owner");
+    assert_eq!(owner_read.header("cache-control"), Some("no-store"));
+
+    // A non-member and a missing id get the same 404.
     let non_member = site.get_one(bob, &proj_id).await;
     non_member.assert_refused(StatusCode::NOT_FOUND, "not_found");
     let missing = site.get_one(alice, &hex(&[0xff; 16])).await;
@@ -94,19 +107,47 @@ async fn the_ownership_limit_is_enforced(pool: PgPool) {
     }
     let over = site.create(alice, "One too many", "", &key(99)).await;
     over.assert_refused(StatusCode::CONFLICT, "project_limit_reached");
+
+    // A repeat with a used key returns the stored project, not the limit error.
+    let repeat = site.create(alice, "Other name", "", &key(0)).await;
+    let body = repeat.assert_status(StatusCode::OK);
+    assert_eq!(body["name"], "Proj 0");
 }
 
 #[sqlx::test]
 async fn deleting_the_owner_removes_the_project(pool: PgPool) {
     let site = Site::start(pool).await;
     let alice = account(1);
+    let bob = account(2);
     TestStanding::add(&site.pool, alice).await;
-    site.create(alice, "Alpha", "A project", &key(1)).await;
-    assert_eq!(site.project_count().await, 1);
+    let reply = site.create(alice, "Alpha", "A project", &key(1)).await;
+    let proj_id_str = reply.body["id"].as_str().unwrap();
+    let proj_id = parse_hex_id(proj_id_str);
+
+    // A second project where another member keeps it alive.
+    let reply2 = site.create(alice, "Beta", "Shared", &key(2)).await;
+    let proj2_str = reply2.body["id"].as_str().unwrap();
+    let proj2_id = parse_hex_id(proj2_str);
+    site.insert_member(&proj2_id, bob, 0).await;
+
+    assert_eq!(site.project_count().await, 2);
+    assert_eq!(site.creation_key_count(alice).await, 2);
+
     TestStanding::delete(&site.pool, alice).await;
     site.run_outbox().await;
-    assert_eq!(site.project_count().await, 0);
+
+    // Alpha (sole member) is gone; Beta (bob remains) survives.
+    assert_eq!(site.project_count().await, 1);
     assert_eq!(site.membership_count(alice).await, 0);
+    assert_eq!(site.creation_key_count(alice).await, 0);
+
+    // The deleted account gets 410 on each route.
+    let get_one = site.get_one(alice, &hex(&proj_id)).await;
+    get_one.assert_refused(StatusCode::GONE, "account_deleted");
+    let list = site.list_mine(alice, "").await;
+    list.assert_refused(StatusCode::GONE, "account_deleted");
+    let create = site.create(alice, "New", "", &key(99)).await;
+    create.assert_refused(StatusCode::GONE, "account_deleted");
 }
 
 #[sqlx::test]

@@ -68,7 +68,7 @@ async fn no_store(mut response: Response) -> Response {
 
 /// The body of `POST /projects`.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct CreateInput {
+pub struct CreateProjectInput {
     /// The name: 1 to 60 grapheme clusters, at least one letter, number
     /// or emoji, same character rules as a display name.
     pub name: String,
@@ -217,7 +217,7 @@ fn no_query(signed: &SignedRequest) -> Result<(), Failure> {
     post,
     path = "",
     tag = "projects",
-    request_body = CreateInput,
+    request_body = CreateProjectInput,
     security(("whitespace_signature" = [])),
     responses(
         (
@@ -274,7 +274,7 @@ async fn create_project(
     signed: SignedRequest,
 ) -> Result<Response, Failure> {
     no_query(&signed)?;
-    let input: CreateInput = serde_json::from_slice(signed.body()).map_err(|_| {
+    let input: CreateProjectInput = serde_json::from_slice(signed.body()).map_err(|_| {
         malformed("The body is not a valid JSON object with name, description and creation_key.")
     })?;
     let name = text::ValidName::parse(&input.name)?;
@@ -295,46 +295,25 @@ async fn create_project(
     )
     .await?;
 
-    match created {
-        store::Created::New {
-            id,
-            name,
-            description,
-            created_at,
-        } => {
-            let view = ProjectViewResponse {
-                id: text::hex(&id),
-                name,
-                description,
-                created_at,
-                is_private: true,
-                role: store::role_name(store::ROLE_OWNER).to_owned(),
-            };
-            let location = HeaderValue::from_str(&format!("/projects/{}", view.id))
-                .map_err(|_| Failure::Internal("a project id is not a header value"))?;
-            Ok((
-                StatusCode::CREATED,
-                [(header::LOCATION, location)],
-                Json(view),
-            )
-                .into_response())
-        }
-        store::Created::Existing {
-            id,
-            name,
-            description,
-            created_at,
-        } => {
-            let view = ProjectViewResponse {
-                id: text::hex(&id),
-                name,
-                description,
-                created_at,
-                is_private: true,
-                role: store::role_name(store::ROLE_OWNER).to_owned(),
-            };
-            Ok((StatusCode::OK, Json(view)).into_response())
-        }
+    let view = ProjectViewResponse {
+        id: text::hex(&created.id),
+        name: created.name,
+        description: created.description,
+        created_at: created.created_at,
+        is_private: created.is_private,
+        role: store::role_name(created.role).to_owned(),
+    };
+    if created.new {
+        let location = HeaderValue::from_str(&format!("/projects/{}", view.id))
+            .map_err(|_| Failure::Internal("a project id is not a header value"))?;
+        Ok((
+            StatusCode::CREATED,
+            [(header::LOCATION, location)],
+            Json(view),
+        )
+            .into_response())
+    } else {
+        Ok((StatusCode::OK, Json(view)).into_response())
     }
 }
 

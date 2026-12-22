@@ -34,31 +34,23 @@ pub(crate) fn role_name(role: i16) -> &'static str {
     }
 }
 
-/// What [`create`] did.
+/// What [`create`] returned: the stored project and whether it was new.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Created {
-    /// The project was created now.
-    New {
-        /// The id.
-        id: [u8; 16],
-        /// The stored name.
-        name: String,
-        /// The stored description.
-        description: String,
-        /// Unix timestamp of the creation.
-        created_at: i64,
-    },
-    /// The creation key was used before: the existing project.
-    Existing {
-        /// The id.
-        id: [u8; 16],
-        /// The stored name.
-        name: String,
-        /// The stored description.
-        description: String,
-        /// Unix timestamp of the creation.
-        created_at: i64,
-    },
+pub(crate) struct Created {
+    /// The id.
+    pub(crate) id: [u8; 16],
+    /// The stored name.
+    pub(crate) name: String,
+    /// The stored description.
+    pub(crate) description: String,
+    /// Unix timestamp of the creation.
+    pub(crate) created_at: i64,
+    /// Whether the project is private.
+    pub(crate) is_private: bool,
+    /// The caller's role.
+    pub(crate) role: i16,
+    /// True when the project was created now; false for a repeat.
+    pub(crate) new: bool,
 }
 
 /// A membership row for the list.
@@ -173,30 +165,38 @@ pub(crate) async fn create(
         .await?;
 
     // Check for a repeat.
-    let existing: Option<(Vec<u8>, String, String, time::OffsetDateTime)> = sqlx::query_as(
-        "SELECT ck.project, p.name, p.description, p.created_at
-         FROM projects.creation_keys ck
-         JOIN projects.projects p ON p.id = ck.project
-         WHERE ck.account = $1 AND ck.client_key = $2",
-    )
-    .bind(id(caller))
-    .bind(&client_key[..])
-    .fetch_optional(&mut *tx)
-    .await?;
-    if let Some((existing_id, existing_name, existing_description, created_at)) = existing {
+    let existing: Option<(Vec<u8>, String, String, time::OffsetDateTime, bool, i16)> =
+        sqlx::query_as(
+            "SELECT ck.project, p.name, p.description, p.created_at, p.is_private, m.role
+             FROM projects.creation_keys ck
+             JOIN projects.projects p ON p.id = ck.project
+             JOIN projects.members m
+               ON m.project = p.id AND m.member = $1 AND m.member_kind = 0
+             WHERE ck.account = $1 AND ck.client_key = $2",
+        )
+        .bind(id(caller))
+        .bind(&client_key[..])
+        .fetch_optional(&mut *tx)
+        .await?;
+    if let Some((existing_id, existing_name, existing_description, created_at, is_private, role)) =
+        existing
+    {
         tx.rollback().await?;
-        return Ok(Created::Existing {
+        return Ok(Created {
             id: text::project_from_db(&existing_id)?,
             name: existing_name,
             description: existing_description,
             created_at: created_at.unix_timestamp(),
+            is_private,
+            role,
+            new: false,
         });
     }
 
     // Count how many projects the caller owns.
     let owned: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM projects.members
-         WHERE account = $1 AND role = $2",
+         WHERE member = $1 AND member_kind = 0 AND role = $2",
     )
     .bind(id(caller))
     .bind(ROLE_OWNER)
@@ -211,10 +211,10 @@ pub(crate) async fn create(
     }
 
     let project_id = random_id()?;
-    let created_at: time::OffsetDateTime = sqlx::query_scalar(
+    let (created_at, is_private): (time::OffsetDateTime, bool) = sqlx::query_as(
         "INSERT INTO projects.projects (id, name, description)
          VALUES ($1, $2, $3)
-         RETURNING created_at",
+         RETURNING created_at, is_private",
     )
     .bind(&project_id[..])
     .bind(name)
@@ -233,8 +233,8 @@ pub(crate) async fn create(
     .await?;
 
     sqlx::query(
-        "INSERT INTO projects.members (project, account, role)
-         VALUES ($1, $2, $3)",
+        "INSERT INTO projects.members (project, member_kind, member, role)
+         VALUES ($1, 0, $2, $3)",
     )
     .bind(&project_id[..])
     .bind(id(caller))
@@ -243,11 +243,14 @@ pub(crate) async fn create(
     .await?;
 
     tx.commit().await?;
-    Ok(Created::New {
+    Ok(Created {
         id: project_id,
         name: name.to_owned(),
         description: description.to_owned(),
         created_at: created_at.unix_timestamp(),
+        is_private,
+        role: ROLE_OWNER,
+        new: true,
     })
 }
 
@@ -266,7 +269,7 @@ pub(crate) async fn get(
         "SELECT p.name, p.description, p.created_at, p.is_private, m.role
          FROM projects.projects p
          JOIN projects.members m ON m.project = p.id
-         WHERE p.id = $1 AND m.account = $2",
+         WHERE p.id = $1 AND m.member = $2 AND m.member_kind = 0",
     )
     .bind(&project_id[..])
     .bind(id(caller))
@@ -343,7 +346,7 @@ pub(crate) async fn list(
                 "SELECT p.id, p.name, m.role, m.joined_at
                  FROM projects.members m
                  JOIN projects.projects p ON p.id = m.project
-                 WHERE m.account = $1
+                 WHERE m.member = $1 AND m.member_kind = 0
                    AND (m.joined_at, m.project) < ($2, $3)
                  ORDER BY m.joined_at DESC, m.project DESC
                  LIMIT $4",
@@ -359,7 +362,7 @@ pub(crate) async fn list(
                 "SELECT p.id, p.name, m.role, m.joined_at
                  FROM projects.members m
                  JOIN projects.projects p ON p.id = m.project
-                 WHERE m.account = $1
+                 WHERE m.member = $1 AND m.member_kind = 0
                  ORDER BY m.joined_at DESC, m.project DESC
                  LIMIT $2",
             )
@@ -411,7 +414,7 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
 
         let projects: Vec<Vec<u8>> = sqlx::query_scalar(
             "SELECT project FROM projects.members
-             WHERE account = $1
+             WHERE member = $1 AND member_kind = 0
              ORDER BY project
              LIMIT $2",
         )
@@ -440,7 +443,7 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
             // Remove this account's membership.
             sqlx::query(
                 "DELETE FROM projects.members
-                 WHERE project = $1 AND account = $2",
+                 WHERE project = $1 AND member = $2 AND member_kind = 0",
             )
             .bind(project_id)
             .bind(me)
@@ -509,7 +512,7 @@ pub(crate) async fn export_page(
         "SELECT p.id, p.name, m.role
          FROM projects.members m
          JOIN projects.projects p ON p.id = m.project
-         WHERE m.account = $1 AND p.id > $2
+         WHERE m.member = $1 AND m.member_kind = 0 AND p.id > $2
          ORDER BY p.id
          LIMIT $3",
     )

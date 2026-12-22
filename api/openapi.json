@@ -6132,7 +6132,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateInput"
+                "$ref": "#/components/schemas/CreateProjectInput"
               }
             }
           },
@@ -9903,6 +9903,28 @@
           "creation_key": {
             "type": "string",
             "description": "32 lowercase hex digits the client drew at random. A retry with\nthe same key returns the existing organisation."
+          },
+          "description": {
+            "type": "string",
+            "description": "The description: 0 to 300 grapheme clusters, at most 5 line\nbreaks, same character rules as a bio."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name: 1 to 60 grapheme clusters, at least one letter, number\nor emoji, same character rules as a display name."
+          }
+        }
+      },
+      "CreateProjectInput": {
+        "type": "object",
+        "description": "The body of `POST /projects`.",
+        "required": [
+          "name",
+          "creation_key"
+        ],
+        "properties": {
+          "creation_key": {
+            "type": "string",
+            "description": "32 lowercase hex digits the client drew at random. A retry with\nthe same key returns the existing project."
           },
           "description": {
             "type": "string",

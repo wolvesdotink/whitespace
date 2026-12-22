@@ -86,8 +86,8 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use error::Code;
 pub use routes::{
-    CREATE_BODY_LIMIT, CreateInput, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, NO_STORE, ProjectEntry,
-    ProjectPage, ProjectViewResponse,
+    CREATE_BODY_LIMIT, CreateProjectInput, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, NO_STORE,
+    ProjectEntry, ProjectPage, ProjectViewResponse,
 };
 pub use store::OWNER_LIMIT;
 
