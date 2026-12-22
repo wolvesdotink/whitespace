@@ -300,7 +300,7 @@
   "block.unblocked": "You unblocked {name}.",
   "block.listLink": "Blocked accounts",
   "block.listTitle": "Blocked accounts",
-  "block.listPrivate": "Only you see this list. Explore, search and comments leave these accounts out for you. They can still read your public posts, as everyone can, also without an account.",
+  "block.listPrivate": "Only you see this list. Explore, search and comments leave these accounts out for you. They can still read what you publish, like anyone else who can see it.",
   "block.emptyTitle": "No blocked accounts",
   "block.emptyBody": "Accounts you block show here.",
   "problem.blockLimit": "You already block as many accounts as Whitespace allows. Unblock someone to block this account.",

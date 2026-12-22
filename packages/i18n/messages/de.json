@@ -300,7 +300,7 @@
   "block.unblocked": "Du hast {name} entsperrt.",
   "block.listLink": "Blockierte Konten",
   "block.listTitle": "Blockierte Konten",
-  "block.listPrivate": "Nur du siehst diese Liste. In Entdecken, Suche und Kommentaren siehst du diese Konten nicht. Sie können deine öffentlichen Beiträge weiter lesen, wie alle, auch ohne Konto.",
+  "block.listPrivate": "Nur du siehst diese Liste. In Entdecken, Suche und Kommentaren siehst du diese Konten nicht. Sie können weiter lesen, was du veröffentlichst, wie alle, die es sehen können.",
   "block.emptyTitle": "Keine blockierten Konten",
   "block.emptyBody": "Hier erscheinen die Konten, die du blockierst.",
   "problem.blockLimit": "Du blockierst schon so viele Konten, wie Whitespace erlaubt. Entsperre jemanden, um dieses Konto zu blockieren.",
