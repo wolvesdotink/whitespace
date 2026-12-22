@@ -18,8 +18,11 @@ import {
   type PathsWith,
   type SignatureInput,
 } from "@whitespace/api-client";
+import { fromBase64, fromHex } from "./bytes.ts";
 import { type PublishedComment, verifyComments } from "./comments.ts";
-import type { StaffSigner, ViewerState } from "./core.ts";
+import type { StaffSigner, VerifiedStory, ViewerState } from "./core.ts";
+import { addCertificates, pinAccount } from "./directory.ts";
+import { CryptoError } from "./errors.ts";
 
 /** A staff role, as the hub names it. */
 export type StaffRole = components["schemas"]["Role"];
@@ -36,6 +39,25 @@ export type CaseCommentRead =
       readonly state: components["schemas"]["CaseCommentState"];
       readonly comment: PublishedComment | null;
       readonly reason: string | null;
+    }
+  | { readonly ok: false; readonly error: ApiError };
+
+/**
+ * The story a case names, as a moderator reads it: the hub's word on
+ * whether it serves the story now and which objects it delisted, and the
+ * story if it verified as the case's (`ViewerState.verifyStoryForCase`),
+ * which may have ended. `story` is `null` for one that is `gone` and for
+ * one that does not verify. `withoutManifest` says that it names a picture
+ * whose manifest the hub no longer holds, which its author can delete, so
+ * nobody can verify it any more.
+ */
+export type CaseStoryRead =
+  | {
+      readonly ok: true;
+      readonly state: components["schemas"]["CaseStoryState"];
+      readonly story: VerifiedStory | null;
+      readonly withoutManifest: boolean;
+      readonly delisted: readonly string[];
     }
   | { readonly ok: false; readonly error: ApiError };
 
@@ -214,6 +236,51 @@ export class StaffClient {
     const [verified = null] = checked.comments;
     const own = verified?.comment.accountText === options.writer;
     return { ok: true, state, comment: own ? verified : null, reason: reasonCode };
+  }
+
+  /**
+   * `GET /moderation/cases/{case_id}/story`: the story of a story's case,
+   * in any state, verified with `viewer` as the story `storyId` of
+   * `author`, both hex, as the case names them; a case whose author's
+   * account was deleted names none, and its story is gone. `directory`
+   * reads the author's root key statement, unsigned. The hub writes each
+   * read to the staff log as `case_read`.
+   */
+  async caseStory(options: {
+    readonly caseId: string;
+    readonly storyId: string;
+    readonly author: string | null;
+    readonly viewer: ViewerState;
+    readonly directory: ApiClient;
+    readonly signal?: AbortSignal;
+  }): Promise<CaseStoryRead> {
+    const { author, viewer, signal } = options;
+    const answer = await this.#client.get("/moderation/cases/{case_id}/story", {
+      path: { case_id: options.caseId },
+      ...withSignal(signal),
+    });
+    if (!answer.ok) return { ok: false, error: answer.error };
+    const { state, story, record, manifest, directory, delisted } = answer.data;
+    const unshown = { ok: true, state, story: null, withoutManifest: false, delisted } as const;
+    if (state === "gone" || story == null || record == null || author === null) return unshown;
+    addCertificates(viewer, directory.hub_key_certificates);
+    const error = await pinAccount(options.directory, viewer, author, signal);
+    if (error?.kind === "network") return { ok: false, error };
+    try {
+      const verified = viewer.verifyStoryForCase({
+        record: fromBase64(record),
+        story: fromBase64(story),
+        ...(manifest != null && { manifest: fromBase64(manifest) }),
+        standings: directory.key_standings.map(fromBase64),
+        requestedStory: fromHex(options.storyId),
+        requestedAccount: fromHex(author),
+      });
+      return { ...unshown, story: verified };
+    } catch (failure: unknown) {
+      // The manifest is the last check, so everything else of the story passed.
+      const last = failure instanceof CryptoError && failure.code === "manifest_mismatch";
+      return { ...unshown, withoutManifest: last && manifest == null };
+    }
   }
 
   /**
