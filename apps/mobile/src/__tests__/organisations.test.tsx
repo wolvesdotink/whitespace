@@ -191,6 +191,20 @@ describe("after a lost answer, the page shows what the hub holds and sends nothi
 });
 
 describe("a refusal", () => {
+  it("of a new name stands at its field and keeps what was typed", async () => {
+    const memory = hubWith("owner", "member", { verifiedAt: 1 });
+    memory.queue("setWords", refused({ kind: "organisation", code: "name_too_long" }));
+    await openOrganisation(memory);
+    await press(en["organisation.changeWords"]);
+    await fireEvent.changeText(screen.getByTestId("organisation-name"), "Studio South");
+    await press(en["organisation.saveWords"]);
+    expect(await screen.findByText(en["profileForm.error.nameTooLong"])).toBeOnTheScreen();
+    expect(screen.getByTestId("words-warning")).toHaveTextContent(en["organisation.wordsShow"]);
+    expect(screen.getByTestId("organisation-name").props["value"]).toBe("Studio South");
+    await press(en["organisation.saveWords"]);
+    expect(await screen.findByRole("heading", { name: "Studio South" })).toBeOnTheScreen();
+  });
+
   it("tells the last owner why they cannot leave, and they stay", async () => {
     const memory = hubWith("owner");
     memory.queue("leaveOrganisation", refused({ kind: "organisation", code: "last_owner" }));
@@ -331,6 +345,7 @@ describe("making the page public", () => {
     expect(screen.getByRole("link", { name: en["organisation.seePublicPage"] })).toBeOnTheScreen();
     expect(screen.queryByTestId("legal-notice")).toBeNull();
     expect(screen.queryByTestId("organisation-website")).toBeNull();
+    expect(screen.queryByRole("button", { name: en["organisation.changeWords"] })).toBeNull();
   });
 });
 

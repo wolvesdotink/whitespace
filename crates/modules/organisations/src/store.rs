@@ -20,6 +20,7 @@ use ws_core::{
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
+use crate::verification::lock_for_owner;
 
 /// An account that owns this many organisations creates no other. An
 /// owner's invitation or promotion, and the deletion handler, can still
@@ -341,6 +342,29 @@ pub(crate) async fn get(
 ) -> Result<Organisation, Failure> {
     let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
     read(&mut tx, caller, org).await?.ok_or_else(not_a_member)
+}
+
+/// Sets the name and the description. A verified organisation stays verified,
+/// and a page that a moderator removed stays removed.
+pub(crate) async fn set_words(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    org: &[u8; 16],
+    name: &str,
+    description: &str,
+) -> Result<Organisation, Failure> {
+    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    lock_for_owner(&mut tx, org, caller).await?;
+    sqlx::query("UPDATE organisations.organisations SET name = $2, description = $3 WHERE id = $1")
+        .bind(&org[..])
+        .bind(name)
+        .bind(description)
+        .execute(&mut *tx)
+        .await?;
+    let changed = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;
+    tx.commit().await?;
+    Ok(changed)
 }
 
 /// One membership of an account: the organisation's id and name, the role

@@ -40,6 +40,7 @@ export type PagesMethod =
   | Method
   | "createOrganisation"
   | "leaveOrganisation"
+  | "setWords"
   | "setLegalNotice"
   | "setWebsite"
   | "checkWebsite"
@@ -76,7 +77,7 @@ export function memoryOrganisations(
   });
   /** Changes what the hub stores, also when only its answer is lost, as `change` below does. */
   const write = async <T>(
-    method: "setLegalNotice" | "setWebsite" | "checkWebsite",
+    method: "setWords" | "setLegalNotice" | "setWebsite" | "checkWebsite",
     request: string,
     id: string,
     apply: (stored: StoredOrganisation) => T,
@@ -100,6 +101,10 @@ export function memoryOrganisations(
         ? { ok: true, value: { name, description, legalNotice, website, verifiedAt } }
         : gone;
     },
+    setWords: (id, { name, description }) =>
+      write("setWords", `PUT /organisations/${id}`, id, (stored) =>
+        viewOf(id, Object.assign(stored, { name, description }), "owner"),
+      ),
     setLegalNotice: (id, notice) =>
       write("setLegalNotice", `PUT /organisations/${id}/legal-notice`, id, (stored) => {
         stored.legalNotice = notice;

@@ -1,7 +1,8 @@
 // The path two people take through an organisation, against the real hub:
 // one creates it and invites the other, who accepts; a role changes, a
 // member is removed and invited again, and the first owner leaves once
-// there is a second. The last owner is told why they cannot leave.
+// there is a second, who renames it. The last owner is told why
+// they cannot leave.
 
 import type { Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
@@ -149,4 +150,13 @@ test("a person creates an organisation, invites another, changes their role, rem
   await openApp(ada.page, address);
   await expect(ada.page.getByTestId("member")).toHaveCount(1);
   await expect(ada.page.getByText(`@${vera.handle}`)).toHaveCount(0);
+
+  // The owner who is left corrects the name.
+  const button = (label: string) => ada.page.getByRole("button", { name: label, exact: true });
+  await button(text("organisation.changeWords")).click();
+  await expect(ada.page.getByTestId("words-warning")).toBeFocused();
+  await inspect(ada.page, "name and description form");
+  await ada.page.getByTestId("organisation-name").fill("Studio South");
+  await button(text("organisation.saveWords")).click();
+  await expect(button(text("organisation.changeWords"))).toBeFocused();
 });

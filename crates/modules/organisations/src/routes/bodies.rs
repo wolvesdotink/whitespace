@@ -18,6 +18,16 @@ pub struct CreateInput {
     pub creation_key: String,
 }
 
+/// The body of `PUT /organisations/{id}`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct WordsInput {
+    /// The new name, by the rules of a new organisation.
+    pub name: String,
+    /// The new description, by the rules of a new organisation. It may be
+    /// empty but not missing.
+    pub description: String,
+}
+
 /// One organisation: as a member sees it, or its public page, which leaves
 /// out `created_at`, `role` and `removed_by_cases`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

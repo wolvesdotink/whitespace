@@ -585,6 +585,12 @@ export const operationTable = {
       "success": {
         "200": "json"
       }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
     }
   },
   "/organisations/{id}/invitations": {

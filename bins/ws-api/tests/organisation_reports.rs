@@ -23,20 +23,20 @@ impl Site {
         assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
         let org = text(&reply.json()["id"]);
         self.set_contact(&org, "office@example.org").await;
-        self.set(&org, "website", json!({"website": "https://example.org"}))
+        self.set(&org, "/website", json!({"website": "https://example.org"}))
             .await;
         org
     }
 
     async fn set(&self, org: &str, what: &str, body: Value) {
-        let path = format!("/organisations/{org}/{what}");
+        let path = format!("/organisations/{org}{what}");
         let reply = self.send(&self.owner, "PUT", &path, &body).await;
         assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
     }
 
     async fn set_contact(&self, org: &str, contact: &str) {
         let notice = page(contact)["legal_notice"].clone();
-        self.set(org, "legal-notice", notice).await;
+        self.set(org, "/legal-notice", notice).await;
     }
 
     /// Verifies `org` as a check of its website does.
@@ -162,7 +162,7 @@ async fn a_case_is_about_the_page_of_its_first_report(pool: PgPool) {
     // The case keeps the page when a new website takes it off the public,
     // and when the organisation closes with its only owner's account.
     let other = json!({"website": "https://moss.example"});
-    site.set(&org, "website", other).await;
+    site.set(&org, "/website", other).await;
     let mut now = page(first);
     now["website"] = json!("https://moss.example");
     assert_eq!(site.read(&case_id).await, read("unverified", now));
@@ -241,8 +241,10 @@ async fn a_removed_page_is_its_members_alone_until_every_removal_is_reversed(poo
     assert_eq!(site.decide(&second_case, removed()).await, json!(true));
 
     // Neither other words nor a new proof show it again.
+    let words = json!({"name": "Moss North", "description": ""});
+    site.set(&org, "", words).await;
     let other = json!({"website": "https://moss.example"});
-    site.set(&org, "website", other).await;
+    site.set(&org, "/website", other).await;
     site.verify(&org).await;
     assert!(!site.shown(&org).await);
     let own = site.own(&admin, &format!("/organisations/{org}")).await;

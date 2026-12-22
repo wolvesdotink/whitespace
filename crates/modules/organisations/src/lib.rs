@@ -24,6 +24,7 @@
 //! |---|---|
 //! | `POST /organisations` | The caller creates an organisation and becomes its owner |
 //! | `GET /organisations/{id}` | One organisation the caller is a member of, or the page of a verified one that no moderator removed |
+//! | `PUT /organisations/{id}` | An owner changes the name and the description |
 //! | `GET /organisations` | The organisations the caller is a member of, in pages |
 //! | `POST /organisations/{id}/invitations` | An admin or owner invites an account with a role |
 //! | `GET /organisations/{id}/invitations` | The open invitations (admin or owner) |
@@ -113,7 +114,7 @@ pub use moderation::OrganisationRecords;
 pub use routes::{
     AcceptView, CreateInput, InvitationPage, InvitationView, InviteInput, MemberEntry, MemberPage,
     OrgInvitationEntry, OrgInvitationPage, OrganisationEntry, OrganisationPage, OrganisationView,
-    SetRoleInput, WebsiteCode, WebsiteInput,
+    SetRoleInput, WebsiteCode, WebsiteInput, WordsInput,
 };
 pub use verification::{ReadFuture, WebsiteReader};
 

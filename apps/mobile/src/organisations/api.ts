@@ -7,6 +7,7 @@ import {
   pagesApi,
   type SentEntry,
   type SentPage,
+  type Words,
 } from "../members/api";
 import type { Outcome } from "../session/controller";
 import { type Problem, problemOf } from "../session/problems";
@@ -48,6 +49,8 @@ export type PublicPage = {
 export interface OrganisationsApi extends PagesApi<Role, OrganisationEntry, Organisation> {
   /** Reads the public page. One that is not public is gone, also for a member. */
   readPublicPage(id: string): Promise<Outcome<PublicPage>>;
+  /** Replaces the name and the description. A public page stays public. */
+  setWords(id: string, words: Words): Promise<Outcome<Organisation>>;
   setLegalNotice(id: string, notice: LegalNotice): Promise<Outcome<Organisation>>;
   /** Names the website. The one it has keeps its code; another one ends the verification. */
   setWebsite(id: string, website: string): Promise<Outcome<WebsiteCode>>;
@@ -93,6 +96,8 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
       };
       return { ok: true, value: page };
     },
+    setWords: async (id, { name, description }) =>
+      changed(await hub.put("/organisations/{id}", { path: { id }, body: { name, description } })),
     setLegalNotice: async (id, notice) =>
       changed(await hub.put("/organisations/{id}/legal-notice", { path: { id }, body: notice })),
     setWebsite: async (id, website) => {

@@ -181,6 +181,7 @@ async fn a_deleted_caller_gets_410_on_every_route(pool: PgPool) {
         assert_eq!(reply.status, StatusCode::GONE, "{method} {path}");
     }
     for reply in [
+        site.set_words(1, &org, "New", "").await,
         site.set_notice(1, &org).await,
         site.set_website(1, &org, "https://example.org").await,
         site.create(account(1), "New", "", 2).await,
@@ -221,6 +222,7 @@ async fn a_get_with_a_body_is_refused(pool: PgPool) {
 #[sqlx::test]
 async fn a_refused_text_names_its_rule(pool: PgPool) {
     let site = Site::start(pool).await;
+    let org = site.org_of(1).await;
     let (long_name, long_text) = ("a".repeat(61), "a".repeat(301));
     for (name, description, code) in [
         (" ", "", "name_too_short"),
@@ -230,7 +232,11 @@ async fn a_refused_text_names_its_rule(pool: PgPool) {
         ("Acme", "\u{200B}", "description_bad_characters"),
         ("Acme", "a\n\n\n\n\n\nb", "too_many_line_breaks"),
     ] {
-        let reply = site.create(account(1), name, description, 1).await;
-        reply.assert_refused(StatusCode::BAD_REQUEST, code);
+        for reply in [
+            site.create(account(1), name, description, 2).await,
+            site.set_words(1, &org, name, description).await,
+        ] {
+            reply.assert_refused(StatusCode::BAD_REQUEST, code);
+        }
     }
 }
