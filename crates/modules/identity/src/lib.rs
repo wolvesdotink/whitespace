@@ -11,6 +11,7 @@
 //!
 //! | Route | Signed by | Why |
 //! |---|---|---|
+//! | `GET /identity/sign-up` | nobody | Who can create an account, for a person who has none. |
 //! | `POST /identity/reservations` | nobody | There is no account yet, and a reservation binds nothing to anyone. |
 //! | `POST /identity/accounts` | the device key that the certificate in the body certifies, for the reserved account | The certificate proves the caller holds the root key, the signature that it holds the device key (section 10.8). |
 //! | `POST /identity/accounts/{account}/certificates` | the device key that the certificate in the body certifies, for this account | As above. The root key never signs requests. |
@@ -26,7 +27,8 @@
 //!
 //! 1. `POST /identity/reservations` with the root key. The hub draws a
 //!    random account id, records it as issued forever, and keeps it open
-//!    for that root key for [`RESERVATION_LIFETIME_SECS`].
+//!    for that root key for [`RESERVATION_LIFETIME_SECS`]. This is where
+//!    the hub decides who can create an account, see [`SignUp`].
 //! 2. `POST /identity/accounts` with the id and a device certificate signed
 //!    by that root key over it, signed by the device key the certificate
 //!    certifies. The hub verifies the certificate with the reserved root
@@ -34,6 +36,7 @@
 //!    account, the root key and the certificate in one transaction. On a
 //!    hub that publishes terms, the body also names the text the person
 //!    accepted, and the hub records it there too, see [`TermsAcceptance`].
+//!    If the reservation took an invitation, the same transaction spends it.
 //!
 //! No one can squat an id: ids are random and never reused, and a
 //! reservation is useful only to the holder of its root key. No one can
@@ -54,7 +57,8 @@
 //! code of section 16 of the identity protocol, or one of the API codes
 //! `key_in_use`, `revoked`, `unknown_account`, `account_exists`,
 //! `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`,
-//! `export_busy`, `export_unavailable` and `terms_not_current`. The status
+//! `export_busy`, `export_unavailable`, `terms_not_current`,
+//! `sign_up_closed`, `invitation_unknown` and `invitation_over`. The status
 //! depends on the code and on where the check failed, see [`status`]:
 //!
 //! | Code | In the signature of a request | In the body or path |
@@ -63,7 +67,7 @@
 //! | `unknown_critical_extension`, `wrong_structure_type` | | 400 |
 //! | `missing_signature`, `replayed` | 401 | |
 //! | `wrong_signer`, `wrong_account`, `bad_signature` | 401 | 403 |
-//! | `wrong_audience` | | 403 |
+//! | `wrong_audience`, `sign_up_closed`, `invitation_unknown`, `invitation_over` | | 403 |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
 //! | `key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress` | | 409 |
@@ -156,6 +160,7 @@ mod error;
 mod export;
 mod export_route;
 mod hooks;
+mod invitations;
 mod routes;
 mod store;
 mod terms;
@@ -181,10 +186,11 @@ pub use directory::IdentityDirectory;
 pub use env::DELETION_LOCK_TIMEOUT;
 pub use error::{Code, Place, Refusal, status};
 pub use export_route::{NewExport, SealedExportBytes};
+pub use invitations::{SignUp, invite};
 pub use routes::{
     AccountCreated, AccountKeysView, DeletionView, DeviceView, NewAccount, NewAccountDeletion,
     NewCertificate, NewRevocation, NewSignOut, Reservation, ReservationRequest, RevocationKindView,
-    RevocationReceipt, RevocationView,
+    RevocationReceipt, RevocationView, SignUpView,
 };
 pub use store::RESERVATION_LIFETIME_SECS;
 pub use terms::{CurrentTerms, TermsAcceptance};
@@ -267,6 +273,11 @@ impl Module for Identity {
                 5,
                 "accepted terms",
                 include_str!("../migrations/0005_terms.sql"),
+            ),
+            Migration::new(
+                12,
+                "invitations",
+                include_str!("../migrations/0012_invitations.sql"),
             ),
         ]
     }

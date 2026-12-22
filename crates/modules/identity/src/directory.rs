@@ -76,7 +76,7 @@ impl std::fmt::Debug for IdentityDirectory {
     }
 }
 
-fn lookup_error(failure: Failure) -> LookupError {
+pub(crate) fn lookup_error(failure: Failure) -> LookupError {
     match failure {
         Failure::Database(err) => LookupError::Database(err),
         Failure::Internal(what) => LookupError::Internal(what),

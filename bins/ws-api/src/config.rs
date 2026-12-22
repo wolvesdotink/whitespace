@@ -13,6 +13,7 @@
 //! | `WS_HUB_RETIRED_FRANKING_KEYS` | unset | The franking keys before it, separated by commas. Secret. See [`Config::franking_keys`] |
 //! | `WS_DIRECTORY_PROVIDERS_FILE` | unset: no provider | The storage providers the directory answers for. See [`Config::providers`] |
 //! | `WS_API_LEGAL_TEXTS_DIR` | required | The folder with the operator's legal texts, or `none`. See [`Config::legal_texts`] |
+//! | `WS_API_SIGN_UP` | `invited` | Who can create an account: `everybody`, `invited` or `nobody`. See [`Config::sign_up`] |
 //! | `WS_API_AUDIENCE` | the key id of the hub root key | If set, it must equal the key id of the hub root key, 64 lowercase hex digits |
 //! | `WS_API_ADDR` | `127.0.0.1:8080` | Socket address to listen on |
 //! | `WS_API_BODY_LIMIT_BYTES` | 2097152 (2 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
@@ -59,6 +60,7 @@ use ws_app::config::{CommonConfig, ConfigError, PushSenders, Vars};
 use ws_core::LimitClass;
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, SymmetricKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
+use ws_identity::SignUp;
 use ws_media::GrantKey;
 use ws_protocol::identity::Audience;
 use ws_protocol::{KeyId, ProviderId, UnixTime, check_base_url};
@@ -514,6 +516,10 @@ pub struct Config {
     /// [`crate::legal`]. `none`: this hub publishes none. An operator writes
     /// that word, so nobody opens a hub to people by forgetting the texts.
     pub legal_texts: Option<LegalTexts>,
+    /// `WS_API_SIGN_UP`: who can create an account. Only people with an
+    /// invitation, unless the operator says otherwise: a hub that forgot
+    /// the setting takes no crowd, and can still let people in.
+    pub sign_up: SignUp,
     /// `WS_API_ADDR`: the address to listen on. Port 0 picks a free port.
     pub addr: SocketAddr,
     /// `WS_API_BODY_LIMIT_BYTES`, `WS_API_REQUEST_TIMEOUT_SECS` and the
@@ -652,6 +658,7 @@ impl Config {
             grant_key: grant_key.map(|key| key.verifying_key().clone()),
             providers: providers(vars)?,
             legal_texts: legal_texts(vars)?,
+            sign_up: sign_up(vars)?,
             root_key,
             addr: vars.parse("WS_API_ADDR", Self::DEFAULT_ADDR, |value| {
                 value
@@ -1002,6 +1009,17 @@ fn legal_texts(vars: &Vars<'_>) -> Result<Option<LegalTexts>, ConfigError> {
     LegalTexts::from_vars(vars)
 }
 
+const SIGN_UP: &str = "WS_API_SIGN_UP";
+
+fn sign_up(vars: &Vars<'_>) -> Result<SignUp, ConfigError> {
+    vars.parse(SIGN_UP, SignUp::Invited, |value| match value {
+        "everybody" => Ok(SignUp::Everybody),
+        "invited" => Ok(SignUp::Invited),
+        "nobody" => Ok(SignUp::Nobody),
+        _ => Err("is not everybody, invited or nobody".to_owned()),
+    })
+}
+
 fn required(vars: &Vars<'_>, var: &'static str, what: &str) -> Result<String, ConfigError> {
     vars.get(var).ok_or_else(|| ConfigError {
         var,
@@ -1280,6 +1298,12 @@ mod tests {
         assert_eq!(config.common.pool_size, 10);
         assert!(config.grant_key.is_none());
         assert!(config.providers.is_empty());
+        // Nobody opens a hub to a crowd by forgetting the setting.
+        assert_eq!(config.sign_up, SignUp::Invited);
+        let read = |value| parse(&[("DATABASE_URL", URL), (SIGN_UP, value)]);
+        assert_eq!(read("everybody")?.sign_up, SignUp::Everybody);
+        assert_eq!(read("nobody")?.sign_up, SignUp::Nobody);
+        assert!(read("closed").is_err());
         Ok(())
     }
 
@@ -2354,9 +2378,9 @@ mod tests {
             );
             checked += 1;
         }
-        // Every variable whose README default is a value: 10 shared and
+        // Every variable whose README default is a value: 11 shared and
         // server settings and 7 of hosted storage.
-        assert_eq!(checked, 17);
+        assert_eq!(checked, 18);
     }
 
     #[test]

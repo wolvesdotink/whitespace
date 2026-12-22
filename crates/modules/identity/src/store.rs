@@ -1,5 +1,6 @@
 //! The hub's records: accounts, device keys, revocations, replay records
-//! and the hub clock. Every query of the module lives here.
+//! and the hub clock. Every query of the module lives here, but for those on
+//! the table of [`invitations`].
 //!
 //! # Isolation
 //!
@@ -33,8 +34,9 @@
 //! create, change or delete rows. Locks are taken in one order:
 //! reservation rows, then account rows, then device key rows, then the
 //! clock row, which [`hub_clock`] locks when it moves the clock forward.
-//! A creation inserts the text of the accepted terms after all of them, and
-//! waits there at most for another creation that needs no further lock.
+//! A creation then takes the row of its invitation, and last inserts the text
+//! of the accepted terms. It waits for either at most until another creation
+//! ends, which holds no lock that this one took before.
 //! Another module that reads a key's standing through [`lock_key_standing`]
 //! and then the hub clock, in its own transaction, takes the same two in
 //! the same order, and so does one that reads a key's envelopes through
@@ -120,6 +122,7 @@ use ws_protocol::{AccountId, KeyId, UnixTime, identity::VerifiedRequest};
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::hooks::hook;
+use crate::invitations;
 use crate::terms::Accepted;
 
 /// How long a reserved account id waits for its first device certificate.
@@ -220,7 +223,7 @@ fn check_dated(inner: UnixTime, clock: UnixTime, what: &str) -> Result<(), Failu
     Ok(())
 }
 
-fn to_db(secs: u64) -> Result<i64, Failure> {
+pub(crate) fn to_db(secs: u64) -> Result<i64, Failure> {
     i64::try_from(secs).map_err(|_| Failure::Internal("time beyond the range of the database"))
 }
 
@@ -300,12 +303,14 @@ pub(crate) async fn peek_hub_clock(
     Ok(UnixTime::from_secs(from_db(value)?))
 }
 
-/// Hands out a fresh account id for `root_key` and keeps it open until the
-/// returned expiry. Also deletes a batch of expired reservations. The ids
-/// stay issued, so they are never handed out again.
+/// Hands out a fresh account id for `root_key`, which came with this
+/// `invitation` if it needed one, and keeps it open until the returned
+/// expiry. Also deletes a batch of expired reservations. The ids stay
+/// issued, so they are never handed out again.
 pub(crate) async fn reserve(
     pool: &PgPool,
     root_key: &[u8],
+    invitation: Option<Vec<u8>>,
     env: &Env,
 ) -> Result<(AccountId, UnixTime), Failure> {
     let mut tx = begin(pool).await?;
@@ -348,12 +353,13 @@ pub(crate) async fn reserve(
         .rows_affected();
         if inserted == 1 {
             sqlx::query(
-                "INSERT INTO identity.reservations (account, root_key, expires_at)
-                 VALUES ($1, $2, $3)",
+                "INSERT INTO identity.reservations (account, root_key, expires_at, invitation)
+                 VALUES ($1, $2, $3, $4)",
             )
             .bind(&bytes[..])
             .bind(root_key)
             .bind(to_db(expires_at.as_secs())?)
+            .bind(invitation)
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
@@ -610,9 +616,10 @@ pub(crate) enum Creation {
 /// enrolment request of section 10.8 signed by that device key, all in one
 /// transaction. A refusal leaves no account, device key or replay record of
 /// the request. A refusal after the hub clock reading commits that reading,
-/// as section 11 asks. If `accepted` is the refusal of the terms, that
-/// closes the reservation too: an earlier copy of the request has finished
-/// by then, and a later one creates nothing.
+/// as section 11 asks. If `accepted` is the refusal of the terms, or if the
+/// invitation of the reservation, of which this spends one use, has none
+/// left, that closes the reservation too: an earlier copy of the request has
+/// finished by then, and a later one creates nothing.
 ///
 /// Locks the reservation, then inserts the account and the device key,
 /// then reads the hub clock and checks the reservation's expiry and the
@@ -622,14 +629,14 @@ pub(crate) async fn create_account(
     account: &AccountId,
     root_key: &[u8],
     device: &NewDevice<'_>,
-    accepted: Result<Option<Accepted<'_>>, Failure>,
+    mut accepted: Result<Option<Accepted<'_>>, Failure>,
     request: &VerifiedRequest,
     env: &Env,
 ) -> Result<Creation, Failure> {
     hook!(env, RequestVerified);
     let mut tx = begin(pool).await?;
-    let reservation: Option<i64> = sqlx::query_scalar(
-        "SELECT expires_at FROM identity.reservations
+    let reservation: Option<(i64, Option<Vec<u8>>)> = sqlx::query_as(
+        "SELECT expires_at, invitation FROM identity.reservations
          WHERE account = $1 AND root_key = $2
          FOR UPDATE",
     )
@@ -637,7 +644,7 @@ pub(crate) async fn create_account(
     .bind(root_key)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(expires_at) = reservation else {
+    let Some((expires_at, invitation)) = reservation else {
         return Ok(Creation::NoReservation);
     };
     let expires_at = UnixTime::from_secs(from_db(expires_at)?);
@@ -666,6 +673,14 @@ pub(crate) async fn create_account(
             .err()
             .map(Err)
     };
+    // Last, so that no other refusal costs a use.
+    if refusal.is_none()
+        && accepted.is_ok()
+        && let Some(hash) = invitation
+        && !invitations::spend(&mut tx, &hash).await?
+    {
+        accepted = Err(invitations::over());
+    }
     if refusal.is_some() || accepted.is_err() {
         unstage_device(&mut tx, &device.key_id).await?;
         sqlx::query("DELETE FROM identity.accounts WHERE account = $1")
