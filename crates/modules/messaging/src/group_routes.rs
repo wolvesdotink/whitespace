@@ -24,7 +24,7 @@ use crate::routes::{READ_BODY_LIMIT, malformed, no_query, now};
 /// The largest body of a route that takes MLS messages: a commit and a
 /// welcome at their limits (messaging section 13.2) in base64url, and 128
 /// KiB for the rest, an epoch 0 or the JSON.
-const GROUP_BODY_LIMIT: usize = (1024 + 256) * 1024 / 3 * 4 + 128 * 1024;
+pub const GROUP_BODY_LIMIT: usize = (1024 + 256) * 1024 / 3 * 4 + 128 * 1024;
 
 /// The routes.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
@@ -158,7 +158,7 @@ pub struct QueuePage {
             body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`not_reachable`, naming an account, or `not_a_member` for a revoked device.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`epoch_conflict`: the hub knows the group id.",
+        (status = 409, description = "`epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0.",
             body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.",
             body = Problem, content_type = "application/problem+json"),

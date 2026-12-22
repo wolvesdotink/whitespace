@@ -12,7 +12,7 @@
 //! | `WS_DIRECTORY_PROVIDERS_FILE` | unset: no provider | The storage providers the directory answers for. See [`Config::providers`] |
 //! | `WS_API_AUDIENCE` | the key id of the hub root key | If set, it must equal the key id of the hub root key, 64 lowercase hex digits |
 //! | `WS_API_ADDR` | `127.0.0.1:8080` | Socket address to listen on |
-//! | `WS_API_BODY_LIMIT_BYTES` | 1048576 (1 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
+//! | `WS_API_BODY_LIMIT_BYTES` | 2097152 (2 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
 //! | `WS_API_REQUEST_TIMEOUT_SECS` | 30 | Time limit per request, 1 to 3600 |
 //! | `WS_API_SHUTDOWN_TIMEOUT_SECS` | 20 | Time in-flight requests get to finish on shutdown, 1 to 3600 |
 //! | `WS_API_TRUSTED_PROXY_HOPS` | 0 | How many proxies in front of the hub append to `X-Forwarded-For`, 0 to 16. See [`RateLimits::trusted_proxy_hops`] |
@@ -79,10 +79,10 @@ pub struct Limits {
 }
 
 impl Default for Limits {
-    /// 1 MiB bodies, a 30-second timeout and the default rate limits.
+    /// 2 MiB bodies, a 30-second timeout and the default rate limits.
     fn default() -> Self {
         Self {
-            body_limit: 1024 * 1024,
+            body_limit: 2 * 1024 * 1024,
             request_timeout: Duration::from_secs(30),
             rate: RateLimits::default(),
         }
@@ -1181,7 +1181,8 @@ mod tests {
     fn defaults() -> Result<(), ConfigError> {
         let config = parse(&[("DATABASE_URL", URL)])?;
         assert_eq!(config.addr.to_string(), "127.0.0.1:8080");
-        assert_eq!(config.limits.body_limit, 1_048_576);
+        assert_eq!(config.limits.body_limit, 2_097_152);
+        assert!(ws_messaging::GROUP_BODY_LIMIT <= config.limits.body_limit);
         assert_eq!(config.limits.request_timeout, Duration::from_secs(30));
         assert_eq!(config.shutdown_timeout, Duration::from_secs(20));
         assert_eq!(config.common.pool_size, 10);

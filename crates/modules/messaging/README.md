@@ -35,7 +35,6 @@ A creation or a commit whose answer was lost is sent again as it was. The hub an
 | `too_many_devices` | 409 | Ten other devices of the account hold packages |
 | `account_deleted` | 410 | The hub deleted the caller's account |
 | `invalid_key_package` | 422 | A package failed a check. The detail says which package and why, and `pointer` names the entry, such as `/key_packages/3`. Also when the device key was revoked while the request ran; then there is no `pointer` |
-
 | `not_reachable` | 403 | A block lies between two accounts that the commit would bring together, or the hub knows no such account. The detail names the account and not why |
 | `direct_chat_full` | 409 | The commit brings a third account into a group created with two |
 
@@ -72,10 +71,11 @@ A creation or a commit loads the stored group, parses it and checks the commit b
 2. Device keys, shared: the caller's and each added one.
 3. The row of the group. A commit whose group is no longer at the epoch it loaded ends here with `epoch_conflict`.
 4. Queues: it inserts the missing ones in the order of the device key ids, then locks those of all members and added devices in that order.
-5. Entries and messages, the messages in the order of their ids.
-6. The hub clock, for the time of the entries.
+5. The memberships of the devices the commit adds or removes.
+6. Entries and messages, the messages in the order of their ids.
+7. The hub clock, for the time of the entries.
 
-An acknowledgement takes its own queue and then step 5. The expiry does the same for one device per transaction.
+An acknowledgement takes step 1 for its own account, its own queue and then step 6. The expiry takes one device's queue per transaction, then steps 5 and 6.
 
 - **Two commits.** The second waits for the row of the group and finds another epoch.
 - **A commit and a block.** The check for blocks runs in the transaction of the commit and locks nothing. It either sees the block and refuses, or the commit came first, and a later block changes nothing for a member (section 7.2). The block reads nothing here, so no third outcome exists.
@@ -108,7 +108,7 @@ The account export leaves key packages out: they are public keys for others to f
 - **A device falls behind in one group, not as a whole.** The mark sits with its membership, stays until a commit adds the device again, and stops the entries of that group, which it could not decrypt. Rejected: a mark that the next fetch clears, which a lost answer would lose.
 - **A device that a commit removes and adds again gets the welcome alone.** Rejected: the commit as well, which it cannot process.
 - **The limits of 10 commits a minute and of the queue count by account.** Section 13.1 says per group and per device. The hub's limiter counts by account, and this is the stricter reading. Rejected: a second limiter keyed by account and group.
-- **An epoch 0 may be as large as a key package.** The protocol names no limit for it, and it holds one leaf. Rejected: the limit of the body alone, which lets the hub parse a megabyte for a group of one.
+- **An epoch 0 may be as large as a key package.** Its group info and its tree hold one leaf each. Rejected: the 256 KiB of the other MLS messages, which no group of one needs.
 - **The publish limit is 100 requests an hour per account.** Section 13.1 of the protocol says per device. The hub's limiter counts by account, and one budget for at most ten devices is the stricter reading. Rejected: a second limiter keyed by device.
 - **Capabilities must equal those of `ws_mls::capabilities`.** Rejected: accepting a superset, which lets a package advertise extensions and proposals the rule exists to keep out.
 - **One answer for every kind of "nothing there".** Rejected: 404 for a missing account, which tells the caller whether an account exists.
