@@ -327,7 +327,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 5 | Onboarding: create an account, read its state, the adult statement and the legal-notice prompt (built for people, without a screen; organisations come with step 22) | Steps 1, 4 | Nothing |
 | 6 | The `PaymentCosts` implementation (built) | Steps 3, 4 | Nothing |
 | 7 | The commission rate computed and stored in the costs module (built) | Step 6 | Nothing |
-| 8 | The revenue, support, platform-borne costs and difference lines on the cost page | Steps 6, 7 | Nothing |
+| 8 | The revenue, support, platform-borne costs and difference lines on the cost page, and the rate with its numbers (built) | Steps 6, 7 | Nothing |
 | 9 | The support page on the web build and the signed-request flow for the phone | Steps 4, 5 | The owner's answer on the amount (section 3) |
 | 10 | Webhooks: signature, repeats, the charge into the ledger (built) | Step 4 | Nothing |
 | 11 | The transfer worker, with the reversals (built), and the job that pays the platform's share to its bank | Steps 4, 10 | Nothing |

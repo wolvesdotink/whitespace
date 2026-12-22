@@ -13,7 +13,14 @@ import { type CostPage, readCostPage } from "../costs/months";
 import { CostStore } from "../costs/store";
 import type { Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
-import { EMPTY_LEDGER, november, page, plainMonth, type WireMonths } from "../testing/costs";
+import {
+  EMPTY_LEDGER,
+  november,
+  page,
+  plainMonth,
+  type WireMonth,
+  type WireMonths,
+} from "../testing/costs";
 import { PHONE } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -174,6 +181,9 @@ describe("a month on the cost page", () => {
     // The one sentence is all: no row, and no amount of zero.
     expect(screen.queryAllByText(/revenue/i)).toHaveLength(1);
     expect(screen.queryByText(/(^|[^0-9.,])0\.00/)).toBeNull();
+    // This answer has no field about payments, as one of an older hub.
+    expect(screen.queryByTestId("cost-commission")).toBeNull();
+    expect(screen.queryByText("Payments in November 2026")).toBeNull();
   });
 
   it("reads in German, with German amounts, months and days", async () => {
@@ -196,6 +206,116 @@ describe("a month on the cost page", () => {
     );
     expect(await screen.findByText("Korrektur, 1 Eintrag")).toBeOnTheScreen();
     expect(screen.getByText("-20,00 €")).toBeOnTheScreen();
+  });
+});
+
+/** The rate of 4.61 percent that follows from October to December 2026. */
+const CALCULATION = {
+  quarter: "2026-10",
+  since: "2027-01-15",
+  costs_minor: "1500000",
+  borne_minor: "6900",
+  late_costs_minor: "0",
+  commission_minor: "4000000",
+  support_minor: "90000",
+  reserve_before_minor: "0",
+  founders_minor: "0",
+  reserve_minor: "2583100",
+  reserve_target_minor: "3013800",
+  reserve_top_up_minor: "430700",
+  needed_minor: "1847600",
+  volume_minor: "40000000",
+};
+
+/** The page of a hub that takes payments, at `rate` by `calculation`. */
+const paying = (
+  rate: number,
+  calculation: typeof CALCULATION | null,
+  payments: WireMonth["payments"] = null,
+): WireMonths => ({
+  ...page([{ ...november(), payments }]),
+  commission: {
+    rate_basis_points: rate,
+    ceiling_basis_points: 1000,
+    reserve_months: 6,
+    next_quarter: "2027-01",
+    next_from: "2027-04-15",
+    calculation,
+  },
+});
+
+describe("the payments on the cost page", () => {
+  it("shows what came in and went out, and that an amount waits, not that it is zero", async () => {
+    const amounts = { commission_minor: "120000", support_minor: null, borne_minor: "2300" };
+    await renderCosts(serve(paying(1000, null, { ...amounts, difference_minor: "-420540" })));
+    const month = await screen.findByTestId("cost-month-2026-11");
+    expect(texts(within(month).getByLabelText("Payments in November 2026"))).toEqual([
+      en["costs.commission"],
+      "€1,200.00",
+      en["costs.support"],
+      en["costs.waiting"],
+      en["costs.borne"],
+      "-€23.00",
+    ]);
+    const shown = texts(month);
+    const at = shown.indexOf("After these payments and the costs above, €4,205.40 is missing.");
+    expect(shown[at + 1]).toBe(en["costs.withoutWaiting"]);
+    expect(screen.getByText(en["costs.waits"])).toBeOnTheScreen();
+    // No rate was calculated yet: the panel says so, and shows no number.
+    const panel = screen.getByTestId("cost-commission");
+    expect(within(panel).getByText(en["costs.rateStart"])).toBeOnTheScreen();
+    expect(within(panel).queryByTestId("cost-amount")).toBeNull();
+    expect(screen.queryByText(en["costs.notYet"])).toBeNull();
+  });
+
+  it.each([
+    ["420540", "After these payments and the costs above, €4,205.40 is left."],
+    ["0", en["costs.even"]],
+  ])("says what a month with a difference of %s leaves", async (difference_minor, words) => {
+    const amounts = { commission_minor: "960000", support_minor: "0", borne_minor: "0" };
+    await renderCosts(serve(paying(1000, null, { ...amounts, difference_minor })));
+    const month = await screen.findByTestId("cost-month-2026-11");
+    expect(texts(month)).toContain(words);
+    expect(within(month).queryByText(en["costs.withoutWaiting"])).toBeNull();
+  });
+
+  it("says how the rate follows from the numbers, and when it can change, in German too", async () => {
+    await renderCosts(serve(paying(461, CALCULATION)), "de");
+    const panel = await screen.findByTestId("cost-commission");
+    expect(within(panel).getByRole("heading", { name: /Provision/ })).toHaveTextContent(
+      /^Provision: 4,61\s%$/,
+    );
+    const shown = texts(panel);
+    expect(shown[2]).toMatch(
+      /^Der Satz gilt seit dem 15\. Januar 2027 .* Oktober 2026 bis Dezember/,
+    );
+    expect(shown.slice(3, 16)).toEqual([
+      de["costs.rateCosts"],
+      "15.000,00 €",
+      de["costs.borne"],
+      "69,00 €",
+      de["costs.reserveMissing"],
+      "4.307,00 €",
+      de["costs.support"],
+      "-900,00 €",
+      de["costs.rateNeeded"],
+      "18.476,00 €",
+      de["costs.rateVolume"],
+      "400.000,00 €",
+      "Was sie einbringen muss, geteilt durch diese Zahlungen und abgerundet, ergibt 4,61 %.",
+    ]);
+    expect(shown.at(-1)).toMatch(/am 15\. April 2027\. .* Januar 2027 bis März 2027 /);
+  });
+
+  it.each([
+    ["at the upper limit", 1000, {}, /keep 10% of these payments or more/],
+    ["with nothing to bring in", 0, { needed_minor: "-1" }, /so there is no commission/],
+    ["with a reserve above its target", 461, { reserve_top_up_minor: "-1" }, /More in the reserve/],
+    ["with a late cost", 461, { late_costs_minor: "4000" }, /entered late/],
+  ])("explains a rate %s", async (_, rate, numbers, words) => {
+    await renderCosts(serve(paying(rate, { ...CALCULATION, ...numbers })));
+    const panel = await screen.findByTestId("cost-commission");
+    expect(within(panel).getByText(words)).toBeOnTheScreen();
   });
 });
 

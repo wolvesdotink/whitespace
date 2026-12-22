@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { IconButton, Panel, PillButton, Text, useSurface, useTheme } from "@whitespace/ui";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
@@ -14,12 +15,16 @@ import {
 import { useLeave } from "../people/useLeave";
 import { messageOf, type Problem } from "../session/problems";
 import { useSnapshot } from "../state/accountStores";
-import { formatDay, formatMoney, formatMonth } from "./format";
+import { formatDay, formatMoney, formatMonth, formatRate } from "./format";
 import {
   CATEGORY_NAMES,
+  type CalendarMonth,
+  type Commission,
   type CostMonth,
   type Entered,
   KIND_NAMES,
+  type Money,
+  type MonthPayments,
   monthAt,
   monthIndex,
 } from "./months";
@@ -29,9 +34,10 @@ import type { CostSnapshot, CostStore } from "./store";
  * The platform's costs, one finished month per row, newest first, in pages
  * as the hub pages them. It is public: it reads the store it is given,
  * which sends no signature and names no account, and shows only numbers the
- * hub served. A month shows its total, its categories and its accounts at
- * close; its entries and corrections, per day they were entered, open on
- * request.
+ * hub served. On a hub that takes payments the commission rate and the
+ * numbers that produced it stand above the months. A month shows its total,
+ * its categories, its payments and its accounts at close; its entries and
+ * corrections, per day they were entered, open on request.
  */
 export function CostsScreen({ store }: { store: CostStore }) {
   const intl = useIntl();
@@ -55,7 +61,7 @@ export function CostsScreen({ store }: { store: CostStore }) {
     () => itemsOf(snapshot.months, open, toggle, intl),
     [snapshot.months, open, toggle, intl],
   );
-  const { first } = snapshot;
+  const { first, commission } = snapshot;
   const empty = first.kind === "ready" && first.ledger === "empty";
   return (
     <View style={{ flex: 1 }} testID="costs">
@@ -78,7 +84,11 @@ export function CostsScreen({ store }: { store: CostStore }) {
             </View>
             <Text>{intl.formatMessage({ id: "costs.intro" })}</Text>
             <Text tone="muted">{intl.formatMessage({ id: "costs.months" })}</Text>
-            <Text tone="muted">{intl.formatMessage({ id: "costs.notYet" })}</Text>
+            <Text tone="muted">
+              {intl.formatMessage({ id: commission ? "costs.notYetNodes" : "costs.notYet" })}
+            </Text>
+            {commission && <CommissionPanel commission={commission} />}
+            {commission && <Text tone="muted">{intl.formatMessage({ id: "costs.waits" })}</Text>}
           </View>
         }
         items={items}
@@ -229,7 +239,131 @@ function Hairline() {
   return <View style={{ height: theme.borderWidth.thin, backgroundColor: surface.hairline }} />;
 }
 
-/** A month: its total as the heading, then its categories and accounts, and on request what was entered when. */
+/** `amount` with the other sign, for a list whose other rows go the other way. */
+const less = (amount: Money): Money => ({ ...amount, minor: -amount.minor });
+
+/**
+ * The commission rate, the numbers of the quarter that produced it, and when
+ * the next one can come. The first four rows add up to the fifth, and that
+ * over the volume is the rate.
+ */
+function CommissionPanel({ commission }: { commission: Commission }) {
+  const intl = useIntl();
+  const { calculation, next, reserveMonths } = commission;
+  const rate = formatRate(intl, commission.rate);
+  const ceiling = formatRate(intl, commission.ceiling);
+  const quarter = (first: CalendarMonth) => ({
+    from: formatMonth(intl, first),
+    to: formatMonth(intl, monthAt(monthIndex(first) + 2)),
+  });
+  const row = (id: MessageId, amount: Money, values?: Record<string, number>) => (
+    <Row
+      name={intl.formatMessage({ id }, values)}
+      amount={formatMoney(intl.locale, amount)}
+      listItem={false}
+    />
+  );
+  return (
+    <Panel gap="lg" testID="cost-commission">
+      <Text variant="title" level={2}>
+        {intl.formatMessage({ id: "costs.rate" }, { rate })}
+      </Text>
+      <Text>{intl.formatMessage({ id: "costs.rateWhat" }, { ceiling })}</Text>
+      {calculation === null ? (
+        <Text>{intl.formatMessage({ id: "costs.rateStart" })}</Text>
+      ) : (
+        <>
+          <Text>
+            {intl.formatMessage(
+              { id: "costs.rateSince" },
+              { day: formatDay(intl, calculation.since), ...quarter(calculation.quarter) },
+            )}
+          </Text>
+          <View>
+            {row("costs.rateCosts", calculation.costs)}
+            {row("costs.borne", calculation.borne)}
+            {row(
+              calculation.topUp.minor < 0n ? "costs.reserveOver" : "costs.reserveMissing",
+              calculation.topUp,
+            )}
+            {row("costs.support", less(calculation.support))}
+            {row("costs.rateNeeded", calculation.needed)}
+            {row("costs.rateVolume", calculation.volume)}
+          </View>
+          <Text>{intl.formatMessage({ id: rateWords(commission) }, { rate, ceiling })}</Text>
+          <Hairline />
+          <Text>{intl.formatMessage({ id: "costs.reserveWhat" })}</Text>
+          <View>
+            {row("costs.reserve", calculation.reserve)}
+            {row("costs.reserveTarget", calculation.reserveTarget, { months: reserveMonths })}
+            {row("costs.founders", calculation.founders)}
+            {calculation.lateCosts.minor !== 0n && row("costs.lateCosts", calculation.lateCosts)}
+          </View>
+        </>
+      )}
+      <Hairline />
+      <Text>
+        {intl.formatMessage(
+          { id: "costs.rateNext" },
+          { day: formatDay(intl, next.from), ...quarter(next.quarter) },
+        )}
+      </Text>
+    </Panel>
+  );
+}
+
+/** How the rate follows from what is needed and the volume. */
+function rateWords({ rate, ceiling, calculation }: Commission): MessageId {
+  if (calculation !== null && calculation.needed.minor <= 0n) return "costs.rateZero";
+  return rate === ceiling ? "costs.rateCeiling" : "costs.rateShare";
+}
+
+/**
+ * What came in, what went out beside the costs above, and what that leaves of
+ * the month. An amount that waits says so in the amount's place, and once
+ * more under the result, which leaves it out.
+ */
+function Payments({ payments, name }: { payments: MonthPayments; name: string }) {
+  const intl = useIntl();
+  const theme = useTheme();
+  const { commission, support, borne, difference } = payments;
+  const rows = [
+    ["costs.commission", commission],
+    ["costs.support", support],
+    ["costs.borne", borne && less(borne)],
+  ] as const;
+  const { minor } = difference;
+  const words = minor === 0n ? "costs.even" : minor > 0n ? "costs.left" : "costs.short";
+  const amount = formatMoney(intl.locale, minor < 0n ? less(difference) : difference);
+  const title = intl.formatMessage({ id: "costs.payments" }, { month: name });
+  return (
+    <View style={{ gap: theme.space.xs }}>
+      <Text variant="label" level={3}>
+        {title}
+      </Text>
+      <View role="list" aria-label={title}>
+        {rows.map(([id, value]) => (
+          <Row
+            key={id}
+            name={intl.formatMessage({ id })}
+            {...(value === null
+              ? { detail: intl.formatMessage({ id: "costs.waiting" }) }
+              : { amount: formatMoney(intl.locale, value) })}
+          />
+        ))}
+      </View>
+      <Text>{intl.formatMessage({ id: words }, { amount })}</Text>
+      {rows.some(([, value]) => value === null) && (
+        <Text>{intl.formatMessage({ id: "costs.withoutWaiting" })}</Text>
+      )}
+    </View>
+  );
+}
+
+/**
+ * A month: its total as the heading, then its categories, payments and
+ * accounts, and on request what was entered when.
+ */
 function MonthPanel({
   month,
   open,
@@ -273,6 +407,7 @@ function MonthPanel({
           />
         ))}
       </View>
+      {month.payments && <Payments payments={month.payments} name={name} />}
       <Hairline />
       <View style={{ gap: theme.space.xs }}>
         {month.accounts === null ? (
@@ -384,9 +519,9 @@ function useWidth(): [number | null, (event: LayoutChangeEvent) => void] {
 
 /**
  * One line of a list, or of a panel with `listItem` false: a name, an optional
- * detail under it, and its amount at the end. The name wraps beside the
- * amount, and keeps at least half the line. When the two do not fit, the
- * amount moves below the name, at the line's end.
+ * detail under it, and its amount at the end, if there is one to show. The
+ * name wraps beside the amount, and keeps at least half the line. When the two
+ * do not fit, the amount moves below the name, at the line's end.
  */
 function Row({
   name,
@@ -396,7 +531,7 @@ function Row({
 }: {
   name: string;
   detail?: string;
-  amount: string;
+  amount?: string;
   listItem?: boolean;
 }) {
   const theme = useTheme();
@@ -421,7 +556,7 @@ function Row({
           </Text>
         )}
       </View>
-      <Amount text={amount} variant="body" column={column} />
+      {amount !== undefined && <Amount text={amount} variant="body" column={column} />}
     </View>
   );
 }
