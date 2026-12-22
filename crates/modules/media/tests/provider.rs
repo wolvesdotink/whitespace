@@ -1220,7 +1220,7 @@ async fn removal(world: &World, post: ContentId, delist_media: bool) {
     let event = ws_core::PostRemoved {
         case_id: hex(&[9; 16]),
         post_id: post.to_text(),
-        account: id(account(1)),
+        account: Some(id(account(1))),
         delist_media,
     };
     let mut tx = world

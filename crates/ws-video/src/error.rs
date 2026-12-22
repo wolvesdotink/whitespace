@@ -15,6 +15,9 @@ pub enum Limit {
     Dimensions,
     /// The moov box exceeds the size the parser reads into memory.
     MoovSize,
+    /// An SEI unit or a parameter set in a sample exceeds the size the parser
+    /// reads into memory.
+    UnitSize,
 }
 
 impl core::fmt::Display for Limit {
@@ -26,6 +29,7 @@ impl core::fmt::Display for Limit {
             Self::SyncGap => "sync_gap",
             Self::Dimensions => "dimensions",
             Self::MoovSize => "moov_size",
+            Self::UnitSize => "unit_size",
         })
     }
 }

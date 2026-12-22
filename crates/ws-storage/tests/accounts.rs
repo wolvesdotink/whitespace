@@ -9,8 +9,10 @@ mod common;
 
 use common::*;
 use sqlx::PgPool;
-use ws_protocol::AccountId;
-use ws_storage::{FsBackend, HubKeys, PgStateStore, Provider, ProviderOptions, UploadPolicy};
+use ws_protocol::{AccountId, ContentId};
+use ws_storage::{
+    FsBackend, HubKeys, PgStateStore, Provider, ProviderError, ProviderOptions, UploadPolicy,
+};
 
 const SERVED: [u8; 16] = [1; 16];
 const OTHER: [u8; 16] = [5; 16];
@@ -35,13 +37,9 @@ async fn with_policy(f: &mut Fixture, policy: UploadPolicy) -> TestProvider {
 }
 
 #[sqlx::test(migrations = false)]
-async fn an_account_the_provider_does_not_serve_is_refused_before_the_reservation(pool: PgPool) {
+async fn an_account_the_provider_does_not_serve_gets_no_upload_and_no_lease(pool: PgPool) {
     let mut f = Fixture::new(pool).await;
-    let p = with_policy(
-        &mut f,
-        UploadPolicy::new().serve_only([AccountId::from_bytes(SERVED)]),
-    )
-    .await;
+    let p = with_policy(&mut f, serve_only(Some(SERVED))).await;
     let bytes = object(1, 300);
     let grant = f.grant_with(GrantSpec::new(&f, &bytes).account(OTHER));
     assert_eq!(code(upload(&p, &grant, &bytes).await), "account_not_served");
@@ -52,9 +50,38 @@ async fn an_account_the_provider_does_not_serve_is_refused_before_the_reservatio
         0
     );
 
-    // A served account uploads as usual.
+    let id = ContentId::of(&bytes);
+    let lease = |account| {
+        f.lease_for(
+            account,
+            f.now(),
+            &[id],
+            t(T0 + 90_000),
+            f.provider_id,
+            &f.hub,
+        )
+    };
+    let refused = p.accept_lease(&lease(OTHER)).await;
+    assert_eq!(code(refused), "account_not_served");
+    assert_eq!(f.retain_until(id).await, None);
+
+    // A served account uploads and renews as usual.
     let grant = f.grant_with(GrantSpec::new(&f, &bytes).account(SERVED));
     upload(&p, &grant, &bytes).await.unwrap();
+    p.accept_lease(&lease(SERVED)).await.unwrap();
+    assert_eq!(f.retain_until(id).await, Some(T0 + 90_000));
+
+    // A list that cannot be read is a failure to try again, no refusal.
+    let (served, grant) = (
+        lease(SERVED),
+        f.grant_with(GrantSpec::new(&f, &bytes).account(SERVED)),
+    );
+    p.close().await;
+    let p = with_policy(&mut f, serve_only(None)).await;
+    let renewed = p.accept_lease(&served).await;
+    assert!(matches!(renewed, Err(ProviderError::Storage(_))));
+    let uploaded = upload(&p, &grant, &bytes).await;
+    assert!(matches!(uploaded, Err(ProviderError::Storage(_))));
 }
 
 #[sqlx::test(migrations = false)]
@@ -65,11 +92,7 @@ async fn the_account_check_comes_after_the_grant_checks_and_before_the_delist_li
         .apply_delist_page(0, &f.page(0, &[ws_protocol::ContentId::of(&bytes)], false))
         .await
         .unwrap();
-    let p = with_policy(
-        &mut f,
-        UploadPolicy::new().serve_only([AccountId::from_bytes(SERVED)]),
-    )
-    .await;
+    let p = with_policy(&mut f, serve_only(Some(SERVED))).await;
     let grant = f.grant_with(GrantSpec::new(&f, &bytes).account(OTHER));
     // A wrong declared length is found first.
     assert_eq!(code(p.start_upload(&grant, Some(1)).await), "size_mismatch");

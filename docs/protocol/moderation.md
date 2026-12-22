@@ -32,7 +32,7 @@ Section 7 gives what became of the report.
 | Code | Status | When |
 |---|---|---|
 | `malformed` | 400 | The body is not JSON of this shape, has another member, names an unknown category or ground, or the post id or comment id does not parse |
-| `post_not_found` | 404 | No published post has this id |
+| `post_not_found` | 404 | No published post has this id, or the hub deleted its author's account |
 | `comment_not_found` | 404 | For a report of a comment: no comment that the hub takes a report of (see above) has this id under this post. A comment the hub never received, one that waits for review, was sent back or held, one the post's author hid, one its writer deleted, one under another post, under a post the hub does not serve, or of a deleted account all get this same answer |
 | `account_deleted` | 410 | The hub deleted the reporter's account |
 | `invalid_report` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/good_faith`, `/name` or `/email` |
@@ -67,6 +67,8 @@ The writer of a comment in `held` or `rephrase` state appeals the reviewer's ver
 
 A case of a comment names the comment's writer as `author`, the post it stands under as `post_id`, and the comment as `comment_id`, which a case of a post does not have: `{"kind": "comment", "author": "6a1d...0f", "post_id": "01a4...9e", "comment_id": "01d6...0c"}`. The case does not copy the comment; staff read it at `GET /moderation/cases/{case_id}/comment` (section 3.1).
 
+`author` is null once the hub deleted that account: the case stays, here and in section 3, and names nobody. A client shows that the account was deleted.
+
 `invalid_cursor` (400) refuses a cursor that does not parse, `malformed` (400) more than one.
 
 ## 3. One case
@@ -97,7 +99,7 @@ A case of a comment names the comment's writer as `author`, the post it stands u
  "directory": {"key_standings": ["..."], "hub_key_certificates": ["..."]}}
 ```
 
-- `writer` is the case's `author`, the comment's writer.
+- `writer` is the case's `author`, the comment's writer, null like it.
 - `state` is `published`, served to everyone in the post's list; `hidden`, hidden by the post's author; `withheld`, withheld by a removal; `held` or `rephrase`, for an appeal case, still waiting for a decision, with `reason` (a code from section 11.1 of [comments](comments.md)) and `published_at` null; or `gone`, deleted by its writer, or gone with its post or an account, the writer's from the moment of its deletion. The answer holds no text of a comment that is gone: `comment`, `record`, `reason` and `published_at` are then null and `directory` holds two empty lists.
 - `comment`, `record`, `published_at` and `directory` are what `GET /comments/by-post/{post_id}` serves for the comment: the envelope and the record in base64url, the publication time, and the directory answers for the device key that signed the comment and the hub media key that signed the record. The hub does not vouch for the text: a client verifies it as it verifies the post's list (section 9 of [comments](comments.md)).
 

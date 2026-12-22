@@ -104,7 +104,7 @@ const PROBLEM: &str = "application/problem+json";
 fn content_ref(content: &store::Content) -> ContentRef {
     ContentRef {
         kind: content.kind(),
-        author: hex(content.author.as_bytes()),
+        author: content.author.map(|author| hex(author.as_bytes())),
         post_id: content.post_id.to_text(),
         comment_id: content.comment_id.map(|id| id.to_text()),
     }

@@ -1,6 +1,6 @@
 # 0005: Connecting a storage node to an account
 
-Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, the fetcher (`crates/ws-fetch`).
+Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`).
 
 ## Decision
 
@@ -28,7 +28,7 @@ The node knows neither its public address nor the hub's root key id, so the comm
 
 The person pastes the code in the app, which sends it in the signed request `POST /media/nodes`. A person without a shell on the node is out of version 1. A node may serve several accounts, each by its own statement.
 
-**The node serves only the accounts it recorded.** Today the upload path checks a set fixed at start, which `ws-node` does not fill, and the lease path checks none (`crates/ws-storage`, `UploadPolicy` and `provider/lease.rs`). The `--connect` command writes to a served-accounts table in the node's database, outside the state the running node claims, and the node reads it on each upload and each lease, so no restart is needed. Rejected: a set fixed at start, which would refuse the hub's upload check until the operator restarts the node. Question 5 asks how an operator stops serving an account.
+**The node serves only the accounts it recorded.** The `--connect` command writes to a served-accounts table in the node's database, outside the state the running node claims, and the node reads it on each upload and each lease, so no restart is needed. Rejected: a set fixed at start, which would refuse the hub's upload check until the operator restarts the node. Question 5 asks how an operator stops serving an account.
 
 **The hub's checks**, in order:
 
@@ -155,7 +155,7 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 **Build steps.** Each is a few hundred lines and breaks nothing that works when it lands.
 
 1. **The connection statement.** Done.
-2. **The node's identity key.** Done. **`--connect` and the served accounts.** Open: the command, the table, and the check on uploads and leases.
+2. **The node's identity key.** Done. **`--connect` and the served accounts.** Done.
 3. **The viewer's ask and the back-off.**
 4. **The fetcher.** Done.
 5. **`infra/` egress** for the fetcher (question 4).
@@ -205,7 +205,6 @@ Storage at a node is the person's own, and the hub charges nothing for it. The h
 ## Changes needed in the plan and the protocols
 
 - **Plan.** The sentences on the proxy ("Viewers and privacy") and on the cost page (above), and how the connect flow works.
-- **Storage protocol section 10.4 and HTTP binding sections 6.3, 9 and 10.** `account_not_served` on a lease also for an account the node never served, not only for one it ended.
 - **Storage protocol section 6.7.** The repeat rule of "Who may connect", and question 6 if the owner takes the recommendation.
 - **HTTP binding section 13.** What the hub does with a node.
 

@@ -49,8 +49,8 @@
 //! deleted and publishes nothing. A write may take another lock in place
 //! of the standing's when a handler of the deletion must wait for that
 //! lock before the erasure can finish, and the write names only accounts
-//! its locked rows still name: a moderator's decision locks the reports
-//! of its case, which the deletion's handler unlinks. The dispatcher
+//! its locked rows still name: a moderator's decision locks its case and
+//! the case's reports, which the deletion's handler unlinks. The dispatcher
 //! therefore sees every event that names the account when it finishes
 //! the erasure.
 

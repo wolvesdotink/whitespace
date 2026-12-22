@@ -63,11 +63,6 @@
 //! the last owner and no admin exists, the organisation closes: its
 //! rows go. The invitations the account received go, and `invited_by`
 //! is set to null on the ones it sent.
-//!
-//! # Tests
-//!
-//! The tests live in `tests/`. They share the helpers in `tests/common`,
-//! which use a stand-in verifier of signed requests.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -93,6 +88,8 @@
 
 mod error;
 mod export;
+mod invitations;
+mod members;
 mod routes;
 mod store;
 mod text;
@@ -104,12 +101,10 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use error::Code;
 pub use routes::{
-    AcceptView, CREATE_BODY_LIMIT, CreateInput, DEFAULT_PAGE_LIMIT, InvitationPage, InvitationView,
-    InviteInput, MAX_PAGE_LIMIT, MemberEntry, MemberPage, NO_STORE, OrgInvitationEntry,
-    OrgInvitationPage, OrganisationEntry, OrganisationPage, OrganisationView, READ_BODY_LIMIT,
+    AcceptView, CreateInput, InvitationPage, InvitationView, InviteInput, MemberEntry, MemberPage,
+    OrgInvitationEntry, OrgInvitationPage, OrganisationEntry, OrganisationPage, OrganisationView,
     SetRoleInput,
 };
-pub use store::{INVITATION_LIMIT, OWNER_LIMIT};
 
 /// The organisations module.
 #[derive(Default)]
@@ -143,6 +138,11 @@ impl Module for Organisations {
                 3,
                 "invitations",
                 include_str!("../migrations/0003_invitations.sql"),
+            ),
+            Migration::new(
+                4,
+                "index of the member list",
+                include_str!("../migrations/0004_members_by_joining.sql"),
             ),
         ]
     }

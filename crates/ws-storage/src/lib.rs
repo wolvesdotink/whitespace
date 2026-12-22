@@ -169,7 +169,8 @@ pub use meter::{
 };
 pub use policy::{
     AccountLimits, AccountUsage, DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS,
-    DEFAULT_METER_READ_TIMEOUT, ProviderOptions, UploadPolicy, WatchTimings,
+    DEFAULT_METER_READ_TIMEOUT, ProviderOptions, ServedAccounts, ServesFuture, UploadPolicy,
+    WatchTimings,
 };
 pub use provider::{
     ByteRange, CHUNK_LEN, Conditional, DelistApplied, DelistStatus, Download, Provider,

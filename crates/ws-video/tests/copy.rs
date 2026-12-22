@@ -5,7 +5,7 @@ mod mp4;
 use std::cell::Cell;
 use std::ops::Range;
 
-use mp4::{Node, clean, copied, edited, fixture, leaf, samples, word, words};
+use mp4::{Node, clean, copied, edited, fixture, leaf, refresh, samples, unit, units, word, words};
 use ws_video::{
     Limit, POST_MAX_DURATION_SECS, Refusal, VideoDesc, VideoInput, clean_copy, describe, inspect,
 };
@@ -29,6 +29,7 @@ fn a_copy_plays_what_its_source_plays() {
         let expected = VideoDesc {
             // The copy has fewer bytes.
             average_bitrate_bps: copy.len() as u64 * 8,
+            largest_sync_gap_bytes: desc.largest_sync_gap_bytes,
             non_allowlist_boxes: Vec::new(),
             ..describe(&source).unwrap()
         };
@@ -39,8 +40,13 @@ fn a_copy_plays_what_its_source_plays() {
         // The reader of this test does not know co64.
         if name != "co64.mp4" {
             for trak in ["trak:0", "trak:1"].iter().take(tracks) {
-                let same = samples(&copy, trak) == samples(&source, trak);
-                assert!(same, "{name}: {trak}");
+                let mut source = samples(&source, trak);
+                if *trak == "trak:0" {
+                    // x264 writes its settings before the first slice.
+                    let slice = units(&source[0])[1].to_vec();
+                    source[0] = slice;
+                }
+                assert!(samples(&copy, trak) == source, "{name}: {trak}");
             }
         }
         // A player that reads forward finds the boxes, then for each half
@@ -134,12 +140,10 @@ fn trim(file: &mut Node, trak: &str, lasts: u32, start: u32) {
     file.at(&format!("{trak}/elst")).data = words(&[0, 1, lasts, start, 1 << 16]);
 }
 
-/// Shows each picture when it is decoded, and makes every tenth one a sync
-/// sample. A picture lasts 512 ticks of 15,360, a frame of sound 1024 of
-/// 44,100.
+/// Shows each picture when it is decoded. A picture lasts 512 ticks of
+/// 15,360, a frame of sound 1024 of 44,100.
 fn without_b_frames(file: &mut Node) {
     file.at("stbl").remove(b"ctts");
-    file.at("stss").data = words(&[0, 3, 1, 11, 21]);
 }
 
 /// What a trim leaves: the pictures, the start of the edit in them, the
@@ -162,7 +166,10 @@ const TRIMMED: &[(&str, Left, Edit)] = &[
 
 #[test]
 fn what_an_edit_list_cuts_away_is_not_in_the_copy() {
-    let good = fixture("good.mp4");
+    let mut good = clean(&fixture("good.mp4"), |_| ());
+    // `stss` names the first sample alone: where a cut starts follows from
+    // the slices.
+    refresh(&mut good, &[11, 21]);
     let [pictures, sound] = ["trak", "trak:1"].map(|trak| samples(&good, trak));
     for (label, (video, video_start, audio, audio_start), edit) in TRIMMED {
         let (copy, desc) = copied(&edited(&good, edit)).unwrap_or_else(|e| panic!("{label}: {e}"));
@@ -322,9 +329,11 @@ impl VideoInput for WithoutSamples {
     }
 }
 
-/// `head` and then zeros up to `len`, of which none can be read from `ends`.
+/// `head`, then `sample` and zeros in each 100,000 bytes up to `len`, of which
+/// none can be read from `ends`.
 struct Large {
     head: Vec<u8>,
+    sample: Vec<u8>,
     len: u64,
     ends: u64,
     most: Cell<usize>,
@@ -336,9 +345,14 @@ impl VideoInput for Large {
             return Err(std::io::Error::other("the disk is gone"));
         }
         self.most.set(self.most.get().max(buf.len()));
-        buf.fill(0);
-        let rest = self.head.iter().skip(offset as usize);
-        buf.iter_mut().zip(rest).for_each(|(to, from)| *to = *from);
+        for (at, byte) in (offset as usize..).zip(buf) {
+            let after = at.checked_sub(self.head.len());
+            let byte_there = match after {
+                None => self.head.get(at),
+                Some(after) => self.sample.get(after % 100_000),
+            };
+            *byte = byte_there.copied().unwrap_or(0);
+        }
         Ok(())
     }
 
@@ -356,14 +370,19 @@ fn samples_pass_through_a_small_buffer() {
     head.truncate(start);
     head[start - 8..start - 4].copy_from_slice(&3_000_008u32.to_be_bytes());
     let len = start as u64 + 3_000_000;
+    // Filler, which goes, before the slice.
+    let slice = [&99_986u32.to_be_bytes()[..], &[0x65]].concat();
     let mut input = Large {
         head,
+        sample: [unit(&[12; 6]), slice].concat(),
         len,
         ends: len,
         most: Cell::new(0),
     };
     let (copy, desc) = copied(&input).unwrap();
     assert_eq!(inspect(&copy, POST_MAX_DURATION_SECS), Ok(desc));
+    let payload = copy.len() - Node::file(&copy).mdat_start();
+    assert_eq!(payload, 30 * 99_990);
     assert!(input.most.get() <= 64 * 1024, "{} bytes", input.most.get());
     // The file ends before the length it states.
     input.ends = len - 1;

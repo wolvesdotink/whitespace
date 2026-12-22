@@ -38,9 +38,10 @@ pub enum Refusal {
     /// object.
     #[error("range not satisfiable")]
     RangeNotSatisfiable,
-    /// The provider does not store for the account the grant names
-    /// (section 10 of the HTTP binding). Checked before the grant id is
-    /// reserved, so the grant stays as it was. The same answer refuses a
+    /// The provider does not store for the account the grant or the lease
+    /// names (section 10 of the HTTP binding). Checked before the grant id
+    /// is reserved and before the lease is applied, so neither changes
+    /// anything. The same answer refuses a
     /// grant that the hub revoked because it deleted the grant's account
     /// ([`end_account`](crate::end_account)), at the reservation or at step
     /// 2 of an upload already under way.

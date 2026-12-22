@@ -1,0 +1,157 @@
+//! The bodies of requests and answers.
+
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+/// The body of `POST /organisations`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CreateInput {
+    /// The name: 1 to 60 grapheme clusters, at least one letter, number
+    /// or emoji, same character rules as a display name.
+    pub name: String,
+    /// The description: 0 to 300 grapheme clusters, at most 5 line
+    /// breaks, same character rules as a bio.
+    #[serde(default)]
+    pub description: String,
+    /// 32 lowercase hex digits the client drew at random.
+    pub creation_key: String,
+}
+
+/// One organisation as a member sees it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OrganisationView {
+    /// The id, 32 lowercase hex digits.
+    #[schema(example = "8f14e45fceea167a5a36dedd4bea2543")]
+    pub id: String,
+    /// The name.
+    pub name: String,
+    /// The description.
+    pub description: String,
+    /// Seconds since the Unix epoch.
+    pub created_at: i64,
+    /// Whether the organisation is verified. Always false today.
+    pub verified: bool,
+    /// The caller's role: `owner`, `admin`, `editor` or `member`.
+    pub role: String,
+}
+
+/// One organisation in a list.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OrganisationEntry {
+    /// The id, 32 lowercase hex digits.
+    #[schema(example = "8f14e45fceea167a5a36dedd4bea2543")]
+    pub id: String,
+    /// The name.
+    pub name: String,
+    /// The caller's role.
+    pub role: String,
+}
+
+/// One page of the caller's organisations.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OrganisationPage {
+    /// The organisations of this page, newest membership first.
+    pub organisations: Vec<OrganisationEntry>,
+    /// The cursor of the next page, or null on the last page.
+    pub next_cursor: Option<String>,
+}
+
+/// The body of `POST /organisations/{id}/invitations`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct InviteInput {
+    /// The account to invite, 32 lowercase hex digits.
+    pub account: String,
+    /// The role: `member`, `editor`, `admin` or `owner`.
+    pub role: String,
+}
+
+/// The body of `PUT /organisations/{id}/members/{account}`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SetRoleInput {
+    /// The new role: `member`, `editor`, `admin` or `owner`.
+    pub role: String,
+}
+
+/// One invitation as the invited person sees it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct InvitationView {
+    /// The invitation id, 32 lowercase hex digits.
+    pub id: String,
+    /// The organisation's id.
+    pub organisation: String,
+    /// The organisation's name.
+    pub name: String,
+    /// The offered role.
+    pub role: String,
+    /// Who invited, 32 lowercase hex digits, or null when the inviter's
+    /// account was deleted.
+    pub invited_by: Option<String>,
+    /// Seconds since the Unix epoch.
+    pub invited_at: i64,
+}
+
+/// One page of the caller's open invitations.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct InvitationPage {
+    /// The invitations of this page, newest first.
+    pub invitations: Vec<InvitationView>,
+    /// The cursor of the next page, or null on the last page.
+    pub next_cursor: Option<String>,
+}
+
+/// One member of an organisation.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct MemberEntry {
+    /// The account, 32 lowercase hex digits.
+    pub account: String,
+    /// The role.
+    pub role: String,
+    /// Seconds since the Unix epoch when the person joined.
+    pub joined_at: i64,
+}
+
+/// One page of an organisation's members.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct MemberPage {
+    /// The members of this page, newest first.
+    pub members: Vec<MemberEntry>,
+    /// The cursor of the next page, or null on the last page.
+    pub next_cursor: Option<String>,
+}
+
+/// The result of accepting an invitation.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AcceptView {
+    /// The organisation's id.
+    pub organisation: String,
+    /// The organisation's name.
+    pub name: String,
+    /// The role the caller now holds.
+    pub role: String,
+    /// Seconds since the Unix epoch when the caller joined.
+    pub joined_at: i64,
+}
+
+/// One invitation from the organisation's side.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OrgInvitationEntry {
+    /// The invitation id, 32 lowercase hex digits.
+    pub id: String,
+    /// The invited account, 32 lowercase hex digits.
+    pub account: String,
+    /// The offered role.
+    pub role: String,
+    /// Who invited, or null when the inviter's account was deleted.
+    pub invited_by: Option<String>,
+    /// Seconds since the Unix epoch.
+    pub invited_at: i64,
+}
+
+/// One page of an organisation's open invitations (admin and owner).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OrgInvitationPage {
+    /// The invitations of this page, newest first.
+    pub invitations: Vec<OrgInvitationEntry>,
+    /// The cursor of the next page, or null on the last page.
+    pub next_cursor: Option<String>,
+}
