@@ -9,7 +9,7 @@ import type { PostBlock, VerifiedPost, ViewerState, WhitespaceCrypto } from "./c
 import { CryptoError } from "./errors.ts";
 import { isSafeAddress, providerRequest } from "./publish.ts";
 
-type DisplayHints = components["schemas"]["DisplayHints"];
+export type DisplayHints = components["schemas"]["DisplayHints"];
 
 /**
  * The hub's display hints for one image (posts protocol section 10.4). The
@@ -48,7 +48,7 @@ export interface VerifiedImage {
 }
 
 /** Hints whose members have the form the API states, or null. */
-function checkedHints(hints: DisplayHints | undefined): HubHints | null {
+export function checkedHints(hints: DisplayHints | undefined): HubHints | null {
   if (hints === undefined) return null;
   const dimension = (value: unknown) =>
     typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 0xffffffff;

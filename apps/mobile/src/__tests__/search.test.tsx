@@ -1,6 +1,6 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
-import { SearchPeople } from "../people/SearchPeople";
+import { ExploreScreen } from "../explore/ExploreScreen";
 import { deferred, memoryApi, profileOf, type World } from "../testing/memoryApi";
 import { type Look, renderScreens } from "../testing/screens";
 
@@ -25,7 +25,7 @@ function world(): Partial<World> {
 let currentApi: ReturnType<typeof memoryApi>["api"] | null = null;
 function SearchScreen() {
   if (currentApi === null) throw new Error("no api");
-  return <SearchPeople api={currentApi} />;
+  return <ExploreScreen api={currentApi} />;
 }
 
 async function renderSearch(w: Partial<World> = world(), look: Look = {}) {
@@ -66,7 +66,7 @@ describe("query bounds and @ stripping", () => {
     const memory = await renderSearch();
     await search("@ada");
     await screen.findByTestId("search-results");
-    expect(memory.requests[0]).toMatch(/q=ada/);
+    expect(memory.requests).toEqual(expect.arrayContaining([expect.stringMatching(/q=ada/)]));
   });
 
   it("clears the error when typing", async () => {
@@ -80,7 +80,8 @@ describe("query bounds and @ stripping", () => {
   it("sends nothing when typing", async () => {
     const memory = await renderSearch();
     await fireEvent.changeText(field(), "ada");
-    expect(memory.requests).toHaveLength(0);
+    const searchRequests = memory.requests.filter((r) => r.includes("/profiles/search"));
+    expect(searchRequests).toHaveLength(0);
   });
 
   it("searches on the keyboard's search key", async () => {
@@ -88,7 +89,8 @@ describe("query bounds and @ stripping", () => {
     await fireEvent.changeText(field(), "ada");
     await fireEvent(field(), "submitEditing");
     await screen.findByTestId("search-results");
-    expect(memory.requests).toHaveLength(1);
+    const searchRequests = memory.requests.filter((r) => r.includes("/profiles/search"));
+    expect(searchRequests).toHaveLength(1);
   });
 });
 
