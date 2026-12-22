@@ -282,6 +282,11 @@ impl Module for Identity {
                 "who may read what an account publishes, and the reading passes",
                 include_str!("../migrations/0006_readers.sql"),
             ),
+            Migration::new(
+                9,
+                "closed accounts",
+                include_str!("../migrations/0009_closed_accounts.sql"),
+            ),
         ]
     }
 

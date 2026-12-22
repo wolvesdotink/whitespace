@@ -43,7 +43,7 @@ use crate::{Ground, Outcome, hex};
         (status = 200, description = "The caller reported this content in its open case before: the first report, unchanged.", body = ReportReceived),
         (status = 400, description = "`malformed`: the body is not JSON of this shape, names an unknown category or ground, names no content or two, or an id does not parse. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
-        (status = 404, description = "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. Content of an account a moderator's decision closed answers as content that is not there.", body = Problem, content_type = PROBLEM),
         (status = 410, description = "`account_deleted`: the hub deleted the caller's account.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_report`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; good faith is missing or false on an illegal report, or given on another; a name and email address are missing or malformed on an illegal report outside child sexual abuse, or given on another.", body = Problem, content_type = PROBLEM),
     ),
@@ -119,7 +119,7 @@ pub(super) async fn post_appeal(
 fn statement_view(statement: store::Statement) -> Statement {
     let decided = statement.decided;
     let (outcome, ground, law, rule) = decided.decision.ruling.columns();
-    let suspended_until = decided.decision.ruling.suspends_until();
+    let (suspended_until, account_closed) = decided.decision.ruling.sanction_columns();
     Statement {
         case_id: hex(&statement.case_id),
         content: content_ref(&statement.content),
@@ -129,6 +129,7 @@ fn statement_view(statement: store::Statement) -> Statement {
         reach: decided.reach,
         ends_at: decided.ends_at,
         suspended_until,
+        account_closed,
         decided_at: decided.decided_at,
         started_by: decided.started_by,
         automated: decided.automated,
@@ -147,7 +148,7 @@ fn statement_view(statement: store::Statement) -> Statement {
 /// Each decision of a moderator that restricts content the caller wrote,
 /// newest first: today a removal that withheld a post, a comment or a story,
 /// one from the caller's profile, or one that suspended the caller until
-/// `suspended_until`, the statements about each kind but posts in a list of
+/// `suspended_until` or closed their account, the statements about each kind but posts in a list of
 /// their own. A statement about a profile gives the words the case is about,
 /// and which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches
 /// and until when, when, what started the case and that a person decided, the
