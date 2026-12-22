@@ -86,9 +86,9 @@ pub enum FetchError {
     /// The caller's total deadline passed.
     #[error("the total deadline passed")]
     Deadline,
-    /// The answer carries a compressed encoding.
-    #[error("the answer is compressed")]
-    Encoded,
+    /// The answer carries a compressed encoding. Holds its HTTP status.
+    #[error("the answer is compressed (status {0})")]
+    Encoded(u16),
     /// The body exceeds the caller's size cap. Holds the HTTP status of the
     /// answer, because an error page is often larger than what was asked for.
     #[error("the answer body is too large (status {0})")]
@@ -125,7 +125,7 @@ impl FetchError {
             Self::HeadTimeout => "head_timeout",
             Self::IdleTimeout => "idle_timeout",
             Self::Deadline => "deadline",
-            Self::Encoded => "encoded",
+            Self::Encoded(_) => "encoded",
             Self::TooLarge(_) => "too_large",
             Self::NoSlot => "no_slot",
             Self::NoRoots => "no_roots",
@@ -485,7 +485,7 @@ pub(crate) async fn send_over(
     };
     if !only(header::CONTENT_ENCODING, b"identity") || !only(header::TRANSFER_ENCODING, b"chunked")
     {
-        return Err(FetchError::Encoded);
+        return Err(FetchError::Encoded(head.status.as_u16()));
     }
 
     // The declared length refuses a body over the cap before it is read. It

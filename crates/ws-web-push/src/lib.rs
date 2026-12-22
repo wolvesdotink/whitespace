@@ -34,7 +34,6 @@
 
 use std::fmt;
 use std::num::NonZeroU32;
-use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::agreement::{ECDH_P256, PrivateKey};
@@ -43,7 +42,9 @@ use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::json;
+use tokio::sync::OnceCell;
 use tokio::time::Instant;
+use tracing::error;
 use ws_core::{PushError, PushKind, PushProvider, Wake, WakeFuture};
 use ws_fetch::{Answer, CheckedAddress, FetchError, Fetcher, Slots, check_address};
 
@@ -99,7 +100,7 @@ pub struct WebPush {
     contact: String,
     /// Made at the first push: the API server checks endpoints and never
     /// sends.
-    fetcher: OnceLock<Result<Fetcher, FetchError>>,
+    fetcher: OnceCell<Fetcher>,
 }
 
 impl WebPush {
@@ -131,7 +132,7 @@ impl WebPush {
             key,
             public_key: URL_SAFE_NO_PAD.encode(public.as_ref()),
             contact: contact.to_owned(),
-            fetcher: OnceLock::new(),
+            fetcher: OnceCell::new(),
         })
     }
 
@@ -175,9 +176,17 @@ impl WebPush {
         ];
         let fetcher = self
             .fetcher
-            .get_or_init(|| Fetcher::new(Slots::new(SLOTS, SLOTS)))
-            .as_ref()
-            .map_err(|err| failed(err.code()))?;
+            .get_or_try_init(|| async {
+                // It reads the system's certificate roots from disk.
+                tokio::task::spawn_blocking(|| Fetcher::new(Slots::new(SLOTS, SLOTS)))
+                    .await
+                    .map_err(|_| failed("the fetcher"))?
+                    .map_err(|err| {
+                        error!(%err, "web push: no push can be sent");
+                        failed(err.code())
+                    })
+            })
+            .await?;
         let deadline = Instant::now()
             .checked_add(PUSH_TIME)
             .ok_or_else(|| failed("the clock"))?;
@@ -203,11 +212,13 @@ fn parse(endpoint: &str) -> Option<(CheckedAddress, &str)> {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-')
     });
+    // A target of one slash names no subscription.
+    let named = target.len() > 1;
     // What the services use: unreserved characters, escapes and a query.
     let plain = target
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b"/-._~:%?=&+".contains(&b));
-    if !(plain && (edge || SERVICES.contains(&host))) {
+    if !(named && plain && (edge || SERVICES.contains(&host))) {
         return None;
     }
     let service = check_address(&format!("https://{host}")).ok()?;
@@ -218,7 +229,7 @@ fn parse(endpoint: &str) -> Option<(CheckedAddress, &str)> {
 fn outcome(answer: Result<Answer, FetchError>) -> Result<Wake, PushError> {
     let status = match answer {
         Ok(answer) => answer.status,
-        Err(FetchError::TooLarge(status)) => status,
+        Err(FetchError::TooLarge(status) | FetchError::Encoded(status)) => status,
         Err(err) => return Err(failed(err.code())),
     };
     match status {
@@ -280,6 +291,7 @@ mod tests {
             "",
             "http://fcm.googleapis.com/fcm/send/a",
             "https://fcm.googleapis.com",
+            "https://fcm.googleapis.com/",
             "https://fcm.googleapis.com:8443/fcm/send/a",
             "https://fcm.googleapis.com.example.org/a",
             "https://fcm.googleapis.com@127.0.0.1/a",
@@ -336,8 +348,9 @@ mod tests {
             (429, Err(failed("status 429"))),
             (503, Err(failed("status 503"))),
         ] {
-            let answer = Err(FetchError::TooLarge(status));
-            assert_eq!(outcome(answer), expected, "{status}");
+            for answer in [FetchError::TooLarge(status), FetchError::Encoded(status)] {
+                assert_eq!(outcome(Err(answer)), expected, "{status}");
+            }
         }
         assert_eq!(outcome(Err(FetchError::Tls)), Err(failed("tls")));
     }

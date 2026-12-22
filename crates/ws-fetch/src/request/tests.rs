@@ -231,16 +231,16 @@ async fn a_node_cannot_redirect_compress_overrun_or_cut_an_answer() {
         ),
         (
             "200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 2\r\n\r\nab",
-            Err(FetchError::Encoded),
+            Err(FetchError::Encoded(200)),
         ),
         (
             "200 OK\r\nContent-Encoding: identity\r\nContent-Encoding: gzip\r\n\
              Content-Length: 2\r\n\r\nab",
-            Err(FetchError::Encoded),
+            Err(FetchError::Encoded(200)),
         ),
         (
             "200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n2\r\nab\r\n0\r\n\r\n",
-            Err(FetchError::Encoded),
+            Err(FetchError::Encoded(200)),
         ),
         // The cap is 8. The first is refused by its declared length: the
         // body never comes.

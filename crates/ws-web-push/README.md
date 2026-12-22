@@ -20,7 +20,7 @@ The endpoint comes from a client and the hub calls it, so only named services ar
 |---|---|---|
 | Which hosts | A list of the services by name | Any `https` host under the address rules of `ws-fetch`: a stranger could make the hub send requests to any site, under the hub's signature |
 | ES256 | `aws-lc-rs`, which rustls already uses here | A crate for web push or for JSON Web Tokens: more dependencies for one signature over two short texts |
-| A 404 | The target is gone, as a 410 | Trying again: RFC 8030 answers 404 for a subscription that expired |
+| A 404 | The target is gone, as a 410, however the answer is encoded | Trying again: RFC 8030 answers 404 for a subscription that expired |
 | Any other refusal, a 403 too | Tried again later | Dropping the target: a wrong clock or key at the hub would delete the targets of everybody |
 
 ## Not verified
