@@ -33,16 +33,16 @@ export type StatementText = {
 
 /**
  * What `statement` removed, for the one decision this version has words
- * for: a post or a comment that was removed; null for any other. Every
+ * for: a post, a comment or a story that was removed; null for any other. Every
  * sentence about the removal and the content itself, and the read of the
  * content, depend on it. The sentences take it as the value `content`.
  */
-export function removedContent(statement: Statement): "post" | "comment" | null {
+export function removedContent(statement: Statement): "post" | "comment" | "story" | null {
   // Read as strings: a newer hub may send what the generated types do not name.
   const outcome: string = statement.outcome;
   const kind: string = statement.content.kind;
   if (outcome !== "removed") return null;
-  return kind === "post" || kind === "comment" ? kind : null;
+  return kind === "post" || kind === "comment" || kind === "story" ? kind : null;
 }
 
 /**
@@ -178,7 +178,8 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
  * what the decision was: what stays true keeps its words, its reach turns
  * to the past, and its duration goes, since the reversal ended it. Photos
  * a removal delisted stay off, and the text says so. A comment has no
- * photos, so its statement says nothing of them.
+ * photos, so its statement says nothing of them. A story is removed until
+ * its own end, whatever the hub's null in `ends_at` says of the decision.
  */
 export function statementText(statement: Statement): StatementText {
   // Read as strings: a newer hub may send what the generated types do not name.
@@ -214,8 +215,8 @@ export function statementText(statement: Statement): StatementText {
   known.push(removal !== null);
   known.push(startedBy === "report");
   if (startedBy === "report") facts.push({ id: "statements.startedByReport" });
-  // Every other sentence of the decision speaks of a removed post or
-  // comment, so none of them stands for another content or another outcome.
+  // Every other sentence of the decision speaks of removed content, so none
+  // of them stands for a content without words or another outcome.
   if (removal !== null) {
     const content = removal;
     if (reversedAt !== null) {
@@ -236,7 +237,7 @@ export function statementText(statement: Statement): StatementText {
     if (reversedAt === null) {
       decision.push(
         ends === null
-          ? { id: "statements.noEnd" }
+          ? { id: content === "story" ? "statements.storyEnd" : "statements.noEnd" }
           : { id: "statements.endsAt", values: { date: dateOf(ends) } },
       );
     }
@@ -258,9 +259,13 @@ export function statementText(statement: Statement): StatementText {
     } else {
       facts.push({
         id: statement.media_delisted ? "statements.mediaDelisted" : "statements.mediaKept",
+        values: { content },
       });
       if (statement.media_delisted && reversedAt !== null) {
         facts.push({ id: "statements.reversedMediaStaysOff" });
+      }
+      if (content === "story" && reversedAt === null) {
+        facts.push({ id: "statements.storyNotShown" });
       }
     }
   }

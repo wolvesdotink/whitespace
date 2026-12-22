@@ -1,6 +1,6 @@
 # 0006: How money flows through the platform
 
-Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`. No route, job or staff action uses them yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
+Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 10, the webhooks, and of step 11 the transfer worker. No live provider exists yet and nothing opens a payment, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
 
 ## Decision
 
@@ -85,7 +85,7 @@ Each entry carries a UUIDv7 id, a kind, the Stripe object it follows from, the t
 | `undo` | The entry it undoes, by the hub's id |
 | `platform_payout`, `platform_payout_failed` | The payout |
 
-**One payment, one lock.** Every step below runs in one transaction under a lock of the payment. Stripe does not promise the order of events and can deliver one twice (docs.stripe.com/webhooks). So a webhook is only a hint: the handler reads the object from the provider and writes the entries that its current state asks for and the ledger lacks. The hub stores the event id in the same transaction.
+**One payment, one lock.** Every step below runs in one transaction under a lock of the payment. Stripe does not promise the order of events and can deliver one twice (docs.stripe.com/webhooks). So a webhook is only a hint: the handler reads the object from the provider and writes the entries that its current state asks for and the ledger lacks. The hub stores the event id in the same transaction. An event about the transfers of a payment is the exception: it can name several, so each is applied and the event's id is not stored.
 
 **When an entry is written.** When Stripe's balance moves, not when the story ends: a platform payout is entered when it is created, a dispute when its funds are withdrawn, and a refund when it names its balance transaction. A refund the balance does not cover waits without one and has taken nothing; if it fails then, no entry is written, the intent stays `held`, and staff see it, because the supporter still has nothing. A charge is entered once its fee is known, together with `fee` and `commission`; everything else about that payment waits for it.
 
@@ -102,8 +102,8 @@ Each entry carries a UUIDv7 id, a kind, the Stripe object it follows from, the t
 
 The worker picks a `scheduled` intent that is due and whose recipient can receive transfers, stores `sent` with the number of the attempt, and only then calls the provider. The transfer has `source_transaction` set to the charge, the payment id as `transfer_group`, the intent's id as metadata, and an idempotency key made from the intent's id and the attempt.
 
-- **No answer, or a server error.** The outcome is unknown. Within an hour the worker lists the transfers of the `transfer_group` (the list filters by it: docs.stripe.com/api/transfers/list) and looks for the intent's id. If the transfer exists, the intent is `confirmed`. If not, the worker calls again: under the same key while the first call may still be running, and under the next attempt's key once the list has shown for an hour that nothing was made.
-- **A refusal** makes the intent `failed` and raises `payments.transfer_failed` for staff. `Finance` sets it back to `scheduled` through the staff log, which raises the attempt: under the old key Stripe would repeat the old refusal for 24 hours.
+- **No answer, or a server error.** The outcome is unknown. After five minutes the worker lists the transfers of the `transfer_group` (the list filters by it: docs.stripe.com/api/transfers/list) and looks for the intent's id. If the transfer exists, the intent is `confirmed`. If not, the worker calls again under the same key, for the first 30 minutes of the attempt. Then it only looks, and once the list has shown for an hour that nothing was made, the intent is `scheduled` again and the next attempt has a key of its own. While a refund or a dispute stops the payment, the worker looks and does not call.
+- **A refusal** makes the intent `failed`, which staff see. `Finance` sets it back to `scheduled` through the staff log, which raises the attempt: under the old key Stripe would repeat the old refusal for 24 hours.
 - **The platform's balance is too low.** `source_transaction` guarantees a transfer only while the charge has not settled. After seven days it draws on the available balance, which other payments' refunds and disputes lower. The hub raises an alert before the available balance falls below what it owes, and the owner tops it up: `top_up`, debit `provider_balance`, credit `platform_bank`.
 
 **What gives a charge back.** Two things do: a refund, and a lost dispute that debited the recipient. Each then writes `fee_retained` and `commission_reversal`, sets a `scheduled`, `held` or `failed` intent to `cancelled`, and reverses a `confirmed` transfer. A `sent` intent is resolved first. A charge is given back once.
@@ -188,7 +188,7 @@ Rejected: a handoff token that signs the browser in, a new bearer credential. Re
 2. The hub checks the request: the recipient can receive transfers now, is not the supporter, and the caps hold. Open sessions count towards the caps, or a person could open many and pay them all. The hub stores the payment, creates a Checkout session with the payment id as `transfer_group` and an expiry of a little over 30 minutes, the shortest Stripe allows, and answers its address. A repeat with the same payment id answers the same session, so a lost answer never leads to two charges.
 3. The person pays on Stripe's page (docs.stripe.com/payments/checkout).
 4. Stripe sends `checkout.session.completed`. The hub verifies the signature and reads the session. It goes on only when the session is paid: with a payment method that settles later, the event comes while it is unpaid (docs.stripe.com/checkout/fulfillment). Version 1 takes only methods that confirm at once: cards, and wallets that hold cards. Bank debits bring later failures, longer disputes and double refunds (docs.stripe.com/refunds).
-5. The hub reads the charge and the exact fee from its balance transaction, whose `fee` is in minor units (docs.stripe.com/api/balance_transactions/object), and writes `charge`, `fee` and `commission` and the intent for 8.45 with `due_at` seven days later, in one transaction. The fee can be missing at first; a job then reads it again.
+5. The hub reads the charge and the exact fee from its balance transaction, whose `fee` is in minor units (docs.stripe.com/api/balance_transactions/object), and writes `charge`, `fee` and `commission` and the intent for 8.45 with `due_at` seven days later, in one transaction. The fee can be missing at first: the hub then asks for the event again, and the provider repeats it.
 6. After seven days the worker sends the transfer (section 2). The recipient sees the support in their list from step 5 on, with the state of the money.
 
 The app reads the payment's state with a signed request. It can be "pending" for a short time, and the app says so.
@@ -310,9 +310,9 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 
 ## 12. Security
 
-- **Webhooks.** The hub verifies each one by its HMAC-SHA256 signature (docs.stripe.com/webhooks), drops and logs a bad one, and drops an event id it has stored.
+- **Webhooks.** The hub verifies each one by its HMAC-SHA256 signature (docs.stripe.com/webhooks), drops and logs a bad one, and applies an event id it has stored no second time.
 - **Idempotency keys.** Every call that moves money carries one: from the intent's id and attempt for a transfer, from the payment id and the operation for a refund, from the transfer's id and the day for a reversal. Stripe keeps a key for at least 24 hours and answers a repeat with the first result, refusals and server errors included, unless the call failed before it began (docs.stripe.com/api/idempotent_requests). So the same key serves an unknown outcome, and a new one a known refusal. After 24 hours the hub lists what exists before it calls again.
-- **The provider's secret key** is an environment variable that `ws-api` and `ws-worker` read, and no module. A boundary test confines the provider in `AppState` to `ws-payments`. `ws-payments` and a crate for Stripe's HTTP interface go into `HOSTILE_CRATES`. Rejected: the key in the database, where a dump would carry it.
+- **The provider's secret key** is an environment variable that `ws-api` and `ws-worker` will read, and no module. The provider travels in `AppState` as an extension of a type of `ws-payments`, which no other module can name. `ws-payments` and a crate for Stripe's HTTP interface go into `HOSTILE_CRATES`. Rejected: the key in the database, where a dump would carry it.
 - **Amounts.** The hub checks the supporter's amount against the minimum of 2.00 and the two caps, and decides every other amount itself. The owner chose 2.00: the card fee of 0.28 and a commission of 0.20 then leave the recipient 1.52. Rejected: 1.00, where the card fee alone takes 0.27.
 - **Rate limits.** New classes: `support_write`, 10 per account per 10 minutes, and `payment_webhook`, per client address.
 
@@ -329,9 +329,9 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 7 | The commission rate computed and stored in the costs module | Step 6 | Nothing |
 | 8 | The revenue, support, platform-borne costs and difference lines on the cost page | Steps 6, 7 | Nothing |
 | 9 | The support page on the web build and the signed-request flow for the phone | Steps 4, 5 | The owner's answer on the amount (section 3) |
-| 10 | Webhooks: signature, repeats, the charge into the ledger | Step 4 | Nothing |
-| 11 | The transfer worker, and the job that pays the platform's share to its bank | Steps 4, 10 | Nothing |
-| 12 | Refunds and disputes: the staff actions, reversals, failed refunds, the rarer paths of section 2 | Steps 4, 10, 11 | Nothing |
+| 10 | Webhooks: signature, repeats, the charge into the ledger (built) | Step 4 | Nothing |
+| 11 | The transfer worker, with the reversals (built), and the job that pays the platform's share to its bank | Steps 4, 10 | Nothing |
+| 12 | Refunds and disputes: the staff actions, failed refunds, the rarer paths of section 2 | Steps 4, 10, 11 | Nothing |
 | 13 | Reconciliation | Steps 4, 10, 11 | Nothing |
 | 14 | Receipts, supporter and recipient lists, the terms a supporter agrees to | Steps 4, 10 | Nothing |
 | 15 | Export and deletion | Steps 4, 10, 11 | Nothing |

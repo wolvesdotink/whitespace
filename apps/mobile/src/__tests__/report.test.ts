@@ -80,6 +80,17 @@ describe("the body of a report", () => {
       { ...SENT, comment_id: COMMENT, category: "harassment", ground: "guideline" },
       { kind: "comment", post: POST, comment: COMMENT },
     ],
+    [
+      "a story: its id alone",
+      { ground: "guideline" },
+      {
+        story_id: POST,
+        category: "harassment",
+        ground: "guideline",
+        explanation: SENT.explanation,
+      },
+      { kind: "story", story: POST },
+    ],
   ])("%s", (_, change, expected, subject = { kind: "post", post: POST }) => {
     expect(reportBody(subject, { ...FILLED, ...change })).toEqual(expected);
   });
