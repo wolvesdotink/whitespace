@@ -924,24 +924,29 @@ async fn the_operators_export_is_the_persons_own(pool: PgPool) {
     let operator = Operator::of(&setup).await;
     let account = hex(filled.gone.account.as_bytes());
     let file = operator.dir.path().join("export.jsonl");
-    let export = |named: &str, owner: &str, reason: &str| {
+    let export = |named: &str, owner: &str, reason: &str, confirm: &[&str]| {
         let to = ["--to", file.to_str().unwrap_or_default()];
-        operator.run(["--export-account", named], owner, reason, &to)
+        let rest = [&to[..], confirm].concat();
+        operator.run(["--export-account", named], owner, reason, &rest)
     };
+    let right = &["--confirm", HANDLE][..];
     let staff = operator.staff.as_str();
-    for (named, owner, reason) in [
-        (HANDLE, operator.others[0].as_str(), "File 14"),
-        (HANDLE, staff, ""),
-        ("nobody.here", staff, "File 14"),
+    let wrong = &["--confirm", "stays.here"][..];
+    for (named, owner, reason, confirm) in [
+        (HANDLE, operator.others[0].as_str(), "File 14", right),
+        (HANDLE, staff, "", right),
+        ("nobody.here", staff, "File 14", right),
+        (HANDLE, staff, "File 14", wrong),
+        (HANDLE, staff, "File 14", &[]),
     ] {
-        let refused = export(named, owner, reason);
+        let refused = export(named, owner, reason, confirm);
         assert_eq!(refused.status.code(), Some(1), "{refused:?}");
         assert!(!file.exists(), "{refused:?}");
     }
     assert!(operator_entries(&pool).await.is_empty());
 
     let (_, own) = setup.export(&filled.gone).await;
-    let exported = export(HANDLE, staff, "File 14");
+    let exported = export(HANDLE, staff, "File 14", right);
     assert!(exported.status.success(), "{exported:?}");
     let stdout = String::from_utf8_lossy(&exported.stdout);
     assert!(
@@ -961,7 +966,7 @@ async fn the_operators_export_is_the_persons_own(pool: PgPool) {
     };
     assert_eq!(lines(&written), lines(&own.unwrap_or_default()));
 
-    let again = export(&account, staff, "File 14");
+    let again = export(&account, staff, "File 14", right);
     assert_eq!(again.status.code(), Some(1), "{again:?}");
     assert_eq!(std::fs::read(&file).ok(), Some(written));
     assert_eq!(operator_entries(&pool).await.len(), 1);
@@ -974,7 +979,7 @@ async fn the_operators_export_is_the_persons_own(pool: PgPool) {
         .execute(&mut *tx)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    let failed = export(&account, staff, "File 14");
+    let failed = export(&account, staff, "File 14", right);
     assert_eq!(failed.status.code(), Some(1), "{failed:?}");
     assert!(!file.exists(), "{failed:?}");
     assert_eq!(operator_entries(&pool).await.len(), 2);

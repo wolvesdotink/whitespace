@@ -529,7 +529,7 @@ async fn enter_costs_takes_a_file_in_once_and_names_a_bad_line(pool: PgPool) {
     let refused = enter_costs(&url, &dir, bad);
     assert_eq!(refused.status.code(), Some(1), "{refused:?}");
     let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(stderr.contains("took in nothing"), "{stderr}");
+    assert!(stderr.contains("took in nothing from "), "{stderr}");
     assert!(
         stderr.contains("line 2: the ledger holds an entry servers with other values"),
         "{stderr}"

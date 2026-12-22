@@ -42,7 +42,7 @@ use ws_app::config::{CommonConfig, Vars};
 
 const USAGE: &str = "\
 usage: ws-api [--print-openapi | --print-grant-key | --adopt-storage | --enter-costs FILE]
-       ws-api --export-account ACCOUNT --by OWNER --reason TEXT --to FILE
+       ws-api --export-account ACCOUNT --by OWNER --reason TEXT --to FILE [--confirm HANDLE]
        ws-api --delete-account ACCOUNT --by OWNER --reason TEXT [--confirm HANDLE]
 
 ACCOUNT  an account id, or the handle the account has now
@@ -52,8 +52,8 @@ OWNER    the staff id of a current owner: yours. The staff log names it with the
 TEXT     why, in one line: the kind of request and the number of your own file on
          it, such as \"asked by the person, file 14\". Write no name, no address
          and nothing about the person: the hub keeps this line
-HANDLE   the account's handle, or its id if it has no profile: deletes without
-         asking at the terminal
+HANDLE   the account's handle, or its id if it has no profile: goes on without
+         asking for it at the terminal
 
 Read \"When somebody who cannot sign in asks\" in docs/deploy.md first.";
 
@@ -70,14 +70,19 @@ fn main() -> ExitCode {
         ["--print-grant-key"] => print_grant_key(),
         ["--adopt-storage"] => adopt_storage(),
         ["--enter-costs", path] => enter_costs(path),
-        [command, id, "--by", owner, "--reason", why, rest @ ..] => match (*command, rest) {
-            ("--export-account", ["--to", file]) => export_account([id, owner, why], file),
-            ("--delete-account", []) => delete_account([id, owner, why], None),
-            ("--delete-account", ["--confirm", handle]) => {
-                delete_account([id, owner, why], Some(handle))
+        [command, id, "--by", owner, "--reason", why, rest @ ..] => {
+            let (rest, confirm) = match rest {
+                [rest @ .., "--confirm", handle] => (rest, Some(*handle)),
+                _ => (rest, None),
+            };
+            match (*command, rest) {
+                ("--export-account", ["--to", file]) => {
+                    export_account([id, owner, why], confirm, file)
+                }
+                ("--delete-account", []) => delete_account([id, owner, why], confirm),
+                _ => usage_error(),
             }
-            _ => usage_error(),
-        },
+        }
         ["--help" | "-h"] => {
             println!("{USAGE}");
             ExitCode::SUCCESS
@@ -252,16 +257,17 @@ fn enter_costs(path: &str) -> ExitCode {
             .map(ws_costs::ManualFile::new)
             .map_err(|err| format!("cannot read {path}: {err}"))?;
         on_database(&config, "ws-api-costs", async |pool| {
-            ws_costs::take_in(pool, &file)
-                .await
-                .map_err(|err| match err {
-                    ws_costs::TakeInError::Refused(_) => format!("{path}:\n{err}"),
-                    ws_costs::TakeInError::Database(_) | ws_costs::TakeInError::Internal(_) => {
-                        err.to_string()
-                    }
-                })
+            Ok(ws_costs::take_in(pool, &file).await)
         })
-        .map_err(|err| format!("the cost ledger took in nothing: {err}"))
+        .map_err(|err| format!("the cost ledger took in nothing: {err}"))?
+        .map_err(|err| match err {
+            ws_costs::TakeInError::Refused(_) => {
+                format!("the cost ledger took in nothing from {path}:\n{err}")
+            }
+            ws_costs::TakeInError::Database(_) | ws_costs::TakeInError::Internal(_) => {
+                format!("the cost ledger took in nothing: {err}")
+            }
+        })
     });
     finish(entered.map(|taken| {
         format!(
@@ -271,10 +277,13 @@ fn enter_costs(path: &str) -> ExitCode {
     }))
 }
 
-/// Runs `work` on the account a command names, once it is shown, with
-/// logging on, so the operator sees what an export or a deletion reports.
+/// Runs `work` on the account a command names, once it is shown with
+/// `warning` and the operator confirmed its handle, in `confirm` or at the
+/// terminal. Logging is on, so they see what an export or a deletion reports.
 fn on_account(
     [account, owner, reason]: [&str; 3],
+    confirm: Option<&str>,
+    warning: &str,
     work: impl AsyncFnOnce(&sqlx::PgPool, &Subject, &Order) -> Result<String, String>,
 ) -> ExitCode {
     finish(Order::parse(owner, reason).and_then(|order| {
@@ -283,31 +292,34 @@ fn on_account(
             .map_err(|err| format!("cannot set up logging: {err}"))?;
         on_database(&config, "ws-api-operator", async |pool| {
             let subject = Subject::find(pool, account).await?;
-            println!("{subject}");
+            println!("{subject}\n{warning}");
+            let expected = subject.confirmation();
+            let typed = confirm.map_or_else(|| ask(&expected), |typed| Ok(typed.to_owned()))?;
+            if typed.trim() != expected {
+                return Err(format!("that is not {expected}, so nothing was done"));
+            }
             work(pool, &subject, &order).await
         })
     }))
 }
 
-fn export_account(named: [&str; 3], file: &str) -> ExitCode {
-    on_account(named, async |pool, subject, order| {
+fn export_account(named: [&str; 3], confirm: Option<&str>, file: &str) -> ExitCode {
+    let warning = "The file will hold what this account can export, in the clear. Compare the \
+                   dates above with what you were told.";
+    on_account(named, confirm, warning, async |pool, subject, order| {
         let audience = ws_api::config::hub_audience(&Vars::from_process())
             .map_err(|err| format!("invalid configuration: {err}"))?;
         operator::export(pool, &audience, subject, order, file.as_ref()).await?;
         Ok(format!(
-            "exported to {file}, which only you can read. Look whose data it is before you \
-             hand it over, and delete the file afterwards"
+            "exported to {file}, which only you can read. Delete it once it is handed over"
         ))
     })
 }
 
 fn delete_account(named: [&str; 3], confirm: Option<&str>) -> ExitCode {
-    on_account(named, async |pool, subject, order| {
-        let expected = subject.confirmation();
-        let typed = confirm.map_or_else(|| ask(&expected), |typed| Ok(typed.to_owned()))?;
-        if typed.trim() != expected {
-            return Err(format!("that is not {expected}, so nothing was deleted"));
-        }
+    let warning = "This cannot be undone, and takes effect at once on every device that still \
+                   has the account's keys.";
+    on_account(named, confirm, warning, async |pool, subject, order| {
         operator::delete(pool, subject, order).await?;
         Ok("deleted. The worker now removes the account's data: \
             GET /identity/accounts/ID/deletion, with the account id above, says \"complete\" \
@@ -316,15 +328,12 @@ fn delete_account(named: [&str; 3], confirm: Option<&str>) -> ExitCode {
     })
 }
 
-/// What a person types at the terminal to delete the account shown.
+/// What a person types at the terminal to go on with the account shown.
 fn ask(expected: &str) -> Result<String, String> {
     if !std::io::stdin().is_terminal() {
-        return Err("no terminal to ask at, so nothing was deleted: see --confirm".to_owned());
+        return Err("no terminal to ask at, so nothing was done: see --confirm".to_owned());
     }
-    println!(
-        "This cannot be undone, and takes effect at once on every device that still has the \
-         account's keys.\nType {expected} to delete this account:"
-    );
+    println!("Type {expected} to go on:");
     let mut typed = String::new();
     std::io::stdin()
         .read_line(&mut typed)

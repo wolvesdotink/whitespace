@@ -208,11 +208,11 @@ This works as long as the new release brought no migration. An older hub refuses
 
 ## When somebody who cannot sign in asks
 
-Somebody without their 24 words and devices still has a right to a copy of their data and to its deletion, and an answer within a month. So may a parent, an heir or an authority. Whoever can still sign in or has the words does both in the app, on the account screen: send them there.
+Somebody without their 24 words and devices still has a right to a copy of their data and to its deletion, and an answer within a month. So may a parent, an heir or an authority. Whoever has the 24 words does both in the app, on the account screen, after signing in with them if need be: send them there. Whoever is signed in without the words exports in the app, but the app asks for the words before it deletes: that deletion is yours to do.
 
 **Know who is asking.** This is the hard part, and the hub helps little: it knows no phone number, no legal name and no email address of an account.
 
-- *What proves nothing:* the handle, the name, the account id, what the account published and when. Anyone can read that. An identity card says who a person is, not that the account is theirs.
+- *What proves nothing:* the handle, the name, the account id, what the account published and when. Anyone can read that. An identity card says who a person is, not that the account is theirs. A signed-in phone proves only who has the phone: that is why the app asks for the words before it deletes.
 - *What speaks for them:* the name and email address in a report of illegal content that the account sent, or that the payment provider confirms the person behind an account that takes payments. Both can be missing, and the first is only what somebody typed.
 - *For somebody else's account* you need both: that the account belongs to the child or the dead person, and that the one who asks may act for them. For an authority, a written order, checked by calling the number you look up yourself, not the one in the letter. Give it only what the order names; the file holds everything.
 - *The right account:* a handle can change hands after 30 days. Ask when they had it, and compare with "Made on" and "held since" that the commands show. If the handle is held since a later day, it is another person's account: stop.
@@ -223,17 +223,19 @@ Somebody without their 24 words and devices still has a right to a copy of their
 - tell the one who asks what the account holds, or what would have convinced you;
 - act on a phone call, or because it is urgent.
 
+**Both commands** first show whose account it is, then ask you to type its handle. Compare the dates before you do: up to there nothing has happened, and no log entry is written. `--confirm <handle>` goes on without asking, for a script.
+
 **Export.** `<owner>` is your staff id, as the admin app shows it. The hub needs an enrolled owner (step 7), and writes to the staff log what you state: nothing proves that it is you. The reason names your own file on the request, never the person.
 
 ```sh
-# hub server, as root
+# hub server, as root, over `ssh -t`
 ( set -a; . /etc/whitespace/api.env
   /opt/whitespace/current/bin/ws-api --export-account <handle or id> --by <owner> --reason "asked by the person, file 14" --to /root/export-14.jsonl )
 ```
 
 The file is in the clear and only root can read it. `/root` is in no backup. Copy it with `scp` to an encrypted disk, run `rm /root/export-14.jsonl` on the server at once, and delete your copy once it is handed over. If the server fails during the export, a part of the file stays: delete that too.
 
-**Deletion.** The command shows whose account it is and asks you to type the handle.
+**Deletion.**
 
 ```sh
 # hub server, as root, over `ssh -t`
@@ -241,7 +243,7 @@ The file is in the clear and only root can read it. `/root` is in no backup. Cop
   /opt/whitespace/current/bin/ws-api --delete-account <handle or id> --by <owner> --reason "asked by the person, file 14" )
 ```
 
-It is the deletion the app makes, and nobody can undo it. If the person still has their keys, every device is signed out at its next request and the 24 words open nothing any more; the hub warns them of neither. `--confirm <handle>` deletes without asking, for a script.
+It is the deletion the app makes, and nobody can undo it. If the person still has their keys, every device is signed out at its next request and the 24 words open nothing any more; the hub warns them of neither.
 
 **The record** is an entry in the staff log, which the admin app shows and nobody can change. It is there also when an export failed. The reasons are beside it, and one that names a person after all must be corrected:
 
