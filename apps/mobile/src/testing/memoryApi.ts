@@ -674,12 +674,12 @@ export function memoryApi(
       const answer = await queued<"waiting">("sendComment");
       if (answer?.ok === false) return answer;
       if (authorOfPost(postId) === undefined) return refused({ kind: "post_gone" });
-      if (state.closedPosts.has(postId)) return refused({ kind: "comments_closed" });
-      // As the hub: a comment it already holds is answered before replaces.
+      // As the hub: a comment it already holds is answered before closed.
       const own = state.ownComments.get(postId) ?? [];
       if (own.some((comment) => comment.id === id)) {
         return answer ?? { ok: true, value: "waiting" };
       }
+      if (state.closedPosts.has(postId)) return refused({ kind: "comments_closed" });
       if (replaces !== undefined) {
         const found = own.find((c) => c.id === replaces);
         if (found === undefined) return refused({ kind: "not_replaceable" });

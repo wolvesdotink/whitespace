@@ -85,13 +85,19 @@ export function useCommentMode(
 
   const fail = useCallback(
     (problem: Problem, kept: SignedComment | null) => {
-      landing.current = button.current;
+      if (problem.kind !== "comments_closed") {
+        landing.current = button.current;
+      }
       setSending({ kind: "open", problem, kept });
       const { id, values } = messageOf(problem);
       announcer.say(id, values);
       if (problem.kind === "not_replaceable") {
         setReplacing(null);
         onNotReplaceable();
+      }
+      if (problem.kind === "comments_closed") {
+        setReplacing(null);
+        replacingRef.current = null;
       }
     },
     [announcer, onNotReplaceable],

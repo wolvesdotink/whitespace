@@ -5,8 +5,12 @@
 import type { Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 
-/** One page as the list's reader returns it. */
-export type Page<T> = { readonly items: readonly T[]; readonly nextCursor: string | null };
+/** One page as the list's reader returns it, with optional metadata. */
+export type Page<T, M = undefined> = {
+  readonly items: readonly T[];
+  readonly nextCursor: string | null;
+  readonly meta?: M;
+};
 
 /**
  * The two lists of one page of the hub, such as reports of posts and of
@@ -24,9 +28,9 @@ export function newestFirst<T>(
 }
 
 /** Reads one page. `null` asks for the first. */
-export type PageReader<T> = (cursor: string | null) => Promise<Outcome<Page<T>>>;
+export type PageReader<T, M = undefined> = (cursor: string | null) => Promise<Outcome<Page<T, M>>>;
 
-export type ListSnapshot<T> = {
+export type ListSnapshot<T, M = undefined> = {
   /**
    * Where the first page stands. `idle` before anything was asked; a list
    * keeps its items while it reads the first page again.
@@ -51,6 +55,8 @@ export type ListSnapshot<T> = {
    * the next `load` reads the first page again.
    */
   readonly stale: boolean;
+  /** Metadata from the most recently accepted page. */
+  readonly meta: M | undefined;
 };
 
 const INITIAL = {
@@ -59,6 +65,7 @@ const INITIAL = {
   more: { kind: "end" },
   refreshing: false,
   stale: false,
+  meta: undefined,
 } as const;
 
 /**
@@ -67,10 +74,10 @@ const INITIAL = {
  * `loadMore` reads the next page. It never polls. An answer to a read that
  * a newer read replaced is dropped.
  */
-export class PagedList<T extends { readonly id: string }> {
-  #snapshot: ListSnapshot<T> = INITIAL;
+export class PagedList<T extends { readonly id: string }, M = undefined> {
+  #snapshot: ListSnapshot<T, M> = { ...INITIAL, items: [], meta: undefined };
   readonly #listeners = new Set<() => void>();
-  readonly #read: PageReader<T>;
+  readonly #read: PageReader<T, M>;
   /** Counts the walks: a new first page starts one, and drops answers of the last. */
   #walk = 0;
   /**
@@ -81,11 +88,11 @@ export class PagedList<T extends { readonly id: string }> {
   #edits: ((items: readonly T[]) => readonly T[])[] = [];
   #reading = 0;
 
-  constructor(read: PageReader<T>) {
+  constructor(read: PageReader<T, M>) {
     this.#read = read;
   }
 
-  getSnapshot = (): ListSnapshot<T> => this.#snapshot;
+  getSnapshot = (): ListSnapshot<T, M> => this.#snapshot;
 
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);
@@ -96,10 +103,10 @@ export class PagedList<T extends { readonly id: string }> {
    * Reads a page. A reader that throws, as on an answer the app cannot
    * read, gives a problem like any other, so the list never stays loading.
    */
-  async #page(cursor: string | null): Promise<Outcome<Page<T>>> {
+  async #page(cursor: string | null): Promise<Outcome<Page<T, M>>> {
     const from = this.#edits.length;
     this.#reading += 1;
-    let answer: Outcome<Page<T>>;
+    let answer: Outcome<Page<T, M>>;
     try {
       answer = await this.#read(cursor);
     } catch {
@@ -113,7 +120,7 @@ export class PagedList<T extends { readonly id: string }> {
     return { ok: true, value: { ...answer.value, items } };
   }
 
-  #set(next: ListSnapshot<T>): void {
+  #set(next: ListSnapshot<T, M>): void {
     this.#snapshot = next;
     for (const listener of this.#listeners) listener();
   }
@@ -155,6 +162,7 @@ export class PagedList<T extends { readonly id: string }> {
         refreshing: false,
         // A mark given while the page was read may be newer than the page.
         stale: this.#snapshot.stale,
+        meta: answer.value.meta !== undefined ? answer.value.meta : this.#snapshot.meta,
       });
     } else if (keep) {
       // The list stays as it was, with the problem where its first page
@@ -196,6 +204,7 @@ export class PagedList<T extends { readonly id: string }> {
             // shows once.
             items: unique([...current.items, ...answer.value.items]),
             more: moreAfter(answer.value.nextCursor),
+            meta: answer.value.meta !== undefined ? answer.value.meta : current.meta,
           }
         : { ...current, more: { kind: "error", cursor, problem: answer.problem } },
     );
@@ -229,13 +238,18 @@ export class PagedList<T extends { readonly id: string }> {
       this.#set({ ...current, items });
   }
 
+  /** Sets the metadata without a read, as the author's toggle does. */
+  setMeta(meta: M): void {
+    this.#set({ ...this.#snapshot, meta });
+  }
+
   /** Says that the list may have changed: the next `load` reads it again. */
   markStale(): void {
     if (!this.#snapshot.stale) this.#set({ ...this.#snapshot, stale: true });
   }
 }
 
-function moreAfter(cursor: string | null): ListSnapshot<never>["more"] {
+function moreAfter(cursor: string | null): ListSnapshot<never, never>["more"] {
   return cursor === null ? { kind: "end" } : { kind: "idle", cursor };
 }
 

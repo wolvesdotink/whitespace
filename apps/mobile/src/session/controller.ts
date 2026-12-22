@@ -225,7 +225,7 @@ export type CommentsPage = {
   /** Whether the page held comments that did not verify, which are left out. */
   readonly failed: boolean;
   readonly nextCursor: string | null;
-  /** Whether the post's author turned comments off. Present only on the first page. */
+  /** Whether the post's author turned comments off. Present on every page. */
   readonly closed?: boolean;
 };
 

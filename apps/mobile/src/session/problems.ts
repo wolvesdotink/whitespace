@@ -463,7 +463,7 @@ export function messageOf(problem: Problem): {
     case "report_field":
       return { id: REPORT_FIELD_MESSAGES[problem.field] };
     case "comments_closed":
-      return { id: "comments.error.closed" };
+      return { id: "comments.closed" };
     case "too_many_waiting":
       return { id: "comments.error.tooManyWaiting" };
     case "not_replaceable":

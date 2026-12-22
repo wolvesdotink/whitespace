@@ -448,7 +448,7 @@
   "comments.hiddenPostGone": "Dieser Beitrag ist nicht von dir, oder es gibt ihn auf Whitespace nicht mehr.",
   "comments.closed": "Wer den Beitrag geschrieben hat, hat Kommentare dazu abgestellt.",
   "comments.closedWaiting": "Dein Kommentar wartet, bis Kommentare wieder zugelassen werden.",
-  "comments.error.closed": "Wer den Beitrag geschrieben hat, hat Kommentare dazu abgestellt.",
+  "comments.unsent": "Dein Kommentar wurde nicht gesendet.",
   "comments.turnOff": "Kommentare abstellen",
   "comments.turnOn": "Kommentare zulassen",
   "comments.turnedOff": "Kommentare abgestellt.",

@@ -44,23 +44,24 @@ export const LABELS = {
   loadMore: "comments.loadMore",
 } as const;
 
+/** Metadata the list carries from each accepted page. */
+type CommentsMeta = { readonly closed: boolean };
+
 /**
  * A post's comments in pages, as `read` answers them, each with its
  * writer's line. A post the hub does not serve is the problem `post_gone`.
- * `onClosed` receives the `closed` flag of each page, so the first page
- * tells the screen whether comments are off.
+ * The page's `closed` flag is stored in the list's metadata, so only
+ * accepted pages can set it.
  */
 export function commentList(
   api: AccountApi,
   read: (cursor: string | null) => Promise<Outcome<CommentsPage | null>>,
-  onClosed?: (closed: boolean) => void,
 ) {
-  return new PagedList<Entry>(async (cursor) => {
+  return new PagedList<Entry, CommentsMeta>(async (cursor) => {
     const answer = await read(cursor);
     if (!answer.ok) return answer;
     if (answer.value === null) return { ok: false, problem: { kind: "post_gone" } };
     const { comments, failed, nextCursor, closed } = answer.value;
-    onClosed?.(closed === true);
     const bylines = await bylinesOf(
       api,
       comments.map((comment) => comment.writer),
@@ -78,6 +79,7 @@ export function commentList(
       value: {
         items: failed ? [{ id: `failed:${cursor ?? ""}`, kind: "failed" }, ...items] : items,
         nextCursor,
+        meta: { closed: closed === true },
       },
     };
   });
@@ -193,15 +195,11 @@ export function CommentsScreen({
   useEffect(() => () => stop.abort(), [stop]);
   const own = useOwnComments(api, post, stop.signal);
   const start = useRef<FocusTarget>(null);
-  const [closed, setClosed] = useState(false);
   const [list] = useState(() =>
-    commentList(
-      api,
-      (cursor) => api.readComments(post, cursor, stop.signal),
-      (value) => setClosed(value),
-    ),
+    commentList(api, (cursor) => api.readComments(post, cursor, stop.signal)),
   );
   const snapshot = useSnapshot(list);
+  const closed = snapshot.meta?.closed ?? false;
   useFocusEffect(
     useCallback(() => {
       void list.load();
@@ -219,11 +217,15 @@ export function CommentsScreen({
     () => void own.reload(),
   );
 
-  // A send that meets `comments_closed` re-reads the list so the screen
-  // takes the closed form, and the text stays so the person can copy it.
+  // A send that meets `comments_closed` takes the closed form at once,
+  // re-reads the list to confirm, and keeps the text to copy.
   const sendProblem = mode.sending.kind === "open" ? mode.sending.problem : null;
   useEffect(() => {
-    if (sendProblem?.kind === "comments_closed") void list.refresh();
+    if (sendProblem?.kind === "comments_closed") {
+      list.setMeta({ closed: true });
+      focus(start.current);
+      void list.refresh();
+    }
   }, [sendProblem, list]);
 
   const { remove } = own;
@@ -246,20 +248,26 @@ export function CommentsScreen({
   // The toggle: the author turns comments off or on.
   const [toggling, setToggling] = useState(false);
   const [toggleProblem, setToggleProblem] = useState<Problem | null>(null);
-  const toggleRef = useRef<FocusTarget>(null);
+  const [toggleGone, setToggleGone] = useState(false);
   const toggleClosed = useCallback(async () => {
     setToggling(true);
     setToggleProblem(null);
+    setToggleGone(false);
     const next = !closed;
     const answer = await api.setCommentsClosed(post, next);
+    if (stop.signal.aborted) return;
     setToggling(false);
     if (!answer.ok) {
       setToggleProblem(answer.problem);
       return;
     }
-    setClosed(next);
+    if (answer.value === "gone") {
+      setToggleGone(true);
+      return;
+    }
+    list.setMeta({ closed: next });
     announcer.say(next ? "comments.turnedOff" : "comments.turnedOn");
-  }, [api, post, closed, announcer]);
+  }, [api, post, closed, stop.signal, list, announcer]);
 
   const hideComment = useCallback(
     async (id: string) => {
@@ -330,24 +338,20 @@ export function CommentsScreen({
               {title}
             </Text>
             {authored && !gone && (
-              <View
-                style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}
-                testID="author-controls"
-              >
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
                 <PillButton
                   testID="hidden-comments-link"
                   label={intl.formatMessage({ id: "comments.hiddenTitle" })}
                   {...linkTo(hiddenCommentsHref(post))}
                 />
                 <PillButton
-                  ref={toggleRef}
                   testID="toggle-closed"
                   label={intl.formatMessage({
                     id: closed ? "comments.turnOn" : "comments.turnOff",
                   })}
+                  active={closed}
                   disabled={toggling}
                   onPress={() => void toggleClosed()}
-                  aria-pressed={closed}
                 />
               </View>
             )}
@@ -361,8 +365,24 @@ export function CommentsScreen({
                 }}
               />
             )}
-            {closed && (
+            {toggleGone && (
+              <Notice
+                testID="toggle-problem"
+                text={intl.formatMessage({ id: "comments.hiddenPostGone" })}
+              />
+            )}
+            {closed && !gone && (
               <Notice testID="closed-notice" text={intl.formatMessage({ id: "comments.closed" })} />
+            )}
+            {closed && sendProblem?.kind === "comments_closed" && mode.text !== "" && (
+              <View style={{ gap: theme.space.sm }} testID="unsent-text">
+                <Text variant="caption" tone="muted">
+                  {intl.formatMessage({ id: "comments.unsent" })}
+                </Text>
+                <Text variant="body" selectable>
+                  {mode.text}
+                </Text>
+              </View>
             )}
             {!gone && !closed && <CommentWriter mode={mode} />}
             <OwnComments

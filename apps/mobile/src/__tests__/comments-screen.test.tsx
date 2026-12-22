@@ -383,7 +383,7 @@ it.each([
   ["the post's author, on another account's comment only", OWN_POST, OWN, 1],
   ["a reader who is not the author, the writer of a comment included", P, B, 0],
   ["a reader whose link did not name the author", OWN_POST, undefined, 0],
-])("offers Hide and the hidden comments to %s", async (_, post, author, hides) => {
+])("offers Hide, the hidden comments and the toggle to %s", async (_, post, author, hides) => {
   const memory = memoryApi({
     ...authorWorld(),
     comments: new Map([[post, [comment("k1", C, "Not nice."), comment("k9", OWN, "Mine.")]]]),
@@ -393,6 +393,7 @@ it.each([
   expect(screen.queryAllByRole("button", { name: /^Hide/ })).toHaveLength(hides);
   if (hides > 0) expect(screen.getByRole("button", { name: hideName(RTL_NAME) })).toBeOnTheScreen();
   expect(screen.queryAllByTestId("hidden-comments-link")).toHaveLength(hides);
+  expect(screen.queryAllByTestId("toggle-closed")).toHaveLength(hides);
 });
 
 it.each<[string, Outcome<"done" | "gone"> | null, boolean]>([
@@ -630,17 +631,6 @@ it("fills a field that holds only white space when the replace control is presse
 
 // Comments switch: the author's control and the closed form.
 
-it.each([
-  ["the post's author, who sees the toggle", OWN_POST, OWN, true],
-  ["a reader who is not the author", P, B, false],
-  ["a reader whose link did not name the author", OWN_POST, undefined, false],
-])("offers the toggle to %s", async (_, post, author, offered) => {
-  const memory = memoryApi(authorWorld());
-  await renderComments(memory, post, author);
-  await screen.findByText(en["comments.title"]);
-  expect(screen.queryAllByTestId("toggle-closed")).toHaveLength(offered ? 1 : 0);
-});
-
 it("turns comments off and on", async () => {
   const memory = memoryApi(authorWorld());
   await renderComments(memory, OWN_POST, OWN);
@@ -706,7 +696,9 @@ it("says in a waiting comment that it waits until comments are on again", async 
   });
   await renderComments(memory);
   await screen.findByTestId("closed-notice");
-  expect(within(screen.getByTestId("own-comment")).getByText(en["comments.closedWaiting"])).toBeOnTheScreen();
+  expect(
+    within(screen.getByTestId("own-comment")).getByText(en["comments.closedWaiting"]),
+  ).toBeOnTheScreen();
 });
 
 it("hides the rephrase control while comments are off", async () => {
@@ -720,7 +712,7 @@ it("hides the rephrase control while comments are off", async () => {
   expect(screen.queryByTestId("replace-comment")).toBeNull();
 });
 
-it("shows comments_closed on a send, keeps the text, hides the field and re-reads the list", async () => {
+it("shows comments_closed on a send, keeps the text to copy, hides the field and re-reads the list", async () => {
   const memory = memoryApi(world());
   await renderComments(memory);
   await write("Late arrival.");
@@ -730,5 +722,52 @@ it("shows comments_closed on a send, keeps the text, hides the field and re-read
   await fireEvent.press(screen.getByRole("button", { name: en["comments.send"] }));
   expect(await screen.findByTestId("closed-notice")).toHaveTextContent(en["comments.closed"]);
   expect(screen.queryByTestId("comment-writer")).toBeNull();
-  expect(screen.getByTestId("announcements")).toHaveTextContent(en["comments.error.closed"]);
+  expect(screen.getByTestId("announcements")).toHaveTextContent(en["comments.closed"]);
+  // The unsent text stays on screen for the person to copy.
+  expect(screen.getByText("Late arrival.")).toBeOnTheScreen();
+  expect(screen.getByText(en["comments.unsent"])).toBeOnTheScreen();
+  // No Send and no retry is offered.
+  expect(screen.queryByRole("button", { name: en["comments.send"] })).toBeNull();
+  expect(screen.queryByRole("button", { name: en["comments.sendAgain"] })).toBeNull();
+});
+
+it("leaves the toggle unchanged and announces nothing when the hub answers 404", async () => {
+  const memory = memoryApi(authorWorld());
+  memory.queue("setCommentsClosed", { ok: true, value: "gone" });
+  await renderComments(memory, OWN_POST, OWN);
+  await screen.findByText("Not nice.");
+  await fireEvent.press(screen.getByTestId("toggle-closed"));
+  expect(await screen.findByText(en["comments.hiddenPostGone"])).toBeOnTheScreen();
+  expect(screen.queryByTestId("closed-notice")).toBeNull();
+  expect(screen.getByTestId("comment-writer")).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+});
+
+it("does not apply the closed flag of a superseded read", async () => {
+  // A failed first read cannot set closed; the retry's accepted page does.
+  const memory = memoryApi(world());
+  memory.queue("readComments", refused({ kind: "unreachable" }));
+  await renderComments(memory);
+  expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+  expect(screen.queryByTestId("closed-notice")).toBeNull();
+  // "Try again" reads a list whose post is now closed.
+  memory.world.closedPosts.add(P);
+  await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+  expect(await screen.findByTestId("closed-notice")).toHaveTextContent(en["comments.closed"]);
+});
+
+it("clears replacing state on comments_closed", async () => {
+  const memory = memoryApi({
+    ...world(),
+    ownComments: new Map([[P, [own("o1", "rephrase", "mockery")]]]),
+  });
+  await renderComments(memory);
+  await screen.findByText("Words of o1.");
+  await fireEvent.press(screen.getByTestId("replace-comment"));
+  expect(screen.getByTestId("replacing-mark")).toBeOnTheScreen();
+  memory.queue("sendComment", refused({ kind: "comments_closed" }));
+  memory.world.closedPosts.add(P);
+  await fireEvent.press(screen.getByRole("button", { name: en["comments.send"] }));
+  expect(await screen.findByTestId("closed-notice")).toBeOnTheScreen();
+  expect(screen.queryByTestId("replacing-mark")).toBeNull();
 });

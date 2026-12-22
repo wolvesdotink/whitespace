@@ -448,7 +448,7 @@
   "comments.hiddenPostGone": "This post is not one of yours, or it is no longer on Whitespace.",
   "comments.closed": "The author turned comments off for this post.",
   "comments.closedWaiting": "Your comment waits until the author turns comments on again.",
-  "comments.error.closed": "The author turned comments off for this post.",
+  "comments.unsent": "Your comment was not sent.",
   "comments.turnOff": "Turn comments off",
   "comments.turnOn": "Turn comments on",
   "comments.turnedOff": "Comments turned off.",
