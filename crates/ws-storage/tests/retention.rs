@@ -279,16 +279,13 @@ async fn an_upload_of_the_same_bytes_does_not_end_an_object_that_waits(pool: PgP
     let own_id = f.upload(&grant(&own), &own).await.unwrap().content_id;
     f.clock.set(t(T0 + 86_400));
 
-    let mut upload = f
-        .provider
-        .start_upload(&grant(&shared), None)
-        .await
-        .unwrap();
+    let started = f.provider.start_upload(&grant(&shared), None).await;
+    let mut upload = started.unwrap();
     upload.write(&shared).await.unwrap();
     let until = t(T0 + 2 * 86_400);
     let late = f.lease_for(OTHER, f.now(), &[own_id], until, f.provider_id, &f.hub);
     assert_eq!(f.accept(&late).await.unwrap(), [ObjectState::Present]);
     upload.finish().await.unwrap();
-    let late = f.lease(&[id], until);
-    assert_eq!(f.accept(&late).await.unwrap(), [ObjectState::Present]);
+    let late = f.accept(&f.lease(&[id], until)).await;
+    assert_eq!(late.unwrap(), [ObjectState::Present]);
 }

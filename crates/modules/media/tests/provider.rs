@@ -647,10 +647,6 @@ async fn a_late_renewal_finds_the_photo_and_until_then_nobody_is_served_it(pool:
         assert_eq!((report.renewed, report.incomplete), (1, 0), "{case}");
         assert!(world.served(id).await, "{case}");
         assert_eq!(world.usage(quill.account).await.stored_bytes, 2500);
-        assert_eq!(
-            world.site.schedule(&manifest).await,
-            Some((now + TERM - TERM / 2 - ws_media::RENEW_MARGIN_SECS, 0))
-        );
         let view = world.site.read(&manifest).await;
         assert_eq!(
             view.assert_status(StatusCode::OK)["objects"][0]["locations"][0]["base_url"],

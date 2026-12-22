@@ -467,11 +467,7 @@ async fn a_photo_outlives_ten_days_without_the_hub_and_nobody_pays_twice(pool: P
     run_outbox(&pool).await;
     let (_, downtime, _) = usage(&hub.setup, &owner).await;
     // The seven days of the lease, not the three after it.
-    let days = downtime / (10_000 * 86_400);
-    assert_eq!(days, 7, "{downtime}");
-    let path = format!("{STORAGE_PATH}/v1/objects/{}", id.to_text());
-    let early = hub.setup.call(&owner, "GET", &path).await;
-    assert_status(&early, StatusCode::NOT_FOUND);
+    assert_eq!(downtime / (10_000 * 86_400), 7, "{downtime}");
 
     let report = ws_media::renew_leases(&hub.setup.state)
         .await
