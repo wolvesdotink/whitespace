@@ -51,11 +51,11 @@ Every refusal is a problem detail with a `code`. When one block is at fault, the
 | `manifest_mismatch` | 409 | The hub holds no manifest of the id the post names: it never accepted one, or its account deleted it |
 | `expired` | 422 | The manifest's expiry, plus 300 seconds, has passed |
 | `expiring_manifest` | 422 | The manifest is a story's, with an expiry |
-| `unknown_source` | 422 | An image block names no original of the manifest |
-| `media_mismatch` | 422 | An image block names an original that is not an image |
-| `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long` | 422 | A block breaks the publish rule, with `block`. `unsupported_block` also answers an image block whose original has a media type this version does not know |
+| `unknown_source` | 422 | A block names no original of the manifest |
+| `media_mismatch` | 422 | A block names an original of a media type that does not fit, such as an image block a video |
+| `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long` | 422 | A block breaks the publish rule, with `block`. `unsupported_block` also answers a video or audio block, which the hub cannot check against its file yet, and an image block whose original has a media type this version does not know |
 | `too_long` | 422 | The text blocks together have more than 5000 grapheme clusters, or an alt text more than 1500, with `block` for the alt text |
-| `unused_media` | 422 | No image block names an original of the manifest |
+| `unused_media` | 422 | No block names an original of the manifest |
 | `media_not_scanned` | 409 | The hub holds no pixel size for an image, with `block`: the media module accepted the manifest before it kept them. Registering the manifest again scans it. The module's own code, not one of section 18 |
 | `aspect_mismatch` | 422 | An image's pixel size does not match its block's aspect ratio (section 10.5), with `block` |
 | `post_deleted` | 409 | The post id was deleted and is never published again |
@@ -334,7 +334,7 @@ The tests here use stand-ins for the verifier, the key directory, the follow gra
 - An account's choice to stay out of explore: needs an owner decision on how to present the opt-out.
 - Stories in explore.
 - Search of posts.
-- Video posts. The hub scans no video yet, so the media module refuses manifests with video.
+- Posts with video and audio blocks. The hub scans neither yet, so the media module refuses manifests with video or audio, and this module refuses the blocks with `unsupported_block`.
 - Previews (section 10.4). `derive` encodes one and the media module drops it: serving it needs storage for derived objects and a route. A viewer draws the blurhash until the original arrives.
 - A composer and rendering of images in the app. The app shows an image block as a placeholder with its alt text.
 - Signing stored records again. This version does not sign stored publication records again under a current media key, which section 6.4 of the directory protocol allows in place of renewing a retired media key's certificate. Until then a record of a revoked or expired media key is not served.
