@@ -296,6 +296,7 @@ impl LimitClass {
             | LimitClass::PostRead
             | LimitClass::KeyDirectory
             | LimitClass::CostRead
+            | LimitClass::LegalRead
             | LimitClass::Staff
             | LimitClass::ProfileSearch
             | LimitClass::PaymentWebhook => true,
