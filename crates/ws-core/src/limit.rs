@@ -146,6 +146,8 @@ classes! {
     Report = "report",
     /// Profile search, more costly than a single lookup.
     ProfileSearch = "profile_search",
+    /// Creating and later writing organisations.
+    OrganisationWrite = "organisation_write",
 }
 
 impl LimitClass {
@@ -178,7 +180,8 @@ impl LimitClass {
             | LimitClass::MediaManifest
             | LimitClass::CommentWrite
             | LimitClass::CommentHide
-            | LimitClass::Report => true,
+            | LimitClass::Report
+            | LimitClass::OrganisationWrite => true,
             LimitClass::Health
             | LimitClass::Other
             | LimitClass::Preflight
