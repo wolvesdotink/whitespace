@@ -1,70 +1,40 @@
-import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { memo, type Ref, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type Ref, useEffect, useMemo, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
-import { type FocusTarget, refocus } from "../components/focus";
+import type { FocusTarget } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { formatDay } from "../costs/format";
-import { dayOf } from "../costs/months";
+import { useShowMore } from "../page/useShowMore";
 import { useLeave } from "../people/useLeave";
-import type { Outcome } from "../session/controller";
+import type { Problem } from "../session/problems";
 import { useSnapshot } from "../state/accountStores";
-import { type Page, PagedList } from "../state/pagedList";
-import {
-  averageBytes,
-  averageOverDays,
-  BYTES_MESSAGE,
-  calendarDaysBetween,
-  formatBytes,
-} from "./format";
+import { PagedList, type PageReader } from "../state/pagedList";
+import { averageBytes, daysBetween, formatBytes } from "./format";
 import type { UsageDay } from "./store";
-
-export type FootprintReader = (cursor: string | null) => Promise<Outcome<Page<UsageDay>>>;
 
 /**
  * The account's usage per day, with a sum for the days shown. Signed in
  * only: the hub serves a person's usage only to that person.
  */
-export function FootprintScreen({ read }: { read: FootprintReader }) {
+export function FootprintScreen({ read }: { read: PageReader<UsageDay> }) {
   const intl = useIntl();
   const theme = useTheme();
   const leave = useLeave();
   const [list] = useState(() => new PagedList<UsageDay>(read));
-  const snapshot = useSnapshot(list);
-
+  const { first, items: days, more } = useSnapshot(list);
+  const { showMore, rowRef } = useShowMore(list);
   useEffect(() => {
     void list.load();
   }, [list]);
-
-  const days = snapshot.items;
   const summary = useMemo(() => summaryOf(days, intl), [days, intl]);
-  const { first } = snapshot;
-  const empty = first.kind === "ready" && days.length === 0;
-  const loading = first.kind === "idle" || first.kind === "loading";
-  const error = first.kind === "error" ? first : null;
-  const moreState = snapshot.more;
 
-  const focusRef = useRef<FocusTarget>(null);
-  const [landing, setLanding] = useState<{ readonly id: string } | null>(null);
-
-  useEffect(() => {
-    if (landing !== null) refocus(focusRef.current);
-  }, [landing]);
-
-  const loadMore = () => {
-    const before = days.length;
-    void list.loadMore().then(() => {
-      // A failed page keeps focus where the notice puts it.
-      if (list.getSnapshot().more.kind === "error") return;
-      const after = list.getSnapshot().items;
-      const target = after[before] ?? after[after.length - 1];
-      if (target !== undefined) setLanding({ id: target.id });
-    });
-  };
-
-  const retry = () => void list.retry();
+  /** "Try again" with `onPress`, where another try can get another answer. */
+  const retry = ({ kind }: Problem, onPress: () => void) =>
+    kind === "refused" || kind === "footprint_unreadable"
+      ? undefined
+      : { label: intl.formatMessage({ id: "common.tryAgain" }), onPress };
 
   return (
     <ActionScreen
@@ -74,44 +44,35 @@ export function FootprintScreen({ read }: { read: FootprintReader }) {
       <Text variant="title" level={1} role="heading">
         {intl.formatMessage({ id: "footprint.title" })}
       </Text>
-      <Explain intl={intl} />
+      <Text>{intl.formatMessage({ id: "footprint.intro" })}</Text>
+      <Text tone="muted">{intl.formatMessage({ id: "footprint.storageNote" })}</Text>
+      <Text tone="muted">{intl.formatMessage({ id: "footprint.explain" })}</Text>
+      <Text tone="muted">{intl.formatMessage({ id: "footprint.notYet" })}</Text>
       {summary !== null && (
         <Panel gap="lg" testID="footprint-summary">
           <Text variant="title" level={2}>
             {summary.heading}
           </Text>
-          <View
-            accessible
-            accessibilityLabel={sizeLabel(intl, "footprint.summaryStorage", summary.storage)}
-          >
-            <Text>
-              {intl.formatMessage({ id: "footprint.summaryStorage" }, { size: summary.storage })}
-            </Text>
-          </View>
-          <View
-            accessible
-            accessibilityLabel={sizeLabel(intl, "footprint.summaryServed", summary.served)}
-          >
-            <Text>
-              {intl.formatMessage({ id: "footprint.summaryServed" }, { size: summary.served })}
-            </Text>
-          </View>
+          <Text>
+            {intl.formatMessage({ id: "footprint.summaryStorage" }, { size: summary.stored })}
+          </Text>
+          <Text>
+            {intl.formatMessage({ id: "footprint.summaryServed" }, { size: summary.served })}
+          </Text>
           <Text tone="muted">{intl.formatMessage({ id: "footprint.summaryUpdates" })}</Text>
         </Panel>
       )}
-      {loading && <Text tone="muted">{intl.formatMessage({ id: "footprint.loading" })}</Text>}
-      {error !== null && (
+      {(first.kind === "idle" || first.kind === "loading") && (
+        <Text tone="muted">{intl.formatMessage({ id: "footprint.loading" })}</Text>
+      )}
+      {first.kind === "error" && (
         <ProblemNotice
-          problem={error.problem}
-          action={
-            error.problem.kind !== "refused" && error.problem.kind !== "footprint_unreadable"
-              ? { label: intl.formatMessage({ id: "common.tryAgain" }), onPress: retry }
-              : undefined
-          }
+          problem={first.problem}
+          action={retry(first.problem, () => void list.retry())}
           testID="footprint-error"
         />
       )}
-      {empty && (
+      {first.kind === "ready" && days.length === 0 && (
         <Panel gap="md">
           <Text>{intl.formatMessage({ id: "footprint.empty" })}</Text>
         </Panel>
@@ -119,39 +80,20 @@ export function FootprintScreen({ read }: { read: FootprintReader }) {
       {days.length > 0 && (
         <View role="list" testID="footprint-days" style={{ gap: theme.space.md }}>
           {days.map((day) => (
-            <DayRow key={day.id} ref={day.id === landing?.id ? focusRef : undefined} day={day} />
+            <DayRow key={day.id} ref={rowRef(day.id)} day={day} />
           ))}
         </View>
       )}
-      {moreState.kind === "idle" && (
-        <PillButton label={intl.formatMessage({ id: "footprint.more" })} onPress={loadMore} />
+      {more.kind === "idle" && (
+        <PillButton label={intl.formatMessage({ id: "footprint.more" })} onPress={showMore} />
       )}
-      {moreState.kind === "loading" && (
+      {more.kind === "loading" && (
         <Text tone="muted">{intl.formatMessage({ id: "footprint.loadingMore" })}</Text>
       )}
-      {moreState.kind === "error" && (
-        <ProblemNotice
-          problem={moreState.problem}
-          action={
-            moreState.problem.kind !== "refused" &&
-            moreState.problem.kind !== "footprint_unreadable"
-              ? { label: intl.formatMessage({ id: "common.tryAgain" }), onPress: loadMore }
-              : undefined
-          }
-        />
+      {more.kind === "error" && (
+        <ProblemNotice problem={more.problem} action={retry(more.problem, showMore)} />
       )}
     </ActionScreen>
-  );
-}
-
-function Explain({ intl }: { intl: IntlShape }) {
-  return (
-    <>
-      <Text>{intl.formatMessage({ id: "footprint.intro" })}</Text>
-      <Text tone="muted">{intl.formatMessage({ id: "footprint.storageNote" })}</Text>
-      <Text tone="muted">{intl.formatMessage({ id: "footprint.explain" })}</Text>
-      <Text tone="muted">{intl.formatMessage({ id: "footprint.notYet" })}</Text>
-    </>
   );
 }
 
@@ -170,15 +112,14 @@ const DayRow = memo(function DayRow({
 }) {
   const intl = useIntl();
   const theme = useTheme();
-  const stored = sizeText(intl, averageBytes(day.storedByteSeconds));
-  const served = sizeText(intl, day.servedBytes);
-  const calDay = dayOf(day.day);
-  const label = calDay !== null ? formatDay(intl, calDay) : day.day;
+  const stored = formatBytes(intl, averageBytes(day.storedByteSeconds));
+  const served = formatBytes(intl, day.servedBytes);
+  const label = formatDay(intl, day.day);
   return (
     <View
       ref={ref}
       tabIndex={-1}
-      testID={`footprint-day-${day.day}`}
+      testID={`footprint-day-${day.id}`}
       role="listitem"
       accessible
       accessibilityLabel={intl.formatMessage(
@@ -199,43 +140,26 @@ const DayRow = memo(function DayRow({
   );
 });
 
-function sizeText(intl: IntlShape, bytes: bigint): string {
-  const result = formatBytes(intl.locale, bytes);
-  if (result.formatted !== null) return result.formatted;
-  return intl.formatMessage({ id: BYTES_MESSAGE }, { count: Number(result.count) });
-}
-
-function sizeLabel(intl: IntlShape, id: MessageId, size: string): string {
-  return intl.formatMessage({ id }, { size });
-}
-
-type Summary = {
-  heading: string;
-  storage: string;
-  served: string;
-};
-
-function summaryOf(days: readonly UsageDay[], intl: IntlShape): Summary | null {
-  if (days.length === 0) return null;
-  const first = days[days.length - 1];
-  const last = days[0];
-  if (first === undefined || last === undefined) return null;
-  const firstDay = dayOf(first.day);
-  const lastDay = dayOf(last.day);
-  if (firstDay === null || lastDay === null) return null;
-  const fromLabel = formatDay(intl, firstDay);
-  const toLabel = formatDay(intl, lastDay);
-  const heading =
-    first.day === last.day
-      ? fromLabel
-      : intl.formatMessage({ id: "footprint.summaryTitle" }, { from: fromLabel, to: toLabel });
-  const sumByteSeconds = days.reduce((sum, day) => sum + day.storedByteSeconds, 0n);
-  const sumServed = days.reduce((sum, day) => sum + day.servedBytes, 0n);
-  const calDays = calendarDaysBetween(first.day, last.day);
-  const avgStorage = averageOverDays(sumByteSeconds, calDays);
+/**
+ * The sum of the days shown, newest first. Days the hub left out between
+ * the oldest and the newest count as days with nothing stored.
+ */
+function summaryOf(days: readonly UsageDay[], intl: IntlShape) {
+  const newest = days[0];
+  const oldest = days.at(-1);
+  if (newest === undefined || oldest === undefined) return null;
+  const from = formatDay(intl, oldest.day);
+  const byteSeconds = days.reduce((sum, day) => sum + day.storedByteSeconds, 0n);
+  const served = days.reduce((sum, day) => sum + day.servedBytes, 0n);
   return {
-    heading,
-    storage: sizeText(intl, avgStorage),
-    served: sizeText(intl, sumServed),
+    heading:
+      oldest === newest
+        ? from
+        : intl.formatMessage(
+            { id: "footprint.summaryTitle" },
+            { from, to: formatDay(intl, newest.day) },
+          ),
+    stored: formatBytes(intl, averageBytes(byteSeconds, daysBetween(oldest.day, newest.day))),
+    served: formatBytes(intl, served),
   };
 }

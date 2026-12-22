@@ -342,9 +342,14 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     reason: "The like store, for the account's own like control on each post of the page.",
   },
   {
+    file: "apps/mobile/src/feed/useEntryItems.tsx",
+    name: "likes",
+    reason: "The like store, for the account's own like control on each post of a mixed list.",
+  },
+  {
     file: "apps/mobile/src/explore/ExploreScreen.tsx",
     name: "likes",
-    reason: "The like store, for the account's own like control on each explore post.",
+    reason: "The like store, to take a post that is gone out of the sample.",
   },
   {
     file: "apps/mobile/src/people/PeopleList.tsx",
@@ -435,12 +440,7 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
   {
     file: "apps/mobile/src/footprint/format.ts",
     name: "count",
-    reason: "The byte count returned for the translation layer's plural form.",
-  },
-  {
-    file: "apps/mobile/src/footprint/FootprintScreen.tsx",
-    name: "count",
-    reason: "The ICU message's plural variable for the owner's byte amount.",
+    reason: "The plural variable of the message for an amount under 1,000 bytes.",
   },
 ];
 

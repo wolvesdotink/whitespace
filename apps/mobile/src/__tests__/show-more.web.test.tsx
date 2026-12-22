@@ -1,14 +1,15 @@
-// Runs the search with react-native-web in a DOM, where focus is the
+// Runs the search and the footprint with react-native-web in a DOM, where focus is the
 // browser's: it must not fall to the page when a control leaves the screen.
 
 import { MESSAGES } from "@whitespace/i18n";
 import { ThemeProvider } from "@whitespace/ui";
 import { ExpoRoot } from "expo-router";
 import { getMockContext } from "expo-router/build/testing-library/mock-config";
-import { act, type ReactNode } from "react";
+import { act, type ReactElement, type ReactNode } from "react";
 import { IntlProvider } from "react-intl";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ExploreScreen } from "../explore/ExploreScreen";
+import { FootprintScreen } from "../footprint/FootprintScreen";
 import { deferred, memoryApi, profileOf } from "../testing/memoryApi";
 import { PHONE } from "../testing/screens";
 
@@ -60,17 +61,7 @@ async function type(text: string) {
   });
 }
 
-/** The Explore tab over a hub with three accounts that "ada" finds, two on a page. */
-async function openExplore() {
-  const accounts = ["b", "c", "d"].map((letter) => letter.repeat(32));
-  const memory = memoryApi(
-    {
-      profiles: new Map(
-        accounts.map((account, at) => [account, profileOf(account, `ada.${at}`, `Ada ${at}`)]),
-      ),
-    },
-    { pageSize: 2 },
-  );
+async function open(page: ReactElement) {
   process.env.EXPO_ROUTER_IMPORT_MODE = "sync";
   container = document.createElement("div");
   document.body.append(container);
@@ -79,15 +70,23 @@ async function openExplore() {
     index: () => (
       <SafeAreaProvider initialMetrics={PHONE}>
         <IntlProvider locale="en" messages={en}>
-          <ThemeProvider>
-            <ExploreScreen api={memory.api} />
-          </ThemeProvider>
+          <ThemeProvider>{page}</ThemeProvider>
         </IntlProvider>
       </SafeAreaProvider>
     ),
   };
   await act(async () => root?.render(<ExpoRoot context={getMockContext(routes)} location="/" />));
   await settle();
+}
+
+/** The Explore tab over a hub with three accounts that "ada" finds, two on a page. */
+async function openExplore() {
+  const accounts = ["b", "c", "d"].map((letter) => letter.repeat(32));
+  const profiles = new Map(
+    accounts.map((account, at) => [account, profileOf(account, `ada.${at}`, `Ada ${at}`)]),
+  );
+  const memory = memoryApi({ profiles }, { pageSize: 2 });
+  await open(<ExploreScreen api={memory.api} />);
   return memory;
 }
 
@@ -133,4 +132,26 @@ it("keeps the field and the pressed control on the page, with focus, while a sea
   }
   await type("");
   expect(document.querySelector("input") === field && button(en["search.go"]) === go).toBe(true);
+});
+
+it("moves focus on the footprint to the first new day after Show more", async () => {
+  const days = [15, 10].map((day) => ({
+    id: `2026-12-${day}`,
+    day: { year: 2026, month: 12, day },
+    storedByteSeconds: 0n,
+    servedBytes: 0n,
+  }));
+  await open(
+    <FootprintScreen
+      read={async (before) => ({
+        ok: true,
+        value: {
+          items: days.slice(before === null ? 0 : 1, before === null ? 1 : 2),
+          nextCursor: before === null ? "2026-12-15" : null,
+        },
+      })}
+    />,
+  );
+  await press(en["footprint.more"]);
+  expect(document.activeElement?.getAttribute("data-testid")).toBe("footprint-day-2026-12-10");
 });

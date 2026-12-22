@@ -1,6 +1,5 @@
-import { type FootprintReader, FootprintScreen } from "../footprint/FootprintScreen";
+import { FootprintScreen } from "../footprint/FootprintScreen";
 import { parseUsagePage } from "../footprint/store";
-import type { AccountApi } from "../session/controller";
 import { useAccountApi } from "../session/SessionProvider";
 
 /**
@@ -11,20 +10,13 @@ import { useAccountApi } from "../session/SessionProvider";
 export default function FootprintRoute() {
   const api = useAccountApi();
   if (api === null) return null;
-  return <FootprintScreen key={api.account} read={readerOf(api)} />;
-}
-
-function readerOf(api: AccountApi): FootprintReader {
-  return async (cursor) => {
-    try {
-      const answer = await api.readUsage(cursor);
-      if (!answer.ok) return answer;
-      const parsed = parseUsagePage(answer.value, cursor);
-      if (!parsed.ok) return parsed;
-      const { days, next } = parsed.value;
-      return { ok: true, value: { items: days, nextCursor: next } };
-    } catch {
-      return { ok: false, problem: { kind: "unexpected" } };
-    }
-  };
+  return (
+    <FootprintScreen
+      key={api.account}
+      read={async (before) => {
+        const answer = await api.readUsage(before);
+        return answer.ok ? parseUsagePage(answer.value, before) : answer;
+      }}
+    />
+  );
 }

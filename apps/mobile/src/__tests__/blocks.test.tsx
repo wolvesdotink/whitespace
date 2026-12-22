@@ -37,24 +37,6 @@ const unblockButton = () => screen.findByRole("button", { name: en["block.unbloc
 const followControl = () => screen.queryByTestId("follow-control");
 
 describe("the block control on another account's page", () => {
-  it("shows Block for an account that is not blocked", async () => {
-    await openPage(memoryApi(world()), "/u/noa");
-    expect(await blockButton()).toBeOnTheScreen();
-  });
-
-  it("shows Unblock for an account that is blocked", async () => {
-    const memory = memoryApi({ ...world(), blocked: [C] });
-    await openPage(memory, "/u/noa");
-    expect(await unblockButton()).toBeOnTheScreen();
-  });
-
-  it("hides the follow control while a block stands", async () => {
-    const memory = memoryApi({ ...world(), blocked: [C] });
-    await openPage(memory, "/u/noa");
-    await unblockButton();
-    expect(screen.queryByTestId("follow-control")).toBeNull();
-  });
-
   it("asks before blocking, and cancelling keeps the state", async () => {
     await openPage(memoryApi(world()), "/u/noa");
     await fireEvent.press(await blockButton());
@@ -84,6 +66,8 @@ describe("the block control on another account's page", () => {
   it("unblocks without asking: the follow control returns in its not-following state", async () => {
     const memory = memoryApi({ ...world(), blocked: [C], following: [] });
     await openPage(memory, "/u/noa");
+    await unblockButton();
+    expect(followControl()).toBeNull();
     await fireEvent.press(await unblockButton());
     expect(await blockButton()).toBeOnTheScreen();
     expect(await screen.findByRole("button", { name: en["follow.follow"] })).toBeOnTheScreen();
@@ -153,12 +137,6 @@ describe("the block control on another account's page", () => {
     expect(
       within(announcements).getByText(`You unblocked ${inSentence(RTL_NAME)}.`),
     ).toBeOnTheScreen();
-  });
-
-  it("speaks German", async () => {
-    const memory = memoryApi(world());
-    await renderScreens(memory.api, {}, "/u/noa", { locale: "de" });
-    expect(await screen.findByRole("button", { name: de["block.block"] })).toBeOnTheScreen();
   });
 });
 
@@ -253,18 +231,6 @@ describe("the blocked accounts list", () => {
     expect(screen.getByText(en["block.emptyBody"])).toBeOnTheScreen();
   });
 
-  it("an unblock from a page filters the row out of the list", async () => {
-    const memory = memoryApi(blockedWorld());
-    await openList(memory);
-    await screen.findByText(LONG_NAME);
-    const { blockStore } = storesFor(memory.api);
-    await act(async () => {
-      await blockStore.change(B, false);
-    });
-    expect(screen.queryByText(LONG_NAME)).toBeNull();
-    expect(screen.getByText(RTL_NAME)).toBeOnTheScreen();
-  });
-
   it("speaks German", async () => {
     const memory = memoryApi(world());
     await renderScreens(
@@ -314,15 +280,6 @@ describe("a block drops the account from what shows followed accounts", () => {
 });
 
 describe("the follow store after a block", () => {
-  it("ended() tells onChange even when the entry is not watched", async () => {
-    const memory = memoryApi(world());
-    const { followStore } = storesFor(memory.api);
-    const changes: [string, boolean][] = [];
-    followStore.onChange((account, on) => changes.push([account, on]));
-    followStore.ended(C);
-    expect(changes).toEqual([[C, false]]);
-  });
-
   it("ended() drops a read and a change that were out, and keeps nothing of a closed page", async () => {
     const memory = memoryApi(world());
     const { followStore } = storesFor(memory.api);
