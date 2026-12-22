@@ -75,27 +75,39 @@ pub(crate) struct Picture {
     pub format: avc::Format,
 }
 
+/// The kinds of track read so far.
+#[derive(Clone, Copy)]
+pub(crate) struct Has {
+    pub video: bool,
+    pub audio: bool,
+}
+
 pub(crate) enum Stream {
     Video(Track, Picture),
     Audio(Track, aac::Sound),
-    /// A track with another handler, of which nothing else is read.
-    Other(Kind),
+    /// A track of which only this handler was read: neither video nor
+    /// audio, or one more of a kind the file already has.
+    Unread(Kind),
 }
 
 /// Reads one `trak`. `movie_timescale` is the unit of `tkhd` and `elst`.
+/// `has` says which kinds the file already has a track of: one more is not
+/// read, or a small `moov` of many tracks with large tables could keep the
+/// hub busy for minutes.
 pub(crate) fn read(
     trak: &[u8],
     movie_timescale: u32,
     mdat: &Range<u64>,
+    has: Has,
     noted: &mut Noted,
 ) -> Result<Stream, Refusal> {
     let ([tkhd, mdia], [edts]) = walk(trak, [b"tkhd", b"mdia"], [b"edts"], noted)?;
     let ([mdhd, hdlr, minf], []) = walk(mdia, [b"mdhd", b"hdlr", b"minf"], [], noted)?;
     let handler = read_hdlr(hdlr)?;
     let (header, header_len) = match &handler {
-        b"vide" => (b"vmhd", 8),
-        b"soun" => (b"smhd", 4),
-        _ => return Ok(Stream::Other(handler)),
+        b"vide" if !has.video => (b"vmhd", 8),
+        b"soun" if !has.audio => (b"smhd", 4),
+        _ => return Ok(Stream::Unread(handler)),
     };
     let ([header, dinf, stbl], []) = walk(minf, [header, b"dinf", b"stbl"], [], noted)?;
     let mut c = Cursor(header);

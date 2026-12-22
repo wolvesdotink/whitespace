@@ -82,7 +82,7 @@ H.264 Baseline, Main or High profile at 8 bits and 4:2:0, progressive only, with
 | `io_error` | Could not read the input or write the copy |
 | `truncated` | The file ends before the box structure does |
 | `malformed` | A structural fault: bad box size, missing required box, duplicate box, trailing bytes, tables that disagree, a zero duration, bad SPS or ESDS, dimension mismatch; for `clean_copy` also an edit that shows no sample; for `clean_copy` and `inspect` also durations that disagree |
-| `over_limit` | File size, duration, bitrate, sync gap, dimensions or moov size exceeded; for `clean_copy` also a time that 32 bits cannot hold |
+| `over_limit` | File size, duration, bitrate, sync gap, dimensions or moov size exceeded; for `clean_copy` and `inspect` also a time that 32 bits cannot hold |
 | `fragmented` | `moof` at the top level or `mvex` inside `moov` |
 | `no_video_track` | No track with handler type `vide` |
 | `multiple_video_tracks` | More than one video track (`clean_copy` and `inspect`) |

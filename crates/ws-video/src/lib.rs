@@ -319,7 +319,7 @@ pub fn inspect(
     if desc.largest_sync_gap_bytes > MAX_SYNC_GAP_BYTES {
         return Err(Refusal::OverLimit(Limit::SyncGap));
     }
-    if !copy::plan(parsed.movie)?.is(input)? {
+    if !copy::plan(parsed.movie)?.is(input, parsed.payload_start)? {
         return Err(Refusal::NotACleanCopy);
     }
     Ok(desc)

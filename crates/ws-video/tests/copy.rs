@@ -297,8 +297,28 @@ fn inspect_accepts_only_what_the_copy_writes() {
     let copy = clean(&fixture("good.mp4"), |_| ());
     inspect(&copy, POST_MAX_DURATION_SECS).unwrap();
     for (label, edit) in NOT_COPIES {
-        let changed = inspect(&edited(&copy, edit), POST_MAX_DURATION_SECS);
-        assert_eq!(changed, Err(Refusal::NotACleanCopy), "{label}");
+        let changed = WithoutSamples(edited(&copy, edit));
+        let refused = inspect(&changed, POST_MAX_DURATION_SECS);
+        assert_eq!(refused, Err(Refusal::NotACleanCopy), "{label}");
+    }
+}
+
+/// A file whose samples cannot be read.
+struct WithoutSamples(Vec<u8>);
+
+impl VideoInput for WithoutSamples {
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), std::io::Error> {
+        let start = Node::file(&self.0).mdat_start();
+        let size = word(&self.0, start - 8) as usize;
+        let from = offset as usize;
+        if from < start - 8 + size && start < from + buf.len() {
+            return Err(std::io::Error::other("a sample was read"));
+        }
+        self.0.read_at(offset, buf)
+    }
+
+    fn len(&self) -> u64 {
+        self.0.len() as u64
     }
 }
 

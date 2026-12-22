@@ -166,9 +166,14 @@ fn lay_out(movie: &Movie) -> (Vec<Chunk<'_>>, u64) {
 }
 
 impl Plan {
-    /// Whether `input` is this copy, up to what the samples hold.
-    pub fn is(&self, input: &(impl VideoInput + ?Sized)) -> Result<bool, Refusal> {
-        if self.len != input.len() {
+    /// Whether `input` is this copy, up to what the samples hold. Its samples
+    /// start at `payload_start`, and nothing from there on is read.
+    pub fn is(
+        &self,
+        input: &(impl VideoInput + ?Sized),
+        payload_start: u64,
+    ) -> Result<bool, Refusal> {
+        if self.len != input.len() || u64::try_from(self.head.len()) != Ok(payload_start) {
             return Ok(false);
         }
         let mut head = vec![0; self.head.len()];

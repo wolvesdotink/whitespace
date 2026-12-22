@@ -38,6 +38,8 @@ pub(crate) struct Movie {
 pub(crate) struct Parsed {
     pub desc: VideoDesc,
     pub movie: Movie,
+    /// Where the payload of `mdat` starts.
+    pub payload_start: u64,
     /// The sum of the video sample durations.
     pub played: Duration,
     /// Every duration the file states.
@@ -172,12 +174,20 @@ fn parse_moov(
     let (mut extra_video_tracks, mut extra_audio_tracks, mut disallowed_tracks) =
         (0u32, 0u32, 0u32);
     for trak in traks {
-        match track::read(trak, movie.timescale, mdat, &mut noted)? {
-            Stream::Video(track, picture) if video.is_none() => video = Some((track, picture)),
-            Stream::Video(..) => extra_video_tracks = extra_video_tracks.saturating_add(1),
-            Stream::Audio(track, sound) if audio.is_none() => audio = Some((track, sound)),
-            Stream::Audio(..) => extra_audio_tracks = extra_audio_tracks.saturating_add(1),
-            Stream::Other(handler) => {
+        let has = track::Has {
+            video: video.is_some(),
+            audio: audio.is_some(),
+        };
+        match track::read(trak, movie.timescale, mdat, has, &mut noted)? {
+            Stream::Video(track, picture) => video = Some((track, picture)),
+            Stream::Audio(track, sound) => audio = Some((track, sound)),
+            Stream::Unread(kind) if kind == *b"vide" => {
+                extra_video_tracks = extra_video_tracks.saturating_add(1);
+            }
+            Stream::Unread(kind) if kind == *b"soun" => {
+                extra_audio_tracks = extra_audio_tracks.saturating_add(1);
+            }
+            Stream::Unread(handler) => {
                 disallowed_tracks = disallowed_tracks.saturating_add(1);
                 noted.add(handler);
             }
@@ -247,6 +257,7 @@ fn parse_moov(
             video: (video, picture),
             audio,
         },
+        payload_start: mdat.start,
         played,
         durations,
         waits,

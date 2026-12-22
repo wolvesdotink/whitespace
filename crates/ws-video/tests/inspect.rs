@@ -205,7 +205,8 @@ const REFUSED: &[(&str, Refusal, Edit)] = &[
     ("moof", Refusal::Fragmented, |f| f.kids.push(leaf(b"moof", &[]))),
     // Tracks.
     ("two video tracks", Refusal::MultipleVideoTracks, |f| f.at("moov").repeat(b"trak")),
-    ("two audio tracks", Refusal::MultipleAudioTracks, |f| { let audio = f.at("trak:1").clone(); f.at("moov").kids.push(audio); }),
+    // The tables of one more track are not read, so these are no fault.
+    ("two audio tracks", Refusal::MultipleAudioTracks, |f| { let mut audio = f.at("trak:1").clone(); audio.at("stbl").kids.clear(); f.at("moov").kids.push(audio); }),
     ("a text track", Refusal::DisallowedTrack, |f| f.at("trak:1/hdlr").data[8..12].copy_from_slice(b"text")),
     ("no video track", Refusal::NoVideoTrack, |f| f.at("hdlr").data[8..12].copy_from_slice(b"text")),
     ("a scaled picture", Refusal::UnsupportedRotation, |f| f.at("tkhd").put(40, 0x2_0000)),
