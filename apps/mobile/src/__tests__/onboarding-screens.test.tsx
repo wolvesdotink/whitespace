@@ -265,12 +265,11 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
     expect(onLater).toHaveBeenCalledTimes(1);
   });
 
-  it("says what to do about each sign-in that fails, at the field that has to change", async () => {
+  it("says what to do about each sign-in that fails, at the words if they are wrong", async () => {
     const problems: Problem[] = [
       { kind: "phrase", fault: { kind: "wrong_word", position: 7 } },
       { kind: "phrase", fault: { kind: "wrong_count" } },
       { kind: "phrase", fault: { kind: "wrong_checksum" } },
-      { kind: "sign_in", why: "other_root_key" },
       { kind: "sign_in", why: "no_account" },
       { kind: "sign_in", why: "unverified" },
       { kind: "sign_in", why: "deleted" },
@@ -282,25 +281,19 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
     expect(phrase).toHaveProp("autoComplete", "off");
     expect(phrase).toHaveProp("autoCorrect", false);
     expect(phrase).toHaveProp("spellCheck", false);
-    await fireEvent.changeText(screen.getByTestId("sign-in-handle"), "@Quill");
     await fireEvent.changeText(phrase, "words");
     const said = [];
     for (next of problems) {
       await fireEvent.press(screen.getByRole("button", { name: m["signIn.submit"] }));
       const { id, values } = messageOf(next);
       const text = m[id].replace("{number}", String(values?.["number"]));
-      said.push([
-        screen.getAllByText(text).length,
-        phrase.props["aria-invalid"],
-        screen.getByTestId("sign-in-handle").props["aria-invalid"],
-      ]);
+      said.push([screen.getAllByText(text).length, phrase.props["aria-invalid"]]);
     }
-    const [atPhrase, atHandle, below] = [
-      [1, true, false],
-      [1, false, true],
-      [1, false, false],
+    const [atWords, below] = [
+      [1, true],
+      [1, false],
     ];
-    expect(said).toEqual([atPhrase, atPhrase, atPhrase, atPhrase, atHandle, below, below, below]);
+    expect(said).toEqual([atWords, atWords, atWords, atWords, below, below, below]);
     // A failed try keeps what was typed.
     expect(phrase).toHaveProp("value", "words");
   });
@@ -372,6 +365,7 @@ describe("the profile form", () => {
       bio: null,
       created_at: 0,
       updated_at: 0,
+      removed_fields: [],
       held_handles: [],
       next_handle_change_at: null,
       ...overrides,
@@ -436,12 +430,29 @@ describe("the profile form", () => {
     [{ field: "handle", code: "handle_removed" }, "profileForm.error.handleRemoved"],
     [{ field: "handle", code: "handle_change_too_soon" }, "profileForm.error.handleTooSoon"],
     [{ field: "display_name", code: "invalid_characters" }, "profileForm.error.nameCharacters"],
+    [{ field: "display_name", code: "value_removed" }, "profileForm.error.nameRemoved"],
     [{ field: "bio", code: "too_long" }, "profileForm.error.bioTooLong"],
+    [{ field: "bio", code: "value_removed" }, "profileForm.error.bioRemoved"],
   ] as const)("puts the hub's refusal %j under its field", async (refusal, id) => {
     const { api: accountApi } = api([{ ok: false, problem: { kind: "field", ...refusal } }]);
     await renderForm(accountApi);
     await fill("quill", "Quill", "");
     expect(await screen.findByText(en[id])).toBeOnTheScreen();
+  });
+
+  it("says which value was removed and sends it only once it changed", async () => {
+    const { api: accountApi, sent } = api([]);
+    const { value: initial } = saved({
+      bio: "Eats moss.",
+      removed_fields: [{ field: "bio", case_id: "1d".repeat(16) }],
+    });
+    await renderForm(accountApi, { initial });
+    expect(screen.getByText(en["profileForm.error.bioRemoved"])).toBeOnTheScreen();
+    await fill("quill", "Quill Fern");
+    await fill("quill", "Quill Fern", "Grows moss.");
+    expect(screen.queryByText(en["profileForm.error.bioRemoved"])).toBeNull();
+    const kept = { handle: "quill", display_name: "Quill Fern" };
+    expect(sent).toEqual([kept, { ...kept, bio: "Grows moss." }]);
   });
 
   it("says when the handle can change again", async () => {

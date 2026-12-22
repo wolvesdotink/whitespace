@@ -47,9 +47,9 @@ test("every screen of the account flow passes axe in light and dark @desktop", a
   await openAccount(page);
   await check("account");
   await page.getByRole("button", { name: text("account.signOut") }).click();
-  await signOutConfirm(page);
+  await expect(signOutConfirm(page)).toBeVisible();
   await check("account confirm");
-  await (await signOutConfirm(page)).click();
+  await signOutConfirm(page).click();
   await expect(page.getByTestId("signed-out")).toBeVisible({ timeout: 20_000 });
   await check("signed out");
 });

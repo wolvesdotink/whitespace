@@ -40,6 +40,9 @@ pub enum Code {
     /// `handle_removed`: a moderation decision removed the caller's profile
     /// with this handle.
     HandleRemoved,
+    /// `value_removed`: a moderation decision removed this display name or
+    /// bio from the caller's profile.
+    ValueRemoved,
     /// `profile_not_found`: no profile matches.
     ProfileNotFound,
     /// `account_deleted`: the hub deleted the caller's account.
@@ -59,7 +62,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Malformed,
         Self::TooShort,
         Self::TooLong,
@@ -72,6 +75,7 @@ impl Code {
         Self::HandleHeld,
         Self::HandleChangeTooSoon,
         Self::HandleRemoved,
+        Self::ValueRemoved,
         Self::ProfileNotFound,
         Self::AccountDeleted,
         Self::QueryTooShort,
@@ -95,6 +99,7 @@ impl Code {
             Self::HandleHeld => "handle_held",
             Self::HandleChangeTooSoon => "handle_change_too_soon",
             Self::HandleRemoved => "handle_removed",
+            Self::ValueRemoved => "value_removed",
             Self::ProfileNotFound => "profile_not_found",
             Self::AccountDeleted => "account_deleted",
             Self::QueryTooShort => "query_too_short",
@@ -107,7 +112,7 @@ impl Code {
     /// The HTTP status of a refusal with this code.
     ///
     /// A body that does not parse is 400. A field that breaks a rule of
-    /// its own, the reserved list included, is 422. A handle that the
+    /// its own, the reserved list included, is 422. A value that the
     /// state of other profiles or the account's own history rules out is
     /// 409. A missing profile is 404. A deleted account is 410.
     pub const fn status(self) -> StatusCode {
@@ -123,7 +128,8 @@ impl Code {
             Self::HandleTaken
             | Self::HandleHeld
             | Self::HandleChangeTooSoon
-            | Self::HandleRemoved => StatusCode::CONFLICT,
+            | Self::HandleRemoved
+            | Self::ValueRemoved => StatusCode::CONFLICT,
             Self::ProfileNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
             Self::QueryTooShort | Self::InvalidCursor | Self::InvalidSort | Self::InvalidLimit => {

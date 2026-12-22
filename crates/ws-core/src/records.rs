@@ -53,6 +53,7 @@ use std::pin::Pin;
 
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Postgres, Transaction};
+use utoipa::ToSchema;
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::usage::parse_account;
@@ -950,6 +951,39 @@ pub trait PublishedStories: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, ()>;
 }
 
+/// A field of a profile: what an event says changed, and what a removal
+/// takes away. The order is the one in which lists of fields name them.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileField {
+    /// The handle.
+    Handle,
+    /// The display name.
+    DisplayName,
+    /// The bio.
+    Bio,
+}
+
+impl ProfileField {
+    /// The stable name of the field, as JSON and the database hold it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Handle => "handle",
+            Self::DisplayName => "display_name",
+            Self::Bio => "bio",
+        }
+    }
+
+    /// The field with the name `name`, or `None`.
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Handle, Self::DisplayName, Self::Bio]
+            .into_iter()
+            .find(|field| field.as_str() == name)
+    }
+}
+
 /// The words of a profile that a case can be about: everything a public
 /// read of the profile shows of what its owner wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -962,14 +996,26 @@ pub struct ProfileWords {
     pub bio: Option<String>,
 }
 
+impl ProfileWords {
+    /// What `field` says, or `None` for a missing bio.
+    pub fn of(&self, field: ProfileField) -> Option<&str> {
+        match field {
+            ProfileField::Handle => Some(&self.handle),
+            ProfileField::DisplayName => Some(&self.display_name),
+            ProfileField::Bio => self.bio.as_deref(),
+        }
+    }
+}
+
 /// The profile of an account as [`PublishedProfiles::held_profile`]
 /// answers it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldProfile {
-    /// What the profile says now.
+    /// What the profile says now, withheld fields included.
     pub words: ProfileWords,
-    /// Whether a decision withholds it, so that only its owner reads it.
-    pub withheld: bool,
+    /// The fields that a decision withholds, so that only their owner reads
+    /// them, in order. With the handle the whole profile is withheld.
+    pub withheld: Vec<ProfileField>,
 }
 
 /// The profiles of accounts, for the moderation module, which keeps cases
@@ -983,8 +1029,8 @@ pub struct HeldProfile {
 /// methods that lock come after [`AccountStanding::lock_standing`] of the
 /// account and before any lock of the caller's own schema.
 pub trait PublishedProfiles: Any + Send + Sync + 'static {
-    /// The words of the profile of `account`, or `None` when it has no
-    /// profile or a decision withholds it. Every change of the profile
+    /// The words of the profile of `account` as the public routes show
+    /// them, or `None` when they show none. Every change of the profile
     /// waits until the caller's transaction ends.
     fn lock_shown<'a>(
         &'a self,
@@ -1000,25 +1046,27 @@ pub trait PublishedProfiles: Any + Send + Sync + 'static {
         account: &'a AccountId,
     ) -> LookupFuture<'a, Option<HeldProfile>>;
 
-    /// Withholds the profile of `account` for the decision of the case
-    /// `case_id`, if it says exactly `words`: once the caller commits, no
-    /// public read shows it, and nobody, its owner included, can take its
-    /// handle. The owner shows a profile again by saving one with another
-    /// handle. Returns whether the profile is withheld, by this case or an
-    /// earlier one; false when the profile says something else or is gone.
+    /// Withholds each of `fields` of the profile of `account` that still
+    /// says what `words` says, for the decision of the case `case_id`: once
+    /// the caller commits, no public read shows the value and its owner
+    /// cannot save it again. Without its handle the whole profile is shown
+    /// to nobody, and nobody can take the handle. The owner replaces a
+    /// withheld value by saving another. Returns the fields that are
+    /// withheld, by this case or an earlier one, in the order of `fields`;
+    /// none of a profile that is gone.
     fn withhold<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         account: &'a AccountId,
         words: &'a ProfileWords,
+        fields: &'a [ProfileField],
         case_id: [u8; 16],
-    ) -> LookupFuture<'a, bool>;
+    ) -> LookupFuture<'a, Vec<ProfileField>>;
 
     /// Lifts the withholding by the case `case_id`, once a moderator
-    /// reversed that case's decision: once the caller commits, the profile
-    /// is shown again, unless its owner saved another one or deleted it
-    /// meanwhile; then the handle is held for its owner, as after a change.
-    /// A second call changes nothing.
+    /// reversed that case's decision: once the caller commits, each value
+    /// the profile still has is shown again. A handle it no longer has is
+    /// held for its owner, as after a change. A second call changes nothing.
     fn lift<'a>(
         &'a self,
         conn: &'a mut PgConnection,
