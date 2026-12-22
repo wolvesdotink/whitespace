@@ -24,8 +24,8 @@ fn export_error(failure: Failure) -> ExportError {
 }
 
 /// Writes every comment of the account, oldest first, in every state: a
-/// `comment` record with the envelope, the state, the reason and the
-/// times, and a `deleted_comment` record with what the row of one the
+/// `comment` record with the envelope, the state, the reason, the times
+/// and the state of an appeal, and a `deleted_comment` record with what the row of one the
 /// writer deleted or replaced keeps about it: its id, its post and its
 /// receipt time. The row also keeps the post's account, which describes
 /// the post, not the comment, and which an export names only as the other
@@ -45,7 +45,7 @@ async fn write(
         for comment in &comments {
             match comment {
                 Exported::Kept(own) => {
-                    let data = json!({
+                    let mut data = json!({
                         "comment_id": own.comment_id.to_text(),
                         "post_id": own.post_id.to_text(),
                         "state": own.state.as_str(),
@@ -56,6 +56,11 @@ async fn write(
                         "comment": text::base64(&own.envelope),
                         "record": own.record.as_deref().map(text::base64),
                     });
+                    // Absent without an open or a rejected appeal, as in
+                    // the writer's view.
+                    if let (Some(appeal), Some(fields)) = (&own.appeal, data.as_object_mut()) {
+                        fields.insert("appeal".to_owned(), appeal.as_str().into());
+                    }
                     sink.record("comment", &data).await?;
                 }
                 Exported::Deleted {

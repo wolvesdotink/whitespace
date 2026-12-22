@@ -49,6 +49,16 @@ export function backoff(streak: number): number {
   return Math.min(60_000, 5_000 * 2 ** Math.max(0, streak - 1));
 }
 
+/**
+ * The wait before the `streak`-th run in a row that a draft starts by
+ * itself after `retry`, in milliseconds, or null where it leaves the next
+ * run to the person. `after` is the hub's own wait in seconds, if it named one.
+ */
+export function autoWait(streak: number, after: number | null): number | null {
+  const wait = after === null ? backoff(streak) : after * 1000;
+  return streak <= AUTO_RETRIES && wait <= MAX_AUTO_WAIT_MS ? wait : null;
+}
+
 /** The copy of a photo that the post publishes, once the platform made it. */
 export type PhotoCopy =
   | { readonly kind: "making" }
@@ -156,7 +166,7 @@ export type DraftClock = {
   readonly after: (ms: number, run: () => void) => () => void;
 };
 
-const platformClock: DraftClock = {
+export const platformClock: DraftClock = {
   now: () => Date.now(),
   after: (ms, run) => {
     const handle = setTimeout(run, ms);
@@ -579,11 +589,10 @@ export class DraftStore {
       case "retry": {
         if (result.pending.post !== null) this.#events.mayHold();
         this.#streak += 1;
-        const wait = result.after === null ? backoff(this.#streak) : result.after * 1000;
-        const automatic = this.#streak <= AUTO_RETRIES && wait <= MAX_AUTO_WAIT_MS;
+        const wait = autoWait(this.#streak, result.after);
         if (this.#streak === 1) this.#events.say("compose.paused");
-        const dueAt = automatic ? this.#clock.now() + wait : null;
-        if (automatic) {
+        const dueAt = wait === null ? null : this.#clock.now() + wait;
+        if (wait !== null) {
           this.#cancelTimer = this.#clock.after(wait, () => {
             this.#cancelTimer = null;
             if (this.#draft.publishing.kind === "waiting") void this.#run();

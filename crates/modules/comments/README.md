@@ -241,7 +241,7 @@ The module adds the section `comments` to the account export, oldest first by re
 
 | Kind | Data |
 |---|---|
-| `comment` (one per comment of the account in a state other than deleted) | The writer's view above: `comment_id`, `post_id`, `state`, `reason`, `received_at`, `published_at`, `replaces`, `comment`, `record`; `state` is `withheld` for a comment a moderator removed |
+| `comment` (one per comment of the account in a state other than deleted) | The writer's view above: `comment_id`, `post_id`, `state`, `reason`, `received_at`, `published_at`, `replaces`, `comment`, `record` and, with an open or a rejected appeal, `appeal`; `state` is `withheld` for a comment a moderator removed |
 | `deleted_comment` (one per comment it deleted or replaced) | `comment_id`, `post_id`, `received_at`: what the row keeps about the comment. The row also keeps the post's account, which describes the post, not the comment; an export names another account only as the other end of a follow or a like |
 
 Comments of others on the account's posts are not in its export: they are their writers'.

@@ -13,8 +13,9 @@ use crate::error::{Failure, loggable};
 use crate::store;
 
 /// Writes the account's own reports, by report id, then its own
-/// complaints, by complaint id, each with what the account wrote. The
-/// format is in the crate README.
+/// complaints, by complaint id, each with what the account wrote, then
+/// its appeals, by case id, each with its decision. The format is in the
+/// crate README.
 pub(crate) struct ReportsExport;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -91,6 +92,30 @@ async fn write(
                 "decided_at": decided_at,
             });
             sink.record("complaint", &data).await?;
+        }
+        match page.last() {
+            Some(row) if i64::try_from(page.len()) == Ok(store::BATCH) => {
+                after.clone_from(&row.0);
+            }
+            _ => break,
+        }
+    }
+    let mut after = Vec::new();
+    loop {
+        let page = store::export_appeals(conn, account, &after)
+            .await
+            .map_err(export_error)?;
+        for (case_id, opened_at, comment_id, post_id, outcome, explanation, decided_at) in &page {
+            let data = json!({
+                "case_id": crate::hex(case_id),
+                "received_at": opened_at,
+                "comment_id": crate::hex(comment_id),
+                "post_id": crate::hex(post_id),
+                "outcome": outcome,
+                "explanation": explanation,
+                "decided_at": decided_at,
+            });
+            sink.record("appeal", &data).await?;
         }
         match page.last() {
             Some(row) if i64::try_from(page.len()) == Ok(store::BATCH) => {
