@@ -1,7 +1,8 @@
 //! Image stories with the real identity, directory and media modules on
 //! hub clocks the tests set: a story with a fresh expiring 9:16 manifest
-//! is published and served, verified by the client core's verifier, and
-//! each refusal of section 10 at its exact edge.
+//! is published and served, and each media refusal (expired, lasting
+//! manifest, wrong account, unknown source, aspect mismatch, unused media)
+//! tested at its exact edge, with refusal order and clock storage.
 
 mod common;
 
@@ -10,7 +11,7 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::devices::{Device, Setup, hex, manual_registry};
+use common::devices::{Device, Setup, hex};
 use common::hub::{Viewer, certificates, list as list_b64, settings};
 use common::images::png;
 use common::storage::{self, PROVIDER, TempDir};
@@ -19,7 +20,6 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_identity::ManualClock;
 use ws_protocol::directory::{HubKeyRole, HubKeyState};
-use ws_protocol::identity::Audience;
 use ws_protocol::post::{AspectRatio, ImageBlock};
 use ws_protocol::story::{Story, StoryContent};
 use ws_protocol::{ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId, UnixTime};
@@ -57,14 +57,8 @@ async fn start(
         meter_lock_timeout: ws_api::config::DEFAULT_METER_LOCK_TIMEOUT,
         meter_read_timeout: ws_storage::DEFAULT_METER_READ_TIMEOUT,
     };
-    let registry = manual_registry(&clock);
-    registry
-        .migrate(pool)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let audience = Audience::of(common::hub::root().verifying_key());
-    let mut hs = settings(certificates(at));
     let gk = config.grant_key.verifying_key();
+    let mut hs = settings(certificates(at));
     hs.certificates.push(ws_directory::CertificateFile {
         name: "grant.cert".to_owned(),
         bytes: common::hub::key_certificate(
@@ -76,76 +70,11 @@ async fn start(
         ),
     });
     hs.grant_key = Some(gk.clone());
-    let idir = ws_identity::IdentityDirectory::with_clock(clock.clone());
-    let (mk, dir_state) = ws_api::load_hub_keys(pool, &idir, hs)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let esigner = dir_state.export_signer();
-    let pp = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(2)
-        .connect_with((*pool.connect_options()).clone())
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let hosted = ws_api::hosted::claim(&config, pp)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .first_step_pause(std::time::Duration::from_millis(10))
-        .start_with_clock(&config, dir_state.keys(), sclock.clone())
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM storage.metering")
-        .fetch_one(pool)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(rows, 1, "hosted storage's first metering step");
-    let id_with_clock =
-        |c: &Arc<ManualClock>| ws_identity::IdentityDirectory::with_clock(c.clone());
-    let state = ws_api::with_hosted_media(
-        ws_core::AppState::new(pool.clone())
-            .with_request_verifier(ws_identity::IdentityVerifier::with_clock(
-                audience,
-                clock.clone(),
-            ))
-            .with_key_directory(id_with_clock(&clock))
-            .with_key_records(id_with_clock(&clock))
-            .with_account_standing(id_with_clock(&clock))
-            .with_follow_graph(ws_social::SocialGraph::new())
-            .with_account_exports(registry.account_exports())
-            .with_hub_directory(dir_state)
-            .with_export_signer(esigner)
-            .with_manifest_records(ws_media::MediaRecords)
-            .with_manifest_users(ws_stories::ChainedManifestUsers::new(
-                ws_posts::PostsManifests,
-                ws_stories::StoriesManifests::new(id_with_clock(&clock)),
-            ))
-            .with_published_posts(ws_posts::PostsRecords)
-            .with_published_comments(ws_comments::CommentRecords)
-            .with_media_delisting(ws_media::Delister(ws_posts::PostsManifests))
-            .with_record_signer(mk.clone()),
-        hosted.media.clone(),
-    );
-    let limits = ws_api::config::Limits {
-        rate: ws_api::config::RateLimits::off(),
-        ..Default::default()
-    };
-    let app = ws_api::mount_storage(
-        ws_api::app(&registry, state.clone(), limits).unwrap_or_else(|e| panic!("{e}")),
-        hosted.router.clone(),
-    );
-    (
-        Setup {
-            app,
-            audience,
-            hub_root: Arc::new(common::hub::root()),
-            media_key: mk,
-            state,
-            clock: Some(clock.clone()),
-        },
-        clock,
-        sclock,
-        hosted,
-        dir,
-    )
+    let (s, hosted) =
+        Setup::start_manual_hosted(pool.clone(), clock.clone(), hs, &config, sclock.clone())
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    (s, clock, sclock, hosted, dir)
 }
 
 fn icontent(mid: ContentId, pid: ContentId) -> StoryContent {
@@ -265,8 +194,7 @@ fn square() -> Vec<u8> {
 
 #[sqlx::test(migrations = false)]
 async fn an_image_story_is_published_and_served_with_its_manifest(pool: PgPool) {
-    // check-allow(test-clock): the hub's certificates start from a time the test then sets by hand.
-    let p = common::devices::now().as_secs() + 100_000;
+    let p = 1_700_100_000;
     let (s, clock, sclock, _hosted, _d) = start(&pool, p).await;
     let quill = s.device().await;
     let brush = s.second_device(&quill).await;
@@ -343,7 +271,7 @@ async fn an_image_story_is_published_and_served_with_its_manifest(pool: PgPool) 
     assert_eq!(fw.status, StatusCode::OK);
     assert_eq!(fw.json()["accounts"][0]["newest_story_id"], sid(&env));
 
-    // After the story ends, the manifest deletion succeeds (finding 5).
+    // After the story ends, the manifest deletion succeeds.
     clock.set(p + DAY);
     sclock.set(UnixTime::from_secs(p + DAY));
     assert!(
@@ -360,10 +288,7 @@ async fn an_image_story_is_published_and_served_with_its_manifest(pool: PgPool) 
 
 #[sqlx::test(migrations = false)]
 async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
-    // check-allow(test-clock): the hub's certificates start from a time the test then sets by hand.
-    let p = common::devices::now().as_secs() + 200_000;
-    // Start the hub at p - 300 so we can register the manifest whose
-    // created_at = p - 300 before the stored hub clock advances.
+    let p = 1_700_200_000;
     let (s, clock, sclock, _hosted, _d) = start(&pool, p - 300).await;
     let q = s.device().await;
     let other = s.device().await;
@@ -372,21 +297,17 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
         clock.set(t);
         sclock.set(ut(t));
     };
-    // Register manifests with old created_at while the hub clock is low.
     set(p - 300);
     let (old_id, old_pid) = mfst(&s, &q, &[&png(22090, 6)], ut(p - 300)).await;
     set(p - 299);
     let (fresh_id, fresh_pid) = mfst(&s, &q, &[&png(22090, 7)], ut(p - 299)).await;
-    // expires_at = P: register at p - 1 so the media module's check passes.
     set(p - 1);
     let (exp_p_id, exp_p_pid) = mfst_opts(&s, &q, &[&png(22090, 8)], ut(p - 1), Some(ut(p))).await;
     let (exp_p1_id, exp_p1_pid) =
         mfst_opts(&s, &q, &[&png(22090, 9)], ut(p - 1), Some(ut(p + 1))).await;
     set(p);
     let (good_id, good_pid) = mfst(&s, &q, &[&photo9x16()], ut(p)).await;
-    let lp = png(22090, 3);
-    let lpid = ContentId::of(&lp);
-    let (lid, _) = mfst_opts(&s, &q, &[&lp], ut(p), None).await;
+    let (lid, lpid) = mfst_opts(&s, &q, &[&png(22090, 3)], ut(p), None).await;
     let (oid, opid) = mfst(&s, &other, &[&photo9x16()], ut(p)).await;
     let (sqid, sqpid) = mfst(&s, &q, &[&square()], ut(p)).await;
     let (twoid, twopid) = mfst(&s, &q, &[&png(22090, 4), &png(22090, 5)], ut(p)).await;
@@ -406,14 +327,7 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
         ),
         (
             "lasting manifest",
-            {
-                let im = ImageBlock::new(lpid, AspectRatio::Portrait9x16, "")
-                    .unwrap_or_else(|e| panic!("{e}"));
-                StoryContent::Image {
-                    manifest: lid,
-                    image: im,
-                }
-            },
+            icontent(lid, lpid),
             StatusCode::UNPROCESSABLE_ENTITY,
             "lasting_manifest",
         ),
@@ -424,15 +338,14 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
             "wrong_account",
         ),
         (
+            "unknown source",
+            icontent(sqid, good_pid),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unknown_source",
+        ),
+        (
             "square original",
-            {
-                let im = ImageBlock::new(sqpid, AspectRatio::Portrait9x16, "")
-                    .unwrap_or_else(|e| panic!("{e}"));
-                StoryContent::Image {
-                    manifest: sqid,
-                    image: im,
-                }
-            },
+            icontent(sqid, sqpid),
             StatusCode::UNPROCESSABLE_ENTITY,
             "aspect_mismatch",
         ),
@@ -472,22 +385,14 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
     if let Some(b) = bad.last_mut() {
         *b ^= 0xff;
     }
-    let bid = ContentId::of(&bad);
-    let r = s
-        .send(s.signed(
-            &q,
-            "PUT",
-            &format!("/stories/{}", bid.to_text()),
-            &json!({"story": URL_SAFE_NO_PAD.encode(&bad)}).to_string(),
-        ))
-        .await;
     assert_eq!(
-        r.assert_problem(StatusCode::FORBIDDEN)["code"],
+        put(&s, &q, &bad)
+            .await
+            .assert_problem(StatusCode::FORBIDDEN)["code"],
         "bad_signature"
     );
 
-    // Finding 2 order: expired manifest before not_normalized. The exp_p
-    // manifest has expires_at = P, so it is expired at the story's P.
+    // Expired manifest before not_normalized.
     let im = ImageBlock::new(exp_p_pid, AspectRatio::Portrait9x16, "caf\u{0065}\u{0301}")
         .unwrap_or_else(|e| panic!("{e}"));
     let e = sign(
@@ -505,7 +410,7 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
         "expired"
     );
 
-    // Finding 3: retry after DELETE story + DELETE manifest -> story_deleted.
+    // Retry after DELETE story + DELETE manifest -> story_deleted.
     let good = sign(&q, p, icontent(good_id, good_pid));
     assert_eq!(put(&s, &q, &good).await.status, StatusCode::CREATED);
     let sp = format!("/stories/{}", sid(&good));
@@ -525,8 +430,7 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
         "story_deleted"
     );
 
-    // Finding 3: live story whose manifest expired at retry time -> 200.
-    // The manifest expires at p + 100, the story at p + DAY.
+    // Live story whose manifest expired at retry time -> 200.
     let (rid, rpid) = mfst_opts(&s, &q, &[&png(22090, 11)], ut(p), Some(ut(p + 100))).await;
     let re = sign(&q, p, icontent(rid, rpid));
     assert_eq!(put(&s, &q, &re).await.status, StatusCode::CREATED);
@@ -537,57 +441,40 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
         "retry after manifest expired"
     );
 
-    // Finding 1: a refusal stores the clock reading.
-    set(p + 5);
-    let lp2 = png(22090, 12);
-    let lp2id = ContentId::of(&lp2);
-    let (lid2, _) = mfst_opts(&s, &q, &[&lp2], UnixTime::from_secs(p + 5), None).await;
-    let im =
-        ImageBlock::new(lp2id, AspectRatio::Portrait9x16, "").unwrap_or_else(|e| panic!("{e}"));
-    let _ = put(
-        &s,
-        &q,
-        &sign(
-            &q,
-            p + 5,
-            StoryContent::Image {
-                manifest: lid2,
-                image: im,
-            },
-        ),
-    )
-    .await;
-    let row: (i64,) = sqlx::query_as("SELECT value FROM identity.clock")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert!(
-        row.0 >= i64::try_from(p + 5).unwrap_or(0),
-        "clock stored after lasting_manifest"
+    // A refusal stores the hub clock reading. Reuse manifests from above;
+    // set the clock strictly above every reading stored so far.
+    set(p + 201);
+    let e = sign(&q, p + 201, icontent(sqid, sqpid));
+    assert_eq!(
+        put(&s, &q, &e)
+            .await
+            .assert_problem(StatusCode::UNPROCESSABLE_ENTITY)["code"],
+        "aspect_mismatch"
     );
-    // aspect_mismatch
-    let (sq2id, sq2pid) = mfst(&s, &q, &[&square()], UnixTime::from_secs(p + 5)).await;
-    let im =
-        ImageBlock::new(sq2pid, AspectRatio::Portrait9x16, "").unwrap_or_else(|e| panic!("{e}"));
-    let _ = put(
-        &s,
-        &q,
-        &sign(
-            &q,
-            p + 5,
-            StoryContent::Image {
-                manifest: sq2id,
-                image: im,
-            },
-        ),
-    )
-    .await;
     let row: (i64,) = sqlx::query_as("SELECT value FROM identity.clock")
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert!(
-        row.0 >= i64::try_from(p + 5).unwrap_or(0),
+    assert_eq!(
+        row.0,
+        i64::try_from(p + 201).unwrap(),
         "clock stored after aspect_mismatch"
+    );
+    set(p + 202);
+    let e = sign(&q, p + 202, icontent(twoid, twopid));
+    assert_eq!(
+        put(&s, &q, &e)
+            .await
+            .assert_problem(StatusCode::UNPROCESSABLE_ENTITY)["code"],
+        "unused_media"
+    );
+    let row: (i64,) = sqlx::query_as("SELECT value FROM identity.clock")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        row.0,
+        i64::try_from(p + 202).unwrap(),
+        "clock stored after unused_media"
     );
 }

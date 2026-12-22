@@ -11731,7 +11731,7 @@
             "items": {
               "type": "string"
             },
-            "description": "A key standing envelope (structure type 49 of\ndocs/protocol/directory.md), signed by the hub directory key, for\neach device key that signed one of the stories, in base64url\nwithout padding."
+            "description": "A key standing envelope (structure type 49 of\ndocs/protocol/directory.md), signed by the hub directory key, for\neach device key that signed one of the stories or one of their\nmanifests, in base64url without padding."
           }
         }
       },
@@ -11987,7 +11987,7 @@
     },
     {
       "name": "stories",
-      "description": "Text stories: publishing, an account's live stories and deleting. See docs/protocol/stories.md. A story is served until 86400 seconds after the publication time in its record, and never after. How this is sorted: newest first by the hub's publication time, and among stories of the same second by story id, highest first. Nothing else counts. The answer names this rule in `rule` as `newest_first`."
+      "description": "Text and image stories: publishing, an account's live stories, followed accounts with a live story and deleting. See docs/protocol/stories.md. A story is served until 86400 seconds after the publication time in its record, and never after. How this is sorted: newest first by the hub's publication time, and among stories of the same second by story id, highest first. Nothing else counts. The answer names this rule in `rule` as `newest_first`."
     },
     {
       "name": "costs",

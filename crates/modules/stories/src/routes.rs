@@ -138,8 +138,8 @@ pub struct DisplayHints {
 pub struct StoryDirectory {
     /// A key standing envelope (structure type 49 of
     /// docs/protocol/directory.md), signed by the hub directory key, for
-    /// each device key that signed one of the stories, in base64url
-    /// without padding.
+    /// each device key that signed one of the stories or one of their
+    /// manifests, in base64url without padding.
     pub key_standings: Vec<String>,
     /// The hub key certificate envelopes (structure type 48) of each hub
     /// media key that signed one of the records and of the hub directory

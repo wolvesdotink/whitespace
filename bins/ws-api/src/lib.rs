@@ -242,7 +242,8 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
         ),
         (
             name = "stories",
-            description = "Text stories: publishing, an account's live stories and deleting. \
+            description = "Text and image stories: publishing, an account's live stories, \
+                           followed accounts with a live story and deleting. \
                            See docs/protocol/stories.md. A story is served until 86400 seconds \
                            after the publication time in its record, and never after. How this \
                            is sorted: newest first by the hub's publication time, and among \

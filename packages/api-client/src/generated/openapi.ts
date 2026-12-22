@@ -4201,8 +4201,8 @@ export interface components {
             /**
              * @description A key standing envelope (structure type 49 of
              *     docs/protocol/directory.md), signed by the hub directory key, for
-             *     each device key that signed one of the stories, in base64url
-             *     without padding.
+             *     each device key that signed one of the stories or one of their
+             *     manifests, in base64url without padding.
              */
             key_standings: string[];
         };
