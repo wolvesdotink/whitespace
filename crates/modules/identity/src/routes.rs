@@ -12,7 +12,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AppState, LimitClass, Problem, SignableRequest, SignedRequest, limited, signature_rejection,
+    AppState, LimitClass, Problem, SignableRequest, SignedRequest, limited, open_to_closed,
+    signature_rejection,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::identity::{
@@ -54,10 +55,10 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             LimitClass::AccountDeletion,
             routes!(delete_account, deletion_status),
         ))
-        .routes(limited(
+        .routes(open_to_closed(limited(
             LimitClass::AccountExport,
             routes!(crate::export_route::export),
-        ))
+        )))
         .routes(limited(
             LimitClass::AccountRead,
             routes!(readers::get_readers),

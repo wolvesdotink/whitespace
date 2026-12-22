@@ -378,6 +378,8 @@
   "log.action.case_decide": "{actor, select, none {The hub} other {Member {actor}}} decided case {resource}.",
   "log.action.media_delist": "A decision of {actor, select, none {the hub} other {member {actor}}} delisted the media of case {resource}.",
   "log.action.account_suspend": "A decision of {actor, select, none {the hub} other {member {actor}}} suspended the author of the content of case {resource}.",
+  "log.action.account_close": "A decision of {actor, select, none {the hub} other {member {actor}}} closed the account behind the content of case {resource}, after an earlier suspension.",
+  "log.action.account_close_grave": "A decision of {actor, select, none {the hub} other {member {actor}}} closed the account behind the content of case {resource}, since the content was too grave for a warning.",
   "log.action.handle_remove": "A decision of {actor, select, none {the hub} other {member {actor}}} removed the handle in case {resource}, which hides the whole profile.",
   "log.action.display_name_remove": "A decision of {actor, select, none {the hub} other {member {actor}}} removed the name on the profile in case {resource}.",
   "log.action.bio_remove": "A decision of {actor, select, none {the hub} other {member {actor}}} removed the bio in case {resource}.",

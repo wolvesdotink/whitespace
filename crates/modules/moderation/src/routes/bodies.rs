@@ -5,8 +5,8 @@ use utoipa::ToSchema;
 use ws_core::ProfileField;
 
 use crate::{
-    CaseState, Category, Complaint, ComplaintOutcome, ContentKind, Ground, Outcome, Party, Reach,
-    StartedBy,
+    CaseState, Category, Closing, Complaint, ComplaintOutcome, ContentKind, Ground, Outcome, Party,
+    Reach, StartedBy,
 };
 
 /// A report of a post, of a comment under a post, of a story, or of a
@@ -518,6 +518,15 @@ pub struct NewDecision {
     /// Absent or null means no suspension.
     #[serde(default)]
     pub suspend_until: Option<i64>,
+    /// For the ground `illegal` only, and not beside `suspend_until`: also
+    /// close the account of the content's author, which does not end by
+    /// itself. `after_suspension` takes an earlier suspension of the author
+    /// that stands and was decided at or before the opening of this case.
+    /// `grave` is the moderator's word that the content is so grave that no
+    /// warning is due, which the author reads. Absent or null means the
+    /// account stays open.
+    #[serde(default)]
+    pub close_account: Option<Closing>,
     /// For the removal of a profile only, and then required: the fields at
     /// fault. The hub withholds each that still says what the case is about,
     /// and with the handle the whole profile. A profile without a bio has
@@ -571,6 +580,11 @@ pub struct DecisionView {
     /// Once a complaint reversed the decision, the suspension is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_until: Option<i64>,
+    /// What closing the account of the content's author rests on. Absent for a
+    /// decision that closes none. The account is closed until a complaint
+    /// reverses the decision, not until `ends_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_closed: Option<Closing>,
     /// The staff id of the moderator who decided, 32 lowercase hex digits.
     pub staff: String,
     /// When the hub recorded the decision, in seconds since the Unix
@@ -609,6 +623,11 @@ pub struct Statement {
     /// Once a complaint reversed the decision, the suspension is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_until: Option<i64>,
+    /// What closing the account of the content's author rests on. Absent for a
+    /// decision that closes none. The account is closed until a complaint
+    /// reverses the decision, not until `ends_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_closed: Option<Closing>,
     /// When the hub recorded the decision, in seconds since the Unix
     /// epoch.
     pub decided_at: i64,

@@ -1197,8 +1197,8 @@ fn served(rows: Vec<Row>, media: &MediaData) -> Result<Served, Failure> {
 /// The post `post_id`, or `None` if
 /// the hub may not serve it: never published, deleted, withheld for a
 /// moderation decision, signed by a key revoked at or before its receipt
-/// time, or of an account the hub deleted, in the read's snapshot, before
-/// the erasure removed the row. The five are not told apart. Fails with
+/// time, or of an account a moderator closed or the hub deleted, in the read's
+/// snapshot, before the erasure removed the row. The six are not told apart. Fails with
 /// `sign_in_required` for a post its account keeps from `reader`.
 pub(crate) async fn read(
     pool: &PgPool,
@@ -1217,7 +1217,7 @@ pub(crate) async fn read(
     .bind(&post_id.to_bytes()[..])
     .fetch_optional(&mut *tx)
     .await?;
-    serve_one(tx, directory, hub, records, standing, reader, found).await
+    serve_one(tx, directory, hub, records, standing, Some(reader), found).await
 }
 
 /// The post `post_id` of `author` that a moderation decision withheld,
@@ -1252,35 +1252,40 @@ pub(crate) async fn read_withheld(
         .bind(&post_id.to_bytes()[..])
         .fetch_optional(&mut *tx)
         .await?;
-    let own = Reader::signed_in();
-    let served = serve_one(tx, directory, hub, records, standing, &own, found).await?;
+    let served = serve_one(tx, directory, hub, records, standing, None, found).await?;
     Ok(served.map(|served| (served, case)))
 }
 
 /// The post of the row `found`, read in the snapshot of `tx`, if the hub
-/// may serve it: its account is not deleted, and [`servable`] keeps it.
+/// may serve it: its account is not deleted, and [`servable`] keeps it. With
+/// a `reader`, who is not its author, the account is not closed either and
+/// lets them read it.
 async fn serve_one(
     mut tx: Transaction<'static, Postgres>,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
     standing: &dyn AccountStanding,
-    reader: &Reader,
+    reader: Option<&Reader>,
     found: Option<DbRow>,
 ) -> Result<Option<Served>, Failure> {
     let Some(found) = found else {
         return Ok(None);
     };
     let found = row(found)?;
-    let deleted = standing
-        .deleted(&mut tx, std::slice::from_ref(&found.account))
-        .await?;
-    if !deleted.is_empty() {
+    let account = found.account;
+    let gone = match reader {
+        Some(_) => standing.hidden(&mut tx, &[account]).await?,
+        None => standing.deleted(&mut tx, &[account]).await?,
+    };
+    if !gone.is_empty() {
         return Ok(None);
     }
-    let account = found.account;
     let rows = servable(&mut tx, directory, hub, records, vec![found]).await?;
-    if !rows.is_empty() && !reader.may_read(&mut tx, &account).await? {
+    if let Some(reader) = reader
+        && !rows.is_empty()
+        && !reader.may_read(&mut tx, &account).await?
+    {
         return Err(Failure::SignInRequired);
     }
     let media = media_data(&mut tx, records, &rows).await?;
@@ -1430,7 +1435,7 @@ async fn page(
 
 /// One page of the posts of `account`, newest first, below the sequence
 /// number `before`. Empty, as for an account without posts, when the hub
-/// deleted the account, in the page's snapshot. Fails with
+/// deleted the account or a moderator closed it, in the page's snapshot. Fails with
 /// `sign_in_required` for an account that keeps its posts from `reader`,
 /// whether it has any or not.
 #[expect(
@@ -1449,10 +1454,10 @@ pub(crate) async fn account_page(
     limit: u32,
 ) -> Result<Page, Failure> {
     let mut tx = begin_page(pool).await?;
-    let deleted = standing
-        .deleted(&mut tx, std::slice::from_ref(account))
+    let hidden = standing
+        .hidden(&mut tx, std::slice::from_ref(account))
         .await?;
-    if !deleted.is_empty() {
+    if !hidden.is_empty() {
         tx.commit().await?;
         return Ok(Page {
             served: Served { posts: Vec::new() },
@@ -1487,7 +1492,7 @@ pub(crate) async fn account_page(
 /// not follow.
 ///
 /// Refuses a reader the hub deleted, and leaves out the posts of followed
-/// accounts the hub deleted, both in the page's snapshot.
+/// accounts that are deleted or closed, both in the page's snapshot.
 #[expect(
     clippy::too_many_arguments,
     reason = "one per collaborator: pool, records, page"
@@ -1512,9 +1517,9 @@ pub(crate) async fn feed_page(
     }
     // The follow graph keeps the edges of a deleted account until the
     // social module's erasure removes them. The page leaves out every
-    // account deleted in its own snapshot, before it reads any post.
+    // account deleted or closed in its own snapshot, before it reads any post.
     let follows = graph.following(&mut tx, reader).await?;
-    let gone = standing.deleted(&mut tx, &follows).await?;
+    let gone = standing.hidden(&mut tx, &follows).await?;
     let follows: Vec<AccountId> = follows
         .into_iter()
         .filter(|account| !gone.contains(account))

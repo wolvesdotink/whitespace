@@ -60,7 +60,12 @@ impl Notice for ProfileRemoved {
 impl Notice for AccountSuspended {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let account = self.accounts().into_iter().next()?;
-        Some((account, Subject::AccountSuspended(self.case()?)))
+        let subject = if self.closed {
+            Subject::AccountClosed
+        } else {
+            Subject::AccountSuspended
+        };
+        Some((account, subject(self.case()?)))
     }
 }
 

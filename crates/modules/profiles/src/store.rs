@@ -273,6 +273,17 @@ async fn is_deleted(
     Ok(!deleted.is_empty())
 }
 
+/// Whether nobody is shown what `account` published: the hub deleted it, or
+/// a moderator's decision closed it. Locks nothing.
+async fn is_hidden(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+) -> Result<bool, Failure> {
+    let hidden = standing.hidden(conn, std::slice::from_ref(account)).await;
+    Ok(!hidden.map_err(lookup_failure)?.is_empty())
+}
+
 fn to_db(secs: u64) -> Result<i64, Failure> {
     i64::try_from(secs).map_err(|_| Failure::Internal("time beyond the range of the database"))
 }
@@ -471,8 +482,8 @@ fn withholds_handle(removed: &[(ProfileField, Vec<u8>)]) -> bool {
 
 /// The profile whose handle is `handle`, or `None`. A held handle belongs
 /// to no profile, so it finds nothing, exactly like a handle never used.
-/// Neither does the handle of a withheld profile, or of a deleted account,
-/// also before [`erase`] removed its profile.
+/// Neither does the handle of a withheld profile, of a closed account, or of a
+/// deleted account, also before [`erase`] removed its profile.
 pub(crate) async fn by_handle(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -487,14 +498,34 @@ pub(crate) async fn by_handle(
     let Some(profile) = row.map(profile_from_row).transpose()? else {
         return Ok(None);
     };
-    if is_deleted(&mut conn, standing, &profile.account).await? {
+    if is_hidden(&mut conn, standing, &profile.account).await? {
         return Ok(None);
     }
     open_to(&mut conn, reader, profile).await.map(Some)
 }
 
+/// The account whose profile has `handle`, also one whose profile a
+/// moderator's decision withholds or whose account one closed: its owner
+/// signs in to read why. `None` for a deleted account.
+pub(crate) async fn account_of(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    handle: &Handle,
+) -> Result<Option<AccountId>, Failure> {
+    let mut conn = pool.acquire().await?;
+    let row: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT account FROM profiles.profiles WHERE handle = $1")
+            .bind(handle.as_str())
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some(account) = row.as_deref().map(text::account_from_db).transpose()? else {
+        return Ok(None);
+    };
+    Ok((!is_deleted(&mut conn, standing, &account).await?).then_some(account))
+}
+
 /// The profile of `account`, or `None`, also for a withheld profile and a
-/// deleted account.
+/// closed or deleted account.
 pub(crate) async fn by_account(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -502,7 +533,7 @@ pub(crate) async fn by_account(
     account: &AccountId,
 ) -> Result<Option<Profile>, Failure> {
     let mut conn = pool.acquire().await?;
-    if is_deleted(&mut conn, standing, account).await? {
+    if is_hidden(&mut conn, standing, account).await? {
         return Ok(None);
     }
     match load_shown(&mut conn, account).await? {

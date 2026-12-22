@@ -84,7 +84,8 @@ impl RequestVerifier for Others {
             .find(|(id, _)| *signer == hex(id.as_bytes()))
             .map(|(id, record)| {
                 let until = world.suspended.get(&record.account).copied();
-                Caller::new(record.account, *id).with_suspension(until)
+                Caller::new(record.account, *id)
+                    .with_suspension(until.map(ws_core::Suspended::Until))
             })
             .ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED));
         Box::pin(ready(caller))

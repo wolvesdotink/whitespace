@@ -378,6 +378,8 @@
   "log.action.case_decide": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat den Fall {resource} entschieden.",
   "log.action.media_delist": "Eine Entscheidung {actor, select, none {des Hubs} other {von Mitglied {actor}}} hat die Medien des Falls {resource} delistet.",
   "log.action.account_suspend": "Eine Entscheidung {actor, select, none {des Hubs} other {von Mitglied {actor}}} hat das Konto hinter dem Inhalt des Falls {resource} gesperrt.",
+  "log.action.account_close": "Eine Entscheidung {actor, select, none {des Hubs} other {von Mitglied {actor}}} hat das Konto hinter dem Inhalt des Falls {resource} nach einer früheren Sperre geschlossen.",
+  "log.action.account_close_grave": "Eine Entscheidung {actor, select, none {des Hubs} other {von Mitglied {actor}}} hat das Konto hinter dem Inhalt des Falls {resource} geschlossen, weil der Inhalt für eine Verwarnung zu schwerwiegend war.",
   "log.action.handle_remove": "Eine Entscheidung {actor, select, none {des Hubs} other {von Mitglied {actor}}} hat im Fall {resource} den Handle entfernt, was das ganze Profil verbirgt.",
   "log.action.display_name_remove": "Eine Entscheidung {actor, select, none {des Hubs} other {von Mitglied {actor}}} hat im Fall {resource} den Namen im Profil entfernt.",
   "log.action.bio_remove": "Eine Entscheidung {actor, select, none {des Hubs} other {von Mitglied {actor}}} hat im Fall {resource} den Text über sich entfernt.",

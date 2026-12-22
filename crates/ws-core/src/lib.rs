@@ -39,7 +39,7 @@
 //!   media module that a moderator withheld a post, [`CommentRemoved`]
 //!   and [`ProfileRemoved`] tell the notifications module that a moderator
 //!   withheld a comment or a profile, [`AccountSuspended`] that one
-//!   suspended an account,
+//!   suspended or closed an account,
 //!   [`ReportDecided`] that a report's case was decided, and
 //!   [`ComplaintDecided`] that a complaint was decided.
 //! - [`AccountExport`] and [`write_bundle`]: the account export, to which
@@ -186,8 +186,8 @@ pub use export::{
 pub use failure::{Failure, RefusalCode};
 pub use hex::{hex, parse_hex};
 pub use limit::{
-    AccountLimit, LIMIT_CLASS_EXTENSION, LimitClass, OpenToSuspended, RATE_LIMITED, RateLimited,
-    UnknownLimitClass, classify, limited, operation_class, operations,
+    AccountLimit, LIMIT_CLASS_EXTENSION, LimitClass, OpenToClosed, OpenToSuspended, RATE_LIMITED,
+    RateLimited, UnknownLimitClass, classify, limited, open_to_closed, operation_class, operations,
 };
 pub use message_tagger::MessageTagger;
 pub use migrate::{Migration, migrate, migrate_core_through};

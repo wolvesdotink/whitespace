@@ -13,7 +13,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AccountStanding, AppState, LimitClass, Problem, ProfileField, READING_PASS_HEADER, Reader,
-    SignedRequest, limited,
+    SignedRequest, limited, open_to_closed,
 };
 
 use crate::env::Env;
@@ -62,7 +62,10 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             LimitClass::ProfileWrite,
             routes!(put_own, delete_own),
         ))
-        .routes(limited(LimitClass::AccountRead, routes!(get_own)))
+        .routes(open_to_closed(limited(
+            LimitClass::AccountRead,
+            routes!(get_own),
+        )))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(private_cache));
     let public = OpenApiRouter::default()
@@ -585,8 +588,9 @@ pub struct HandleAccount {
 /// Public, no signature. A device that signs in with a recovery phrase
 /// finds its account here before it has a key to sign with, so the route
 /// also answers for an account that shows its profile only to people who
-/// are signed in. It returns nothing of the profile, and answers 404 as
-/// `GET /profiles/{handle}` does.
+/// are signed in, and for one whose profile or account a moderator's decision
+/// took away: its owner signs in to read why. It returns nothing of the
+/// profile.
 #[utoipa::path(
     get,
     path = "/{handle}/account",
@@ -601,10 +605,13 @@ async fn account_of(
     State(state): State<AppState>,
     handle: PathParam,
 ) -> Result<Json<HandleAccount>, Failure> {
-    let anyone = Reader::signed_in();
-    let Json(profile) = by_handle(State(state), anyone, handle).await?;
+    let handle = path_text(handle, Failure::not_found)?;
+    let handle = Handle::parse(&handle).map_err(|_| Failure::not_found())?;
+    let account = store::account_of(state.pool(), standing(&state)?, &handle)
+        .await?
+        .ok_or_else(Failure::not_found)?;
     Ok(Json(HandleAccount {
-        account: profile.account,
+        account: text::hex(account.as_bytes()),
     }))
 }
 

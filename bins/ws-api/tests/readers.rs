@@ -15,6 +15,7 @@ use common::{Reply, stories};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use utoipa::openapi::security::SecurityRequirement;
+use ws_core::AccountSuspension;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::post::TextBlock;
 use ws_protocol::story::StoryContent;
@@ -263,6 +264,59 @@ async fn the_pass_is_the_same_for_everybody_and_ends(pool: PgPool) {
     // So is one of an hour to come, which a clock that went back leaves.
     run(&pool, "UPDATE identity.reading_passes SET hour = hour + 4").await;
     refused().await;
+}
+
+/// Also to people who are signed in, and with everything back after a reversal.
+#[sqlx::test(migrations = false)]
+async fn what_a_closed_account_published_is_shown_to_nobody(pool: PgPool) {
+    let site = Site::start(&pool).await;
+    let pass = site.pass(&site.setup, 0).await;
+    let closed = hex(site.people[1].account.as_bytes());
+    let answer = comment(&site.people[0], &site.posts[1], "An answer.");
+    send(&site.setup, &site.people[0], &answer).await;
+    assert_eq!(review(&site.setup).await.decided, 1);
+    let follow = format!("/social/following/{closed}");
+    let followed = site.setup.call(&site.people[0], "PUT", &follow).await;
+    assert!(followed.status.is_success(), "{:?}", followed.body);
+    let identity = ws_identity::IdentityDirectory::new();
+    let case_id = [7; 16];
+    // The first round also draws the explore sample of the hour.
+    for shown in [true, false, true] {
+        let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+        if shown {
+            assert!(identity.lift(&mut tx, case_id).await.is_ok());
+        } else {
+            let closing = identity.suspend(&mut tx, &site.people[1].account, case_id, None);
+            assert!(matches!(closing.await, Ok(true)));
+        }
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+        for pass in [None, Some(pass.as_str())] {
+            for (route, names, member) in site.lists() {
+                let items = site.walk(&target(route, &names), member, pass).await;
+                assert_eq!(
+                    items,
+                    if shown { (3, 1) } else { (2, 0) },
+                    "{route} {pass:?}"
+                );
+            }
+            for (route, names) in site.direct(1) {
+                let answer = site.read(&target(route, &names), pass).await;
+                let member = route.split('/').nth(1).unwrap_or_default();
+                let empty = answer.json()[member] == json!([]);
+                let found = answer.status == StatusCode::OK && !empty;
+                assert!(shown || empty || answer.status == StatusCode::NOT_FOUND);
+                assert_eq!(found, shown, "{route} {pass:?}: {:?}", answer.body);
+            }
+        }
+        for (path, member) in [("/posts/feed", "posts"), ("/stories/following", "accounts")] {
+            let list = site.setup.call(&site.people[0], "GET", path).await.json();
+            let items = list[member].as_array().map(Vec::len);
+            assert_eq!(items, Some(usize::from(shown)), "{path}: {list}");
+        }
+        // The handle still finds the account, for a sign-in on a new device.
+        let found = site.read("/profiles/fern.b/account", None).await;
+        assert_eq!(found.json()["account"], closed);
+    }
 }
 
 /// Both bounds are 1000. The open items come after more than that.

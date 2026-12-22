@@ -14,7 +14,8 @@
 //! [`About::ProfileRemoved`] and `moderation.profile_removed`
 //! ([`ws_core::ProfileRemoved`]) for the account's profile, and
 //! [`About::AccountSuspended`] and `moderation.account_suspended`
-//! ([`ws_core::AccountSuspended`]) for a decision that suspended the account.
+//! ([`ws_core::AccountSuspended`]) for a decision that suspended the account,
+//! or [`About::AccountClosed`] for one that closed it.
 //! [`About::ReportDecided`] says that a moderator decided the case of one
 //! of the account's reports and names the report, whose decision the
 //! account reads at `GET /moderation/reports`; the handler of
@@ -124,6 +125,11 @@ impl Module for Notifications {
                 7,
                 "account_suspended",
                 include_str!("../migrations/0007_account_suspended.sql"),
+            ),
+            Migration::new(
+                9,
+                "account_closed",
+                include_str!("../migrations/0009_account_closed.sql"),
             ),
         ]
     }

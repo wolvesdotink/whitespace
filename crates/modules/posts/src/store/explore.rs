@@ -107,14 +107,14 @@ pub(crate) async fn draw_explore(
         seed,
     });
 
-    // The first posts of the order whose account the hub did not delete.
+    // The first posts of the order whose account is neither deleted nor closed.
     // Asked for a sample's worth of posts at a time, so that a draw does
     // not look up every account that posted in the window.
     let most = usize::try_from(EXPLORE_MAX_SAMPLE).unwrap_or(usize::MAX);
     let mut chosen: Vec<Vec<u8>> = Vec::with_capacity(most);
     for posts in ordered.chunks(most) {
         let accounts: Vec<AccountId> = posts.iter().map(|post| post.account).collect();
-        let gone = standing.deleted(&mut tx, &accounts).await?;
+        let gone = standing.hidden(&mut tx, &accounts).await?;
         chosen.extend(
             posts
                 .iter()
@@ -212,7 +212,7 @@ pub(crate) async fn explore_page(
             read.push(post);
         }
         let accounts: Vec<AccountId> = read.iter().map(|post| post.account).collect();
-        let gone = standing.deleted(&mut tx, &accounts).await?;
+        let gone = standing.hidden(&mut tx, &accounts).await?;
         let closed = reader.closed_to(&mut tx, &accounts).await?;
         read.retain(|post| !gone.contains(&post.account) && !closed.contains(&post.account));
         rows.extend(servable(&mut tx, directory, hub, records, read).await?);

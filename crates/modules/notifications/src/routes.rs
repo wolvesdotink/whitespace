@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, LimitClass, PROBLEM_JSON, Problem, SignedRequest, limited};
+use ws_core::{
+    AppState, LimitClass, PROBLEM_JSON, Problem, SignedRequest, limited, open_to_closed,
+};
 
 use crate::error::{Code, Failure};
 use crate::store::{self, Stored, Subject};
@@ -14,7 +16,10 @@ use crate::store::{self, Stored, Subject};
 /// The route, `account_read`, as every signed read of the caller's own
 /// records.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
-    OpenApiRouter::default().routes(limited(LimitClass::AccountRead, routes!(list_own)))
+    OpenApiRouter::default().routes(open_to_closed(limited(
+        LimitClass::AccountRead,
+        routes!(list_own),
+    )))
 }
 
 /// What a notification points to. `kind` names what happened, and the
@@ -71,6 +76,13 @@ pub enum About {
         /// The case id, 32 lowercase hex digits.
         case_id: String,
     },
+    /// A moderator's decision closed the caller's account. Its statement of
+    /// reasons is the one with this `case_id` at
+    /// `GET /moderation/statements`.
+    AccountClosed {
+        /// The case id, 32 lowercase hex digits.
+        case_id: String,
+    },
 }
 
 /// One notification of the caller.
@@ -115,6 +127,9 @@ pub(crate) fn view(stored: Stored) -> Notification {
             case_id: hex(&case),
         },
         Subject::AccountSuspended(case) => About::AccountSuspended {
+            case_id: hex(&case),
+        },
+        Subject::AccountClosed(case) => About::AccountClosed {
             case_id: hex(&case),
         },
         Subject::CommentRemoved(case) => About::CommentRemoved {
