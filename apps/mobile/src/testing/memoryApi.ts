@@ -774,7 +774,10 @@ export function memoryApi(
         );
       }
       const after = state.ownComments.get(postId) ?? [];
-      state.ownComments.set(postId, [{ id, text, state: "waiting", reason: null }, ...after]);
+      state.ownComments.set(postId, [
+        { id, text, state: "waiting", reason: null, appeal: null },
+        ...after,
+      ]);
       return answer ?? { ok: true, value: "waiting" };
     },
     deleteComment: async (commentId) => {
@@ -791,6 +794,18 @@ export function memoryApi(
         state.comments.set(
           postId,
           published.filter((comment) => comment.id !== commentId),
+        );
+      }
+      return { ok: true, value: null };
+    },
+    appealComment: async (commentId) => {
+      requests.push(`POST /moderation/appeals`);
+      const answer = queued<null>("appealComment");
+      if (answer !== undefined) return answer;
+      for (const [postId, own] of state.ownComments) {
+        state.ownComments.set(
+          postId,
+          own.map((c) => (c.id === commentId ? { ...c, appeal: "open" } : c)),
         );
       }
       return { ok: true, value: null };

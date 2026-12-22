@@ -209,10 +209,12 @@ fn canonical_ipv6(groups: &[u16; 8]) -> String {
     }
 }
 
-/// Empty, or `/` and a segment, any number of times. A segment is not
-/// empty, not `.` or `..`, and holds only unreserved characters, the
-/// sub-delimiters of RFC 3986, `:` and percent escapes.
-fn check_path(path: &[u8]) -> bool {
+/// Whether `path` follows the path syntax of section 9.3: empty, or
+/// `/` and a segment any number of times. A segment is not empty, not
+/// `.` or `..`, and holds only unreserved characters, the sub-delimiters
+/// of RFC 3986, `:` and upper-case percent escapes that do not encode an
+/// unreserved character, `/` or `\`.
+pub fn check_path(path: &[u8]) -> bool {
     if path.is_empty() {
         return true;
     }

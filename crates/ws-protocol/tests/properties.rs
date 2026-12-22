@@ -11,9 +11,9 @@ use support::*;
 use ws_crypto::SigningKey;
 use ws_protocol::{
     AccountId, ContentId, Derivation, Error, Extension, GrantId, KeyId, Lease, Manifest, MediaType,
-    ObjectEntry, ObjectRole, ObjectVerifier, ProviderId, SignedDelistPage, SignedDerivation,
-    SignedGrant, SignedLease, SignedManifest, StructureType, UnixTime, UploadGrant,
-    UploadGrantFields,
+    ObjectEntry, ObjectRole, ObjectVerifier, ProviderId, SignedConnectionStatement,
+    SignedDelistPage, SignedDerivation, SignedGrant, SignedLease, SignedManifest, StructureType,
+    UnixTime, UploadGrant, UploadGrantFields,
     limits::{
         MAX_CLOCK_SKEW_SECS, MAX_GRANT_LIFETIME_SECS, MAX_LEASE_DELIVERY_SECS,
         MAX_MANIFEST_LIFETIME_SECS, MAX_OBJECT_SIZE,
@@ -26,7 +26,7 @@ const SIGNING_CASES: u32 = 48;
 fn cached(name: &'static str) -> &'static SigningKey {
     static KEYS: OnceLock<Vec<(&'static str, SigningKey)>> = OnceLock::new();
     let keys = KEYS.get_or_init(|| {
-        ["creator", "hub-grant", "hub-media"]
+        ["creator", "hub-grant", "hub-media", "provider"]
             .into_iter()
             .map(|n| (n, key(n)))
             .collect()
@@ -351,6 +351,7 @@ proptest! {
             StructureType::UploadGrant,
             StructureType::Derivation,
             StructureType::Lease,
+            StructureType::ConnectionStatement,
         ]),
         mut payload in prop::collection::vec(any::<u8>(), 1..300),
         version_one in any::<bool>(),
@@ -382,6 +383,14 @@ proptest! {
                 let bytes = signed_envelope(structure, payload, cached("hub-grant"));
                 SignedLease::from_bytes(&bytes)
                     .and_then(|s| s.verify(cached("hub-grant").verifying_key(), &provider_id("provider"), now()))
+                    .map(|_| ())
+            }
+            StructureType::ConnectionStatement => {
+                let bytes = signed_envelope(structure, payload, cached("provider"));
+                static HUB_ROOT: OnceLock<KeyId> = OnceLock::new();
+                let hub_root = HUB_ROOT.get_or_init(|| KeyId::of(identity_key("hub").verifying_key()));
+                SignedConnectionStatement::from_bytes(&bytes)
+                    .and_then(|s| s.verify(cached("provider").verifying_key(), &account(), hub_root, now(), None))
                     .map(|_| ())
             }
             _ => {

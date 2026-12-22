@@ -1,0 +1,30 @@
+[package]
+name = "ws-fetch"
+description = "Guarded HTTPS fetcher for a storage node's address: address validation, DNS range checks, TLS, size and time limits."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The same HTTP and TLS stack as ws-hetzner, in the same versions: one
+# HTTPS connection per request, closed after it.
+bytes = "1.12.2"
+# Address syntax of directory section 9.3: one owner for the rules.
+ws-protocol.workspace = true
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
+rustls-native-certs = "0.8.5"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util", "time"] }
+
+[lints]
+workspace = true

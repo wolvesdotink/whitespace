@@ -30,6 +30,9 @@
 //! | `GET /organisations/{id}/members` | The members (any member) |
 //! | `GET /organisations/invitations` | The caller's own open invitations |
 //! | `POST /organisations/{id}/invitations/{invitation_id}/accept` | Accept an invitation |
+//! | `PUT /organisations/{id}/members/{account}` | An admin or owner sets a member's role, or a member steps down |
+//! | `DELETE /organisations/{id}/members/{account}` | An admin or owner removes a member |
+//! | `POST /organisations/{id}/leave` | The caller ends their own membership |
 //!
 //! # Who sees what
 //!
@@ -46,7 +49,13 @@
 //!
 //! Stored as an integer: 0 = member, 1 = editor, 2 = admin, 3 = owner.
 //! Each includes the rights of the roles below it. An admin or owner
-//! may invite anyone with a role up to their own.
+//! may invite anyone with a role up to their own, and may set any role
+//! up to their own on a member whose current role is not above theirs.
+//! Only an owner may invite or change an owner. A member may lower
+//! their own role, and an owner only when another owner remains.
+//! Removing follows the same rule: an admin or owner removes a member
+//! whose role is not above theirs, and only an owner removes an owner.
+//! The last owner cannot step down, be removed or leave.
 //!
 //! # Deleted accounts
 //!
@@ -98,6 +107,7 @@ pub use routes::{
     AcceptView, CREATE_BODY_LIMIT, CreateInput, DEFAULT_PAGE_LIMIT, InvitationPage, InvitationView,
     InviteInput, MAX_PAGE_LIMIT, MemberEntry, MemberPage, NO_STORE, OrgInvitationEntry,
     OrgInvitationPage, OrganisationEntry, OrganisationPage, OrganisationView, READ_BODY_LIMIT,
+    SetRoleInput,
 };
 pub use store::{INVITATION_LIMIT, OWNER_LIMIT};
 

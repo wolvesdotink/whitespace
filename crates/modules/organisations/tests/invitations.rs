@@ -6,44 +6,14 @@ mod common;
 use axum::http::StatusCode;
 use common::{Site, TestBlockCheck, TestStanding, account, hex};
 
-/// Creates an organisation owned by `owner` and returns its id.
-async fn create_org(site: &Site, owner_seed: u8) -> String {
-    let owner = account(owner_seed);
-    TestStanding::add(&site.pool, owner).await;
-    let key = hex(&[owner_seed; 16]);
-    let reply = site
-        .create(owner, "Test Org", "A test organisation", &key)
-        .await;
-    reply.assert_status(StatusCode::CREATED);
-    reply.body["id"].as_str().unwrap().to_owned()
-}
-
-/// Inserts `account_seed` as a member with `role` directly.
-async fn insert_member(site: &Site, org_id: &str, account_seed: u8, role: i16) {
-    let acct = account(account_seed);
-    TestStanding::add(&site.pool, acct).await;
-    let org_bytes = common::hex_to_bytes(org_id);
-    sqlx::query(
-        "INSERT INTO organisations.members (organisation, account, role)
-         VALUES ($1, $2, $3)
-         ON CONFLICT (organisation, account) DO UPDATE SET role = $3",
-    )
-    .bind(&org_bytes)
-    .bind(&acct.as_bytes()[..])
-    .bind(role)
-    .execute(&site.pool)
-    .await
-    .unwrap();
-}
-
 // --- Tests ---
 
 /// Who may invite whom with which role: a table over the roles.
 #[sqlx::test]
 async fn invite_roles(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
-    insert_member(&site, &org_id, 2, 2).await; // admin
+    let org_id = site.create_org(1).await;
+    site.insert_member(&org_id, 2, 2).await; // admin
 
     let cases: &[(u8, u8, &str, StatusCode, &str)] = &[
         // (caller_seed, target_seed, role, expected_status, label)
@@ -74,7 +44,7 @@ async fn invite_roles(pool: sqlx::PgPool) {
     reply.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "invalid_role");
 
     // A plain member cannot invite.
-    insert_member(&site, &org_id, 3, 0).await;
+    site.insert_member(&org_id, 3, 0).await;
     let reply = site
         .invite(account(3), &org_id, &hex(target.as_bytes()), "member")
         .await;
@@ -88,12 +58,12 @@ async fn invite_roles(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn invite_check_order(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
-    insert_member(&site, &org_id, 2, 2).await; // admin
+    let org_id = site.create_org(1).await;
+    site.insert_member(&org_id, 2, 2).await; // admin
 
     let stranger = account(50);
     TestStanding::add(&site.pool, stranger).await;
-    insert_member(&site, &org_id, 51, 0).await; // member below admin
+    site.insert_member(&org_id, 51, 0).await; // member below admin
 
     // A target that blocks every caller the test uses.
     let blocked = account(90);
@@ -145,7 +115,7 @@ async fn invite_check_order(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn a_repeat_returns_the_existing_invitation(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
     let target = account(2);
     TestStanding::add(&site.pool, target).await;
 
@@ -166,7 +136,7 @@ async fn a_repeat_returns_the_existing_invitation(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn the_neutral_refusal_is_the_same_for_each_cause(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
     let owner = account(1);
 
     let no_account = account(99);
@@ -220,7 +190,7 @@ async fn the_neutral_refusal_is_the_same_for_each_cause(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn guards_keep_outsiders_out(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
     let target = account(2);
     TestStanding::add(&site.pool, target).await;
     let inv = site
@@ -239,8 +209,8 @@ async fn guards_keep_outsiders_out(pool: sqlx::PgPool) {
     assert_eq!(reply.status, StatusCode::NO_CONTENT);
 
     // An admin of another org (non-member here) gets 204.
-    let org2 = create_org(&site, 10).await;
-    insert_member(&site, &org2, 11, 2).await;
+    let org2 = site.create_org(10).await;
+    site.insert_member(&org2, 11, 2).await;
     let reply = site.remove_invitation(account(11), &org_id, inv_id).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT);
 
@@ -252,7 +222,7 @@ async fn guards_keep_outsiders_out(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn inviting_an_existing_member_is_refused(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
     let member = account(2);
     TestStanding::add(&site.pool, member).await;
     let target_hex = hex(member.as_bytes());
@@ -273,7 +243,7 @@ async fn inviting_an_existing_member_is_refused(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn the_invitation_limit(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
     let owner = account(1);
     for i in 2u8..102 {
         TestStanding::add(&site.pool, account(i)).await;
@@ -310,7 +280,7 @@ async fn the_invitation_limit(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn accept_makes_a_member_with_the_offered_role(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
     let target = account(2);
     TestStanding::add(&site.pool, target).await;
 
@@ -333,7 +303,7 @@ async fn accept_makes_a_member_with_the_offered_role(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn a_repeated_accept_returns_the_membership(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
     let target = account(2);
     TestStanding::add(&site.pool, target).await;
 
@@ -356,7 +326,7 @@ async fn a_repeated_accept_returns_the_membership(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn decline_removes_the_invitation(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
     let target = account(2);
     TestStanding::add(&site.pool, target).await;
 
@@ -373,7 +343,7 @@ async fn decline_removes_the_invitation(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn withdraw_removes_the_invitation(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
     let target = account(2);
     TestStanding::add(&site.pool, target).await;
 
@@ -390,7 +360,7 @@ async fn withdraw_removes_the_invitation(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn accept_after_withdraw_is_404(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
     let target = account(2);
     TestStanding::add(&site.pool, target).await;
 
@@ -407,7 +377,7 @@ async fn accept_after_withdraw_is_404(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn accept_after_org_closed_is_404(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
     let target = account(2);
     TestStanding::add(&site.pool, target).await;
 
@@ -428,7 +398,7 @@ async fn accept_after_org_closed_is_404(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn a_blocked_invitation_is_hidden_and_cannot_be_accepted(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
     let target = account(2);
     TestStanding::add(&site.pool, target).await;
 
@@ -461,7 +431,7 @@ async fn a_blocked_invitation_is_hidden_and_cannot_be_accepted(pool: sqlx::PgPoo
 #[sqlx::test]
 async fn my_invitations_lists_the_callers_open_invitations(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
     let target = account(2);
     TestStanding::add(&site.pool, target).await;
 
@@ -480,7 +450,7 @@ async fn my_invitations_lists_the_callers_open_invitations(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn list_members_shows_every_member(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
     let target = account(2);
     TestStanding::add(&site.pool, target).await;
 
@@ -499,8 +469,8 @@ async fn list_members_shows_every_member(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn a_member_below_admin_cannot_read_org_invitations(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
-    insert_member(&site, &org_id, 2, 0).await;
+    let org_id = site.create_org(1).await;
+    site.insert_member(&org_id, 2, 0).await;
 
     let reply = site.list_org_invitations(account(2), &org_id, "").await;
     reply.assert_refused(StatusCode::FORBIDDEN, "forbidden");
@@ -509,8 +479,8 @@ async fn a_member_below_admin_cannot_read_org_invitations(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn admins_read_org_invitations(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
-    insert_member(&site, &org_id, 2, 2).await;
+    let org_id = site.create_org(1).await;
+    site.insert_member(&org_id, 2, 2).await;
     let target = account(3);
     TestStanding::add(&site.pool, target).await;
 
@@ -528,7 +498,7 @@ async fn admins_read_org_invitations(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn erasing_the_invited_account_removes_its_invitations(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
     let target = account(2);
     TestStanding::add(&site.pool, target).await;
 
@@ -546,10 +516,10 @@ async fn erasing_the_invited_account_removes_its_invitations(pool: sqlx::PgPool)
 #[sqlx::test]
 async fn erasing_the_inviter_sets_invited_by_to_null(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
 
     // Add a second owner so the org stays open.
-    insert_member(&site, &org_id, 3, 3).await;
+    site.insert_member(&org_id, 3, 3).await;
 
     let target = account(2);
     TestStanding::add(&site.pool, target).await;
@@ -576,7 +546,7 @@ async fn erasing_the_inviter_sets_invited_by_to_null(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn the_export_includes_open_invitations(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
+    let org_id = site.create_org(1).await;
     let target = account(2);
     TestStanding::add(&site.pool, target).await;
 
@@ -598,9 +568,9 @@ async fn the_export_includes_open_invitations(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn remove_invitation_leaks_nothing(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
-    insert_member(&site, &org_id, 2, 2).await;
-    insert_member(&site, &org_id, 3, 0).await;
+    let org_id = site.create_org(1).await;
+    site.insert_member(&org_id, 2, 2).await;
+    site.insert_member(&org_id, 3, 0).await;
     TestStanding::add(&site.pool, account(10)).await;
     TestStanding::add(&site.pool, account(50)).await;
     let org_bytes = common::hex_to_bytes(&org_id);
@@ -650,8 +620,8 @@ async fn remove_invitation_leaks_nothing(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn pagination_does_not_lose_subsecond_rows(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
-    insert_member(&site, &org_id, 2, 2).await;
+    let org_id = site.create_org(1).await;
+    site.insert_member(&org_id, 2, 2).await;
     let owner = account(1);
     let ob = common::hex_to_bytes(&org_id);
 
@@ -677,7 +647,7 @@ async fn pagination_does_not_lose_subsecond_rows(pool: sqlx::PgPool) {
     let n = follow_pages(&site, &org_id, owner, "org_inv").await;
     assert_eq!(n, 3, "list_org_invitations lost rows");
 
-    insert_member(&site, &org_id, 10, 0).await;
+    site.insert_member(&org_id, 10, 0).await;
     for (s, us) in [(1u8, "000100"), (2, "000200"), (10, "000300")] {
         sqlx::query(
             "UPDATE organisations.members SET joined_at = $3::timestamptz \
@@ -698,7 +668,7 @@ async fn pagination_does_not_lose_subsecond_rows(pool: sqlx::PgPool) {
     // Five rows: more than one batch of a page of one, so a cursor that
     // jumped past rows it did not look at would lose some.
     for i in 0u8..5 {
-        let oid = create_org(&site, 60u8.saturating_add(i)).await;
+        let oid = site.create_org(60u8.saturating_add(i)).await;
         let oib = common::hex_to_bytes(&oid);
         let mut id = [0u8; 16];
         id[0] = 60u8.saturating_add(i);
@@ -759,7 +729,7 @@ async fn blocked_invitations_do_not_end_the_list_early(pool: sqlx::PgPool) {
     TestStanding::add(&site.pool, reader).await;
     for i in 30u8..35 {
         TestStanding::add(&site.pool, account(i)).await;
-        let oid = create_org(&site, i).await;
+        let oid = site.create_org(i).await;
         let ob = common::hex_to_bytes(&oid);
         let mut id = [0u8; 16];
         id[0] = i;
@@ -791,8 +761,8 @@ async fn blocked_invitations_do_not_end_the_list_early(pool: sqlx::PgPool) {
 #[sqlx::test]
 async fn a_deleted_inviter_before_erasure_answers_null(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
-    let org_id = create_org(&site, 1).await;
-    insert_member(&site, &org_id, 3, 3).await;
+    let org_id = site.create_org(1).await;
+    site.insert_member(&org_id, 3, 3).await;
     let target = account(2);
     TestStanding::add(&site.pool, target).await;
     site.invite(account(1), &org_id, &hex(target.as_bytes()), "member")
