@@ -11,7 +11,7 @@ mod verification;
 use std::sync::Arc;
 
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
@@ -78,6 +78,10 @@ pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> 
             routes!(members::leave_organisation),
         ))
         .routes(limited(LimitClass::AccountRead, routes!(get_one)))
+        .routes(limited(
+            LimitClass::OrganisationWrite,
+            routes!(delete_organisation),
+        ))
         .routes(limited(
             LimitClass::AccountRead,
             routes!(list_my_organisations),
@@ -290,6 +294,42 @@ async fn set_words(
     )
     .await?;
     Ok(Json(view(changed)))
+}
+
+/// Delete an organisation.
+///
+/// An owner closes the organisation for good, also while it has other owners
+/// and members: the page, the memberships and the invitations go. A caller
+/// who is not a member always gets 204, so a repeat succeeds and the route
+/// tells nobody whether the organisation exists.
+#[utoipa::path(
+    delete, path = "/{id}", tag = "organisations",
+    params(("id" = String, Path, description = "The organisation, 32 hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The organisation is gone, or the caller is not a member."),
+        (status = 400, description = "`malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn delete_organisation(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let org = org_id(path)?;
+    no_query::<Code>(&signed)?;
+    let caller = signed.caller().account();
+    store::delete(state.pool(), standing(&state)?, &caller, &org).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Your organisations.

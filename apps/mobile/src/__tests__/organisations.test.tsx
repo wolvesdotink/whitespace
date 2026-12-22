@@ -190,6 +190,18 @@ describe("after a lost answer, the page shows what the hub holds and sends nothi
   });
 });
 
+it("deletes only after its name was typed, and then says so", async () => {
+  const memory = hubWith("owner");
+  await openOrganisation(memory);
+  await press(en["organisation.delete"]);
+  await fireEvent.changeText(screen.getByTestId("type-name"), "Studio Nort");
+  await confirm(en["organisation.delete"]);
+  expect(memory.count(`DELETE /organisations/${ID}`)).toBe(0);
+  await fireEvent.changeText(screen.getByTestId("type-name"), " studio north");
+  await confirm(en["organisation.delete"]);
+  expect(await screen.findByText(`You deleted ${inSentence("Studio North")}.`)).toBeOnTheScreen();
+});
+
 describe("a refusal", () => {
   it("of a new name stands at its field and keeps what was typed", async () => {
     const memory = hubWith("owner", "member", { verifiedAt: 1 });
@@ -345,7 +357,8 @@ describe("making the page public", () => {
     expect(screen.getByRole("link", { name: en["organisation.seePublicPage"] })).toBeOnTheScreen();
     expect(screen.queryByTestId("legal-notice")).toBeNull();
     expect(screen.queryByTestId("organisation-website")).toBeNull();
-    expect(screen.queryByRole("button", { name: en["organisation.changeWords"] })).toBeNull();
+    for (const owners of ["organisation.changeWords", "organisation.delete"] as const)
+      expect(screen.queryByRole("button", { name: en[owners] })).toBeNull();
   });
 });
 

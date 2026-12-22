@@ -367,6 +367,39 @@ pub(crate) async fn set_words(
     Ok(changed)
 }
 
+/// An owner closes the organisation, whoever else belongs to it. Succeeds for
+/// a caller who is not a member, whatever exists.
+pub(crate) async fn delete(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    org: &[u8; 16],
+) -> Result<(), Failure> {
+    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    let Some((_, role)) = lock_for_member(&mut tx, org, caller).await? else {
+        return Ok(());
+    };
+    if role < ROLE_OWNER {
+        return Err(Failure::refuse(
+            Code::Forbidden,
+            "Only an owner may delete the organisation.",
+        ));
+    }
+    close(&mut tx, org).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Closes an organisation: every row about it goes with its own. The caller
+/// must hold its `FOR UPDATE` lock.
+async fn close(conn: &mut PgConnection, org: &[u8]) -> Result<(), Failure> {
+    sqlx::query("DELETE FROM organisations.organisations WHERE id = $1")
+        .bind(org)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// One membership of an account: the organisation's id and name, the role
 /// and when the account joined.
 pub(crate) type Membership = ([u8; 16], String, i16, OffsetDateTime);
@@ -468,10 +501,7 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
             .execute(&mut *tx)
             .await?;
             if promoted.rows_affected() == 0 {
-                sqlx::query("DELETE FROM organisations.organisations WHERE id = $1")
-                    .bind(org)
-                    .execute(&mut *tx)
-                    .await?;
+                close(&mut tx, org).await?;
                 continue;
             }
             for sql in [

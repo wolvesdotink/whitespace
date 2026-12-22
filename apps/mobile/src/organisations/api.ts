@@ -51,6 +51,8 @@ export interface OrganisationsApi extends PagesApi<Role, OrganisationEntry, Orga
   readPublicPage(id: string): Promise<Outcome<PublicPage>>;
   /** Replaces the name and the description. A public page stays public. */
   setWords(id: string, words: Words): Promise<Outcome<Organisation>>;
+  /** Ends the organisation for everyone. Doing it twice is safe. */
+  delete(id: string): Promise<Outcome<null>>;
   setLegalNotice(id: string, notice: LegalNotice): Promise<Outcome<Organisation>>;
   /** Names the website. The one it has keeps its code; another one ends the verification. */
   setWebsite(id: string, website: string): Promise<Outcome<WebsiteCode>>;
@@ -98,6 +100,12 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
     },
     setWords: async (id, { name, description }) =>
       changed(await hub.put("/organisations/{id}", { path: { id }, body: { name, description } })),
+    delete: async (id) => {
+      const answer = await hub.delete("/organisations/{id}", { path: { id } });
+      return answer.ok
+        ? { ok: true, value: null }
+        : failed(problemOf(answer.error, "organisation"));
+    },
     setLegalNotice: async (id, notice) =>
       changed(await hub.put("/organisations/{id}/legal-notice", { path: { id }, body: notice })),
     setWebsite: async (id, website) => {

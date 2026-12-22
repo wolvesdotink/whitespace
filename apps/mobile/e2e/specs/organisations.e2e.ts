@@ -1,7 +1,7 @@
 // The path two people take through an organisation, against the real hub:
 // one creates it and invites the other, who accepts; a role changes, a
 // member is removed and invited again, and the first owner leaves once
-// there is a second, who renames it. The last owner is told why
+// there is a second, who renames and deletes it. The last owner is told why
 // they cannot leave.
 
 import type { Page } from "@playwright/test";
@@ -151,7 +151,7 @@ test("a person creates an organisation, invites another, changes their role, rem
   await expect(ada.page.getByTestId("member")).toHaveCount(1);
   await expect(ada.page.getByText(`@${vera.handle}`)).toHaveCount(0);
 
-  // The owner who is left corrects the name.
+  // The owner who is left corrects the name, then deletes the organisation.
   const button = (label: string) => ada.page.getByRole("button", { name: label, exact: true });
   await button(text("organisation.changeWords")).click();
   await expect(ada.page.getByTestId("words-warning")).toBeFocused();
@@ -159,4 +159,11 @@ test("a person creates an organisation, invites another, changes their role, rem
   await ada.page.getByTestId("organisation-name").fill("Studio South");
   await button(text("organisation.saveWords")).click();
   await expect(button(text("organisation.changeWords"))).toBeFocused();
+  await button(text("organisation.delete")).click();
+  await expect(ada.page.getByTestId("confirm-question")).toBeFocused();
+  await ada.page.getByTestId("type-name").fill("Studio South");
+  await inspect(ada.page, "delete question");
+  await ada.page.getByTestId("confirm").getByRole("button").last().click();
+  const deleted = text("organisation.deleted", { name: isolated("Studio South") });
+  await expect(ada.page.getByTestId("organisation-ended")).toHaveText(deleted);
 });

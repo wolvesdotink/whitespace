@@ -315,7 +315,8 @@ async fn a_reporters_complaint_removes_the_page_and_tells_its_owner(pool: PgPool
     )
     .await;
     let case_id = site.case(&org).await;
-    site.delete_account(&site.owner).await;
-    site.run_outbox().await;
+    let path = format!("/organisations/{org}");
+    let closed = site.setup.call(&site.owner, "DELETE", &path).await;
+    assert_eq!(closed.status, StatusCode::NO_CONTENT, "{:?}", closed.body);
     assert_eq!(site.decide(&case_id, removed()).await, json!(false));
 }

@@ -157,6 +157,46 @@ async fn an_erased_account_leaves_no_trace_of_its_id(pool: PgPool) {
     }
 }
 
+/// Any owner closes it, whoever else belongs to it, and a repeat succeeds.
+#[sqlx::test]
+async fn an_owner_deletes_every_record_of_one_organisation(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let org = site.org_of(1).await;
+    site.join(&org, 2, 3).await;
+    site.join(&org, 3, 2).await;
+    let kept = site.org_of(4).await;
+    for (caller, org) in [(1, &org), (4, &kept)] {
+        let guest = site.person(5).await;
+        site.invited(account(caller), org, guest, "member").await;
+    }
+    site.run(&["INSERT INTO organisations.verified_websites
+                SELECT encode(id, 'hex'), id FROM organisations.organisations"])
+        .await;
+    let delete = async |caller| {
+        site.ask("DELETE", account(caller), &format!("/{org}"))
+            .await
+    };
+    let rows = [
+        ("SELECT count(*) FROM organisations.organisations", 1),
+        ("SELECT count(*) FROM organisations.members", 3),
+        ("SELECT count(*) FROM organisations.invitations", 1),
+        ("SELECT count(*) FROM organisations.creation_keys", 1),
+        ("SELECT count(*) FROM organisations.verified_websites", 1),
+    ];
+
+    let refused = delete(3).await;
+    refused.assert_refused(StatusCode::FORBIDDEN, "forbidden");
+    delete(4).await.assert_status(StatusCode::NO_CONTENT);
+    for (table, of_this) in rows {
+        assert_eq!(site.count(table).await, of_this + 1, "{table}");
+    }
+    delete(2).await.assert_status(StatusCode::NO_CONTENT);
+    delete(2).await.assert_status(StatusCode::NO_CONTENT);
+    for (table, _) in rows {
+        assert_eq!(site.count(table).await, 1, "{table}");
+    }
+}
+
 #[sqlx::test]
 async fn a_deleted_caller_gets_410_on_every_route(pool: PgPool) {
     let site = Site::start(pool).await;
@@ -176,6 +216,7 @@ async fn a_deleted_caller_gets_410_on_every_route(pool: PgPool) {
         ("POST", format!("{invitation}/accept")),
         ("DELETE", invitation),
         ("DELETE", own),
+        ("DELETE", format!("/{org}")),
     ] {
         let reply = site.ask(method, account(1), &path).await;
         assert_eq!(reply.status, StatusCode::GONE, "{method} {path}");

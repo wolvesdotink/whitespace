@@ -12,7 +12,7 @@ const WORDS = {
   left: "organisation.left",
 } as const;
 
-/** One organisation as its members see it. An owner may leave while there is another. */
+/** One organisation as its members see it. An owner may leave while there is another, and delete it. */
 export function OrganisationScreen({ api, id }: { api: AccountApi; id: string }) {
   return (
     <MemberScreen<Role, OrganisationEntry, Organisation>
@@ -34,8 +34,18 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
           <PublicPart api={api} page={page} change={change} edit={edit} />
         </>
       )}
-      actions={(_, { leave }) => [
+      actions={({ role }, { leave, end }) => [
         { label: "organisation.leave", question: "organisation.leaveConfirm", act: leave },
+        ...(role === "owner"
+          ? [
+              {
+                label: "organisation.delete",
+                question: "organisation.deleteConfirm",
+                typeName: true,
+                act: () => end(() => api.organisations.delete(id), "organisation.deleted"),
+              } as const,
+            ]
+          : []),
       ]}
     />
   );
