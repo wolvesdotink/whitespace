@@ -7,6 +7,7 @@ import {
   type components,
   createApiClient,
   type FetchFunction,
+  ReadingPasses,
 } from "@whitespace/api-client";
 import type {
   Abandoned,
@@ -43,6 +44,8 @@ import type {
 import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { problemOfImageStory } from "../compose/refusals";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
+import { MINIMUM_AGE } from "../legal/routes";
+import type { LegalText } from "../legal/useLegalText";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import {
@@ -159,7 +162,8 @@ export type StatementsPage = {
  */
 export type OwnReport =
   | components["schemas"]["OwnReport"]
-  | components["schemas"]["OwnStoryReport"];
+  | components["schemas"]["OwnStoryReport"]
+  | components["schemas"]["OwnProfileReport"];
 
 export type ReportsPage = {
   /** The reports of posts, newest first. */
@@ -996,13 +1000,20 @@ export class SessionController {
     });
   }
 
-  /** Creates an account: the root key, the device key and the registration with the hub. */
-  create(): Promise<void> {
+  /**
+   * Creates an account: the root key, the device key and the registration
+   * with the hub. `terms` is the text the person accepted, and is missing
+   * only when the hub publishes none.
+   */
+  create(terms?: LegalText): Promise<void> {
     return this.#action("none", async (env, crypto) => {
       this.#set({ status: "none", busy: true, problem: null });
       let result: CreateAccountResult;
       try {
-        result = await env.core.createAccount(crypto, this.#options(env));
+        result = await env.core.createAccount(crypto, {
+          ...this.#options(env),
+          ...(terms && { terms: { text: terms, minimumAge: MINIMUM_AGE } }),
+        });
       } catch (error: unknown) {
         // Another tab created a record first, or the store failed. The
         // record on disk decides what comes next.
@@ -1626,6 +1637,21 @@ export class SessionController {
                     ? "creation"
                     : "sign_in",
               );
+      // The hub's refusal closed the reservation, so these keys can never
+      // have an account, and the person reads the terms again. If another tab
+      // got the account first, the app goes on with it.
+      if (problem.kind === "terms_changed" && result.step === "account") {
+        if (result.record.state !== "pending") {
+          await this.#settle({ resumePending: false });
+          return;
+        }
+        try {
+          await env.core.discardPendingAccount(env.store, result.record);
+        } catch (error: unknown) {
+          await this.#settle({ problem: problemOfThrown(error), resumePending: false });
+          return;
+        }
+      }
       await this.#settle({ problem, resumePending: false });
       return;
     }
@@ -1810,9 +1836,10 @@ export class SessionController {
       return;
     }
     this.#session = session;
-    const client = createApiClient({
+    const client: ApiClient = createApiClient({
       baseUrl: env.hub.baseUrl,
       fetch: env.fetch,
+      readingPasses: new ReadingPasses(() => client.get("/identity/reading-pass")),
       signer: session.signer(() => env.core.unixSecondsFromMillis(this.#now())),
       allowCleartextSigning: env.hub.allowCleartextSigning,
     });

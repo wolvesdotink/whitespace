@@ -120,7 +120,8 @@ classes! {
     PushTarget = "push_target",
     /// Following, unfollowing and removing followers.
     Follow = "follow",
-    /// Blocking an account and taking the block back.
+    /// Blocking an account and taking the block back, and setting who may
+    /// read what the account publishes.
     Block = "block",
     /// Liking a post and taking a like back.
     Like = "like",
@@ -151,6 +152,9 @@ classes! {
     Staff = "staff",
     /// Reporting content to moderation.
     Report = "report",
+    /// Reporting content to moderation without an account, so only the
+    /// client budget applies.
+    OpenReport = "open_report",
     /// Profile search, more costly than a single lookup.
     ProfileSearch = "profile_search",
     /// Creating and writing organisations.
@@ -240,6 +244,7 @@ impl LimitClass {
             | LimitClass::CostRead
             | LimitClass::LegalRead
             | LimitClass::Staff
+            | LimitClass::OpenReport
             | LimitClass::ProfileSearch
             | LimitClass::PaymentWebhook => false,
         }
@@ -298,6 +303,7 @@ impl LimitClass {
             | LimitClass::AccountDeletion
             | LimitClass::HandleLookup
             | LimitClass::PostRead
+            | LimitClass::OpenReport
             | LimitClass::KeyDirectory
             | LimitClass::CostRead
             | LimitClass::LegalRead

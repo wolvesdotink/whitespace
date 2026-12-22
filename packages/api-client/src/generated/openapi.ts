@@ -528,6 +528,11 @@ export interface paths {
          *     account or revoked. Then it records the account, its root key and the
          *     certificate in one transaction, and closes the reservation.
          *
+         *     A hub that publishes terms creates an account only for a person who
+         *     accepted a text of them that it serves now, and records that text, the
+         *     age and this signed request with the account. Its refusal is final: it
+         *     closes the reservation, so no copy of the request creates the account.
+         *
          *     Signed by the device key that the certificate certifies, with the
          *     reserved account id in the signature, as section 10.8 of the identity
          *     protocol says. The certificate proves that the caller holds the root
@@ -536,9 +541,9 @@ export interface paths {
          *
          *     A retry signs again with a new nonce and sends the same certificate. If
          *     the account was created with exactly that certificate, the hub accepts
-         *     the request like any other request of the device key and answers 200.
-         *     Both answers acknowledge the creation and name nothing the request did
-         *     not carry. The account's keys come from
+         *     the request like any other request of the device key and answers 200,
+         *     also when the terms changed since. Both answers acknowledge the creation
+         *     and name nothing the request did not carry. The account's keys come from
          *     `GET /identity/accounts/{account}/keys`.
          */
         post: operations["create_account"];
@@ -766,6 +771,56 @@ export interface paths {
          *     200 with its kind and R, as for a revocation.
          */
         post: operations["sign_out"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/readers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who can read what you publish. */
+        get: operations["get_readers"];
+        /**
+         * Set who can read what you publish.
+         * @description It holds from the answer on, for everything the account published
+         *     before and publishes after: its profile, posts and stories, the comments
+         *     under its posts, and its comments under the posts of others. With
+         *     `signed_in`, a read of them without a reading pass leaves them out of
+         *     lists and answers a direct read with `sign_in_required`. Copies made
+         *     before stay where they are. Photos stay readable for whoever has their
+         *     address at the storage provider.
+         */
+        put: operations["put_readers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/reading-pass": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fetch a reading pass.
+         * @description The public reads take it in the `Whitespace-Reading-Pass` header and
+         *     then also return what accounts keep for people who are signed in.
+         *     Everybody who asks in the same hour gets the same pass, so it does not
+         *     tell the hub whose read it opens. It opens reads for one to two hours.
+         */
+        get: operations["reading_pass"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1545,6 +1600,52 @@ export interface paths {
          *     first, unchanged; any other decision of a decided complaint is refused.
          */
         post: operations["decide_complaint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/open-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a post, a comment, a story or a profile without an account.
+         * @description Takes what `POST /moderation/reports` takes, by the same rules, with a
+         *     `request_id` the client chose, and not signed. The answer carries a code,
+         *     the only way to read what became of the report: the hub stores its digest,
+         *     sends no email and cannot give the code again. The same `request_id` again
+         *     answers the first report with the same code and changes nothing.
+         */
+        post: operations["post_open_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/open-reports/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read what became of a report without an account.
+         * @description The one report the code stands for, as `GET /moderation/reports` gives an
+         *     account its own, with `complaint` `by_contact` once decided. A `POST`, so
+         *     that the code stands in no address.
+         */
+        post: operations["read_open_report"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2412,6 +2513,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/profiles/{handle}/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read which account has a handle.
+         * @description Public, no signature. A device that signs in with a recovery phrase
+         *     finds its account here before it has a key to sign with, so the route
+         *     also answers for an account that shows its profile only to people who
+         *     are signed in. It returns nothing of the profile, and answers 404 as
+         *     `GET /profiles/{handle}` does.
+         */
+        get: operations["account_of"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects": {
         parameters: {
             query?: never;
@@ -3101,6 +3226,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/staff/reading-pass": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A reading pass, as `GET /identity/reading-pass` gives an account.
+         *     Requires `moderate`.
+         * @description A moderator reads the post of a case through the public route, and
+         *     staff have no account that could fetch a pass.
+         */
+        get: operations["staff_reading_pass"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/stories/by-account/{account}": {
         parameters: {
             query?: never;
@@ -3642,6 +3789,9 @@ export interface components {
         Complaint: {
             /** @enum {string} */
             state: "possible";
+        } | {
+            /** @enum {string} */
+            state: "by_contact";
         } | {
             /** @enum {string} */
             state: "not_available";
@@ -4426,6 +4576,11 @@ export interface components {
             /** @description The group id, 64 hex digits. */
             group_id: string;
         };
+        /** @description The account that has a handle. */
+        HandleAccount: {
+            /** @description The account id, 32 lowercase hex digits. */
+            account: string;
+        };
         /** @description The body of a successful health check. */
         Health: {
             /**
@@ -4832,6 +4987,7 @@ export interface components {
              *     the reservation, in base64url without padding.
              */
             certificate: string;
+            terms?: components["schemas"]["TermsAcceptance"] | null;
         };
         /** @description An account deletion. */
         NewAccountDeletion: {
@@ -5034,6 +5190,14 @@ export interface components {
             endpoint: string;
             /** @enum {string} */
             kind: "web";
+        } | {
+            /** @enum {string} */
+            kind: "apple";
+            /**
+             * @description The device token that Apple gave the app, its bytes in lowercase
+             *     hex.
+             */
+            token: string;
         };
         /**
          * @description The removal a reversal of a reporter's complaint against no action
@@ -5111,6 +5275,14 @@ export interface components {
              *     under.
              */
             post_id?: string | null;
+            /**
+             * @description For a report without an account only, and then required: 32 bytes the
+             *     client draws from a cryptographically secure random source for this
+             *     report, 64 lowercase hex digits. The code follows from it, so the
+             *     client keeps it secret, sends it again with a repeat after a lost
+             *     answer, and never uses it for another report.
+             */
+            request_id?: string | null;
             /**
              * @description For a report of a story: the story id, 66 lowercase hex digits, as
              *     the stories routes name a story.
@@ -5958,7 +6130,7 @@ export interface components {
              *     padding, or null when the hub does not take `web`.
              */
             application_server_key?: string | null;
-            /** @description The kinds of target the hub takes: `web`, or none. */
+            /** @description The kinds of target the hub takes, `web` and `apple`, or none. */
             kinds: string[];
             /**
              * @description The kind of the target of the device that signed, or null without
@@ -6077,6 +6249,30 @@ export interface components {
          * @enum {string}
          */
         Reach: "platform";
+        /**
+         * @description Who may read what an account publishes.
+         * @enum {string}
+         */
+        Readers: "everybody" | "signed_in";
+        /** @description The setting who may read what the caller's account publishes. */
+        ReadersSetting: {
+            /** @description Who may read it. */
+            readers: components["schemas"]["Readers"];
+        };
+        /** @description A reading pass, as a signed request gets it. */
+        ReadingPass: {
+            /**
+             * @description The value of the `Whitespace-Reading-Pass` header, the same for
+             *     everybody who asks in the same hour.
+             */
+            pass: string;
+            /**
+             * Format: int32
+             * @description In how many seconds to fetch the next one. This one still opens
+             *     reads for some minutes after that.
+             */
+            renew_in: number;
+        };
         /** @description What the hub recorded when it accepted a manifest. */
         ReceiptView: {
             /**
@@ -6118,11 +6314,22 @@ export interface components {
          * @enum {string}
          */
         ReportCategory: "violence_or_threat" | "harassment" | "hate" | "sexual_content" | "child_sexual_abuse" | "self_harm" | "fraud" | "intellectual_property" | "privacy" | "spam" | "other";
+        /** @description The code of a report without an account. */
+        ReportCode: {
+            /** @description The code, 32 lowercase hex digits, as the confirmation gave it. */
+            code: string;
+        };
         /**
          * @description The reporter's confirmation: the report's id and when the hub received
          *     it.
          */
         ReportReceived: {
+            /**
+             * @description Only for a report without an account: the code that reads what became
+             *     of it, 32 lowercase hex digits. The hub stores its digest alone and
+             *     cannot give it again.
+             */
+            code?: string | null;
             /**
              * Format: int64
              * @description When the hub received the report, in seconds since the Unix epoch.
@@ -6150,6 +6357,8 @@ export interface components {
             received_at: number;
             /** @description The report id, 32 lowercase hex digits. */
             report_id: string;
+            /** @description Whether the reporter sent it without an account. */
+            without_account: boolean;
         };
         /** @description An account id the hub handed out for a root key. */
         Reservation: {
@@ -6558,6 +6767,21 @@ export interface components {
             paid_at?: number | null;
             state: components["schemas"]["SupportState"];
         };
+        /** @description What the person who creates an account agreed to. */
+        TermsAcceptance: {
+            /**
+             * Format: int32
+             * @description The age, in years, that the person confirmed to have reached.
+             * @example 16
+             */
+            minimum_age: number;
+            /**
+             * @description The SHA-256 of the whole body of the hub's answer to
+             *     `GET /legal/terms/{language}` that the person was shown, 64 lowercase
+             *     hex digits. The app computes it from that answer.
+             */
+            version: string;
+        };
         /**
          * @description The caller's usage on one UTC day. Amounts are whole numbers in
          *     decimal digits, as strings, so that large totals keep every digit in
@@ -6712,6 +6936,15 @@ export interface operations {
             };
             /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the query has another parameter, or one twice. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8245,7 +8478,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate. */
+            /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate. `terms_not_current`: the request accepts no text of the terms that the hub serves now, and the reservation is closed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8860,6 +9093,151 @@ export interface operations {
             };
         };
     };
+    get_readers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadersSetting"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_readers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadersSetting"];
+            };
+        };
+        responses: {
+            /** @description The setting as the hub now holds it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadersSetting"];
+                };
+            };
+            /** @description `malformed`: the body is not JSON with exactly the members of ReadersSetting. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `block`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reading_pass: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pass of this hour. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingPass"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     reserve: {
         parameters: {
             query?: never;
@@ -8916,7 +9294,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The text. `Cache-Control: public, max-age=300`. */
+            /** @description The text. `Cache-Control: public, max-age=300`, and `no-cache` for the terms. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11400,6 +11778,144 @@ export interface operations {
             };
         };
     };
+    post_open_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewReport"];
+            };
+        };
+        responses: {
+            /** @description The hub took a report with this `request_id` before: that report, unchanged, with its code. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReceived"];
+                };
+            };
+            /** @description The hub took the report now. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReceived"];
+                };
+            };
+            /** @description `malformed`: as for `POST /moderation/reports`, or `request_id` is missing or does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`, `comment_not_found`, `story_not_found` or `profile_not_found`, as for `POST /moderation/reports`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any valid report. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_report`, as for `POST /moderation/reports`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `open_report`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_open_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportCode"];
+            };
+        };
+        responses: {
+            /** @description The report, alone in the list of its kind. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnReportList"];
+                };
+            };
+            /** @description `malformed`: the body is not JSON of this shape, or the code does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `report_not_found`: no report has this code. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any with a code. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_own_reports: {
         parameters: {
             query?: {
@@ -13660,6 +14176,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
@@ -13716,6 +14241,15 @@ export interface operations {
             };
             /** @description `malformed`: the query has another parameter, or one twice. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13964,6 +14498,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `post_not_found`: the hub serves no post with this id. */
             404: {
                 headers: {
@@ -14205,8 +14748,10 @@ export interface operations {
             /** @description The profile. */
             200: {
                 headers: {
-                    /** @description `public, no-cache` */
+                    /** @description `public, no-cache`, or `no-store` with a reading pass */
                     "Cache-Control"?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -14216,8 +14761,19 @@ export interface operations {
             /** @description `malformed`: the account id is not 32 lowercase hex digits. */
             400: {
                 headers: {
-                    /** @description `public, max-age=60` */
+                    /** @description `public, max-age=60`, or `no-store` with a reading pass */
                     "Cache-Control"?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
@@ -14227,8 +14783,10 @@ export interface operations {
             /** @description `profile_not_found`: the account has no profile. */
             404: {
                 headers: {
-                    /** @description `public, max-age=60` */
+                    /** @description `public, max-age=60`, or `no-store` with a reading pass */
                     "Cache-Control"?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -14486,8 +15044,10 @@ export interface operations {
             /** @description The matching profiles. */
             200: {
                 headers: {
-                    /** @description `public, no-cache` */
+                    /** @description `public, no-cache`, or `no-store` with a reading pass */
                     "Cache-Control"?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -14497,8 +15057,19 @@ export interface operations {
             /** @description `query_too_short`: the query has fewer than 2 characters. `malformed`: `q` is above 100 characters, above 8 terms, holds a control character, is not valid text, or the query string has a parameter this endpoint does not take, one twice, or `q` is missing. `invalid_sort`: the sort parameter is not `newest` or `handle`. `invalid_cursor`: the cursor does not parse or belongs to another sort. `invalid_limit`: limit is not a whole number from 1 to 50. */
             400: {
                 headers: {
-                    /** @description `public, max-age=60` */
+                    /** @description `public, max-age=60`, or `no-store` with a reading pass */
                     "Cache-Control"?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
@@ -14531,19 +15102,73 @@ export interface operations {
             /** @description The profile. */
             200: {
                 headers: {
-                    /** @description `public, no-cache` */
+                    /** @description `public, no-cache`, or `no-store` with a reading pass */
                     "Cache-Control"?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ProfileView"];
                 };
             };
+            /** @description `sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `profile_not_found`: no profile has this handle. */
             404: {
                 headers: {
-                    /** @description `public, max-age=60` */
+                    /** @description `public, max-age=60`, or `no-store` with a reading pass */
                     "Cache-Control"?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    account_of: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The handle, in any case. */
+                handle: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandleAccount"];
+                };
+            };
+            /** @description `profile_not_found`: no profile has this handle. */
+            404: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
@@ -17336,6 +17961,53 @@ export interface operations {
             };
         };
     };
+    staff_reading_pass: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pass of this hour. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingPass"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     account_stories: {
         parameters: {
             query?: never;
@@ -17359,6 +18031,15 @@ export interface operations {
             };
             /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
