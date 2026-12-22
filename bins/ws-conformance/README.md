@@ -17,6 +17,12 @@ cargo run -p ws-conformance -- --print-key
 cargo run -p ws-conformance -- http://127.0.0.1:3010
 ```
 
+Every grant and lease names the account `01010101010101010101010101010101`, which belongs to nobody. A provider that serves only chosen accounts must serve it for the run. On a `ws-node`, run this first, with its hub's root key id; a node you throw away after the run takes any 64 hex digits:
+
+```sh
+ws-node --connect <hub root key id> 01010101010101010101010101010101 https://node.example.org
+```
+
 Never run it against a provider that serves real accounts: whoever holds the suite's key can upload and lease there. Remove the key from the provider's configuration after the run.
 
 ## What a run leaves behind
@@ -76,4 +82,5 @@ Lease and story expiry, the sweep and delisting need control over the provider's
 ## Decisions
 
 - **The seed comes from an environment variable.** Whoever reads the seed can upload while the provider trusts the key. Rejected: an argument, which stands in the shell history and the process list, and a key file, which needs a format and a step that makes it.
+- **One fixed account, which the operator connects.** Rejected: an argument, with which the suite could upload and lease in the name of a real account.
 - **The suite reads the provider id from the description.** Rejected: an argument, which the operator would have to look up and could get wrong.
