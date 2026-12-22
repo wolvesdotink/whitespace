@@ -179,8 +179,9 @@ async fn admit(
         "Too many attempts to connect a node failed. Check the node before the next one.",
     ) {
         Some(wait) if attempts >= MAX_FAILED_ATTEMPTS => return Err(wait),
-        Some(_) => (attempts, attempts_since),
-        None => (0, db_time(now)?),
+        Some(_) if attempts > 0 => (attempts, attempts_since),
+        // The day starts with the first attempt that counts.
+        _ => (0, db_time(now)?),
     };
     let attempt = Attempt {
         account,

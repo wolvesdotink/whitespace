@@ -269,7 +269,7 @@ impl Module for Media {
                 include_str!("../migrations/0008_delist_feeds.sql"),
             ),
             Migration::new(
-                9,
+                11,
                 "connected storage nodes",
                 include_str!("../migrations/0011_nodes.sql"),
             ),

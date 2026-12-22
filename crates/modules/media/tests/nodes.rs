@@ -268,6 +268,7 @@ async fn failed_attempts_are_counted_and_tell_nothing_of_the_network(pool: PgPoo
     for error in [E::Busy, E::Hub("signing"), E::Busy] {
         refused(&attempt(account(1), error).await, "unavailable");
     }
+    world.site.set_clock(START + 10).await;
     let [private, unknown] = [FetchError::AddressNotGlobal, FetchError::NameNotResolved]
         .map(|error| attempt(account(1), E::Unreachable(error)));
     let (private, unknown) = (private.await, unknown.await);
@@ -283,8 +284,9 @@ async fn failed_attempts_are_counted_and_tell_nothing_of_the_network(pool: PgPoo
     let failed = attempt(account(2), E::Failed(Step::Lease)).await;
     refused(&failed, "node_check_failed");
     world.fails(None);
-    world.site.set_clock(START + DAY).await;
-    let next_day = code(1, account(1), URL, START + DAY);
+    let later = START + 10 + DAY;
+    world.site.set_clock(later).await;
+    let next_day = code(1, account(1), URL, later);
     world.connected(account(1), &next_day).await;
 }
 
