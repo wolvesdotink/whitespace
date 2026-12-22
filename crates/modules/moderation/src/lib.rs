@@ -447,6 +447,11 @@ impl Module for Moderation {
                 "reports without an account",
                 include_str!("../migrations/0015_open_reports.sql"),
             ),
+            Migration::new(
+                18,
+                "indexes for the queue",
+                include_str!("../migrations/0018_queue_indexes.sql"),
+            ),
         ]
     }
 

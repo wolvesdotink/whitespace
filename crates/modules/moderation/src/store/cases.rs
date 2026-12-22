@@ -49,22 +49,30 @@ pub(crate) async fn queue(
     let (urgent, illegal, seq) = after.unwrap_or((true, true, 0));
     let categories = Category::ALL.iter().filter(|c| c.urgent());
     // One statement, so the totals and the page agree. The totals give one
-    // row also when the page is empty.
+    // row also when the page is empty. Only the rows of the page read all
+    // their reports.
     let rows = sqlx::query(
         "WITH queue AS MATERIALIZED (
-             SELECT c.*, r.* FROM moderation.cases c CROSS JOIN LATERAL (
-                 SELECT count(*) AS reports,
-                        coalesce(array_agg(DISTINCT category), '{}') AS categories,
-                        coalesce(bool_or(category = ANY($1)), false) AS urgent,
-                        coalesce(bool_or(ground = 'illegal'), false) AS illegal
-                 FROM moderation.reports WHERE case_id = c.case_id) r
-             WHERE c.state = 'open')
+             SELECT c.case_id, c.seq,
+                    EXISTS (SELECT FROM moderation.reports r
+                            WHERE r.case_id = c.case_id AND r.category = ANY($1)) AS urgent,
+                    EXISTS (SELECT FROM moderation.reports r
+                            WHERE r.case_id = c.case_id AND r.ground = 'illegal') AS illegal
+             FROM moderation.cases c WHERE c.state = 'open')
          SELECT page.*, total.*
          FROM (SELECT count(*) AS open_cases, count(*) FILTER (WHERE urgent) AS urgent_cases
                FROM queue) total
-              LEFT JOIN (SELECT * FROM queue
-                         WHERE (NOT urgent, NOT illegal, seq) > (NOT $2, NOT $3, $4)
-                         ORDER BY NOT urgent, NOT illegal, seq LIMIT $5) page ON true
+              LEFT JOIN (
+                  SELECT c.*, q.urgent, q.illegal, r.*
+                  FROM (SELECT * FROM queue
+                        WHERE (NOT urgent, NOT illegal, seq) > (NOT $2, NOT $3, $4)
+                        ORDER BY NOT urgent, NOT illegal, seq LIMIT $5) q
+                       JOIN moderation.cases c ON c.case_id = q.case_id
+                       CROSS JOIN LATERAL (
+                           SELECT count(*) AS reports,
+                                  coalesce(array_agg(DISTINCT category ORDER BY category), '{}')
+                                      AS categories
+                           FROM moderation.reports WHERE case_id = c.case_id) r) page ON true
          ORDER BY NOT urgent, NOT illegal, seq",
     )
     .bind(categories.map(|c| c.as_str()).collect::<Vec<_>>())
