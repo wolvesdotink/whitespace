@@ -5,9 +5,9 @@
 use std::sync::{Arc, Mutex};
 
 use sqlx::PgPool;
-use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_protocol::{ContentId, KeyId, StructureType, UnixTime};
-use ws_storage::{Cutoffs, FsBackend, HubGrantKey, HubKeys, KeySource, PgStateStore, Provider};
+use ws_storage::{Cutoffs, FsBackend, HubKeys, KeySource, PgStateStore, Provider};
 
 use super::common::*;
 use super::{Hooked, on_first};
@@ -84,7 +84,7 @@ impl KeySource for RotatingKeys {
         signer: &KeyId,
         structure: StructureType,
         now: UnixTime,
-    ) -> HubGrantKey {
+    ) -> Option<VerifyingKey> {
         self.0.lock().unwrap().hub_grant_key(signer, structure, now)
     }
 }

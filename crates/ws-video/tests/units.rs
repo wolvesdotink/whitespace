@@ -224,7 +224,12 @@ fn inspect_reads_forwards_and_not_the_slices() {
         f.at("stss").data = words(&[0, 30].into_iter().chain(1..=30).collect::<Vec<_>>());
     });
     // Two million bytes, 512 at a time, and the rest of each sample.
-    for (label, file, most) in [("pictures", pictures, 30), ("tiny units", tiny, 30 * 131)] {
+    let sound = clean(&fixture("good.mp4"), |_| ());
+    for (label, file, most) in [
+        ("pictures", pictures, 30),
+        ("tiny units", tiny, 30 * 131),
+        ("pictures and sound", sound, 30 + 45),
+    ] {
         let start = Node::file(&file).mdat_start();
         let input = Watched(file, RefCell::default());
         assert_eq!(judged(&input), Ok(()), "{label}");
