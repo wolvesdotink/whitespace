@@ -455,47 +455,49 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         .execute(&mut *tx)
         .await?;
 
-        for project_id in &projects {
-            // Remove this account's membership.
-            let role: Option<i16> = sqlx::query_scalar(
-                "DELETE FROM projects.members
-                 WHERE project = $1 AND member = $2 AND member_kind = 0
-                 RETURNING role",
+        let owned: Vec<Vec<u8>> = sqlx::query_scalar(
+            "WITH gone AS (
+                 DELETE FROM projects.members
+                 WHERE member = $1 AND member_kind = 0 AND project = ANY($2)
+                 RETURNING project, role)
+             SELECT project FROM gone WHERE role = $3",
+        )
+        .bind(me)
+        .bind(&projects)
+        .bind(ROLE_OWNER)
+        .fetch_all(&mut *tx)
+        .await?;
+        for project_id in &owned {
+            sqlx::query(
+                "UPDATE projects.members SET role = $2
+                 WHERE project = $1 AND member_kind = 0 AND member = (
+                     SELECT member FROM projects.members
+                     WHERE project = $1 AND member_kind = 0 AND role = $3
+                     ORDER BY joined_at, member
+                     LIMIT 1)",
             )
             .bind(project_id)
-            .bind(me)
-            .fetch_optional(&mut *tx)
+            .bind(ROLE_OWNER)
+            .bind(ROLE_ADMIN)
+            .execute(&mut *tx)
             .await?;
-            if role == Some(ROLE_OWNER) {
-                sqlx::query(
-                    "UPDATE projects.members SET role = $2
-                     WHERE project = $1 AND member_kind = 0 AND member = (
-                         SELECT member FROM projects.members
-                         WHERE project = $1 AND member_kind = 0 AND role = $3
-                         ORDER BY joined_at, member
-                         LIMIT 1)",
-                )
+        }
+        // One at a time in ascending id order: the cascade then takes the
+        // creation keys in the order that the end of this function does.
+        let empty: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT p.id FROM projects.projects p
+             WHERE p.id = ANY($1) AND NOT EXISTS (
+                 SELECT 1 FROM projects.members m WHERE m.project = p.id)
+             ORDER BY p.id",
+        )
+        .bind(&projects)
+        .fetch_all(&mut *tx)
+        .await?;
+        for project_id in &empty {
+            sqlx::query("DELETE FROM projects.projects WHERE id = $1")
                 .bind(project_id)
-                .bind(ROLE_OWNER)
-                .bind(ROLE_ADMIN)
                 .execute(&mut *tx)
                 .await?;
-            }
-
-            let remaining: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM projects.members
-                 WHERE project = $1",
-            )
-            .bind(project_id)
-            .fetch_one(&mut *tx)
-            .await?;
-
-            if remaining == 0 {
-                sqlx::query("DELETE FROM projects.projects WHERE id = $1")
-                    .bind(project_id)
-                    .execute(&mut *tx)
-                    .await?;
-            }
         }
 
         tx.commit().await?;

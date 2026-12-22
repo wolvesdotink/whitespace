@@ -133,6 +133,11 @@ impl Module for Projects {
                 "invitations",
                 include_str!("../migrations/0002_invitations.sql"),
             ),
+            Migration::new(
+                3,
+                "index of the member list",
+                include_str!("../migrations/0003_members_by_joining.sql"),
+            ),
         ]
     }
 

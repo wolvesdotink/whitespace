@@ -144,6 +144,11 @@ impl Module for Organisations {
                 "invitations",
                 include_str!("../migrations/0003_invitations.sql"),
             ),
+            Migration::new(
+                4,
+                "index of the member list",
+                include_str!("../migrations/0004_members_by_joining.sql"),
+            ),
         ]
     }
 

@@ -1490,7 +1490,14 @@ pub(crate) async fn leave_organisation(
 /// How many rows one batch of [`erase`] handles at most.
 pub(crate) const ERASE_BATCH: i64 = 100;
 
-/// Removes the memberships of a deleted account.
+/// Removes the memberships and the creation keys of a deleted account.
+///
+/// Where no owner remains, the longest-serving admin becomes the owner,
+/// and an organisation with no admin either closes. Works in batches and
+/// locks the organisations of each in ascending id order. The creation
+/// keys go last, in a transaction that holds no organisation. It locks
+/// them in the order of their organisations, the order in which the
+/// cascade of another erasure takes them, so the two never deadlock.
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     let me = id(account);
     loop {
@@ -1504,61 +1511,53 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         .fetch_all(&mut *tx)
         .await?;
         if orgs.is_empty() {
-            tx.rollback().await?;
             break;
         }
         sqlx::query(
-            "SELECT id FROM organisations.organisations
+            "SELECT 1 FROM organisations.organisations
              WHERE id = ANY($1) ORDER BY id FOR UPDATE",
         )
         .bind(&orgs)
         .execute(&mut *tx)
         .await?;
-        for org_id in &orgs {
-            sqlx::query(
-                "DELETE FROM organisations.members
-                 WHERE organisation = $1 AND account = $2",
-            )
-            .bind(org_id)
-            .bind(me)
-            .execute(&mut *tx)
-            .await?;
-            let owners: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM organisations.members
-                 WHERE organisation = $1 AND role = $2",
+        sqlx::query(
+            "DELETE FROM organisations.members
+             WHERE account = $1 AND organisation = ANY($2)",
+        )
+        .bind(me)
+        .bind(&orgs)
+        .execute(&mut *tx)
+        .await?;
+        let ownerless: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT o.id FROM organisations.organisations o
+             WHERE o.id = ANY($1) AND NOT EXISTS (
+                 SELECT 1 FROM organisations.members m
+                 WHERE m.organisation = o.id AND m.role = $2)
+             ORDER BY o.id",
+        )
+        .bind(&orgs)
+        .bind(ROLE_OWNER)
+        .fetch_all(&mut *tx)
+        .await?;
+        for org_id in &ownerless {
+            let promoted = sqlx::query(
+                "UPDATE organisations.members SET role = $2
+                 WHERE organisation = $1 AND account = (
+                     SELECT account FROM organisations.members
+                     WHERE organisation = $1 AND role = $3
+                     ORDER BY joined_at, account
+                     LIMIT 1)",
             )
             .bind(org_id)
             .bind(ROLE_OWNER)
-            .fetch_one(&mut *tx)
+            .bind(ROLE_ADMIN)
+            .execute(&mut *tx)
             .await?;
-            if owners == 0 {
-                let admins: i64 = sqlx::query_scalar(
-                    "SELECT count(*) FROM organisations.members
-                     WHERE organisation = $1 AND role >= 2",
-                )
-                .bind(org_id)
-                .fetch_one(&mut *tx)
-                .await?;
-                if admins > 0 {
-                    sqlx::query(
-                        "UPDATE organisations.members SET role = $2
-                         WHERE organisation = $1 AND account = (
-                             SELECT account FROM organisations.members
-                             WHERE organisation = $1 AND role >= 2
-                             ORDER BY joined_at ASC, account ASC
-                             LIMIT 1
-                         )",
-                    )
+            if promoted.rows_affected() == 0 {
+                sqlx::query("DELETE FROM organisations.organisations WHERE id = $1")
                     .bind(org_id)
-                    .bind(ROLE_OWNER)
                     .execute(&mut *tx)
                     .await?;
-                } else {
-                    sqlx::query("DELETE FROM organisations.organisations WHERE id = $1")
-                        .bind(org_id)
-                        .execute(&mut *tx)
-                        .await?;
-                }
             }
         }
         tx.commit().await?;
