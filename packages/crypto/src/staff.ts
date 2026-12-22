@@ -260,6 +260,21 @@ export class StaffClient {
   }
 
   /**
+   * `POST /costs/entries`: takes in cost entries under the ledger's rules.
+   * Requires `enter_costs`. An entry already there with the same values
+   * counts as already in the ledger.
+   */
+  enterCosts(
+    entries: components["schemas"]["NewEntry"][],
+    signal?: AbortSignal,
+  ): Answer<"post", "/costs/entries"> {
+    return this.#client.post("/costs/entries", {
+      body: { entries },
+      ...withSignal(signal),
+    });
+  }
+
+  /**
    * `GET /staff/log`: up to 100 entries, newest first, before the seq
    * `before` if given, and the head hash.
    */
