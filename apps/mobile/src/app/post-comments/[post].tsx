@@ -17,6 +17,11 @@ export default function CommentsRoute() {
   const post = Array.isArray(params.post) ? (params.post[0] ?? "") : params.post;
   const author = Array.isArray(params.author) ? params.author[0] : params.author;
   return (
-    <CommentsScreen key={post} api={api} post={post} {...(author !== undefined && { author })} />
+    <CommentsScreen
+      key={`${api.account}/${post}`}
+      api={api}
+      post={post}
+      {...(author !== undefined && { author })}
+    />
   );
 }

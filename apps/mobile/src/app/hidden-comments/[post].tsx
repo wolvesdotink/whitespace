@@ -16,5 +16,5 @@ export default function HiddenCommentsRoute() {
   const leave = useLeave();
   if (api === null) return <AccountNeeded icon="comments" leave={leave} />;
   const post = Array.isArray(params.post) ? (params.post[0] ?? "") : params.post;
-  return <HiddenCommentsScreen key={post} api={api} post={post} />;
+  return <HiddenCommentsScreen key={`${api.account}/${post}`} api={api} post={post} />;
 }

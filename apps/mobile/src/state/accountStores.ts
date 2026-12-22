@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
 import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
 import { NewNotifications } from "../notifications/seen";
 import { type ReportEntry, readReportsPage } from "../reports/reports";
-import type { AccountApi, Outcome, Post, PublicProfile } from "../session/controller";
+import type { AccountApi, Outcome, Post, PostsPage, PublicProfile } from "../session/controller";
 import { readStatementsPage, type StatementEntry } from "../statements/read";
 import { OpenedStories } from "../stories/opened";
 import { Announcer } from "./announcer";
@@ -15,7 +15,7 @@ import { DraftStore } from "./draft";
 import { FollowStore } from "./follows";
 import { ImageStore } from "./images";
 import { LikeStore } from "./likes";
-import { type Page, PagedList } from "./pagedList";
+import { PagedList } from "./pagedList";
 import { StoryDraftStore } from "./storyDraft";
 import { StoryRowStore } from "./storyRow";
 
@@ -83,12 +83,12 @@ export function storesFor(api: AccountApi): AccountStores {
     },
     (accounts) => bylinesOf(api, accounts),
   );
-  const feed: PagedList<FeedEntry> = new PagedList((cursor) => {
+  const feed = entryList(api, (cursor) => {
     // The row is read with the feed's first page, and at no other time: a
     // read on coming back from a viewer would tell the hub how long the
     // person looked at an account's stories (principle 3).
     if (cursor === null) void storyRow.read();
-    return readFeedPage(api, feed, cursor);
+    return api.readFeed(cursor);
   });
   const ownPosts = new PagedList<Post>(async (cursor) => {
     const answer = await api.readPosts(cursor);
@@ -102,11 +102,14 @@ export function storesFor(api: AccountApi): AccountStores {
     if (on) followStore.ended(account);
   });
   followStore.onChange((account, on) => {
-    // An unfollowed account's posts leave the feed at once. A followed
-    // account's posts come with the next walk, which the hub starts on a
-    // first page (posts README, "New posts in the feed").
+    // An unfollowed account's posts and stories leave the feed at once. A
+    // followed account's come with the next walk, which the hub starts on
+    // a first page (posts README, "New posts in the feed").
     if (on) feed.markStale();
-    else feed.filter((entry) => authorOf(entry.post) !== account);
+    else {
+      feed.filter((entry) => authorOf(entry.post) !== account);
+      storyRow.drop(account);
+    }
   });
   const announcer = new Announcer();
   const likes = new LikeStore(api, announcer);
@@ -184,45 +187,36 @@ export function authorOf(post: Post): string | null {
 /** How many profile lookups run at once for one page. */
 const LOOKUPS_AT_ONCE = 4;
 
-/** Maps posts to feed entries with their authors' profiles looked up. */
-export async function withPostBylines(
-  api: AccountApi,
-  posts: readonly Post[],
-  known?: ReadonlyMap<string, Byline>,
-): Promise<FeedEntry[]> {
-  const authors = posts.map(authorOf).filter((author) => author !== null);
-  const bylines = await bylinesOf(api, authors, known);
-  return posts.map((post): FeedEntry => {
-    const author = authorOf(post);
-    return {
-      id: post.id,
-      post,
-      byline: author === null ? { kind: "unknown" } : (bylines.get(author) ?? { kind: "unknown" }),
-    };
-  });
-}
-
 /**
- * One page of the feed, with the profile of each author. An author the
- * list already shows keeps the profile it has; the others are read once
- * per page, a few at a time.
+ * A list of posts by many authors, each with the profile of its author. An
+ * author the list already shows keeps the profile it has; the others are
+ * read once per page, a few at a time.
  */
-async function readFeedPage(
+export function entryList(
   api: AccountApi,
-  feed: PagedList<FeedEntry>,
-  cursor: string | null,
-): Promise<Outcome<Page<FeedEntry>>> {
-  const answer = await api.readFeed(cursor);
-  if (!answer.ok) return answer;
-  const known = new Map<string, Byline>();
-  if (cursor !== null) {
-    for (const entry of feed.getSnapshot().items) {
-      const author = authorOf(entry.post);
-      if (author !== null) known.set(author, entry.byline);
+  read: (cursor: string | null) => Promise<Outcome<PostsPage>>,
+): PagedList<FeedEntry> {
+  const list: PagedList<FeedEntry> = new PagedList(async (cursor) => {
+    const answer = await read(cursor);
+    if (!answer.ok) return answer;
+    const known = new Map<string, Byline>();
+    if (cursor !== null) {
+      for (const { post, byline } of list.getSnapshot().items) {
+        const author = authorOf(post);
+        if (author !== null) known.set(author, byline);
+      }
     }
-  }
-  const items = await withPostBylines(api, answer.value.posts, known);
-  return { ok: true, value: { items, nextCursor: answer.value.nextCursor } };
+    const { posts, nextCursor } = answer.value;
+    const authors = posts.map(authorOf).filter((author) => author !== null);
+    const bylines = await bylinesOf(api, authors, known);
+    const items = posts.map((post): FeedEntry => {
+      const author = authorOf(post);
+      const byline = author === null ? undefined : bylines.get(author);
+      return { id: post.id, post, byline: byline ?? { kind: "unknown" } };
+    });
+    return { ok: true, value: { items, nextCursor } };
+  });
+  return list;
 }
 
 /**
