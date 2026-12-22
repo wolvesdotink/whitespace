@@ -458,6 +458,21 @@ where
             .await?)
     }
 
+    /// Whether a live hold of `account`, of a completed upload or a lease,
+    /// is on `content_id`, whether or not the provider serves the object.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::Storage`] if storage fails.
+    pub async fn holds(
+        &self,
+        account: ws_protocol::AccountId,
+        content_id: ContentId,
+    ) -> Result<bool, ProviderError> {
+        let state = &self.inner.state;
+        Ok(state.holds(account, content_id, &self.inner.clock).await?)
+    }
+
     fn check_recovered(&self) -> Result<(), ProviderError> {
         if self.inner.recovered.load(Ordering::Acquire) {
             Ok(())
