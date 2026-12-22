@@ -8,11 +8,11 @@ mod common;
 use std::pin::pin;
 use std::time::{Duration, Instant};
 
-use common::{PAYEE, Paid, Site, eur};
+use common::{Paid, START, Site, eur};
 use sqlx::PgPool;
 use ws_core::payment_double::Fault;
 use ws_core::{AccountStatus, BalanceOwner, DisputeStatus, PaymentProvider, PayoutStatus};
-use ws_payments::{Seen, apply, connect_account, needs_staff, transfer_step};
+use ws_payments::{Seen, apply, needs_staff, transfer_step};
 
 const MINUTE: u64 = 60;
 const DAY: u64 = 24 * 60 * MINUTE;
@@ -22,9 +22,9 @@ const DUE: u64 = 7 * DAY;
 /// A payment whose charge the hub has entered, to a payee who can receive.
 async fn charged(site: &Site) -> Paid {
     let payment = site.pay().await;
-    let mut conn = site.pool.acquire().await.unwrap();
-    let connected = connect_account(&mut conn, PAYEE, &site.connected);
-    connected.await.unwrap();
+    let connect = "UPDATE payments.payees SET connected_account = $1";
+    let connect = sqlx::query(connect).bind(site.connected.as_str());
+    connect.execute(&site.pool).await.unwrap();
     let settled = site.provider.settle_charge(&payment.charge, eur(600));
     settled.unwrap();
     let charge = site.provider.read_charge(&payment.charge).await.unwrap();
@@ -287,6 +287,24 @@ async fn a_refused_transfer_is_for_staff_and_a_payee_who_cannot_receive_waits(po
     set(AccountStatus::Enabled);
     work(&site, DUE + 50 * DAY + 60 * MINUTE).await;
     paid_once(&site, &waits, "enabled again").await;
+}
+
+/// The owner still decides what becomes of money that was not due.
+#[sqlx::test(migrations = false)]
+async fn a_deleted_payee_gets_only_what_was_due(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let payment = charged(&site).await;
+    for (deleted, after, state) in [
+        (DUE - 1, DUE, "scheduled"),
+        (DUE, DUE + 60 * MINUTE, "confirmed"),
+    ] {
+        let delete = "UPDATE payments.payees SET account = NULL, deleted_at = $1";
+        let deleted = i64::try_from(START + deleted).unwrap();
+        let delete = sqlx::query(delete).bind(deleted).execute(&site.pool);
+        delete.await.unwrap();
+        work(&site, after).await;
+        assert_eq!(intent(&site, &payment).await.0, state);
+    }
 }
 
 #[sqlx::test(migrations = false)]

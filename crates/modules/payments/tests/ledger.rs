@@ -167,7 +167,10 @@ impl Site {
         modules.register(Payments::new()).unwrap();
         modules.migrate(&pool).await.unwrap();
         let provider = InMemoryProvider::new(b"secret");
-        let account = provider.create_connected_account("DE", "a").await.unwrap();
+        let account = provider
+            .create_connected_account("DE", "", "a")
+            .await
+            .unwrap();
         let enabled = AccountStatus::Enabled;
         provider.set_account_status(&account, enabled).unwrap();
         let mut site = Self {

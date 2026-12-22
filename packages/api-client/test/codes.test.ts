@@ -13,6 +13,7 @@ import {
   opsProblemCodes,
   opsReadProblemCodes,
   organisationProblemCodes,
+  paymentProblemCodes,
   postProblemCodes,
   projectProblemCodes,
   staffProblemCodes,
@@ -50,6 +51,7 @@ test.each([
   ["notifications", "crates/modules/notifications/src/error.rs", notificationProblemCodes],
   ["organisations", "crates/modules/organisations/src/error.rs", organisationProblemCodes],
   ["projects", "crates/modules/projects/src/error.rs", projectProblemCodes],
+  ["payments", "crates/modules/payments/src/error.rs", paymentProblemCodes],
   ["costs", "crates/modules/costs/src/error.rs", costProblemCodes],
 ] as const)("the %s codes are those of its module", (_, path, codes) => {
   const rust = codesOf(path);

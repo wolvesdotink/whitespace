@@ -297,6 +297,7 @@ pub fn class_var(class: LimitClass) -> &'static str {
         LimitClass::InvitationWrite => "WS_API_RATE_LIMIT_INVITATION_WRITE",
         LimitClass::KeyPackagePublish => "WS_API_RATE_LIMIT_KEY_PACKAGE_PUBLISH",
         LimitClass::KeyPackageFetch => "WS_API_RATE_LIMIT_KEY_PACKAGE_FETCH",
+        LimitClass::PaymentSetup => "WS_API_RATE_LIMIT_PAYMENT_SETUP",
         LimitClass::PaymentWebhook => "WS_API_RATE_LIMIT_PAYMENT_WEBHOOK",
     }
 }
@@ -337,6 +338,7 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
         LimitClass::InvitationWrite => (SIGNED, Some(Quota::of(60, 600))),
         LimitClass::KeyPackagePublish => (SIGNED, Some(Quota::of(100, 3600))),
         LimitClass::KeyPackageFetch => (SIGNED, Some(Quota::of(50, 3600))),
+        LimitClass::PaymentSetup => (SIGNED, Some(Quota::of(10, 600))),
         LimitClass::PaymentWebhook => (Some(Quota::of(6000, 60)), None),
     };
     ClassLimits { client, account }

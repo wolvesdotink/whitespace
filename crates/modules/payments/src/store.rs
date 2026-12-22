@@ -15,9 +15,8 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tracing::warn;
 use uuid::Uuid;
 use ws_core::{
-    BalanceTransaction, BalanceTransactionKind, Charge, CommissionRate, ConnectedAccountId,
-    Dispute, LookupError, Money, Payout, PayoutStatus, Refund, Transfer, WebhookEventId,
-    loggable_database_error,
+    BalanceTransaction, BalanceTransactionKind, Charge, CommissionRate, Dispute, LookupError,
+    Money, Payout, PayoutStatus, Refund, Transfer, WebhookEventId, loggable_database_error,
 };
 use ws_protocol::{AccountId, UnixTime};
 
@@ -152,24 +151,6 @@ pub async fn open_payment(
     Ok(same)
 }
 
-/// Stores the provider's connected account of `account`, to which the
-/// transfers to it go from now on.
-pub async fn connect_account(
-    conn: &mut PgConnection,
-    account: AccountId,
-    connected: &ConnectedAccountId,
-) -> Result<(), Error> {
-    sqlx::query(
-        "INSERT INTO payments.payees (account, connected_account) VALUES ($1, $2) \
-         ON CONFLICT (account) DO UPDATE SET connected_account = EXCLUDED.connected_account",
-    )
-    .bind(&account.as_bytes()[..])
-    .bind(connected.as_str())
-    .execute(conn)
-    .await?;
-    Ok(())
-}
-
 /// The payments staff must look at, each with a reason: what [`apply`] could
 /// not decide, a transfer the provider refused, and a transfer it refused to
 /// reverse until the hub stopped asking.
@@ -269,7 +250,7 @@ pub(crate) struct Claimed {
 
 /// Claims the intent that has waited longest for the worker, and keeps every
 /// worker from it for `lease` seconds. It is one statement, so no lock
-/// outlives it.
+/// outlives it. It leaves alone what was not due when the payee was deleted.
 pub(crate) async fn claim(
     pool: &PgPool,
     now: UnixTime,
@@ -280,8 +261,11 @@ pub(crate) async fn claim(
         "UPDATE payments.transfer_intents i SET next_try = $1 + $2 \
          FROM payments.payments p LEFT JOIN payments.payees y ON y.payee = p.payee \
          WHERE p.id = i.payment_id AND i.id = ( \
-             SELECT id FROM payments.transfer_intents \
+             SELECT id FROM payments.transfer_intents w \
              WHERE next_try <= $1 AND (state IN ('scheduled', 'sent') OR reverse_from > $3) \
+             AND NOT (state = 'scheduled' AND EXISTS ( \
+                 SELECT 1 FROM payments.payments JOIN payments.payees USING (payee) \
+                 WHERE id = w.payment_id AND deleted_at < w.due_at)) \
              ORDER BY next_try LIMIT 1 FOR UPDATE SKIP LOCKED) \
          RETURNING to_jsonb(i) || jsonb_build_object('connected_account', y.connected_account)",
     )
@@ -385,7 +369,7 @@ pub(crate) async fn clock(pool: &PgPool) -> Result<UnixTime, sqlx::Error> {
 }
 
 /// A time as the tables hold it.
-fn seconds(time: UnixTime) -> i64 {
+pub(crate) fn seconds(time: UnixTime) -> i64 {
     i64::try_from(time.as_secs()).unwrap_or(i64::MAX)
 }
 

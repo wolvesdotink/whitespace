@@ -606,10 +606,11 @@ impl PaymentProvider for InMemoryProvider {
     fn create_connected_account<'a>(
         &'a self,
         country: &'a str,
+        reference: &'a str,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, ConnectedAccountId> {
         Box::pin(async move {
-            let key = (idempotency_key, format!("account {country:?}"));
+            let key = (idempotency_key, format!("account {country} {reference}"));
             let account = self.state().change(Some(key), |s| {
                 Ok(s.store(
                     |s| &mut s.accounts,
@@ -617,6 +618,7 @@ impl PaymentProvider for InMemoryProvider {
                     |id| ConnectedAccount {
                         id: ConnectedAccountId::new(id),
                         status: AccountStatus::Pending,
+                        reference: Some(reference.to_owned()),
                     },
                 ))
             })?;
@@ -629,6 +631,13 @@ impl PaymentProvider for InMemoryProvider {
         id: &'a ConnectedAccountId,
     ) -> ProviderFuture<'a, ConnectedAccount> {
         Box::pin(async move { find(&self.state().accounts, id.as_str()).cloned() })
+    }
+
+    fn list_connected_accounts<'a>(
+        &'a self,
+        created_after: i64,
+    ) -> ProviderFuture<'a, Vec<ConnectedAccount>> {
+        Box::pin(async move { Ok(since(&self.state().accounts, created_after)) })
     }
 
     fn create_account_link<'a>(

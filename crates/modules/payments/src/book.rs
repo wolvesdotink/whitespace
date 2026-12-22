@@ -40,12 +40,12 @@ const TRANSFER_DELAY: i64 = 7 * 24 * 60 * 60;
 
 /// How many seconds after it stored `sent` the worker calls again under the
 /// same key when it finds no transfer. The provider keeps a key for 24 hours.
-const SAME_KEY: i64 = 30 * 60;
+pub(crate) const SAME_KEY: i64 = 30 * 60;
 
 /// How many seconds after it stored `sent` the worker takes a transfer it
 /// does not find for one that was not made: an hour after the last call
 /// under the attempt's key.
-const NOT_MADE: i64 = SAME_KEY + 60 * 60;
+pub(crate) const NOT_MADE: i64 = SAME_KEY + 60 * 60;
 
 /// One entry of the ledger, in the payment's currency.
 #[derive(Debug, Clone, Serialize, Deserialize)]

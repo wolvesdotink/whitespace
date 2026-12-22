@@ -156,6 +156,8 @@ classes! {
     KeyPackagePublish = "key_package_publish",
     /// Fetching another account's MLS key packages.
     KeyPackageFetch = "key_package_fetch",
+    /// Setting up to receive money, which calls the payment provider.
+    PaymentSetup = "payment_setup",
     /// The payment provider's webhooks. They name no account, so only the
     /// client budget applies.
     PaymentWebhook = "payment_webhook",
@@ -196,7 +198,8 @@ impl LimitClass {
             | LimitClass::ProjectWrite
             | LimitClass::InvitationWrite
             | LimitClass::KeyPackagePublish
-            | LimitClass::KeyPackageFetch => true,
+            | LimitClass::KeyPackageFetch
+            | LimitClass::PaymentSetup => true,
             LimitClass::Health
             | LimitClass::Other
             | LimitClass::Preflight

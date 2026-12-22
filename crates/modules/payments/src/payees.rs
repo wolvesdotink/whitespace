@@ -1,0 +1,165 @@
+//! What the hub keeps about someone who receives money: the row of
+//! `payments.payees`, its part of the account export, and its deletion.
+//!
+//! Once the row exists, every write but the deletion names the payee or the
+//! connected account, so none brings a deleted name back.
+
+use serde::Deserialize;
+use serde_json::json;
+use sqlx::types::Json;
+use sqlx::{Error, PgConnection, PgPool};
+use uuid::Uuid;
+use ws_core::{
+    AccountDeleted, AccountExport, AccountStanding, AccountStatus, AppState, BlockCheck,
+    ConnectedAccountId, Delivery, ExportFuture, ExportSink, Subscription, loggable_database_error,
+};
+use ws_protocol::{AccountId, UnixTime};
+
+use crate::book::{NOT_MADE, SAME_KEY};
+use crate::store::seconds;
+
+/// The row of a person who made the statement.
+#[derive(Deserialize)]
+pub(crate) struct Payee {
+    pub(crate) payee: Uuid,
+    pub(crate) stated_at: i64,
+    words: i32,
+    pub(crate) country: String,
+    pub(crate) attempt: i32,
+    pub(crate) connected_account: Option<String>,
+    pub(crate) state: AccountStatus,
+}
+
+/// The row of `account`, if the person made the statement.
+pub(crate) async fn find(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<Payee>, Error> {
+    let row = "SELECT to_jsonb(p) FROM payments.payees p \
+               WHERE account = $1 AND stated_at IS NOT NULL";
+    let row = sqlx::query_scalar(row).bind(&account.as_bytes()[..]);
+    Ok(row.fetch_optional(conn).await?.map(|Json(payee)| payee))
+}
+
+/// Stores the statement of `account`, of which the first one stays.
+pub(crate) async fn store_statement(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    words: i32,
+    country: &str,
+) -> Result<Payee, Error> {
+    let row = "INSERT INTO payments.payees AS p (account, stated_at, words, country) \
+               VALUES ($1, extract(epoch FROM now())::bigint, $2, $3) ON CONFLICT (account) DO UPDATE SET \
+                   stated_at = coalesce(p.stated_at, EXCLUDED.stated_at), \
+                   words = coalesce(p.words, EXCLUDED.words), \
+                   country = coalesce(p.country, EXCLUDED.country) \
+               RETURNING to_jsonb(p)";
+    let row = sqlx::query_scalar(row).bind(&account.as_bytes()[..]);
+    let Json(payee) = row.bind(words).bind(country).fetch_one(conn).await?;
+    Ok(payee)
+}
+
+/// Lets the caller ask the provider for an account in the attempt it answers,
+/// but not while it is open what became of the last call. The windows are those
+/// of a transfer. The caller read `now`, then found no account of this payee.
+pub(crate) async fn begin_attempt(
+    pool: &PgPool,
+    payee: &Payee,
+    now: UnixTime,
+) -> Result<Option<i32>, Error> {
+    let now = seconds(now);
+    let begin = "UPDATE payments.payees SET \
+                     attempt = CASE WHEN asked_at > $3 THEN attempt ELSE attempt + 1 END, \
+                     asked_at = CASE WHEN asked_at > $3 THEN asked_at ELSE $5 END \
+                 WHERE payee = $1 AND asked_at <= $5 \
+                     AND (asked_at > $3 OR (asked_at <= $4 AND attempt = $2)) \
+                 RETURNING attempt";
+    let begin = sqlx::query_scalar(begin).bind(payee.payee);
+    let begin = begin.bind(payee.attempt).bind(now.saturating_sub(SAME_KEY));
+    let begin = begin.bind(now.saturating_sub(NOT_MADE)).bind(now);
+    begin.fetch_optional(pool).await
+}
+
+/// Stores the connected account of a payee who has none, and answers the one
+/// they have now.
+pub(crate) async fn connect(
+    pool: &PgPool,
+    payee: Uuid,
+    connected: &ConnectedAccountId,
+) -> Result<ConnectedAccountId, Error> {
+    let store = "UPDATE payments.payees SET connected_account = coalesce(connected_account, $2) \
+                 WHERE payee = $1 RETURNING connected_account";
+    let store = sqlx::query_scalar(store).bind(payee);
+    let stored = store.bind(connected.as_str()).fetch_one(pool).await?;
+    Ok(ConnectedAccountId::new(stored))
+}
+
+/// Begins a read of a connected account at the provider. Answers its number,
+/// or `None` for an account the hub does not know.
+pub(crate) async fn begin_read(
+    pool: &PgPool,
+    connected: &ConnectedAccountId,
+) -> Result<Option<i64>, Error> {
+    let begin = "UPDATE payments.payees SET reads = reads + 1 WHERE connected_account = $1 \
+                 RETURNING reads";
+    let begin = sqlx::query_scalar(begin).bind(connected.as_str());
+    begin.fetch_optional(pool).await
+}
+
+/// Stores what the read `number` answered, unless one that began later has.
+pub(crate) async fn end_read(
+    pool: &PgPool,
+    connected: &ConnectedAccountId,
+    number: i64,
+    state: AccountStatus,
+) -> Result<(), Error> {
+    let end = "UPDATE payments.payees SET state = $3::jsonb #>> '{}', state_read = $2 \
+               WHERE connected_account = $1 AND state_read < $2";
+    let end = sqlx::query(end).bind(connected.as_str()).bind(number);
+    end.bind(Json(state)).execute(pool).await.map(|_| ())
+}
+
+/// The handler of `identity.account_deleted`: takes the account off its row.
+pub(crate) fn erase_on_deletion() -> Subscription {
+    let handler = |state: AppState, delivery: Delivery<AccountDeleted>| async move {
+        let account = delivery
+            .event
+            .account_id()
+            .ok_or("the event names nobody")?;
+        let erase = "UPDATE payments.payees SET account = NULL, \
+                     deleted_at = extract(epoch FROM now())::bigint WHERE account = $1";
+        let erase = sqlx::query(erase).bind(&account.as_bytes()[..]);
+        let erased = erase.execute(state.pool()).await.map(|_| ());
+        erased.map_err(|error| loggable_database_error(&error).into())
+    };
+    Subscription::new("erase_payee", handler)
+}
+
+/// The section `payments` of the account export, see the README.
+pub(crate) struct PaymentsExport;
+
+impl AccountExport for PaymentsExport {
+    fn section(&self) -> &'static str {
+        "payments"
+    }
+
+    fn export<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        _: &'a dyn AccountStanding,
+        _: Option<&'a dyn BlockCheck>,
+        account: &'a AccountId,
+        sink: &'a mut ExportSink,
+    ) -> ExportFuture<'a> {
+        Box::pin(async move {
+            let Some(payee) = find(conn, account).await? else {
+                return Ok(());
+            };
+            let data = json!({
+                "stated_at": payee.stated_at, "words": payee.words, "country": payee.country,
+                "connected_account": payee.connected_account, "state": payee.state,
+            });
+            sink.record("recipient", &data).await
+        })
+    }
+}
