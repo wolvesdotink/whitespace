@@ -94,11 +94,12 @@ async fn invite_check_order(pool: sqlx::PgPool) {
     TestStanding::add(&site.pool, blocked).await;
     TestBlockCheck::block(&site.pool, blocked, account(1)).await;
 
-    // A stranger asking gets 404 (not the neutral refusal).
+    // A stranger asking gets 404, even for a nonexistent target.
     let stranger = account(50);
     TestStanding::add(&site.pool, stranger).await;
+    let no_one = account(99);
     let reply = site
-        .invite(stranger, &org_id, &hex(blocked.as_bytes()), "owner")
+        .invite(stranger, &org_id, &hex(no_one.as_bytes()), "member")
         .await;
     reply.assert_refused(StatusCode::NOT_FOUND, "not_found");
 
