@@ -8993,7 +8993,7 @@
             }
           },
           "409": {
-            "description": "`last_owner`: the caller is the owner. `project_archived`.",
+            "description": "`last_owner`: the owner tries to remove themselves. `project_archived`.",
             "content": {
               "application/problem+json": {
                 "schema": {

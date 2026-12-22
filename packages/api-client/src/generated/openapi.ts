@@ -12064,7 +12064,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `last_owner`: the caller is the owner. `project_archived`. */
+            /** @description `last_owner`: the owner tries to remove themselves. `project_archived`. */
             409: {
                 headers: {
                     [name: string]: unknown;
