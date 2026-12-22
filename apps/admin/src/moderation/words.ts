@@ -16,6 +16,7 @@ import type { IntlShape } from "react-intl";
 import { type Refusal, refusalOf } from "../staff/refusal";
 
 export type CaseSummary = components["schemas"]["CaseSummary"];
+export type CaseList = components["schemas"]["CaseList"];
 export type CaseView = components["schemas"]["CaseView"];
 export type Decision = components["schemas"]["DecisionView"];
 export type ContentRef = components["schemas"]["ContentRef"];
@@ -62,7 +63,10 @@ export function when(intl: IntlShape, seconds: number): string {
   return intl.formatDate(seconds * 1000, { dateStyle: "medium", timeStyle: "short" });
 }
 
-/** What a row of the queue says: what the case names, when it opened, how many reports, whether one says illegal. */
+/**
+ * What a row of the queue says: what the case names, when it opened, how
+ * many reports, whether one says illegal, and every category they named.
+ */
 export function caseRow(intl: IntlShape, summary: CaseSummary): string {
   const startedBy: string = summary.started_by;
   // An appeal is of a comment; one of anything else is a kind this version does not know.
@@ -79,7 +83,7 @@ export function caseRow(intl: IntlShape, summary: CaseSummary): string {
     );
   }
   const id = summary.illegal ? "moderation.row_illegal" : "moderation.row";
-  return intl.formatMessage(
+  const row = intl.formatMessage(
     { id },
     {
       kind: kindOf(summary.content) ?? "other",
@@ -87,6 +91,15 @@ export function caseRow(intl: IntlShape, summary: CaseSummary): string {
       count: summary.report_count,
     },
   );
+  const t = (message: AdminMessageId) => intl.formatMessage({ id: message });
+  const categories = intl.formatList(summary.categories.map((name) => word(t, "category", name)));
+  return `${row} ${intl.formatMessage({ id: "moderation.row_categories" }, { categories })}`;
+}
+
+/** Who else opened the case lately, or `null` when nobody did or the case holds nothing left to decide. */
+export function otherReader(view: CaseView): components["schemas"]["OtherRead"] | null {
+  const open = !closed(view) || view.complaints.some(({ decision }) => decision == null);
+  return open ? (view.read_by_other ?? null) : null;
 }
 
 /**
@@ -119,20 +132,15 @@ function isMessageId(id: string): id is AdminMessageId {
 
 /**
  * The sentence that stands in place of the post, or `null` when the post
- * verified and shows. The hub answers a deleted and a withheld post alike;
- * only a removal decided in this case, or the removal a complaint's
- * reversal of no action made (`reversed`), tells them apart.
+ * verified and shows. Only a staff read, which gives a `state`, tells a
+ * deleted post from a withheld one.
  */
-export function postNotice(
-  read: PostRead,
-  decision: Decision | null,
-  reversed: boolean,
-): AdminMessageId | Refusal | null {
+export function postNotice(read: PostRead, state: string | null): AdminMessageId | Refusal | null {
   switch (read.kind) {
     case "verified":
       return null;
     case "not_found":
-      return NOT_SERVED[notServed(decision, reversed)];
+      return state === null ? "case.post_not_found" : "case.post_absent";
     case "unverified":
       return "case.post_unverified";
     case "failed":
@@ -240,6 +248,32 @@ export function storySentence(
 
 /** The words of a profile, as the hub's staff read gives them. */
 export type ProfileWords = components["schemas"]["CaseProfileWords"];
+export type ProfileField = components["schemas"]["ProfileField"];
+
+/** The parts of a profile, in the hub's order. */
+export const PROFILE_FIELDS = [
+  "handle",
+  "display_name",
+  "bio",
+] as const satisfies readonly ProfileField[];
+
+/** The label of each part of a profile. */
+export const FIELD_LABELS = {
+  handle: "case.profile_handle",
+  display_name: "case.profile_name",
+  bio: "case.profile_bio",
+} as const satisfies Record<ProfileField, AdminMessageId>;
+
+/** What the messages about `fields` of a profile take: their labels, and whether the handle is one. */
+export function fieldValues(
+  t: (id: AdminMessageId) => string,
+  fields: readonly ProfileField[],
+): { readonly fields: string; readonly handle: "yes" | "no" } {
+  return {
+    fields: fields.map((field) => t(FIELD_LABELS[field])).join(", "),
+    handle: fields.includes("handle") ? "yes" : "no",
+  };
+}
 
 /**
  * What the page shows of the reported profile, from the hub's staff read
@@ -250,8 +284,10 @@ export type ProfileShown =
   | {
       readonly kind: "profile";
       readonly reported: ProfileWords;
-      /** What the profile says now when that differs, which a removal does not hide. */
-      readonly changed: ProfileWords | null;
+      /** What the profile says now, `null` when there is none. */
+      readonly now: ProfileWords | null;
+      /** The parts of `now` that a removal hides from everyone but the owner. */
+      readonly withheld: readonly ProfileField[];
       /** Read as a string, as a comment's. */
       readonly state: string;
     }
@@ -261,14 +297,27 @@ export type ProfileShown =
 
 export function profileShown(read: Awaited<ReturnType<StaffClient["caseProfile"]>>): ProfileShown {
   if (!read.ok) return { kind: "failed", refusal: refusalOf(read.error) };
-  const { state, reported, now } = read.data;
+  const { state, reported, now, withheld_fields } = read.data;
   if (reported == null) return { kind: "gone" };
-  const same =
-    now == null ||
-    (now.handle === reported.handle &&
-      now.display_name === reported.display_name &&
-      (now.bio ?? null) === (reported.bio ?? null));
-  return { kind: "profile", reported, changed: same ? null : now, state };
+  return { kind: "profile", reported, now: now ?? null, withheld: withheld_fields, state };
+}
+
+type ReportedWords = Extract<ProfileShown, { readonly kind: "profile" }>;
+
+/** Whether the profile says other words now in `field`, which a removal then does not hide. */
+export function saysOther({ now, reported }: ReportedWords, field: ProfileField): boolean {
+  return now !== null && (now[field] ?? null) !== (reported[field] ?? null);
+}
+
+/**
+ * What the profile says now when others read something else in it than the
+ * reported words. A part that a removal hides does not count: nobody reads it.
+ */
+export function changedOf(shown: ReportedWords): ProfileWords | null {
+  const changed = PROFILE_FIELDS.some(
+    (field) => saysOther(shown, field) && !shown.withheld.includes(field),
+  );
+  return changed ? shown.now : null;
 }
 
 /** The sentence the page shows with the profile's words, or in their place. */
@@ -296,25 +345,6 @@ export type Shown =
   | { readonly kind: "story"; readonly shown: StoryShown | null; readonly seen: number }
   | { readonly kind: "profile"; readonly shown: ProfileShown | null };
 
-const NOT_SERVED = {
-  withheld: "case.post_withheld",
-  removed: "case.post_removed",
-  other: "case.post_not_found",
-} as const satisfies Record<string, AdminMessageId>;
-
-/**
- * Why the hub does not serve the content, as far as the case tells:
- * withheld by this case's removal, which withheld something and stands;
- * removed by the removal a complaint's reversal of no action made; or
- * for a reason the case does not tell.
- */
-function notServed(decision: Decision | null, reversed: boolean): "withheld" | "removed" | "other" {
-  const outcome = outcomeOf(decision);
-  if (outcome === "removed" && decision?.withheld === true && !reversed) return "withheld";
-  if (outcome === "no_action" && reversed) return "removed";
-  return "other";
-}
-
 /** Whether a complaint reversed the case's decision. */
 export function reversedOf(view: CaseView): boolean {
   return view.complaints.some((complaint) => complaint.decision?.outcome === "reversed");
@@ -331,6 +361,7 @@ export function reversedOf(view: CaseView): boolean {
  * ended that.
  */
 export function decisionNotes(
+  t: (id: AdminMessageId) => string,
   decision: Decision,
   reversed: boolean,
   kind: Kind,
@@ -342,9 +373,12 @@ export function decisionNotes(
   if (!decision.withheld) {
     notes.push(["case.not_withheld", { kind, delist: decision.delist_media ? "yes" : "no" }]);
   } else {
-    notes.push([reversed ? "case.reversed" : "case.withheld", { kind }]);
+    const hidden = fieldValues(t, decision.withheld_fields ?? []);
+    notes.push([reversed ? "case.reversed" : "case.withheld", { kind, ...hidden }]);
     if (decision.delist_media) notes.push(["case.delist_media", { kind }]);
   }
+  const kept = decision.fields?.filter((field) => !decision.withheld_fields?.includes(field)) ?? [];
+  if (kept.length > 0) notes.push(["case.fields_kept", fieldValues(t, kept)]);
   if (decision.suspended_until != null) {
     const until = decision.suspended_until * 1000;
     notes.push([reversed ? "case.suspension_reversed" : "case.suspended", { kind, until }]);

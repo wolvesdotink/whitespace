@@ -84,6 +84,24 @@ test.each([
     `Eine Entscheidung von Mitglied ${A} hat das Konto hinter dem Inhalt des Falls ${R} gesperrt.`,
   ],
   [
+    "handle_remove",
+    A,
+    `A decision of member ${A} removed the handle in case ${R}, which hides the whole profile.`,
+    `Eine Entscheidung von Mitglied ${A} hat im Fall ${R} den Handle entfernt, was das ganze Profil verbirgt.`,
+  ],
+  [
+    "display_name_remove",
+    A,
+    `A decision of member ${A} removed the name on the profile in case ${R}.`,
+    `Eine Entscheidung von Mitglied ${A} hat im Fall ${R} den Namen im Profil entfernt.`,
+  ],
+  [
+    "bio_remove",
+    A,
+    `A decision of member ${A} removed the bio in case ${R}.`,
+    `Eine Entscheidung von Mitglied ${A} hat im Fall ${R} den Text über sich entfernt.`,
+  ],
+  [
     "complaint_decide",
     A,
     `Member ${A} decided a complaint about case ${R}.`,

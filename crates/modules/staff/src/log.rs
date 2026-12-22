@@ -4,7 +4,8 @@
 
 use sqlx::{PgConnection, PgPool};
 use ws_core::{
-    Permission, Problem, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
+    LookupFuture, Permission, Problem, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
+    StaffLogFuture,
 };
 use ws_crypto::ContentHasher;
 
@@ -33,6 +34,39 @@ impl StaffLog for Log {
             lock_as(conn, caller, entry.action.permission()).await?;
             write(conn, Some(caller.staff()), entry).await?;
             Ok::<_, Problem>(())
+        })
+    }
+
+    fn last_by_other<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        reader: StaffId,
+        entry: StaffLogEntry,
+        since: StaffAction,
+        within_secs: i64,
+    ) -> LookupFuture<'a, Option<(StaffId, i64)>> {
+        Box::pin(async move {
+            // The staff clock never goes back, so `at` grows with `seq`: the
+            // inner read walks back to the newest entry that is too old or
+            // `since`, and the outer one reads the entries after it alone.
+            let last: Option<([u8; 16], i64)> = sqlx::query_as(
+                "SELECT l.actor, l.at
+                 FROM staff.clock c, staff.log l JOIN staff.members m ON m.staff = l.actor
+                 WHERE l.seq > coalesce((SELECT o.seq FROM staff.log o WHERE o.at < c.value - $1
+                                            OR (o.action = $5 AND o.resource = $3)
+                                         ORDER BY o.seq DESC LIMIT 1), 0)
+                   AND l.action = $2 AND l.resource = $3 AND l.actor <> $4
+                   AND m.revoked_at IS NULL
+                 ORDER BY l.seq DESC LIMIT 1",
+            )
+            .bind(within_secs)
+            .bind(entry.action.as_str())
+            .bind(entry.resource.as_bytes())
+            .bind(&reader.as_bytes()[..])
+            .bind(since.as_str())
+            .fetch_optional(conn)
+            .await?;
+            Ok(last.map(|(actor, at)| (StaffId::from_bytes(actor), at)))
         })
     }
 }

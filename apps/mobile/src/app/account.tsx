@@ -1,17 +1,20 @@
 import type { MessageId } from "@whitespace/i18n";
 import { IconButton, Panel, PillButton, Text } from "@whitespace/ui";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback } from "react";
 import { useIntl } from "react-intl";
+import { Platform } from "react-native";
+import { ReadersPanel } from "../account/Readers";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
-import { isolate } from "../i18n/isolate";
+import { DEVICES_PATH } from "../devices/devices";
 import { LegalLinks } from "../legal/LegalLinks";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { ORGANISATIONS_PATH } from "../organisations/routes";
 import { PROJECTS_PATH } from "../projects/routes";
+import { PushControl } from "../push/PushControl";
 import type { SessionState } from "../session/controller";
 import { needsOnboarding, useSession } from "../session/SessionProvider";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -84,24 +87,8 @@ function SignedInDevice({
       void mark.check();
     }, [mark]),
   );
-  // Only a handle Whitespace shows lets the person sign in again, so each
-  // question reads the profile, and the action waits for the answer.
-  const [answer, setAnswer] = useState<Awaited<ReturnType<typeof state.api.readProfile>> | null>(
-    null,
-  );
-  // The answer to an earlier question must not stand under this one.
-  const reading = useRef(0);
-  const profile = answer?.ok === true ? answer.value : null;
-  const handle = (profile?.removed_by_case ?? null) === null ? profile?.handle : undefined;
-  const again: MessageId =
-    answer === null
-      ? "account.confirmReading"
-      : !answer.ok
-        ? "account.confirmUnread"
-        : handle === undefined
-          ? "account.confirmNoHandle"
-          : "account.confirm";
-  const asks: MessageId[] = state.phraseDue ? ["account.confirmDue"] : [];
+  const asks: MessageId[] = ["account.confirm"];
+  if (state.phraseDue) asks.push("account.confirmDue");
   if (atStake) asks.push("account.confirmUnsent");
   const { confirming, ask, cancel, trigger } = useConfirmation(asks.join());
   const running = state.busy;
@@ -112,10 +99,7 @@ function SignedInDevice({
       actions={
         confirming ? (
           <Confirm
-            question={[again, ...asks]
-              .map((id) => intl.formatMessage({ id }, { handle: isolate(`@${handle}`) }))
-              .join(" ")}
-            gate={{ field: null, ready: answer !== null }}
+            question={asks.map((id) => intl.formatMessage({ id })).join(" ")}
             confirmLabel={intl.formatMessage({ id: "account.signOut" })}
             cancelLabel={intl.formatMessage({ id: "common.cancel" })}
             onConfirm={() => {
@@ -137,17 +121,7 @@ function SignedInDevice({
                     ? "account.signingOut"
                     : "account.signOut",
             })}
-            onPress={() => {
-              setAnswer(null);
-              ask();
-              reading.current += 1;
-              const read = reading.current;
-              const show = (result: typeof answer) => {
-                if (read === reading.current) setAnswer(result);
-              };
-              const unread = () => show({ ok: false, problem: { kind: "unexpected" } });
-              state.api.readProfile().then(show, unread);
-            }}
+            onPress={ask}
             disabled={busy}
           />
         )
@@ -201,6 +175,21 @@ function SignedInDevice({
           />
         )}
       </Panel>
+      {!needsOnboarding(state) && (
+        <Panel gap="lg">
+          <Text variant="title" level={2}>
+            {intl.formatMessage({ id: "push.heading" })}
+          </Text>
+          {/* No phone takes a push yet, so there is nothing to say of it. */}
+          {Platform.OS === "web" && <PushControl push={storesFor(state.api).push} />}
+          <PillButton
+            label={intl.formatMessage({ id: "devices.title" })}
+            {...linkTo(DEVICES_PATH)}
+            disabled={busy}
+          />
+        </Panel>
+      )}
+      <ReadersPanel disabled={busy} />
       {!needsOnboarding(state) &&
         MEMBERSHIPS.map(({ title, what, link, path }) => (
           <Panel key={path} gap="lg">

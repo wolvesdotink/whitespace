@@ -1,4 +1,5 @@
 import { Text as NativeText, type TextProps as NativeTextProps } from "react-native";
+import { useSpokenAlert } from "../accessibility";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
 import type { TextVariant } from "../tokens/typography";
@@ -34,7 +35,8 @@ export type TextProps = Omit<
 /**
  * Text in a style from the type scale, in the foreground colour of the
  * surface it sits on. It always follows the system font size: the props that
- * would stop it from growing are not accepted.
+ * would stop it from growing are not accepted. With the role `alert` a
+ * screen reader reads it out when it appears.
  */
 export function Text({
   variant = "body",
@@ -47,6 +49,9 @@ export function Text({
   const theme = useTheme();
   const surface = useSurface();
   const type = theme.typeScale[variant];
+  useSpokenAlert(
+    props.role === "alert" && typeof props.children === "string" ? props.children : null,
+  );
   const color =
     tone === "inverse"
       ? surface.background

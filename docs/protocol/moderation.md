@@ -86,17 +86,20 @@ The answer, 201 for a new report and 200 when the hub took a report with this `r
 
 ## 2. The queue
 
-`GET /moderation/cases`, with the optional query `cursor`, the `next_cursor` of the page before. Open cases, 50 a page, those with an `illegal` report first, then oldest first:
+`GET /moderation/cases`, with the optional query `cursor`, the `next_cursor` of the page before or the `after_urgent` of any page. Open cases, 50 a page: first the urgent ones, those with a report in the category `child_sexual_abuse`, `violence_or_threat` or `self_harm`; within these and within the others, those with an `illegal` report first, then oldest first:
 
 ```json
 {"cases": [{"case_id": "9a3e...0c",
             "content": {"kind": "post", "author": "5f0c...21", "post_id": "01a4...9e"},
             "started_by": "report",
-            "opened_at": 1767225600, "report_count": 2, "illegal": true}],
- "next_cursor": null}
+            "opened_at": 1767225600, "report_count": 2,
+            "categories": ["violence_or_threat", "hate"], "illegal": true}],
+ "open_count": 1, "urgent_count": 1, "after_urgent": "0100...ff", "next_cursor": null}
 ```
 
-A case of a comment names the comment's writer as `author`, the post it stands under as `post_id`, and the comment as `comment_id`, which a case of a post does not have: `{"kind": "comment", "author": "6a1d...0f", "post_id": "01a4...9e", "comment_id": "01d6...0c"}`. The case does not copy the comment; staff read it at `GET /moderation/cases/{case_id}/comment` (section 3.1). A case of a story and one of a profile name theirs as sections 3.2 and 3.3 show.
+`categories` names each category of the case's reports once, the urgent ones first; it is empty for an appeal. A client says that they are what reporters chose, not a finding. `open_count` and `urgent_count` count the whole queue, not the page. `after_urgent` is the cursor of the first page after the urgent cases, null while there are none.
+
+A case of a comment names the comment's writer as `author`, the post it stands under as `post_id`, and the comment as `comment_id`, which a case of a post does not have: `{"kind": "comment", "author": "6a1d...0f", "post_id": "01a4...9e", "comment_id": "01d6...0c"}`. The case does not copy the comment; staff read it at `GET /moderation/cases/{case_id}/comment` (section 3.1), and a post at `GET /moderation/cases/{case_id}/post` (section 3.4). A case of a story and one of a profile name theirs as sections 3.2 and 3.3 show.
 
 `author` is null once the hub deleted that account: the case stays, here and in section 3, and names nobody. A client shows that the account was deleted.
 
@@ -114,8 +117,11 @@ A case of a comment names the comment's writer as `author`, the post it stands u
               "ground": "illegal", "explanation": "Calls for violence against a group.",
               "contact": {"name": "A. Reporter", "email": "reporter@example.org"},
               "without_account": false}],
- "decision": null, "complaints": []}
+ "decision": null, "complaints": [],
+ "read_by_other": {"staff": "77b0...4d", "read_at": 1767225900}}
 ```
+
+`read_by_other` names the other member of staff who read the case or its content last and when, if in the last 30 minutes and, for a closed case, since its decision; otherwise null. A member revoked since is left out. It locks nothing.
 
 `state` is `open` or `closed`. A closed case holds its `decision`, as section 4 answers it; an open one null. `complaints` lists the complaints against the decision (section 8), in the order received, each as `{"complaint_id": "c41e...07", "party": "author", "received_at": 1767312000, "explanation": "...", "decision": null}`: `party` is `author` or `reporter`, `explanation` the complainant's plain text, which a client shows as text, and `decision` null while the complaint is open, then its decision as section 8.4 answers it, whose `removal_case_id` names the case of a removal the reversal made. The queue (section 2) does not list a closed case, also with a complaint: a moderator finds an open complaint in the list of section 8.3.
 
@@ -160,13 +166,31 @@ A case of a profile names its account: `{"kind": "profile", "author": "6a1d...0f
 ```json
 {"account": "6a1d...0f", "state": "shown",
  "reported": {"handle": "quill.fern", "display_name": "Quill Fern", "bio": "The reported words"},
- "now": {"handle": "quill.fern", "display_name": "Quill Fern", "bio": null}}
+ "now": {"handle": "quill.fern", "display_name": "Quill Fern", "bio": null},
+ "withheld_fields": ["display_name"]}
 ```
 
-- `state` is `shown`, to everyone, with the words in `now`; `withheld`, by a removal, so that its owner alone reads `now`; or `gone`, deleted by its owner or with the account, and `now` is then null.
-- `reported` holds the words the profile had when the case opened. The case and its decision are about these. A client MUST show them as the reported words, and MUST say so when `now` differs, since a removal then withholds nothing (section 4). `reported` is null once the hub deleted the account: the words go with it.
+- `state` is `shown`, to everyone, with the words in `now` but for the withheld fields; `withheld`, by a removal of the handle, so that its owner alone reads `now`; or `gone`, deleted by its owner or with the account, and `now` is then null.
+- `reported` holds the words the profile had when the case opened. The case and its decision are about these. A client MUST show them as the reported words, and MUST say so when `now` differs in a field that is not withheld, since a removal then withholds nothing of that field (section 4). `reported` is null once the hub deleted the account: the words go with it.
+- `withheld_fields` names the fields of `now` that a removal withholds, in the order `handle`, `display_name`, `bio`.
 
 `malformed`, `case_not_found`, the staff refusals and the entry `case_read` are those of section 3; a case of anything else answers `profile_not_found` (404).
+
+### 3.4 The post a case is about
+
+`GET /moderation/cases/{case_id}/post`, for a case of a post, gives staff with `moderate` the post as the hub holds it now:
+
+```json
+{"author": "5f0c...21", "state": "withheld", "post": "d3NzcAFA...", "record": "d3NzcAFB...",
+ "manifest": null, "delisted": [],
+ "directory": {"key_standings": ["d3NzcAFC..."], "hub_key_certificates": ["d3NzcAFD..."]}}
+```
+
+- `state` is `published`, no removal withholds it; `withheld`, by a removal; `withheld_deleted`, by a removal, and its author deleted it since, so that a reversal of the removal deletes it (section 8.4); or `gone`, deleted by its author while no removal withheld it, or with their account. Of a post that is gone the answer holds nothing: `post`, `record` and `manifest` are null and the lists empty. `published` does not say that `GET /posts/{post_id}` serves the post, which also depends on its account and its keys.
+- `post`, `record`, `manifest`, `delisted` and `directory` are what `GET /posts/{post_id}` serves as `post`, `publication`, `manifest`, `delisted` and `directory`. The hub does not vouch for the post: a client verifies it by section 11 of [posts](posts.md), as the post and the author the case names, and MUST show nothing of one that fails.
+- The hub holds no image. A client MUST NOT fetch an object that `delisted` names, and MUST say so when a provider no longer serves one.
+
+`malformed`, `case_not_found`, the staff refusals, `hub_key_unusable`, `busy` and the entry `case_read` are those of section 3.1; a case of anything else, also one of a comment under a post, answers `post_not_found` (404).
 
 ## 4. Deciding a case
 
@@ -178,6 +202,7 @@ A case of a profile names its account: `{"kind": "profile", "author": "6a1d...0f
 ```
 
 - `outcome` is `no_action` or `removed` for a report case, the content is no longer shown; `appeal_upheld` or `appeal_rejected` for an appeal case (see section 4.1). An appeal case takes only appeal outcomes and a report case only report outcomes; the wrong family is refused with `invalid_decision`.
+- `fields` is sent with `removed` on a case of a profile only, and is then required: one or more of `handle`, `display_name` and `bio`, what in the profile is at fault. `bio` is refused when the profile of the case has none.
 - `ground` is sent with `removed` only, and is then required: `illegal` or `guideline`.
 - `law` is sent with the ground `illegal` only, and is then required: the law the content breaks, 1 to 200 characters on one line, not only white space, with no control character and no line or paragraph separator.
 - `rule` is sent with the ground `guideline` only, and is then required: the guideline rule the content breaks, one of the categories of section 1.
@@ -196,7 +221,7 @@ The answer, 201 for a new decision and 200 when the same moderator sent this sam
  "staff": "7d21...e4", "decided_at": 1767229200}
 ```
 
-The hub adds what it knows without being told: `withheld`, whether the decision withheld the content, true for a removal of a post or a comment the hub still held and false for no action and for a removal of content its author deleted, or the hub deleted with its account or its post, before the decision; `started_by`, what started the case, `report` or `appeal`; `automated`, false, since a person decides; `reach`, `platform`, the decision holds everywhere; `ends_at`, null, the removal has no end; `suspended_until`, only in a decision that suspends, its `suspend_until`; `staff`, the deciding moderator's staff id; `decided_at`, when the hub recorded it. The decision closes the case, which leaves the queue. A new report of the same content opens a new case. A removed post is no longer served from the answer on: the decision withholds it as it is recorded, a report of it is refused with `post_not_found`, and its author's deletion changes nothing. A decision with `delist_media` delists the post's media from the answer on, and the hub's provider stops serving the bytes shortly after (section 5). A removal with `withheld` false still decides the case, and withholds and delists nothing.
+The hub adds what it knows without being told: `withheld`, whether the decision withheld the content, true for a removal of a post or a comment the hub still held and false for no action and for a removal of content its author deleted, or the hub deleted with its account or its post, before the decision; `fields` and `withheld_fields`, only in a removal of a profile, the fields the moderator named and those of them the decision withheld, the latter absent when there is none; `started_by`, what started the case, `report` or `appeal`; `automated`, false, since a person decides; `reach`, `platform`, the decision holds everywhere; `ends_at`, null, the removal has no end; `suspended_until`, only in a decision that suspends, its `suspend_until`; `staff`, the deciding moderator's staff id; `decided_at`, when the hub recorded it. The decision closes the case, which leaves the queue. A new report of the same content opens a new case. A removed post is no longer served from the answer on: the decision withholds it as it is recorded, a report of it is refused with `post_not_found`, and its author's deletion changes nothing. A decision with `delist_media` delists the post's media from the answer on, and the hub's provider stops serving the bytes shortly after (section 5). A removal with `withheld` false still decides the case, and withholds and delists nothing.
 
 A decision with `suspend_until` suspends the author from the answer on. The hub refuses their signed requests that publish, comment, like, follow, upload or start a conversation, and those that change their profile, organisations or projects, with 403 `account_suspended`, whose member `until` is the end in seconds since the Unix epoch. They still read, delete what they published, choose who may read it, report, block, write in the conversations they are in, complain, manage their devices, export and delete the account. The same 403 refuses a commit that brings another account into a conversation, the fetch of another account's key packages, and, in an organisation or a project, the removal of another member and of an invitation that neither names them nor came from them. What they published stays. The suspension ends by itself when the hub clock reaches `until`, or at once when their complaint reverses the decision (section 8.4). It needs a warning: an earlier removal of the author's content on the ground `illegal` that withheld it, stands, and was decided at or before the opening of this case. A decision suspends also when it withholds nothing because the author deleted the content first.
 
@@ -204,22 +229,28 @@ A removed comment is served to nobody but its writer, and to staff through its c
 
 A removed story is served to nobody but staff through its case (section 3.2), from the answer on, and a report of it is refused with `story_not_found`. A removal of a story that had ended decides the case with `withheld` false.
 
-A removed profile is shown to nobody but its owner, and to staff through its case (section 3.3), from the answer on: the lookups by handle and by account and the search answer as if the account had none, and a report of it is refused with `profile_not_found`. The account, its posts and its comments stay. The owner reads the profile, with the case id as `removed_by_case`, at `GET /profiles/me`, and shows a profile again by saving one with another handle, at once and without asking anybody. The removed handle stays taken: a save with it by its owner is refused with `handle_removed` (409), and by anybody else as a handle its owner gave up (`handle_held`), so that the answer does not tell a stranger of the decision. A removal withholds the profile only while it still has the words of the case. One whose owner changed any of them before the decision stays shown, and the decision says `withheld` false; a moderator who holds the new words to be wrong too needs a report of them.
+A removal of a profile withholds each field in `fields` that still says what the case says, and `withheld_fields` names them. From the answer on such a value is shown to nobody but its owner, and to staff through the case (section 3.3):
+
+- A removed `handle` hides the whole profile: the lookups by handle and by account and the search answer as if the account had none, and a report of it is refused with `profile_not_found`. The handle stays taken; anybody else who saves it is refused as for a handle its owner gave up (`handle_held`), so that the answer does not tell a stranger of the decision.
+- A removed `display_name` is answered as the handle, and the search does not find the profile by it.
+- A removed `bio` is answered as null.
+
+The account, its posts and its comments stay. The owner reads the values at `GET /profiles/me`, which names each removed one with its case in `removed_fields`, `[{"field": "bio", "case_id": "9f3c...21"}]`, and can save another at once and without asking anybody, unless their account is suspended. A save that names the removed value again is refused with `handle_removed` or `value_removed` (409); a member the save leaves out keeps its value and is never refused. The hub compares the stored values exactly, so the same words with changed case or an added full stop are another value. A field its owner changed before the decision stays shown. When every field in `fields` was changed, the decision says `withheld` false and has no `withheld_fields`; a moderator who holds the new words to be wrong too needs a report of them.
 
 | Code | Status | When |
 |---|---|---|
 | `malformed` | 400 | The case id does not parse, or the body is not JSON of this shape, has another member, or names an unknown outcome, ground or rule |
 | `case_not_found` | 404 | No case has this id |
 | `case_closed` | 409 | A moderator decided this case before, and this is not the same decision of the same moderator; a decision that differs only in `delist_media` or `suspend_until` is another decision |
-| `cannot_publish` | 409 | An `appeal_upheld` decision on a comment that can no longer be published: the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post. The case stays open so the moderator can reject the appeal |
+| `cannot_publish` | 409 | An `appeal_upheld` decision on a comment that can no longer be published: the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there because of a block, or comments are closed for the post. The answer does not name a block. The case stays open so the moderator can reject the appeal |
 | `no_prior_warning` | 409 | `suspend_until` for an author without the warning described above. The case stays open, so the moderator can remove the content without a suspension |
-| `invalid_decision` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/ground`, `/law`, `/rule`, `/suspend_until`, also when the author's account is gone, or `/delist_media`, which a case of a comment or a profile refuses as true whatever its state. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report case's outcomes, and the reverse |
+| `invalid_decision` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/fields`, `/ground`, `/law`, `/rule`, `/suspend_until`, also when the author's account is gone, or `/delist_media`, which a case of a comment or a profile refuses as true whatever its state. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report case's outcomes, and the reverse |
 
-Each decision writes an entry `case_decide` to the staff log, and one with `delist_media` that withheld the post an entry `media_delist`, and one with `suspend_until` an entry `account_suspend`, all naming the case; a repeated decision writes none. The route also answers the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the decision's entry was written, and the decision is then not recorded.
+Each decision writes an entry `case_decide` to the staff log, and one with `delist_media` that withheld the post an entry `media_delist`, one with `suspend_until` an entry `account_suspend`, and one that withheld fields of a profile an entry `handle_remove`, `display_name_remove` or `bio_remove` for each, all naming the case; a repeated decision writes none. The route also answers the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the decision's entry was written, and the decision is then not recorded.
 
 ### 4.1 Deciding an appeal
 
-An appeal case takes `appeal_upheld` or `appeal_rejected`, with an `explanation` for the writer and no other member. `appeal_upheld` publishes the comment now, by the same step as the review's pass: the comment gets its position and publication time, and the writer's view no longer shows an appeal. If the comment can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post), the decision is refused with 409 `cannot_publish` and the case stays open so the moderator can reject it. `appeal_rejected` leaves the comment as it is and sets the writer's appeal to `rejected`. One appeal per comment, ever: a writer who rephrases sends a new comment with a new id, and that one can be appealed once. The decision's statement has `complaint: {"state": "not_available"}`: the appeal was the complaint against the reviewer's verdict, and the platform does not take another. No complaint against an appeal's decision (`POST /moderation/complaints` refuses the case with `decision_not_found`).
+An appeal case takes `appeal_upheld` or `appeal_rejected`, with an `explanation` for the writer and no other member. `appeal_upheld` publishes the comment now, by the same step as the review's pass: the comment gets its position and publication time, and the writer's view no longer shows an appeal. If the comment can no longer be published (the post or an account is gone, the comment was deleted or replaced, a block stands between the writer and the post's author, or comments are closed for the post), the decision is refused with 409 `cannot_publish` and the case stays open so the moderator can reject it. `appeal_rejected` leaves the comment as it is and sets the writer's appeal to `rejected`. One appeal per comment, ever: a writer who rephrases sends a new comment with a new id, and that one can be appealed once. The decision's statement has `complaint: {"state": "not_available"}`: the appeal was the complaint against the reviewer's verdict, and the platform does not take another. No complaint against an appeal's decision (`POST /moderation/complaints` refuses the case with `decision_not_found`).
 
 ## 5. Delisting a removed post's media
 
@@ -233,7 +264,7 @@ No answer lists the content ids the hub delisted, apart from those of the manife
 
 ## 6. The statements of reasons about one's own content
 
-`GET /moderation/statements`, signed by an account, with the optional query `cursor`, the `next_cursor` of the page before. The statement of reasons (article 17 of the Digital Services Act) of each decision that restricts content the signer wrote: a removal that withheld a post, a comment, a story or a profile (section 4, `withheld` true) or suspended the signer, and an appeal decision on a comment of theirs (section 4.1). A removal of a story that had ended withheld nothing and has none, unless it suspended its author. Newest first, 50 a page. The route names no account and answers only about the signer. The author reads the post itself, with its `case_id`, at `GET /posts/withheld/{post_id}` of the posts module, and the writer of a comment the comment at `GET /comments/withheld/{comment_id}` of the comments module. For a post the hub also puts a notification of kind `post_removed` with the `case_id` into the author's notifications, which the author's device reads at `GET /notifications/mine` (`crates/modules/notifications/README.md`). For a comment it puts one of kind `comment_removed` with the `case_id` into the writer's notifications.
+`GET /moderation/statements`, signed by an account, with the optional query `cursor`, the `next_cursor` of the page before. The statement of reasons (article 17 of the Digital Services Act) of each decision that restricts content the signer wrote: a removal that withheld a post, a comment, a story or a profile (section 4, `withheld` true) or suspended the signer, and an appeal decision on a comment of theirs (section 4.1). A removal from the signer's profile has one also when it withheld nothing. A removal of a story that had ended withheld nothing and has none, unless it suspended its author. Newest first, 50 a page. The route names no account and answers only about the signer. The author reads the post itself, with its `case_id`, at `GET /posts/withheld/{post_id}` of the posts module, and the writer of a comment the comment at `GET /comments/withheld/{comment_id}` of the comments module. For a post the hub also puts a notification of kind `post_removed` with the `case_id` into the author's notifications, which the author's device reads at `GET /notifications/mine` (`crates/modules/notifications/README.md`). For a comment it puts one of kind `comment_removed` with the `case_id` into the writer's notifications.
 
 ```json
 {"statements": [{"case_id": "9a3e...0c",
@@ -251,7 +282,7 @@ The statements about comments are listed apart, in `comment_statements`, each wi
 
 The statements about stories are listed apart for the same reason, in `story_statements`, each with a `content` that names the story: `{"kind": "story", "author": "6a1d...0f", "story_id": "01b3...7d"}`. They count in the same 50. No route gives the author a withheld story but their account export. For each the hub puts a notification of kind `story_removed` with the `case_id` into the author's notifications.
 
-The statements about the signer's profile are listed apart too, in `profile_statements`, each with the `content` `{"kind": "profile", "author": "6a1d...0f"}` and one member more, `profile`, the words the decision removed: `{"handle": "quill.fern", "display_name": "Quill Fern", "bio": "The reported words"}`. The profile may say something else by the time its owner reads the statement, so a client MUST show these words as the removed ones. They count in the same 50. For each the hub puts a notification of kind `profile_removed` with the `case_id` into the owner's notifications.
+The statements about the signer's profile are listed apart too, in `profile_statements`, each with the `content` `{"kind": "profile", "author": "6a1d...0f"}` and two members more: `profile`, the words the case is about, `{"handle": "quill.fern", "display_name": "Quill Fern", "bio": "The reported words"}`, and `withheld_fields`, those of the three the decision removed, absent when it removed none because the profile said something else by then. The profile may say something else by the time its owner reads the statement, so a client MUST show the words of `profile` in the fields of `withheld_fields` as the removed ones, and without that member MUST say that nothing was removed. They count in the same 50. For each that removed something the hub puts a notification of kind `profile_removed` with the `case_id` into the owner's notifications.
 
 A statement of a decision that suspended the signer has one member more, `suspended_until`, the end in seconds since the Unix epoch. For each the hub puts a notification of kind `account_suspended` with the `case_id` into the signer's notifications. A client that shows such a statement MUST say that the account is suspended until then, or, once `reversed_at` is not null, that it was.
 
@@ -272,7 +303,7 @@ Which member answers which letter of article 17(3):
 
 Letter (f) has no member for out-of-court settlement and the courts, which are the same for every decision. A client MUST show beside each statement that the author can turn to a certified out-of-court dispute settlement body (article 21) and to the courts. The hub sends nothing for these; the app shows them beside each statement. The internal path is `complaint` (section 8). No case needs the notifier's identity yet: a decision on the report of an authority, where the law could ask for it, is not built. A removal recorded before the hub stored `withheld` counts as one that withheld. If its post was deleted before the hub acted on it, the author still gets a statement, although nothing of theirs was restricted; that can only happen on a hub with decisions from before that version.
 
-A statement never holds anything of the reports: not their number, text, category or time, a reporter's account, name or email address. It never names the moderator. A decision of no action is not listed, since it restricted nothing and would tell the author that someone reported them; nor is a removal with `withheld` false that did not suspend them, which restricted nothing the author had not removed. Reading writes nothing, and no staff log entry.
+A statement never holds anything of the reports: not their number, text, category or time, a reporter's account, name or email address. It never names the moderator. A decision of no action is not listed, since it restricted nothing and would tell the author that someone reported them; nor is a removal with `withheld` false that did not suspend them, which restricted nothing the author had not removed, unless it is a removal from their profile. Reading writes nothing, and no staff log entry.
 
 `invalid_cursor` (400) refuses a cursor that does not parse, `malformed` (400) more than one. A request signed by a key of a deleted account is refused as section 10 of [the identity protocol](identity.md) says, so an account deletion ends the reading.
 
@@ -338,7 +369,7 @@ An account has one complaint per decision and party. Lodging writes no staff log
 | Code | Status | When |
 |---|---|---|
 | `malformed` | 400 | The body is not JSON of this shape, has another member, names both or neither of `case_id` and `report_id`, or the id does not parse |
-| `decision_not_found` | 404 | The signer may not complain about a decision by this id: no case or report has it, the report's case is not decided, the case's decision withheld no post, comment, story or profile of the signer and did not suspend them, or the report is another account's. All get this same answer |
+| `decision_not_found` | 404 | The signer may not complain about a decision by this id: no case or report has it, the report's case is not decided, the case's decision withheld no post, comment or story of the signer, was no removal from their profile and did not suspend them, or the report is another account's. All get this same answer |
 | `account_deleted` | 410 | The hub deleted the signer's account |
 | `invalid_complaint` | 422 | The explanation breaks its rule; `pointer` is `/explanation` |
 
@@ -404,7 +435,7 @@ A reversal of the writer's complaint against the removal of a comment serves the
 
 A reversal of the author's complaint against the removal of a story serves the story again until its end, and no longer. After the end it corrects the record only.
 
-A reversal of the owner's complaint against the removal of a profile shows the profile again from the answer on while it still has the removed handle. When the owner saved another handle meanwhile, the new words stay, and the removed handle is held for its owner for 30 days, as a handle they gave up themselves. A reversal of a reporter's complaint against no action removes the profile only while it has the words of the contested case, as a decision of section 4 does.
+A reversal of the owner's complaint against a removal from their profile shows each removed value again from the answer on while the profile still has it and no other case's removal of it stands. A value the owner replaced meanwhile stays replaced, and a removed handle the profile no longer has is held for its owner for 30 days, as a handle they gave up themselves. A reversal of a reporter's complaint against no action needs `fields` in its `removal` and withholds them as a decision of section 4 does. For a profile, `reversal_not_built` below stands only for another case's removal that withheld one of the same fields.
 
 A reversal of a reporter's complaint against no action removes the post from the answer on, as a decision of section 4 with the outcome `removed` and the members of `removal`: the post is withheld, a removal with `delist_media` delists its media (section 5), the author reads the removal's statement of reasons (section 6) and can complain about it by its `case_id`. The removal decides the post's open case, if one exists, or a new case closed at once; `removal_case_id` names it. The moderator may not have read the open case's reports, which can name another category or ground, and its reporters then read the removal on their reports with the ground the moderator chose; the admin app SHOULD say so before the moderator confirms. It writes `case_decide`, and `media_delist` for a delisting, before `complaint_decide`, naming the removal's case. A removal of a post that was gone withholds nothing and answers as `withheld` false in that case's decision. While another case's removal of the post stands, the hub records no removal and refuses with `reversal_not_built`: the post is withheld meanwhile, and once that removal is reversed the moderator can reverse the complaint with a removal that withholds the post and gives the author a statement. Every reporter of the contested case reads `replaced_by` (section 7). On a case of a comment the reversal removes the comment in the same way, with these rules: the removal withholds the comment, its writer reads the statement, and `delist_media` true in the removal is refused with `invalid_decision` at `/removal/delist_media`, since a comment has no media. A later reversal of another complaint against the same decision makes no removal and names none; once the author's complaint reversed that removal, a later reversal is refused with `reversal_not_built`, since the moderator who decided the author's complaint found the removal wrong and a second removal on the same decision is not built. The same outcome, reasons and removal sent again by the same moderator answer the first decision and remove nothing twice.
 
@@ -413,7 +444,7 @@ A reversal of a reporter's complaint against no action removes the post from the
 | `malformed` | 400 | The complaint id does not parse, or the body is not JSON of this shape, has another member, or names an unknown outcome |
 | `complaint_not_found` | 404 | No complaint has this id |
 | `complaint_decided` | 409 | A moderator decided this complaint before, and this is not the same decision of the same moderator |
-| `invalid_decision` | 422 | A member breaks a rule; `pointer` names it: `/reasons`; a member of the removal by the rules of section 4, such as `/removal/law`, or `/removal/delist_media` on a case of a comment or a profile; or `/removal` when it is missing on the first reversal of a reporter's complaint against no action, or sent with anything else, a later reversal of the same decision included |
+| `invalid_decision` | 422 | A member breaks a rule; `pointer` names it: `/reasons`; a member of the removal by the rules of section 4, such as `/removal/law` or `/removal/fields`, or `/removal/delist_media` on a case of a comment or a profile; or `/removal` when it is missing on the first reversal of a reporter's complaint against no action, or sent with anything else, a later reversal of the same decision included |
 | `reversal_not_built` | 422 | `reversed` on a reporter's complaint against a removal, of a post or a comment: reversing it changes the ground of a removal, which this version does not build. `reversed` on a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed. Nothing changes and the complaint stays open |
 | `busy` | 503 | The open case of the post or the comment changed on every attempt the hub made. Nothing changes; ask again after `Retry-After` |
 

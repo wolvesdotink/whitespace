@@ -127,7 +127,7 @@ it("shows what became of the report of a code, however it is typed, and says whe
   const field = screen.getByLabelText(en["openReport.code"]);
   await fireEvent.changeText(field, " 0123 4567-89AB CDEF 0123456789abcdef");
   await press(en["openReport.codeSend"]);
-  expect(await screen.findByText(/^Whitespace removed the profile on/)).toBeOnTheScreen();
+  expect(await screen.findByText(/decided to remove something from the profile/)).toBeOnTheScreen();
   expect(screen.getByText(en["statements.complaintByContact"])).toBeOnTheScreen();
   expect(screen.getByRole("link", { name: en["legal.contact"] })).toBeOnTheScreen();
   expect(screen.queryByText(/^Reported profile/)).toBeNull();
@@ -135,5 +135,5 @@ it("shows what became of the report of a code, however it is typed, and says whe
   await fireEvent.changeText(field, "f".repeat(32));
   await press(en["openReport.codeSend"]);
   expect(await screen.findByText(en["openReport.codeNothing"])).toBeOnTheScreen();
-  expect(screen.queryByText(/^Whitespace removed the profile on/)).toBeNull();
+  expect(screen.queryByText(/decided to remove something from the profile/)).toBeNull();
 });
