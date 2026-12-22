@@ -1865,18 +1865,16 @@ export interface paths {
         };
         get?: never;
         /**
-         * Publish a text story.
+         * Publish a story.
          * @description The body carries the story envelope the creator's device key signed.
          *     The request must be signed by a device key of the story's account, and
-         *     binds the story id in its path. The hub refuses an image story first,
-         *     from the story's unverified payload: it does not publish image stories
-         *     yet. Then it runs section 10 of docs/protocol/stories.md for a text
-         *     story, with its own clock as now and as the publication time P: the
-         *     story's signer, signature and account, `not_yet_valid` and `expired`
-         *     for a created at outside 300 seconds of the hub clock, then the publish
-         *     rule of the text. Then it signs the publication record with P and
-         *     stores it with the story. The story is served until P plus 86400
-         *     seconds.
+         *     binds the story id in its path. For a text story, the hub checks the
+         *     publish rule of the text. For an image story, the manifest must
+         *     already be published (`PUT /media/manifests/{id}`), must have an
+         *     expiry time, must be as fresh as the story, and its original must
+         *     match 9:16 with no other original in the manifest. Then the hub signs
+         *     the publication record with P and stores it with the story. The story
+         *     is served until P plus 86400 seconds.
          *
          *     A retry of a live story gets the record of its first publication, a
          *     retry of an ended one `expired`. A deleted story id is never published
@@ -4022,8 +4020,28 @@ export interface components {
              */
             story_id: string;
         };
-        /** @description One live story as a viewer verifies it, exactly as the hub stores it. */
+        /**
+         * @description One live story as a viewer verifies it, exactly as the hub stores it.
+         *     For an image story the answer includes the manifest envelope, the
+         *     display hints of the original and the delisted objects, as the reads
+         *     of posts do for a post with images.
+         */
         StoryView: {
+            /**
+             * @description The content ids, 66 lowercase hex digits each, of the manifest's
+             *     objects the hub delisted. Empty for a text story.
+             */
+            delisted: string[];
+            /**
+             * @description The display hints of the original, as for posts (section 10.4 of
+             *     docs/protocol/posts.md). Empty for a text story.
+             */
+            display_hints: components["schemas"]["DisplayHints"][];
+            /**
+             * @description The media manifest envelope the story names, in base64url without
+             *     padding, or null for a text story.
+             */
+            manifest?: string | null;
             /** @description The publication record, in base64url without padding. */
             publication: string;
             /** @description The story envelope, in base64url without padding. */
@@ -9642,7 +9660,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `image_story_not_supported`: the story shows an image; this hub publishes text stories only. `unsupported_block`: the story's block is one this version cannot show. `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: created at is 300 seconds or more before the hub clock, or the story of a retry has ended. `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: the text breaks the publish rule. `too_long`: the text has more than 5000 grapheme clusters. */
+            /** @description `unsupported_block`: the story's block is one this version cannot show. `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: created at is 300 seconds or more before the hub clock, the manifest is too old, or the story of a retry has ended. `lasting_manifest`: the manifest has no expiry time. `aspect_mismatch`: the original's pixel size does not match 9:16. `unused_media`: the manifest lists an original the story does not show. `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: the text or alt text breaks the publish rule. `too_long`: the text or alt text exceeds its limit. */
             422: {
                 headers: {
                     [name: string]: unknown;
