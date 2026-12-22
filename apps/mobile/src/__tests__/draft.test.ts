@@ -11,48 +11,15 @@ import { endStores, storesFor } from "../state/accountStores";
 import {
   AUTO_RETRIES,
   backoff,
-  type DraftClock,
   type DraftEvents,
   DraftStore,
   MAX_PHOTOS,
   unfinished,
 } from "../state/draft";
+import { flush, manualClock } from "../testing/manualClock";
 import { type AbandonStep, memoryApi, OWN, type PublishStep } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
 import { CORE_PROGRESS } from "../testing/publish";
-
-/** A clock the test moves by hand, with the timers the store set. */
-function manualClock() {
-  let now = 1_800_000_000_000;
-  let timers: { at: number; run: () => void }[] = [];
-  const clock: DraftClock = {
-    now: () => now,
-    after: (ms, run) => {
-      const timer = { at: now + ms, run };
-      timers.push(timer);
-      return () => {
-        timers = timers.filter((other) => other !== timer);
-      };
-    },
-  };
-  return {
-    clock,
-    /** The waits of the timers that are set, from now, in milliseconds. */
-    pending: () => timers.map((timer) => timer.at - now),
-    /** Moves the clock by `ms` and runs each timer that falls due. */
-    async advance(ms: number) {
-      now += ms;
-      const due = timers.filter((timer) => timer.at <= now);
-      timers = timers.filter((timer) => timer.at > now);
-      for (const timer of due) timer.run();
-      await flush();
-    },
-  };
-}
-
-const flush = async () => {
-  for (let i = 0; i < 20; i += 1) await Promise.resolve();
-};
 
 function setup({ photos = false } = {}) {
   const kit = memoryPhotos();
