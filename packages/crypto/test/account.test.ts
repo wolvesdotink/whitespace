@@ -746,10 +746,11 @@ describe("forgetting the root key", () => {
         expect(expected).toEqual(await inner.get("account"));
         asked.push((await readAccountRecord(inner))?.rootKey);
         if (crash) throw new Error("the app ended");
+        return true;
       },
     };
     const { record } = acknowledged(
-      await createAccount(crypto, options(store, fakeHub(["ack"]).fetch)),
+      await createAccount(crypto, options(inner, fakeHub(["ack"]).fetch)),
     );
     await readAccountRecord(store);
     expect(asked).toEqual([]);
@@ -757,6 +758,30 @@ describe("forgetting the root key", () => {
     crash = false;
     expect(await readAccountRecord(store)).toMatchObject({ rootKey: "phrase_only" });
     expect(asked).toEqual(["phrase_only", "phrase_only"]);
+  });
+
+  test("has the store forget again after another write, and before a new account", async () => {
+    let due = true;
+    let created: AccountRecord | undefined;
+    class Store extends MemorySecretStore {
+      async forgetRootKey(expected: Uint8Array | null): Promise<boolean> {
+        // Another call finalizes the record between the read and this one.
+
+        if (created) await finalizeAccount(crypto, this, f.hubRootKey, { ...created, revision: 3 });
+        const same =
+          hexOf((await this.get("account")) ?? f.account) === hexOf(expected ?? f.account);
+        if (same) due = false;
+        return same;
+      }
+    }
+    const store = new Store();
+    const { record } = acknowledged(
+      await createAccount(crypto, options(store, fakeHub(["ack"]).fetch)),
+    );
+    expect(due).toBe(false);
+    [created, due] = [record, true];
+    expect(await forgetRootKey(crypto, store, record)).toMatchObject({ rootKey: "phrase_only" });
+    expect(due).toBe(false);
   });
 
   test("does nothing to a creation the hub has not acknowledged", async () => {

@@ -73,6 +73,18 @@ export function hubImageTypes(): Array<number> {
     }
 
 /**
+ * Drops the storage keys. Until [`unlock`] nothing is sealed or opened, so
+ * while the platform replaces a key nothing is sealed under the old one.
+ */
+export function lock(): void {uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_native_fn_func_lock(
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+
+/**
  * Loads a root key from what [`seal_root_key`] returned.
  */
 export function openRootKey(sealed: Uint8Array): RootKeyLike /*throws*/ {
@@ -536,6 +548,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_native_checksum_func_hub_image_types() !== 26818) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_hub_image_types");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_func_lock() !== 19629) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_lock");
     }
     if (nativeModule().uniffi_ws_native_checksum_func_open_root_key() !== 15941) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_open_root_key");

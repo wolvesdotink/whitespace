@@ -418,8 +418,9 @@ async function findAccount(
 
 async function checkSlotFree(store: SecretStore): Promise<void> {
   const existing = await store.get("account");
-  if (existing === null) return;
-  existing.fill(0);
+  // No new root key is sealed under a key that is due to end.
+  if (existing === null && (await store.forgetRootKey?.(null)) !== false) return;
+  existing?.fill(0);
   throw new StoreOccupiedError();
 }
 
@@ -548,17 +549,21 @@ export async function resumeAccount(
  * If no root key is in the slot, it also has the store make old copies of
  * one unreadable. A start reads the record first, so this catches up on a
  * run that ended after the record lost its root key and before the store
- * followed.
+ * followed. It reads again if another write came between the two, and throws
+ * `AccountRecordChangedError` if that never ends.
  */
 export async function readAccountRecord(store: SecretStore): Promise<AccountRecord | null> {
-  const bytes = await store.get("account");
-  try {
-    const record = bytes === null ? null : parseRecord(bytes).info;
-    if (record?.rootKey !== "held") await store.forgetRootKey?.(bytes);
-    return record;
-  } finally {
-    bytes?.fill(0);
+  for (let round = 0; round < maxWriteRounds; round++) {
+    const bytes = await store.get("account");
+    try {
+      const record = bytes === null ? null : parseRecord(bytes).info;
+      if (record?.rootKey === "held") return record;
+      if ((await store.forgetRootKey?.(bytes)) !== false) return record;
+    } finally {
+      bytes?.fill(0);
+    }
   }
+  throw new AccountRecordChangedError();
 }
 
 /**
@@ -698,7 +703,7 @@ export async function forgetRootKey(
   });
   // The record is first: the other way round, a crash between the two would
   // leave a record whose root key no longer opens.
-  await readAccountRecord(store);
+  if (store.forgetRootKey !== undefined) await readAccountRecord(store);
   return forgotten;
 }
 

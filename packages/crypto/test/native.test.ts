@@ -5,6 +5,7 @@ import { deviceStore } from "../src/deviceStore.ts";
 import { CryptoError, loadCrypto } from "../src/index.ts";
 import { getRandomValues } from "../src/nativeModule.ts";
 import { hexOf, loadFixture } from "./helpers.ts";
+import { unlock } from "./nodePlayer.ts";
 
 const f = loadFixture();
 
@@ -63,13 +64,14 @@ test("the vault forgets a root key once, and not one a newer record holds", asyn
   const forget = () => {
     calls++;
     if (fails) throw new Error("the Keystore failed");
+    unlock(true);
   };
-  const { secrets } = deviceStore({ unlock: () => {}, forgetRootKey: forget });
+  const { secrets } = deviceStore({ unlock, forgetRootKey: forget });
   await secrets.forgetRootKey?.(null);
   calls = 0;
   const [held, bare] = [new Uint8Array([1]), new Uint8Array([2])];
   await secrets.set("account", held);
-  await secrets.forgetRootKey?.(null);
+  expect(await secrets.forgetRootKey?.(null)).toBe(false);
   expect(calls).toBe(0);
   await secrets.replace("account", held, bare);
   fails = true;
@@ -79,6 +81,32 @@ test("the vault forgets a root key once, and not one a newer record holds", asyn
   await secrets.forgetRootKey?.(bare);
   expect(calls).toBe(2);
   await secrets.delete("account");
+});
+
+test("a root key made after a failed forget opens at the next start", async () => {
+  const crypto = await loadCrypto();
+  const root = crypto.generateRootKey();
+  let deleted = false;
+  const vault = {
+    unlock: () => {
+      unlock(deleted);
+      deleted = false;
+    },
+    forgetRootKey: () => {
+      deleted = true;
+      throw new Error("the phone is locked");
+    },
+  };
+  const { secrets } = deviceStore(vault);
+  await secrets.set("account", new Uint8Array([1]));
+  await secrets.delete("account");
+  await expect(secrets.forgetRootKey?.(null)).rejects.toThrow("the phone is locked");
+  expect(codeOf(() => root.exportForDeviceStorage())).toBe("unexpected");
+
+  expect(await secrets.get("account")).toBeNull();
+  const sealed = root.exportForDeviceStorage();
+  vault.unlock();
+  expect(hexOf(crypto.restoreRootKey(sealed).keyId)).toBe(hexOf(root.keyId));
 });
 
 test("a store that could not unlock rejects, and tries again on the next call", async () => {
