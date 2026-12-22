@@ -21,7 +21,7 @@ export function WebsiteMark({ website, verifiedAt }: Pick<PublicPage, "website" 
       <PillButton
         role="link"
         href={website}
-        onPress={() => void Linking.openURL(website)}
+        onPress={() => void Linking.openURL(website).catch(() => undefined)}
         label={intl.formatMessage(
           { id: "organisationPage.openWebsite" },
           { website: isolate(website) },

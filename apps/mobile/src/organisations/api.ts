@@ -55,7 +55,8 @@ export interface OrganisationsApi extends PagesApi<Role, OrganisationEntry, Orga
   checkWebsite(id: string): Promise<Outcome<Organisation>>;
 }
 
-const WEBSITE = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+/** The last label starts with a letter, or a browser reads the host as an IP address and may write it differently. */
+const WEBSITE = /^https:\/\/([a-z0-9-]+\.)+[a-z][a-z0-9-]*$/;
 
 const failed = (problem: Problem) => ({ ok: false, problem }) as const;
 

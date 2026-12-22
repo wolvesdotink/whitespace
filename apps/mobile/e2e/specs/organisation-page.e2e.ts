@@ -47,7 +47,7 @@ test("an owner sets the notice, names the website and has it checked, and a stra
 
   // The notice: the hub refuses an empty one, and the sentence shows at the field.
   await button(text("organisation.setNotice")).click();
-  await expect(page.getByTestId("notice-entity")).toBeFocused();
+  await expect(page.getByTestId("notice-warning")).toBeFocused();
   await expect(page.getByTestId("notice-warning")).toHaveText(text("organisation.noticeWillShow"));
   await page.getByTestId("notice-entity").fill(NOTICE.entity);
   await page.getByTestId("notice-contact").fill(NOTICE.contact);
@@ -91,7 +91,7 @@ test("an owner sets the notice, names the website and has it checked, and a stra
   await button(text("organisation.showCode")).click();
   await expect(proof.getByText(code ?? "no code", { exact: true })).toBeVisible();
 
-  // Before the check, the stranger and the owner read the hub's own "not there".
+  // Before the check, the stranger reads the hub's own "not there".
   const missing = text("organisationPage.missing");
   await openApp(stranger.page, `/organisation-page/${id}`);
   await expect(stranger.page.getByTestId("organisation-page-missing")).toHaveText(missing);
@@ -137,7 +137,7 @@ test("an owner sets the notice, names the website and has it checked, and a stra
   await expectAnnounced(page, "announcements", text("organisation.nowPublic"));
   await inspect(page, "organisation verified");
   await button(text("organisation.changeWebsite")).click();
-  await expect(page.getByText(text("organisation.websiteTakesDown"))).toBeVisible();
+  await expect(page.getByTestId("website-warning")).toBeFocused();
 
   await openApp(stranger.page, `/organisation-page/${id}`);
   await expect(stranger.page.getByRole("heading", { name: NAME, exact: true })).toBeVisible();

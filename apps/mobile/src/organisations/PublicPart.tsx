@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -89,11 +90,10 @@ function NoticePanel({ api, page, change, edit }: PartProps) {
       </Text>
       {editing ? (
         <>
-          <Text testID="notice-warning">
-            {intl.formatMessage({
-              id: verifiedAt === null ? "organisation.noticeWillShow" : "organisation.noticeShows",
-            })}
-          </Text>
+          <Warning
+            testID="notice-warning"
+            id={verifiedAt === null ? "organisation.noticeWillShow" : "organisation.noticeShows"}
+          />
           <NoticeForm
             notice={legalNotice ?? { entity: "", address: "", contact: "" }}
             change={change}
@@ -122,6 +122,21 @@ function NoticePanel({ api, page, change, edit }: PartProps) {
   );
 }
 
+/**
+ * What a form will do to the public page. It takes focus when the form opens,
+ * so a screen reader says it before the person comes to the first field.
+ */
+function Warning({ id, testID }: { id: MessageId; testID: string }) {
+  const intl = useIntl();
+  const start = useRef<FocusTarget>(null);
+  useEffect(() => focus(start.current), []);
+  return (
+    <View ref={start} tabIndex={-1} testID={testID}>
+      <Text>{intl.formatMessage({ id })}</Text>
+    </View>
+  );
+}
+
 function NoticeForm({
   notice,
   change,
@@ -138,7 +153,6 @@ function NoticeForm({
   const entity = useRefusedField(change, ["invalid_legal_entity"]);
   const address = useRefusedField(change, ["invalid_legal_address"]);
   const contact = useRefusedField(change, ["invalid_legal_contact"]);
-  useEffect(() => focus(entity.ref.current), [entity.ref]);
   const field = (part: keyof LegalNotice) => ({
     testID: `notice-${part}`,
     label: intl.formatMessage({ id: `organisation.notice.${part}` }),
@@ -221,7 +235,8 @@ function WebsitePanel({
         const read = await organisations.read(page.id);
         if (!read.ok) return read;
         const now = read.value;
-        const same = now.website === wanted;
+        // The hub leaves out the port that `https` has anyway.
+        const same = now.website === wanted.replace(/:443$/, "");
         if (
           !same &&
           (now.website !== website || (now.verifiedAt === null) !== (verifiedAt === null))
@@ -354,10 +369,12 @@ function WebsiteForm({
   const intl = useIntl();
   const [typed, setTyped] = useState("");
   const { ref, ...field } = useRefusedField(change, ["invalid_website"]);
-  useEffect(() => focus(ref.current), [ref]);
+  useEffect(() => {
+    if (!verified) focus(ref.current);
+  }, [verified, ref]);
   return (
     <>
-      {verified && <Text>{intl.formatMessage({ id: "organisation.websiteTakesDown" })}</Text>}
+      {verified && <Warning testID="website-warning" id="organisation.websiteTakesDown" />}
       <TextField
         {...field}
         ref={ref}

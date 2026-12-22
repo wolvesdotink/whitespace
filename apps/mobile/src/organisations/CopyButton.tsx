@@ -32,7 +32,11 @@ export function CopyButton({
     <>
       <PillButton
         label={intl.formatMessage({ id: web ? copy : share })}
-        onPress={() => void handOver(text).then(setSaid)}
+        onPress={() => {
+          // Emptied first, or a second copy would change nothing to announce.
+          setSaid(null);
+          void handOver(text).then(setSaid);
+        }}
       />
       <Text variant="caption" aria-live="polite">
         {said === null ? "" : intl.formatMessage({ id: said })}

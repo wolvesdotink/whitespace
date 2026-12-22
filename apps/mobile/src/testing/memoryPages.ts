@@ -105,8 +105,9 @@ export function memoryOrganisations(
         stored.legalNotice = notice;
         return viewOf(id, stored, "owner");
       }),
-    setWebsite: (id, website) =>
-      write("setWebsite", `PUT /organisations/${id}/website ${website}`, id, (stored) => {
+    setWebsite: (id, sent) =>
+      write("setWebsite", `PUT /organisations/${id}/website ${sent}`, id, (stored) => {
+        const website = sent.replace(/:443$/, "");
         if (stored.website !== website) delete stored.verifiedAt;
         stored.website = website;
         return { website, file: `${website}/.well-known/file.txt`, code: "c0de".repeat(8) };

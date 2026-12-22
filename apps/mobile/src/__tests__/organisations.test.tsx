@@ -306,6 +306,9 @@ describe("making the page public", () => {
     await press(en["organisation.changeWebsite"]);
     expect(screen.getByText(en["organisation.websiteTakesDown"])).toBeOnTheScreen();
     await press(en["common.cancel"]);
+    // The same website with the port it has anyway stays verified.
+    await nameWebsite(`${SITE}:443`, en["organisation.changeWebsite"]);
+    expect(await screen.findByText(en["organisation.isPublic"])).toBeOnTheScreen();
     await nameWebsite("https://new.example", en["organisation.changeWebsite"]);
     expect(await screen.findByTestId("organisation-missing")).toBeOnTheScreen();
     expect(screen.queryByText(en["organisation.isPublic"])).toBeNull();
