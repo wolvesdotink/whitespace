@@ -30,13 +30,13 @@ import { CryptoError } from "./errors.ts";
 import { headerSize, withinScanLimit } from "./imageHeader.ts";
 import {
   DEFAULT_WAIT,
-  isSafeAddress,
   type LocalCode,
   type ProviderCode,
-  providerCode,
-  providerRequest,
   type RetryReason,
   retryAfter,
+  type UploadOriginalResult,
+  type UploadState,
+  uploadOneOriginal,
 } from "./publish.ts";
 
 /** A verified story with the hub's metadata for its media. */
@@ -246,19 +246,6 @@ export async function readFollowedStories(options: {
 
 // --- Image story publishing ---
 
-/** The role code of an original (storage protocol section 7.2). */
-const ORIGINAL = 1;
-
-/**
- * Uploads the provider answered `size_mismatch` or `hash_mismatch` for
- * before the run gives up: the bytes matched here, so something on the way
- * changes them.
- */
-const MAX_ALTERED = 3;
-
-/** Upload rounds of `grant_in_use` then `404` before a new grant. */
-const MAX_ROUNDS = 3;
-
 /**
  * Everything a retry of an image story publication needs. The app's story
  * composer owns it, and passes it back on the next call. Plain JSON.
@@ -430,9 +417,6 @@ export async function publishImageStory(options: ImageStoryOptions): Promise<Ima
       given instanceof Uint8Array
         ? new Uint8Array(given)
         : new Uint8Array(await given.arrayBuffer());
-    if (bytes.length !== image.size || crypto.contentIdText(bytes) !== contentIdHex) {
-      throw new StoryStop(refuse("bytes_changed", [contentIdHex]));
-    }
     const header = headerSize(bytes, image.mediaType);
     if (header === null || header.width * 16 !== header.height * 9) {
       throw new StoryStop(refuse("wrong_ratio", [contentIdHex]));
@@ -449,22 +433,41 @@ export async function publishImageStory(options: ImageStoryOptions): Promise<Ima
     if (!state.held) {
       const abort = checkAbort();
       if (abort !== null) return abort;
-      const uploadResult = await uploadOriginal(
-        state,
-        update,
-        image,
-        contentIdHex,
-        readBytes,
-        client,
-        fetchImpl,
-        clock,
+      const uploadState: UploadState = { step: "needs_grant", altered: 0 };
+      const uploadResult: UploadOriginalResult = await uploadOneOriginal({
         crypto,
-        signal,
-        retry,
-        refuse,
-        hubFailed,
-      );
-      if (uploadResult !== null) return uploadResult;
+        client,
+        fetch: fetchImpl,
+        clock,
+        contentId: contentIdHex,
+        size: image.size,
+        mediaType: image.mediaType,
+        bytes: readBytes,
+        state: uploadState,
+        provider: state.provider,
+        ...(signal !== undefined && { signal }),
+        onState: async (s) => {
+          if (s.step === "held") update({ held: true });
+        },
+        onProvider: async (provider) => {
+          update({
+            provider: Object.freeze({
+              id: provider.id,
+              baseUrl: provider.baseUrl,
+            }),
+          });
+        },
+      });
+      switch (uploadResult.kind) {
+        case "held":
+          break;
+        case "retry":
+          return retry(uploadResult.reason, uploadResult.after);
+        case "refused":
+          return refuse(uploadResult.code, uploadResult.objects);
+        case "aborted":
+          return { kind: "aborted", resumable: state };
+      }
     }
 
     // Registration, signing and publishing, tried once more on `expired`.
@@ -559,163 +562,5 @@ class StoryStop {
   readonly result: ImageStoryResult;
   constructor(result: ImageStoryResult) {
     this.result = result;
-  }
-}
-
-/** Brings the original to `held` at the provider, or returns a result. */
-async function uploadOriginal(
-  state: ImageStoryResumable,
-  update: (next: Partial<ImageStoryResumable>) => void,
-  image: DraftImage,
-  contentIdHex: string,
-  readBytes: () => Promise<Uint8Array<ArrayBuffer>>,
-  client: ApiClient,
-  fetchImpl: FetchFunction,
-  clock: Clock,
-  crypto: WhitespaceCrypto,
-  signal: AbortSignal | undefined,
-  retry: (reason: RetryReason, after?: number | null) => ImageStoryResult,
-  refuse: (code: ImageStoryRefusalCode, objects?: readonly string[]) => ImageStoryResult,
-  hubFailed: (error: ApiError) => ImageStoryResult,
-): Promise<ImageStoryResult | null> {
-  let grantUsed = false;
-  let regranted = false;
-  let altered = 0;
-  let rounds = 0;
-  let grant: { token: string; id: string; expiresAt: number } | null = null;
-  let sent = false;
-  let baseUrl = state.provider?.baseUrl ?? "";
-
-  const providerFetch = async (url: string, init: RequestInit): Promise<Response | null> => {
-    if (signal?.aborted) return null;
-    try {
-      return await fetchImpl(url, {
-        ...providerRequest,
-        ...init,
-        ...(signal !== undefined && { signal }),
-      });
-    } catch {
-      if (signal?.aborted) return null;
-      return null;
-    }
-  };
-
-  const holds = async (): Promise<boolean | null> => {
-    const response = await providerFetch(`${baseUrl}/v1/objects/${contentIdHex}`, {
-      method: "HEAD",
-    });
-    if (response === null) return null;
-    if (response.status === 200) return true;
-    if (response.status === 404) return false;
-    if (response.status === 429)
-      throw new StoryStop(retry("rate_limited", retryAfter(response.headers)));
-    if (response.status === 503)
-      throw new StoryStop(retry("unavailable", retryAfter(response.headers)));
-    return null;
-  };
-
-  for (;;) {
-    if (signal?.aborted === true) return { kind: "aborted", resumable: state };
-
-    if (grant === null) {
-      if (grantUsed) {
-        if (regranted) return refuse("unexpected", [contentIdHex]);
-        regranted = true;
-      }
-      const code = crypto.mediaTypeCode(image.mediaType);
-      if (code === null) return refuse("unknown_media_type", [contentIdHex]);
-      const answer = await client.post("/media/grants", {
-        body: { content_id: contentIdHex, size: image.size, media_type: code, role: ORIGINAL },
-        ...(signal !== undefined && { signal }),
-      });
-      if (!answer.ok) return hubFailed(answer.error);
-      grantUsed = true;
-      const data = answer.data;
-      if (!isSafeAddress(data.base_url)) return refuse("unsafe_address");
-      baseUrl = data.base_url;
-      update({ provider: Object.freeze({ id: data.provider_id, baseUrl: data.base_url }) });
-      if (data.expires_at <= clock()) return refuse("device_clock", [contentIdHex]);
-      grant = { token: data.grant, id: data.grant_id, expiresAt: data.expires_at };
-      sent = false;
-      rounds = 0;
-    }
-
-    if (grant.expiresAt <= clock()) {
-      grant = null;
-      continue;
-    }
-
-    if (sent) {
-      const held = await holds();
-      if (held === true) {
-        update({ held: true });
-        return null;
-      }
-      if (held === null) return retry("network");
-    }
-
-    const bytes = await readBytes();
-    sent = true;
-    const response = await providerFetch(`${baseUrl}/v1/uploads`, {
-      method: "POST",
-      headers: { "Whitespace-Grant": grant.token, "Content-Type": "application/octet-stream" },
-      body: bytes,
-    });
-
-    if (response === null) {
-      const held = await holds();
-      if (held === true) {
-        update({ held: true });
-        return null;
-      }
-      return retry("network");
-    }
-
-    if (response.status === 204) {
-      update({ held: true });
-      return null;
-    }
-
-    const pCode = await providerCode(response);
-    switch (pCode) {
-      case "grant_in_use": {
-        const held = await holds();
-        if (held === true) {
-          update({ held: true });
-          return null;
-        }
-        if (held === null) return retry("network");
-        rounds += 1;
-        if (rounds >= MAX_ROUNDS) {
-          grant = null;
-          continue;
-        }
-        return retry("upload_running", DEFAULT_WAIT);
-      }
-      case "rate_limited":
-      case "unavailable": {
-        const left = Math.max(1, grant.expiresAt - clock());
-        const wait = Math.min(retryAfter(response.headers), left);
-        return retry(pCode === "rate_limited" ? "rate_limited" : "unavailable", wait);
-      }
-      case "reservation_lost":
-      case "provider_failure":
-      case "request_timeout":
-        return retry("unavailable", DEFAULT_WAIT);
-      case "size_mismatch":
-      case "hash_mismatch": {
-        altered += 1;
-        if (altered >= MAX_ALTERED) return refuse("bytes_altered", [contentIdHex]);
-        return retry("unexpected");
-      }
-      case "delisted":
-      case "account_not_served":
-      case "too_large":
-      case "unknown_media_type":
-        return refuse(pCode, [contentIdHex]);
-      default:
-        if (response.status >= 500) return retry("unavailable", retryAfter(response.headers));
-        grant = null;
-    }
   }
 }
