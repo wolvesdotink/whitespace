@@ -176,8 +176,10 @@ export interface paths {
          *        publish rule: `invalid_characters`, `not_normalized`,
          *        `invalid_format`, `cluster_too_long`, `too_long` above 2000
          *        grapheme clusters or 10000 bytes. Then `comments_closed` if the
-         *        post's author turned comments off. Then `too_many_waiting` if the
-         *        caller has 20 comments waiting for review; a replacement counts.
+         *        post's author turned comments off, and `comment_not_allowed` if a
+         *        block stands between the caller and that author. Then
+         *        `too_many_waiting` if the caller has 20 comments waiting for review;
+         *        a replacement counts.
          *     8. With `replaces`: `comment_not_found` if the caller has no comment
          *        of that id, `not_replaceable` unless it was sent back or is
          *        unreviewable, and answers the same post. The hub deletes it.
@@ -5206,6 +5208,14 @@ export interface components {
              *     hex.
              */
             token: string;
+        } | {
+            /**
+             * @description The Firebase installation id that Firebase Cloud Messaging
+             *     registered the app with. A registration token is refused.
+             */
+            installation_id: string;
+            /** @enum {string} */
+            kind: "google";
         };
         /**
          * @description The removal a reversal of a reporter's complaint against no action
@@ -6138,7 +6148,7 @@ export interface components {
              *     padding, or null when the hub does not take `web`.
              */
             application_server_key?: string | null;
-            /** @description The kinds of target the hub takes, `web` and `apple`, or none. */
+            /** @description The kinds of target the hub takes, `web`, `apple` and `google`, or none. */
             kinds: string[];
             /**
              * @description The kind of the target of the device that signed, or null without
@@ -7534,7 +7544,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed. `comments_closed`: the post's author turned comments off for the post; nothing is stored and no review runs. */
+            /** @description `comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed. `comments_closed`: the post's author turned comments off for the post; nothing is stored and no review runs. `comment_not_allowed`: a block between the caller and the post's author prevents the comment; nothing is stored. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11394,7 +11404,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open. */
+            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17257,6 +17267,15 @@ export interface operations {
             };
             /** @description `post_not_found`: the hub never published the post, deleted it, or deleted its account. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `like_not_allowed`: a block between the caller and the post's account prevents the like. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

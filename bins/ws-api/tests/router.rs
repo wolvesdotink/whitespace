@@ -272,6 +272,22 @@ async fn a_route_keeps_its_own_cache_policy(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn every_answer_reserves_mining_and_robots_txt_names_only_training(pool: PgPool) {
+    let app = app(pool, Limits::default());
+    for path in ["/healthz", "/nowhere", "/robots.txt"] {
+        let reply = send(&app, get(path)).await;
+        assert_eq!(reply.header("tdm-reservation"), "1", "{path}");
+    }
+    let reply = send(&app, get("/robots.txt")).await;
+    assert_eq!(reply.header("content-type"), "text/plain; charset=utf-8");
+    let text = String::from_utf8_lossy(&reply.body);
+    for name in ["__usage_ai-training", "GPTBot", "ClaudeBot"] {
+        assert!(text.contains(&format!("User-agent: {name}\n")), "{text}");
+    }
+    assert!(!text.contains("User-agent: *"), "{text}");
+}
+
+#[sqlx::test(migrations = false)]
 async fn serves_the_openapi_document(pool: PgPool) {
     let reply = send(&app(pool, Limits::default()), get("/openapi.json")).await;
     assert_eq!(reply.status, StatusCode::OK);

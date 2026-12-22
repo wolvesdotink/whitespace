@@ -1,10 +1,10 @@
 # @whitespace/crypto
 
-The client core for the web and for Node: account keys, signed requests, posts and post verification, and the HTTP code that publishes posts with images and downloads them (see "Images"). The cryptography is `crates/ws-ffi` built to WebAssembly, with a typed TypeScript API over it; the media requests are TypeScript over `fetch` and `@whitespace/api-client`. The client and hub share protocol and signature primitives from `ws-protocol` and `ws-crypto`.
+The client core of the app: account keys, signed requests, posts and post verification, and the HTTP code that publishes posts with images and downloads them (see "Images"). The cryptography is `crates/ws-ffi`, built to WebAssembly for the web and Node and to a native library for iOS and Android, with a typed TypeScript API over it; the media requests are TypeScript over `fetch` and `@whitespace/api-client`. The client and hub share protocol and signature primitives from `ws-protocol` and `ws-crypto`.
 
 The package is TypeScript source with no build step, like `@whitespace/api-client`, and its WebAssembly module is in `src/generated`. The committed WebAssembly module lets the app and JavaScript unit tests run without Rust.
 
-React Native's engine, Hermes, has no WebAssembly. On iOS and Android the same Rust crate is meant to come in as a native module (see "The native binding" below). Until then `loadCrypto()` fails there with "this platform has no WebAssembly".
+React Native's engine, Hermes, has no WebAssembly. On iOS and Android `loadCrypto()` wraps the native library in the same classes (see "The native binding" below).
 
 ## Use it
 
@@ -229,7 +229,7 @@ Times that come out are checked against the same range before they get the brand
 
 ### Storage
 
-`SecretStore` is the interface for storing the account record and the viewer state on the device, under the names `account` and `viewer-state`: `get`, `set` and `delete` of bytes, and `replace(name, expected, next)`, which writes `next` only if the current value is byte for byte `expected` (`null` for no value) and resolves whether it did. The account helpers use only `get` and `replace`. An implementation must guarantee:
+`SecretStore` is the interface for storing the account record and the viewer state on the device, under the names `account` and `viewer-state`: `get`, `set` and `delete` of bytes, and `replace(name, expected, next)`, which writes `next` only if the current value is byte for byte `expected` (`null` for no value) and resolves whether it did. The account helpers use only `get` and `replace`, and `forgetRootKey` where a store has it (see "Storage on a phone"). An implementation must guarantee:
 
 - Atomicity: each call acts on one name in one step, also across tabs or processes that share the storage. Each `replace` compares against the value present at its own atomic write point.
 - Durability: a persistent implementation must retain a completed change across restart and return it on a later read unless another operation has changed the value.
@@ -239,6 +239,8 @@ Times that come out are checked against the same range before they get the brand
 The account helpers and viewer-state storage helpers wipe their temporary storage buffers when they finish using them. The caller retains responsibility for wiping its damaged-record snapshot.
 
 `MemorySecretStore` keeps copies of the bytes in JavaScript memory, also of a Node `Buffer`, whose `slice` would share memory. Each call completes in one step of the event loop, which makes it atomic within one realm only. It is for tests and for sessions that should end with the page, and it protects nothing.
+
+`deviceStore(vault)` of `@whitespace/crypto/device-store` is the store of the phone builds (see "Storage on a phone").
 
 ## Images
 
@@ -592,8 +594,8 @@ What that protects, per platform:
 | Platform | Where the key is | What it protects | What it does not protect |
 |---|---|---|---|
 | Web (this package) | WebAssembly memory while a handle lives; at rest wherever the app's `SecretStore` puts it. | The key handles omit secret bytes from their JSON, string and inspection output, and cryptographic errors omit the input. A request is signed only for one hub, at one time, for one method, path, query and body. | Script on the same origin. It can read WebAssembly memory and every JavaScript value, call the signer, and read any storage the page can read. A cross-site scripting bug is a stolen device key, and the account while the root key is `held` or the person types the phrase. This package uses WebAssembly signing keys and provides no non-extractable Web Crypto key option. Wiping in WebAssembly memory is best effort: the engine may keep old copies when memory grows. A crash report that captures process memory can contain live keys or residual key bytes. |
-| iOS (planned) | Process memory while in use; at rest a Keychain item with `WhenUnlockedThisDeviceOnly`. | Other apps, backups and moving the key to another device. Locked-device access. | The Secure Enclave has no ML-DSA, so the key is in process memory when it signs. A compromised app process can use it. |
-| Android (planned) | Process memory while in use; at rest encrypted with an AES key in the Android Keystore (StrongBox where the device has one). | Other apps, backups, and reading the stored bytes off the device without the Keystore. | The Keystore cannot sign with ML-DSA, so the key is in process memory when it signs. |
+| iOS | Process memory while in use; at rest sealed in a file, under storage keys that are Keychain items with `WhenUnlockedThisDeviceOnly`. | Other apps, backups and moving the key to another device. Locked-device access. The stored form does not reach JavaScript: `exportForDeviceStorage` returns it sealed. | The Secure Enclave has no ML-DSA, so the key is in process memory when it signs. A compromised app process can use it, and so can a script in the app, see "What a script in the app reaches". |
+| Android | Process memory while in use; at rest sealed in a file, under storage keys that AES keys in the Android Keystore wrap (StrongBox where the device has one). | Other apps, backups, and reading the stored bytes off the device without the Keystore. JavaScript as on iOS. | The Keystore cannot sign with ML-DSA, so the key is in process memory when it signs. The rest as on iOS. |
 
 Request signatures authenticate the device and bind the request to the configured hub audience without relying on TLS. A signature covers the hub's audience, the time, a nonce, the method, the path, the canonical query and the body hash, and only the device key can make it.
 
@@ -666,19 +668,44 @@ The crate refuses the unsafe-by-accident cases itself:
 
 ## The native binding
 
-Recommendation: generate the iOS and Android bindings with [UniFFI](https://mozilla.github.io/uniffi-rs/) (MPL-2.0), and the React Native module with `uniffi-bindgen-react-native`, which generates a JSI module and its TypeScript from the same UniFFI interface. The `ws-ffi` interface already fits what UniFFI supports: objects, records, a flat error enum, byte vectors, strings, integers and options. Writing the Swift and Kotlin glue by hand would duplicate this interface twice and drift.
+`crates/ws-native` is the library the phone app loads. It carries the interface that [UniFFI](https://mozilla.github.io/uniffi-rs/) makes of `ws-ffi` under the feature `uniffi`, and the storage below. `src/generated/native` is the TypeScript that `uniffi-bindgen-react-native` generates from the built library, and `src/nativeModule.ts` gives it the shape of the WebAssembly module. `@ubjs/react-native`, which the app must list itself, opens the library on a phone. The bindings compare a checksum of each function with the library when they load, and throw if the two do not fit.
 
-The change that adds it must:
+Metro takes `src/load.native.ts` for `src/load.ts` on iOS and Android, by the field `react-native` of `package.json`, so a phone's bundle has no WebAssembly in it. The phone builds have no staff key, no account export and no clean copy yet: those calls fail with `unexpected`, and a clean copy with `not_written`.
 
-1. Add `uniffi` to `ws-ffi` behind a feature, with `#[uniffi::export]` on the objects and functions, `uniffi::Record` on the records and `uniffi::Error` on `ClientError`. Constructors return `Arc<Self>`. Keep the plain Rust interface as it is, so the WebAssembly adapter and the tests do not change.
-2. Build the static libraries for `aarch64-apple-ios`, `aarch64-apple-ios-sim` and the Android ABIs the app ships, from `rust-toolchain.toml`, and check those builds in CI.
-3. Keep secret keys out of JavaScript. On native, store and load the keys inside the native module (Keychain with `WhenUnlockedThisDeviceOnly`, Keystore-wrapped storage on Android), so the stored form never becomes a JavaScript value. `exportForDeviceStorage` stays for deliberate export only.
-4. Give `@whitespace/crypto` one entry for both: the WebAssembly module on the web, the native module on iOS and Android, behind the same TypeScript classes. A clean copy runs on a background thread there, with a `CopyHost` over two files. Run the unit tests of this package against both.
-5. Pin and record every new tool and dependency, and add them to `cargo deny`.
+`apps/mobile/scripts/build-native.sh ios` or `android` builds the library, before `pod install` or Gradle. `pnpm --filter @whitespace/crypto test:native` builds it for this machine and runs the unit tests against it, with the bindings of the phone app over `@ubjs/node`.
+
+After a change of the interface of `ws-ffi` or `ws-native`, generate the bindings again with the release of `uniffi-bindgen-react-native` that `package.json` names for `@ubjs/core`, built from the tag of its repository, whose lock file the npm package lacks:
+
+```sh
+cargo build --locked --release -p ws-native
+uniffi-bindgen-react-native generate jsi2 bindings --library --lib-name ws_native --no-format \
+  --ts-dir packages/crypto/src/generated/native target/release/libws_native.dylib
+```
+
+### Storage on a phone
+
+Two storage keys live in the Keychain, or in the app's folder wrapped by the Android Keystore. One seals the root key, the other the device key and the files. The app's module `modules/vault` reads them and hands them to the library, and no JavaScript function returns them. The files are in a folder that no backup takes.
+
+- `forgetRootKey` of the account helpers also ends the storage key of the root key: once the record is written without the root key, it calls `forgetRootKey` of the store, which has `vault.forgetRootKey()` delete that storage key and make a new one. After it no copy of the sealed root key opens, also none that the flash still holds, and the device key works on. If the app ends between the two, `readAccountRecord`, which a start calls first, has the store do it then. A small file marks that it is due, so a start with nothing to do makes no key. The store acts only if the record is still the one that was read, so it never ends the root key of an account made meanwhile, and says if it did not, so the helper reads again. An empty slot is caught up in the same way before a new account is made. A store on the web has no such call.
+- The iOS Keychain keeps items after the app is deleted. The files go with the app, so what stays are two random keys that open nothing, and the next installation replaces them. The next person on that phone finds no account.
+- A locked iPhone makes the store reject, and nothing is then taken for missing or damaged. On Android the store works on a locked phone too. Before Android 12 a Keystore whose service fails says that it has no key, so there a wrapped key without its Keystore key makes the store reject too, and nothing is deleted. Rejected: starting anew, which lost the account after one failure. If the key never comes, as after a tool copied the app's folder to another phone, each start says that the storage could not be read, until the person deletes the app or its data.
+
+### What a script in the app reaches
+
+A script that runs in the app, such as a hostile npm package, can sign and seal with a handle while the app runs, and can open the sealed forms again as handles. Of the secret keys it gets the bytes only of a root key that the device still holds or that the person just typed, as the words of `RootKey.phrase()`. But `@ubjs/react-native` gives JavaScript a way to call any C symbol of the library with arguments it chooses, and so to read the memory of the process, where a live key is. So against a script written for this app the seal is a hurdle and not a wall, as on the web.
+
+### Decisions
+
+- UniFFI with the player `@ubjs/react-native`, which works with React Native 0.88 and Expo SDK 58 on both platforms. Rejected: the C++ that the same generator writes for each library, which would close the way to the memory above, for over ten thousand generated lines to build in both apps; an Expo module over a C interface of our own, which would repeat the interface by hand.
+- The attributes of UniFFI are in `ws-ffi`, behind the feature. What its macros expand to is unsafe code, to which rustc does not apply `unsafe_code = "forbid"`, so the rule stays as it is. The one hand-written unsafe entry is in `ws-native`, which cannot inherit the workspace's lints and denies unsafe code outside it. Rejected: wrappers for each type in `ws-native`, which would repeat the interface.
+- `exportForDeviceStorage` returns sealed bytes on a phone, so the account record is the same on the web and on a phone. Rejected: a store that keeps the keys apart from the record in native code, which would split one atomic write in two.
+- One storage key for the root key and one for the rest, so the root key can go alone. Rejected: one key for all, under which a deleted root key could be restored from an old copy of the file.
+- Files under a key of the Keychain. Rejected: the record itself in the Keychain, which outlives the app and would give the next person on the phone the last one's account.
 
 ## Next steps for the app
 
-- Store keys on the device: the native binding above, and on the web a decision on whether a session may outlive the page at all. Persisting a key in IndexedDB gives it to any script on the origin.
+- In a debug build each reload of the JavaScript ends the phone app: `@ubjs/react-native` 0.31.0-8 asserts that its root is freed on the JavaScript thread, and Hermes frees it on another. A release build has no such assertion. Start the app again, until a release of the player drops the assertion.
+- On the web, decide whether a session may outlive the page at all. Persisting a key in IndexedDB gives it to any script on the origin.
 - The composer publishes every post, with or without photos, through `preparePost`, `publishPost` and `abandonPost`, and gives a pending post up before a sign-out (`apps/mobile/README.md`). Next: a native picker and encoder behind the app's `pickPhotos` and `encodePhoto`, and a `SavePending` store in IndexedDB if a draft is to outlive the tab, which needs the conformance test below. A manifest registered by a tab that then closed stays registered: a hub route that lists an account's manifests no post names would let the app find and delete it.
 - Resume a download that failed part way with `Range` from the byte it reached, so a slow link does not fetch a large image again from the start. The provider serves ranges; `downloadImage` does not ask for them yet.
 - A conformance test that any `SavePending` store can run, for a store shared between tabs (see "One run at a time").
@@ -687,5 +714,5 @@ The change that adds it must:
 - A screen that lists the account's devices and asks for the recovery phrase before it blocks one.
 - Decide when an account is established from authenticated evidence, such as a hub-signed directory answer that lists the account's root key and device key, and call `finalizeAccount` then. Today the app decides without such evidence.
 - Remove the seed copies that key derivation in `ws-crypto` leaves on the WebAssembly stack (see "Keys and what each platform protects").
-- Move the year-9999 time bound from the WebAssembly adapter into the Rust core, so the native bindings get the same input and output checks.
+- Move the year-9999 time bound from the WebAssembly adapter and `src/nativeModule.ts` into the Rust core, so that one place checks it.
 - Hardware-backed signing, if a platform adds ML-DSA to its secure element, needs a two-step interface: one call that returns the bytes to sign, one that takes the signature. `ws-protocol` would have to expose the bytes an envelope signs.

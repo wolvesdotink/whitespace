@@ -1,0 +1,45 @@
+[package]
+name = "ws-native"
+description = "The native library of the phone app: the UniFFI interface of ws-ffi, and the device's sealed storage."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# cdylib for the app, rlib for the tests.
+crate-type = ["rlib", "cdylib"]
+
+[[example]]
+name = "node_library"
+crate-type = ["cdylib"]
+
+[dependencies]
+uniffi.workspace = true
+ws-crypto.workspace = true
+ws-ffi = { workspace = true, features = ["uniffi"] }
+zeroize.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni.workspace = true
+
+# Not `workspace = true`: this is the one crate with hand-written unsafe code,
+# and the workspace's `forbid` cannot be lowered. The rest is the workspace's.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"
+allow_attributes = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+match_wildcard_for_single_variants = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+disallowed_methods = "allow"
+disallowed_macros = "allow"

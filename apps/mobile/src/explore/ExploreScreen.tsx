@@ -10,7 +10,13 @@ import { listMore, listStatus } from "../page/lists";
 import { Timeline } from "../page/Timeline";
 import { SearchPeople } from "../people/SearchPeople";
 import type { AccountApi } from "../session/controller";
-import { entryList, storesFor, useSnapshot } from "../state/accountStores";
+import {
+  entryAuthor,
+  entryList,
+  storesFor,
+  useLeaveOut,
+  useSnapshot,
+} from "../state/accountStores";
 
 const EXPLORE_LABELS = {
   loading: "timeline.loading",
@@ -28,11 +34,12 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const theme = useTheme();
   const focused = useIsFocused();
-  const { images, likes } = storesFor(api);
+  const { images, likes, blockStore } = storesFor(api);
   const start = useRef<FocusTarget>(null);
   const [searching, setSearching] = useState(false);
 
-  const [list] = useState(() => entryList(api, api.readExplore));
+  const [list] = useState(() => entryList(api, api.readExplore, blockStore));
+  useLeaveOut(blockStore, list, entryAuthor);
   const snapshot = useSnapshot(list);
 
   useEffect(() => {
