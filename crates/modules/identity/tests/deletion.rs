@@ -66,13 +66,10 @@ async fn a_deletion_removes_the_account_and_refuses_everything_after(pool: PgPoo
         &json!({"account": account.hex(), "deleted_at": hub.now(), "complete": false})
     );
 
-    // No request of its keys is accepted, and nothing of it is served.
+    // No request of its keys is accepted, and no key is added.
     hub.read_keys(&account, &account.device)
         .await
         .assert_refused(StatusCode::UNAUTHORIZED, "wrong_signer");
-    hub.send(hub.signed_keys_request(other.id, &other.device, account.id, hub.now()))
-        .await
-        .assert_refused(StatusCode::GONE, "account_deleted");
     let third = device_key();
     hub.add_certificate(
         &account,

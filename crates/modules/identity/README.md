@@ -15,12 +15,13 @@ The crate docs (`cargo doc -p ws-identity --open`) hold the full rules, the erro
 
 Rate limit classes of `ws-api`: reservations and account creation are `account_creation`, limited per client only, since no account exists yet. Certificates, revocations and sign-outs are `device_keys`; an enrolment spends the account budget once its own signature check passed, and only for a device key the account does not have yet, so a replayed enrolment costs nothing of it, and revocations, which the root key signs in the body, and sign-outs, which the device key signs in the body, have only the client budget, so no budget can delay them. Both deletion routes are `account_deletion`, limited per client only, so no budget can delay a deletion; the export is `account_export`, and `GET /identity/accounts/{account}/keys` is `own_keys`, which counts each device key for itself, so a stranger who signed in with the recovery phrase cannot use up what the owner needs. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
-The routes for an account's keys, certificates, revocations and sign-outs answer 410 `account_deleted` for a deleted account. A request signed by a key of a deleted account gets 401 `wrong_signer`, like a key the hub never knew.
+The routes for certificates, revocations and sign-outs answer 410 `account_deleted` for a deleted account. A request signed by a key of a deleted account gets 401 `wrong_signer`, like a key the hub never knew.
 
 ## The list of an account's device keys
 
 `GET /identity/accounts/{account}/keys` answers with `devices`, at most 1024 of them, and `next_cursor`, which the next request names as `cursor`, or null on the last page (section 9.7 of the identity protocol). A key that a root key change ended is not in it, and still works as a cursor, so a change between two pages does not break the read.
 
+- **Only the account's own devices read it.** Every other request is 403 `wrong_account`, whether or not the hub knows the account it names. How many devices a person has and when they signed in is nobody else's business, and no client needs it: the key directory answers for one key at a time. Rejected: 404 `unknown_account`, which for an account that exists would be untrue.
 - **`new_until` is null once the key is not new.** The hub decides that with its own clock. Rejected: the end of the 14 days for every key, which the app would compare with a clock that can be wrong.
 - **No certificate, revocation or root key.** They would take 30 MB for the most devices a thief can add. The key directory answers with them, signed, for one key or account at a time.
 

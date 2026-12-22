@@ -16,7 +16,7 @@
 //! | `POST /identity/accounts/{account}/certificates` | the device key that the certificate in the body certifies, for this account | As above. The root key never signs requests. |
 //! | `POST /identity/accounts/{account}/revocations` | nobody, the revocation in the body is signed by the root key | A user who lost every device still holds the root key. |
 //! | `POST /identity/accounts/{account}/sign-outs` | nobody, the sign-out in the body is signed by the device key | A request signature would come from the same key and add nothing. |
-//! | `GET /identity/accounts/{account}/keys` | any device key that acts for any account | The app signs every request to the hub. |
+//! | `GET /identity/accounts/{account}/keys` | a device key of this account | How many devices a person has, and when they signed in, is their own business. |
 //! | `POST /identity/accounts/{account}/deletion` | nobody, the deletion in the body is signed by the root key | A stolen device must not end the account, and a user who lost every device can still delete it. |
 //! | `GET /identity/accounts/{account}/deletion` | nobody | It says only whether and when the account was deleted. |
 //! | `POST /identity/accounts/{account}/export` | a device key of this account | Only the account exports its own data, sealed for the device that asks. |

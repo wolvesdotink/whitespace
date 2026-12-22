@@ -488,7 +488,7 @@ The identity module in `crates/modules/identity` is the hub's half of [docs/prot
 | `POST /identity/accounts/{account}/certificates` | the new device key, and the body holds a certificate for it signed by the root key | Adds a device key |
 | `POST /identity/accounts/{account}/revocations` | nobody, the body holds a revocation signed by the root key | Revokes a device key |
 | `POST /identity/accounts/{account}/sign-outs` | nobody, the body holds a sign-out signed by the device key | Revokes the signing device key |
-| `GET /identity/accounts/{account}/keys` | a device key | Lists its device keys that no root key change ended, in pages: when each was recorded, until when it is new, and when it was revoked |
+| `GET /identity/accounts/{account}/keys` | a device key of this account | Lists its device keys that no root key change ended, in pages: when each was recorded, until when it is new, and when it was revoked |
 | `POST /identity/accounts/{account}/deletion` | nobody, the body holds a deletion signed by the root key | Deletes the account at once |
 | `GET /identity/accounts/{account}/deletion` | nobody | Says whether the account is deleted and its cleanup complete |
 | `POST /identity/accounts/{account}/export` | a device key of the account | Returns the account's records, sealed for that device, under a header signed by the hub directory key |

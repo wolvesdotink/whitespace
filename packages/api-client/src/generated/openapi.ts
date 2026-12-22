@@ -707,8 +707,7 @@ export interface paths {
          *     page. A key that is recorded in the second in which a page ends can be
          *     missing from that read, and shows in the next.
          *
-         *     Signed by any device key that acts for any account: the app signs every
-         *     request to the hub.
+         *     Only for the account's own devices.
          */
         get: operations["account_keys"];
         put?: never;
@@ -8664,17 +8663,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `unknown_account`: no account has this id. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `account_deleted`: the hub deleted the account. */
-            410: {
+            /** @description `wrong_account`: the request is signed for another account. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
