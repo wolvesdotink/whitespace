@@ -418,9 +418,18 @@ export const mediaProblemCodes = [
   "image_unsupported_orientation",
   "image_location_metadata",
   "image_personal_metadata",
+  "scan_not_found",
+  "scan_failed",
+  "video_too_long",
+  "video_too_large",
+  "video_quality_too_high",
+  "video_unsupported_format",
+  "video_type_mismatch",
+  "video_malformed",
+  "video_not_clean_copy",
 ] as const;
 
-/** A `code` of the media module, for `POST /media/grants` and `/media/manifests/...`. */
+/** A `code` of the media module, for `POST /media/grants`, `/media/manifests/...` and `/media/scans/...`. */
 export type MediaProblemCode = (typeof mediaProblemCodes)[number];
 
 /**

@@ -2525,6 +2525,29 @@ impl StateStore for PgStateStore {
         Ok(usage.usage)
     }
 
+    async fn holds(
+        &self,
+        account: AccountId,
+        content_id: ContentId,
+        system: &dyn SystemClock,
+    ) -> Result<bool, StorageError> {
+        let mut tx = self.begin().await?;
+        let clock = peek_clock(&mut tx, system.now()).await?;
+        let held = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM storage.account_holds \
+             WHERE content_id = $1 AND account = $2 \
+               AND (retain_until = $4 OR $3::bigint IS NULL OR retain_until > $3))",
+        )
+        .bind(content_id.to_bytes().to_vec())
+        .bind(account.as_bytes().to_vec())
+        .bind(rules::passed_bound(clock).map(encode_time))
+        .bind(encode_time(UnixTime::NEVER))
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(held)
+    }
+
     async fn is_delisted(&self, content_id: ContentId) -> Result<bool, StorageError> {
         let mut tx = self.begin().await?;
         let delisted = sqlx::query_scalar(

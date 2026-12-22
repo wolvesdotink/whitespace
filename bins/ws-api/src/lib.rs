@@ -1016,6 +1016,10 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         }
         None => ws_storage_http::Limits::default(),
     };
+    let scans: Vec<_> = (0..ws_media::VIDEO_SCAN_SLOTS)
+        .filter(|_| hosted.is_some())
+        .map(|_| tokio::spawn(scan_videos(state.clone())))
+        .collect();
     // In both configurations: with hosted storage off it still removes
     // expired grants.
     let renewal = tokio::spawn(renew_leases(state.clone()));
@@ -1036,6 +1040,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
 
     renewal.abort();
     closing.abort();
+    scans.iter().for_each(tokio::task::JoinHandle::abort);
     if let Some(hosted) = hosted {
         hosted.shut_down(POOL_CLOSE_TIMEOUT).await;
     }
@@ -1062,6 +1067,19 @@ async fn renew_leases(state: AppState) {
             Ok(report) => info!(?report, "media leases renewed"),
             Err(error) => warn!(%error, "renewing media leases failed"),
         }
+    }
+}
+
+/// Scans the videos the app reported, one after the other. Runs until aborted,
+/// which stops a scan at its next read; another task takes it a minute later.
+async fn scan_videos(state: AppState) {
+    loop {
+        match ws_media::scan_next_video(&state).await {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(error) => warn!(%error, "scanning a video failed"),
+        }
+        tokio::time::sleep(Duration::from_secs(ws_media::VIDEO_SCAN_POLL_SECS)).await;
     }
 }
 

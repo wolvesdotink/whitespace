@@ -1,8 +1,10 @@
-//! What the hub checks before it stores a key package.
+//! What the hub checks before it stores a key package, and a device before it
+//! adds one to a group.
 
 use openmls::group::LeafNodeLifetimePolicy;
 use openmls::prelude::{
-    KeyPackageIn, KeyPackageVerifyError as Refused, ProtocolVersion, tls_codec::Deserialize as _,
+    KeyPackage, KeyPackageIn, KeyPackageVerifyError as Refused, OpenMlsCrypto, ProtocolVersion,
+    tls_codec::Deserialize as _,
 };
 use openmls_traits::OpenMlsProvider as _;
 use ws_protocol::UnixTime;
@@ -29,10 +31,25 @@ pub fn verify_key_package(
     device: &DeviceKeyAnswer<'_>,
     now: UnixTime,
 ) -> Result<UnixTime, KeyPackageCheckError> {
+    let key_package = read_key_package(provider.crypto(), bytes, now)?;
+    // The answer is for the publishing device whoever signed the certificate,
+    // so a certificate of another device fails as `WrongSigner`. A key
+    // package has no leaf index; 0 stands in for it.
+    verify_leaf(key_package.leaf_node(), 0, &|_| Some(*device), now)?;
+    Ok(UnixTime::from_secs(key_package.life_time().not_after()))
+}
+
+/// Reads a key package and makes the checks of [`verify_key_package`] but
+/// that of its leaf's certificate.
+pub(crate) fn read_key_package(
+    crypto: &impl OpenMlsCrypto,
+    bytes: &[u8],
+    now: UnixTime,
+) -> Result<KeyPackage, KeyPackageCheckError> {
     let key_package = KeyPackageIn::tls_deserialize_exact(bytes)
         .map_err(|_| KeyPackageCheckError::Malformed)?
         .validate_with_lifetime_policy(
-            provider.crypto(),
+            crypto,
             ProtocolVersion::Mls10,
             LeafNodeLifetimePolicy::VerifyAt(now.as_secs()),
         )
@@ -50,15 +67,10 @@ pub fn verify_key_package(
     if !is_ml_kem_1024_key(key_package.hpke_init_key().as_slice()) {
         return Err(KeyPackageCheckError::Malformed);
     }
-    let leaf = key_package.leaf_node();
-    if leaf.capabilities() != &capabilities() {
+    if key_package.leaf_node().capabilities() != &capabilities() {
         return Err(KeyPackageCheckError::WrongCapabilities);
     }
-    // The answer is for the publishing device whoever signed the certificate,
-    // so a certificate of another device fails as `WrongSigner`. A key
-    // package has no leaf index; 0 stands in for it.
-    verify_leaf(leaf, 0, &|_| Some(*device), now)?;
-    Ok(UnixTime::from_secs(key_package.life_time().not_after()))
+    Ok(key_package)
 }
 
 /// Why [`verify_key_package`] refused a key package.
