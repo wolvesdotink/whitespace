@@ -1,6 +1,7 @@
 //! The closed sets the tables hold as text.
 
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 /// What an entry is about. Section 2 of the decision says which object
@@ -63,6 +64,19 @@ pub(crate) enum State {
     Confirmed,
     Failed,
     Cancelled,
+}
+
+/// Who learns that a person supported another. The README says what each
+/// choice means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Visibility {
+    /// The recipient.
+    Recipient,
+    /// Nobody.
+    Unnamed,
+    /// Everybody, without the amount.
+    Public,
 }
 
 /// An account of the ledger, as section 2 of the decision defines it.

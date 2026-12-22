@@ -7329,6 +7329,124 @@
         "x-whitespace-limit-class": "payment_setup"
       }
     },
+    "/payments/support": {
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Support a person.",
+        "description": "Stores the payment and answers the provider's page to pay it on. A repeat\nwith the same id and content answers the same page, so nobody pays twice.",
+        "operationId": "give",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The page to pay on.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportCheckout"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`words_outdated`: the hub asks for other words. `payment_id_taken`: the id stands for another payment. `support_closed`: nobody can pay this payment any more. `support_limit_reached`: it is more than the caller can give in a day, with their open pages. `cannot_receive`: this account cannot be given this now. The hub does not say why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`amount_too_small`. Nothing was stored.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `support_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider. `provider_unavailable`: it answered no page. Repeat the request with the same id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "support_write"
+      }
+    },
     "/payments/webhook": {
       "post": {
         "tags": [
@@ -17741,6 +17859,65 @@
           }
         }
       },
+      "SupportCheckout": {
+        "type": "object",
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until when they can pay, in Unix seconds."
+          },
+          "url": {
+            "type": "string",
+            "description": "The provider's page on which the giver pays, to open in a browser."
+          }
+        }
+      },
+      "SupportInput": {
+        "type": "object",
+        "description": "What a person gives to another.",
+        "required": [
+          "id",
+          "recipient",
+          "amount",
+          "visibility",
+          "adult",
+          "words"
+        ],
+        "properties": {
+          "adult": {
+            "type": "boolean",
+            "description": "The giver is 18 or older. Only `true` is taken."
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The amount in euro cents, at least 200.",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string",
+            "description": "An id the client made for this payment, 32 lowercase hex digits. Use a\nrandom one, and the same one for a repeat."
+          },
+          "recipient": {
+            "type": "string",
+            "description": "The account of the person who gets the money, 32 lowercase hex digits."
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/Visibility"
+          },
+          "words": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of the words the giver read for this: 1."
+          }
+        },
+        "additionalProperties": false
+      },
       "UsageDay": {
         "type": "object",
         "description": "The caller's usage on one UTC day. Amounts are whole numbers in\ndecimal digits, as strings, so that large totals keep every digit in\nJavaScript.",
@@ -17795,6 +17972,15 @@
             "description": "The `before` of the next page, or null on the last page."
           }
         }
+      },
+      "Visibility": {
+        "type": "string",
+        "description": "Who learns that a person supported another. The README says what each\nchoice means.",
+        "enum": [
+          "recipient",
+          "unnamed",
+          "public"
+        ]
       },
       "WelcomeTree": {
         "type": "object",

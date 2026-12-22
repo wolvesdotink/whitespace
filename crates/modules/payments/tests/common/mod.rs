@@ -54,6 +54,9 @@ impl Site {
             provider: provider.clone(),
             rates: Arc::new(FixedRate::new(BasisPoints::new(1000).unwrap())),
             onboarding_page: String::new(),
+            support_page: String::new(),
+            giver_cap: 0,
+            recipient_cap: 0,
         };
         Self {
             pool,
