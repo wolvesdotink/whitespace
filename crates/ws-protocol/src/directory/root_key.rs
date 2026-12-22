@@ -296,6 +296,16 @@ impl RootKeyChain {
         &self.changes
     }
 
+    /// Whether the changes leave out the device key `device`, which the root
+    /// key with key id `certifier` certified: the first change since then
+    /// that does not list it as going on does not list it at all. No
+    /// verifier accepts a key standing for such a key, whatever its
+    /// revocation, and the hub gives none. Section 13 of the specification.
+    pub fn leaves_out(&self, device: &KeyId, certifier: &KeyId) -> bool {
+        self.since_key(certifier)
+            .is_some_and(|(key, changes)| follow_device(device, key, changes).is_err())
+    }
+
     /// Every root key of the chain, oldest first.
     fn keys(&self) -> impl Iterator<Item = &VerifyingKey> {
         let replaced = self.changes.iter().map(|c| c.contents().old_root_key());
