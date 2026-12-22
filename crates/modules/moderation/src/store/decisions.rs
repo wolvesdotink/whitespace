@@ -427,7 +427,7 @@ pub(super) async fn record_decision(
             let event = PostRemoved {
                 case_id: hex(&case_id),
                 post_id: content.post_id.to_text(),
-                account: hex(content.author.as_bytes()),
+                account: Some(hex(content.author.as_bytes())),
                 delist_media: decision.ruling.delists_media(),
             };
             ws_core::publish(tx, &event).await.map(drop)

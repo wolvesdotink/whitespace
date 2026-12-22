@@ -468,7 +468,7 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
     let removal = ws_core::PostRemoved {
         case_id: "0c".repeat(16),
         post_id: ContentId::of(b"no post").to_text(),
-        account: hex(gone.account.as_bytes()),
+        account: Some(hex(gone.account.as_bytes())),
         delist_media: false,
     };
     let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
@@ -727,7 +727,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     let removal = ws_core::PostRemoved {
         case_id: "0c".repeat(16),
         post_id: ContentId::of(b"no post").to_text(),
-        account: hex(gone.account.as_bytes()),
+        account: Some(hex(gone.account.as_bytes())),
         delist_media: false,
     };
     let decided = ws_core::ReportDecided {
