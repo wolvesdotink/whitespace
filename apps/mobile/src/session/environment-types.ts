@@ -26,6 +26,7 @@ export type CryptoCore = Pick<
   | "readAccountRecord"
   | "loadSession"
   | "loadRootKey"
+  | "loadRootPublicKey"
   | "loadViewerState"
   | "saveViewerState"
   | "unixSecondsFromMillis"
