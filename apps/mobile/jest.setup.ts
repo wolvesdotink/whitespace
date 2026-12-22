@@ -10,3 +10,7 @@ jest.mock("expo-glass-effect", () => {
     isGlassEffectAPIAvailable: () => true,
   };
 });
+
+// Node has no player for the native client core. The tests bring a session
+// environment of their own; packages/crypto tests the device's store.
+jest.mock("@whitespace/crypto/device-store", () => ({ deviceStore: jest.fn() }));

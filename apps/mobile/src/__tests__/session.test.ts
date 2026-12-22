@@ -55,9 +55,9 @@ function signedIn(state: SessionState) {
 
 describe("start", () => {
   it("reports a build that cannot hold an account", async () => {
-    const controller = new SessionController({ kind: "unavailable", reason: "native_binding" });
+    const controller = new SessionController({ kind: "unavailable", reason: "no_hub" });
     await controller.start();
-    expect(controller.getState()).toEqual({ status: "unavailable", reason: "native_binding" });
+    expect(controller.getState()).toEqual({ status: "unavailable", reason: "no_hub" });
   });
 
   it("reports a client core that did not load, and loads it on a retry", async () => {

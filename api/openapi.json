@@ -776,7 +776,7 @@
           "comments"
         ],
         "summary": "Send a comment.",
-        "description": "The body carries the comment envelope the writer's device key signed.\nThe request must be signed by a device key of the comment's account,\nany one, and binds the comment id in its path. The hub runs the checks\nof section 10 of docs/protocol/comments.md in this order, and the first\nthat fails decides the answer:\n\n1. The path, the query (none) and the body.\n2. The comment id in the path against the content id of the\n   envelope's raw bytes: `comment_id_mismatch`.\n3. The envelope layout.\n4. The post the comment answers: `post_not_found` if the hub serves no\n   such post. The caller's account: `account_deleted`.\n5. Steps 4 to 9 of section 9 with the hub's receipt time, its record\n   of the signing key and the hub clock: `wrong_signer`,\n   `wrong_structure_type`, `unsupported_algorithm`, `bad_signature`,\n   the payload's parse errors, `wrong_account`, `not_yet_valid`.\n6. A comment the hub holds: `comment_deleted` if the writer deleted or\n   replaced it, otherwise 200 with its state now.\n7. `unreviewed_extension` for a comment with any extension. Then the\n   publish rule: `invalid_characters`, `not_normalized`,\n   `invalid_format`, `cluster_too_long`, `too_long` above 2000\n   grapheme clusters or 10000 bytes. Then `comments_closed` if the\n   post's author turned comments off. Then `too_many_waiting` if the\n   caller has 20 comments waiting for review; a replacement counts.\n8. With `replaces`: `comment_not_found` if the caller has no comment\n   of that id, `not_replaceable` unless it was sent back or is\n   unreviewable, and answers the same post. The hub deletes it.\n\nThe hub then signs the comment record with the hub media key and keeps\nthe comment waiting for review. The answer shows only the caller's own\ncomment: nobody else sees it until it is published. The review runs\nlater, outside this request.",
+        "description": "The body carries the comment envelope the writer's device key signed.\nThe request must be signed by a device key of the comment's account,\nany one, and binds the comment id in its path. The hub runs the checks\nof section 10 of docs/protocol/comments.md in this order, and the first\nthat fails decides the answer:\n\n1. The path, the query (none) and the body.\n2. The comment id in the path against the content id of the\n   envelope's raw bytes: `comment_id_mismatch`.\n3. The envelope layout.\n4. The post the comment answers: `post_not_found` if the hub serves no\n   such post. The caller's account: `account_deleted`.\n5. Steps 4 to 9 of section 9 with the hub's receipt time, its record\n   of the signing key and the hub clock: `wrong_signer`,\n   `wrong_structure_type`, `unsupported_algorithm`, `bad_signature`,\n   the payload's parse errors, `wrong_account`, `not_yet_valid`.\n6. A comment the hub holds: `comment_deleted` if the writer deleted or\n   replaced it, otherwise 200 with its state now.\n7. `unreviewed_extension` for a comment with any extension. Then the\n   publish rule: `invalid_characters`, `not_normalized`,\n   `invalid_format`, `cluster_too_long`, `too_long` above 2000\n   grapheme clusters or 10000 bytes. Then `comments_closed` if the\n   post's author turned comments off, and `comment_not_allowed` if a\n   block stands between the caller and that author. Then\n   `too_many_waiting` if the caller has 20 comments waiting for review;\n   a replacement counts.\n8. With `replaces`: `comment_not_found` if the caller has no comment\n   of that id, `not_replaceable` unless it was sent back or is\n   unreviewable, and answers the same post. The hub deletes it.\n\nThe hub then signs the comment record with the hub media key and keeps\nthe comment waiting for review. The answer shows only the caller's own\ncomment: nobody else sees it until it is published. The review runs\nlater, outside this request.",
         "operationId": "put_comment",
         "parameters": [
           {
@@ -870,7 +870,7 @@
             }
           },
           "409": {
-            "description": "`comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed. `comments_closed`: the post's author turned comments off for the post; nothing is stored and no review runs.",
+            "description": "`comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed. `comments_closed`: the post's author turned comments off for the post; nothing is stored and no review runs. `comment_not_allowed`: a block between the caller and the post's author prevents the comment; nothing is stored.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5754,7 +5754,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13580,6 +13580,16 @@
               }
             }
           },
+          "409": {
+            "description": "`like_not_allowed`: a block between the caller and the post's account prevents the like.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "410": {
             "description": "`account_deleted`: the hub deleted the caller's account.",
             "content": {
@@ -18426,6 +18436,26 @@
                 "description": "The device token that Apple gave the app, its bytes in lowercase\nhex."
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "The app on an Android phone.",
+            "required": [
+              "installation_id",
+              "kind"
+            ],
+            "properties": {
+              "installation_id": {
+                "type": "string",
+                "description": "The Firebase installation id that Firebase Cloud Messaging\nregistered the app with. A registration token is refused."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "google"
+                ]
+              }
+            }
           }
         ],
         "description": "Where the push service of the caller's device reaches it. `kind` names\nthe service."
@@ -20069,7 +20099,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The kinds of target the hub takes, `web` and `apple`, or none."
+            "description": "The kinds of target the hub takes, `web`, `apple` and `google`, or none."
           },
           "registered": {
             "type": [

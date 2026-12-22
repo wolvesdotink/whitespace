@@ -216,7 +216,7 @@ The hub MUST require an identity section 10 signed request from the writer's acc
 4. Verifies the comment by steps 4 to 9 of section 9, with the request's account in place of the record's, the receipt time it records now, the key standing it recorded, and its own clock: the codes of those steps. A comment that names another account than the request is `wrong_account`.
 5. The comment carries no extension: otherwise `unreviewed_extension`. The reviewer reads the text and its language and nothing else, so the hub publishes nothing else. An optional extension of any type is refused here; a reply, extension type 2, is refused earlier, at parsing in step 4, with `unknown_critical_extension`, and a later hub that parses replies refuses them here until its review reads them.
 6. The publish rule of posts section 9.1 on the text, then the limits of section 8: `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long`.
-7. The writer has fewer comments waiting for review than the hub allows, 20 for the reference hub: otherwise `too_many_waiting`. The bound is the hub's, and keeps one writer's comments from filling the review.
+7. The writer has fewer comments waiting for review than the hub allows, 20 for the reference hub: otherwise `too_many_waiting`. The bound is the hub's, and keeps one writer's comments from filling the review. Before it, no block stands between the writer and the post's author, in either direction: otherwise `comment_not_allowed`, which does not name a block.
 8. Signs the record of section 7 with the hub media key, and stores the comment as waiting for review.
 
 After step 4, a comment the hub already holds is answered with what the hub holds, not received again: step 4 uses the first receipt time, and it stays. A comment the writer deleted stays deleted: the hub refuses to receive the same comment id again with `comment_deleted`.
@@ -228,7 +228,7 @@ A refusal is a problem details object (RFC 9457) with the code in its `code` mem
 For each comment, the hub keeps outside the writer's signature:
 
 - the receipt time, which the record states;
-- the review state: waiting, published, sent back, held, unreviewable (the hub could not get a verdict about it, which is no judgement of its manner), hidden (the post's author took it out of the post's list, which is no judgement of its manner either), withheld (a moderator's decision removed it, see [moderation requests](moderation.md)), or deleted;
+- the review state: waiting, published, sent back, held, unreviewable (the hub could not get a verdict about it, which is no judgement of its manner), hidden (the post's author took it out of the post's list, by itself or by blocking its writer, which is no judgement of its manner either), withheld (a moderator's decision removed it, see [moderation requests](moderation.md)), or deleted;
 - for a comment sent back or held, the reason, a code from a closed set;
 - for a published, hidden or withheld comment, the publication time and its position among the comments of its post;
 - for a comment that replaced one sent back, the id of the one it replaced.

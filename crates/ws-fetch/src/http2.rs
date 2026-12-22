@@ -6,9 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bytes::Bytes;
 use http_body_util::Full;
-use hyper::Request;
 use hyper::client::conn::http2::{Builder, SendRequest};
-use hyper::header::{self, HeaderValue};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use rustls::RootCertStore;
 use tokio::sync::Mutex;
@@ -17,7 +15,8 @@ use tokio_rustls::TlsConnector;
 
 use crate::HubClient;
 use crate::request::{
-    Answer, FetchError, MAX_RESPONSE_HEAD, read_answer, system_roots, tls_config, within,
+    Answer, FetchError, MAX_RESPONSE_HEAD, read_answer, service_post, system_roots, tls_config,
+    within,
 };
 
 /// A connection, and whether a request on it failed. A connection that died
@@ -64,16 +63,7 @@ impl Http2Client {
         deadline: Instant,
     ) -> Result<Answer, FetchError> {
         let size = u64::try_from(body.len()).map_err(|_| FetchError::InvalidRequest)?;
-        let mut request = Request::post(format!("{}{path}", self.base))
-            .header(header::ACCEPT_ENCODING, "identity");
-        for (name, value) in headers {
-            let mut value = HeaderValue::from_str(value).map_err(|_| FetchError::InvalidRequest)?;
-            // Sent as a literal that no table keeps, as Apple asks, and left
-            // out of what the HTTP stack may log.
-            value.set_sensitive(name.eq_ignore_ascii_case("authorization"));
-            request = request.header(*name, value);
-        }
-        let request = request
+        let request = service_post(format!("{}{path}", self.base), headers)?
             .body(Full::new(body))
             .map_err(|_| FetchError::InvalidRequest)?;
         let (mut sender, failed) = self.opened(deadline).await?;
@@ -134,6 +124,7 @@ impl Http2Client {
 mod tests {
     use std::time::Duration;
 
+    use hyper::Request;
     use hyper::body::Incoming;
     use hyper::service::service_fn;
     use rustls::pki_types::PrivateKeyDer;
