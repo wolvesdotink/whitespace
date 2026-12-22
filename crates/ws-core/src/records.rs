@@ -693,20 +693,22 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Option<AppealableComment>>;
 
     /// Publishes `comment_id` on a moderator's `appeal_upheld` decision,
-    /// exactly as a pass of the review would: takes the next position of
-    /// its post, reads the hub clock through `directory` with the comment's
-    /// receipt time, and sets the comment to `published`. The caller checked
-    /// that the post, the writer and the post's account exist. Returns
-    /// whether the comment was published; false when the comment left its
-    /// state another way (the writer deleted or replaced it, or comments
-    /// are closed for the post).
+    /// exactly as a pass of the review would: takes the switch lock shared,
+    /// checks that comments are open, locks the comment row, takes the next
+    /// position and reads the hub clock. The caller checked that the post,
+    /// the writer and the post's account exist. `post_id` is the post the
+    /// case names. Returns whether the comment was published; false when the
+    /// comment left its state another way (the writer deleted or replaced
+    /// it, or comments are closed for the post), or when the comment's row
+    /// belongs to another post.
     ///
-    /// Locks the comment's row, the switch lock shared, the post's
-    /// position row and the hub clock row, as a pass does.
+    /// Locks the switch shared, the comment's row, the post's position row
+    /// and the hub clock row, in this order, as a pass does.
     fn publish_on_appeal<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
+        post_id: &'a ContentId,
         directory: &'a dyn KeyDirectory,
     ) -> LookupFuture<'a, bool>;
 

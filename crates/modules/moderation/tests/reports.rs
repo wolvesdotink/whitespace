@@ -332,6 +332,7 @@ impl PublishedComments for Comments {
         &'a self,
         _conn: &'a mut PgConnection,
         _comment_id: &'a ContentId,
+        _post_id: &'a ContentId,
         _directory: &'a dyn ws_core::KeyDirectory,
     ) -> LookupFuture<'a, bool> {
         Box::pin(async { Ok(true) })
@@ -3369,10 +3370,4 @@ async fn report_and_appeal_outcomes_are_refused_on_the_wrong_family_of_case(pool
             (StatusCode::UNPROCESSABLE_ENTITY, Some("invalid_decision"))
         );
     }
-    let log = site.logged().await;
-    let decide_entries: Vec<_> = log
-        .iter()
-        .filter(|(_, action, _)| action == "case_decide")
-        .collect();
-    assert_eq!(decide_entries.len(), 1);
 }

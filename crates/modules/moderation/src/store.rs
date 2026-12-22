@@ -962,7 +962,7 @@ pub(crate) async fn decide(
             }
             let published = with
                 .comments
-                .publish_on_appeal(&mut tx, &comment_id, with.directory)
+                .publish_on_appeal(&mut tx, &comment_id, &content.post_id, with.directory)
                 .await?;
             if !published {
                 return Err(Failure::refuse(
@@ -2172,12 +2172,14 @@ pub(crate) async fn appeal(
     // One appeal per comment, ever: the unique index on (kind,
     // content_id) WHERE started_by = 'appeal' catches both open and
     // closed cases, so a second appeal answers the first unchanged.
-    let case_id: Vec<u8> = sqlx::query_scalar(
+    // DO NOTHING so the insert takes no row lock on the existing case,
+    // which a concurrent decision holds in the other order.
+    let case_id: Option<Vec<u8>> = sqlx::query_scalar(
         "INSERT INTO moderation.cases
              (case_id, kind, author, content_id, post_id, state, opened_at, started_by)
          VALUES ($1, 'comment', $2, $3, $4, 'open', $5, 'appeal')
          ON CONFLICT (kind, content_id) WHERE started_by = 'appeal'
-         DO UPDATE SET state = moderation.cases.state
+         DO NOTHING
          RETURNING case_id",
     )
     .bind(&new_id[..])
@@ -2185,10 +2187,10 @@ pub(crate) async fn appeal(
     .bind(&comment_id.to_bytes()[..])
     .bind(&info.post_id.to_bytes()[..])
     .bind(now)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    let case_id = id16(case_id)?;
-    if case_id == new_id {
+    if let Some(case_id) = case_id {
+        let case_id = id16(case_id)?;
         comments.set_appeal(&mut tx, comment_id, "open").await?;
         tx.commit().await?;
         Ok(Written::New(AppealReceived {
@@ -2196,14 +2198,17 @@ pub(crate) async fn appeal(
             received_at: now,
         }))
     } else {
-        let opened_at: i64 =
-            sqlx::query_scalar("SELECT opened_at FROM moderation.cases WHERE case_id = $1")
-                .bind(&case_id[..])
-                .fetch_one(&mut *tx)
-                .await?;
+        let row: (Vec<u8>, i64) = sqlx::query_as(
+            "SELECT case_id, opened_at FROM moderation.cases
+             WHERE kind = 'comment' AND content_id = $1 AND started_by = 'appeal'",
+        )
+        .bind(&comment_id.to_bytes()[..])
+        .fetch_one(&mut *tx)
+        .await?;
+        let case_id = id16(row.0)?;
         Ok(Written::Existing(AppealReceived {
             case_id,
-            received_at: opened_at,
+            received_at: row.1,
         }))
     }
 }

@@ -193,10 +193,11 @@ impl PublishedComments for CommentRecords {
         &'a self,
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
+        post_id: &'a ContentId,
         directory: &'a dyn KeyDirectory,
     ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
-            store::publish_appealed(conn, directory, comment_id)
+            store::publish_appealed(conn, directory, comment_id, post_id)
                 .await
                 .map_err(lookup_error)
         })

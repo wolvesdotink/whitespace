@@ -50,6 +50,7 @@
 //! | [`record_health`] in the review | the row of its minute, by inserting or updating it |
 //! | [`delete`] | 2 the writer; 6 |
 //! | [`set_hidden`] | 2 the post's author; 6 |
+//! | [`publish_appealed`], in a moderation decision | 3 shared; 6; 8; 9 |
 //! | [`withhold`] and [`lift`], in a moderation decision | 6, before the decision's own locks |
 //! | [`held`], in a moderator's read of a case | nothing |
 //! | [`erase`], [`remove_post`], one batch | the rows they delete, nothing else |
@@ -1330,8 +1331,7 @@ pub(crate) async fn apply(
     match verdict {
         Verdict::Pass => {
             let received_at = UnixTime::from_secs(text::u64_from_db(received_at)?);
-            let now = directory.hub_clock_at_least(&mut tx, received_at).await?;
-            publish_comment(&mut tx, &due.comment_id, text::u64_to_db(now.as_secs())?).await?;
+            publish_comment(&mut tx, directory, &due.comment_id, received_at).await?;
         }
         Verdict::Rephrase(reason) | Verdict::Hold(reason) => {
             let state = if matches!(verdict, Verdict::Rephrase(_)) {
@@ -1739,16 +1739,18 @@ pub(crate) async fn appealable(
     }))
 }
 
-/// Takes the next position of the comment's post and sets the comment to
-/// `published` with that position and `published_at`, clearing `reason`
-/// and `appeal`. Both the review's pass and an upheld appeal call it, so
-/// the publish step cannot drift between the two. The caller holds the
-/// switch lock shared and the comment row locked, and checked that the
-/// post, the standings and the switch allow a publication.
+/// Takes the next position of the comment's post, reads the hub clock,
+/// and sets the comment to `published` with that position and the clock
+/// reading, clearing `reason` and `appeal`. Both the review's pass and
+/// an upheld appeal call it, so the publish step cannot drift between
+/// the two. The caller holds the switch lock shared and the comment row
+/// locked, and checked that the post, the standings and the switch allow
+/// a publication.
 async fn publish_comment(
     conn: &mut PgConnection,
+    directory: &dyn KeyDirectory,
     id: &ContentId,
-    published_at: i64,
+    received_at: UnixTime,
 ) -> Result<(), Failure> {
     let position: i64 = sqlx::query_scalar(
         "INSERT INTO comments.commented_posts (post_id, post_account, last_position)
@@ -1760,6 +1762,9 @@ async fn publish_comment(
     .bind(&id.to_bytes()[..])
     .fetch_one(&mut *conn)
     .await?;
+    let now = directory
+        .hub_clock_at_least(&mut *conn, received_at)
+        .await?;
     sqlx::query(
         "UPDATE comments.comments
          SET state = 'published', reason = NULL, position = $2,
@@ -1768,7 +1773,7 @@ async fn publish_comment(
     )
     .bind(&id.to_bytes()[..])
     .bind(position)
-    .bind(published_at)
+    .bind(text::u64_to_db(now.as_secs())?)
     .execute(conn)
     .await?;
     Ok(())
@@ -1776,38 +1781,35 @@ async fn publish_comment(
 
 /// Publishes the comment `id` on a moderator's upheld appeal, exactly as
 /// a pass of the review would: takes the switch lock shared, checks that
-/// comments are not closed, then calls [`publish_comment`]. The caller
-/// checked the post and standings and holds the comment row locked.
+/// comments are not closed, locks the comment row, then calls
+/// [`publish_comment`]. The caller checked the post and standings.
 /// See [`ws_core::PublishedComments::publish_on_appeal`].
 pub(crate) async fn publish_appealed(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
     id: &ContentId,
+    post_id: &ContentId,
 ) -> Result<bool, Failure> {
-    let row: Option<(Vec<u8>, String, i64)> = sqlx::query_as(
-        "SELECT post_id, state, received_at FROM comments.comments
+    lock_switch_shared(&mut *conn, post_id).await?;
+    if is_closed(&mut *conn, post_id).await? {
+        return Ok(false);
+    }
+    let row: Option<(String, i64)> = sqlx::query_as(
+        "SELECT state, received_at FROM comments.comments
          WHERE comment_id = $1 FOR UPDATE",
     )
     .bind(&id.to_bytes()[..])
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((post_id_bytes, state, received_at)) = row else {
+    let Some((state, received_at)) = row else {
         return Ok(false);
     };
     let state = State::from_db(&state)?;
     if state != State::Held && state != State::Rephrase {
         return Ok(false);
     }
-    let post_id = text::id_from_db(&post_id_bytes)?;
-    lock_switch_shared(&mut *conn, &post_id).await?;
-    if is_closed(&mut *conn, &post_id).await? {
-        return Ok(false);
-    }
     let received_at = UnixTime::from_secs(text::u64_from_db(received_at)?);
-    let now = directory
-        .hub_clock_at_least(&mut *conn, received_at)
-        .await?;
-    publish_comment(&mut *conn, id, text::u64_to_db(now.as_secs())?).await?;
+    publish_comment(&mut *conn, directory, id, received_at).await?;
     Ok(true)
 }
 

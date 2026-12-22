@@ -464,7 +464,8 @@ fn own_view(own: &Own) -> Result<OwnComment, Failure> {
         appeal: match own.appeal.as_deref() {
             Some("open") => Some(Appeal::Open),
             Some("rejected") => Some(Appeal::Rejected),
-            _ => None,
+            Some(_) => None,
+            None => None,
         },
     })
 }

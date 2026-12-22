@@ -60,6 +60,7 @@ The writer of a comment in `held` or `rephrase` state appeals the reviewer's ver
 ```json
 {"cases": [{"case_id": "9a3e...0c",
             "content": {"kind": "post", "author": "5f0c...21", "post_id": "01a4...9e"},
+            "started_by": "report",
             "opened_at": 1767225600, "report_count": 2, "illegal": true}],
  "next_cursor": null}
 ```
@@ -75,7 +76,7 @@ A case of a comment names the comment's writer as `author`, the post it stands u
 ```json
 {"case_id": "9a3e...0c",
  "content": {"kind": "post", "author": "5f0c...21", "post_id": "01a4...9e"},
- "state": "open", "opened_at": 1767225600,
+ "started_by": "report", "state": "open", "opened_at": 1767225600,
  "reports": [{"report_id": "3f0c...a1", "received_at": 1767225600, "category": "hate",
               "ground": "illegal", "explanation": "Calls for violence against a group.",
               "contact": {"name": "A. Reporter", "email": "reporter@example.org"}}],
@@ -97,7 +98,7 @@ A case of a comment names the comment's writer as `author`, the post it stands u
 ```
 
 - `writer` is the case's `author`, the comment's writer.
-- `state` is `published`, served to everyone in the post's list; `hidden`, hidden by the post's author; `withheld`, withheld by a removal; or `gone`, deleted by its writer, or gone with its post or an account, the writer's from the moment of its deletion. The answer holds no text of a comment that is gone: `comment`, `record` and `published_at` are then null and `directory` holds two empty lists.
+- `state` is `published`, served to everyone in the post's list; `hidden`, hidden by the post's author; `withheld`, withheld by a removal; `held` or `rephrase`, for an appeal case, still waiting for a decision, with `reason` (a code from section 11.1 of [comments](comments.md)) and `published_at` null; or `gone`, deleted by its writer, or gone with its post or an account, the writer's from the moment of its deletion. The answer holds no text of a comment that is gone: `comment`, `record`, `reason` and `published_at` are then null and `directory` holds two empty lists.
 - `comment`, `record`, `published_at` and `directory` are what `GET /comments/by-post/{post_id}` serves for the comment: the envelope and the record in base64url, the publication time, and the directory answers for the device key that signed the comment and the hub media key that signed the record. The hub does not vouch for the text: a client verifies it as it verifies the post's list (section 9 of [comments](comments.md)).
 
 `malformed` (400) refuses a case id that does not parse, `case_not_found` (404) one no case has, and `comment_not_found` (404) a case of a post. None of them reads a comment or writes to the staff log. Each read of a comment's case writes an entry `case_read` to the staff log before the hub asks the directory, so the log holds every read, also one that then fails with `hub_key_unusable` or `busy` (503). The staff refusals are those of section 3.
@@ -124,11 +125,12 @@ The answer, 201 for a new decision and 200 when the same moderator sent this sam
 {"outcome": "removed", "ground": "illegal", "law": "Section 130 of the Criminal Code",
  "rule": null, "delist_media": true, "withheld": true,
  "explanation": "The post calls for violence against a group.",
- "started_by": "report", "automated": false, "reach": "platform", "ends_at": null,
+ "started_by": "report",
+ "automated": false, "reach": "platform", "ends_at": null,
  "staff": "7d21...e4", "decided_at": 1767229200}
 ```
 
-The hub adds what it knows without being told: `withheld`, whether the decision withheld the content, true for a removal of a post or a comment the hub still held and false for no action and for a removal of content its author deleted, or the hub deleted with its account or its post, before the decision; `started_by`, what started the case, `report` for now; `automated`, false, since a person decides; `reach`, `platform`, the decision holds everywhere; `ends_at`, null, no end; `staff`, the deciding moderator's staff id; `decided_at`, when the hub recorded it. The decision closes the case, which leaves the queue. A new report of the same content opens a new case. A removed post is no longer served from the answer on: the decision withholds it as it is recorded, a report of it is refused with `post_not_found`, and its author's deletion changes nothing. A decision with `delist_media` delists the post's media from the answer on, and the hub's provider stops serving the bytes shortly after (section 5). A removal with `withheld` false still decides the case, and withholds and delists nothing.
+The hub adds what it knows without being told: `withheld`, whether the decision withheld the content, true for a removal of a post or a comment the hub still held and false for no action and for a removal of content its author deleted, or the hub deleted with its account or its post, before the decision; `started_by`, what started the case, `report` or `appeal`; `automated`, false, since a person decides; `reach`, `platform`, the decision holds everywhere; `ends_at`, null, no end; `staff`, the deciding moderator's staff id; `decided_at`, when the hub recorded it. The decision closes the case, which leaves the queue. A new report of the same content opens a new case. A removed post is no longer served from the answer on: the decision withholds it as it is recorded, a report of it is refused with `post_not_found`, and its author's deletion changes nothing. A decision with `delist_media` delists the post's media from the answer on, and the hub's provider stops serving the bytes shortly after (section 5). A removal with `withheld` false still decides the case, and withholds and delists nothing.
 
 A removed comment is served to nobody but its writer, and to staff through its case (section 3.1), from the answer on: it leaves the post's list and the post's author's list of hidden comments, the post's author cannot show it again, a report of it is refused with `comment_not_found`, and every route of the comments module answers it as a deleted comment, its writer's own reads and a new send of it included. Its writer reads it, with the `case_id`, at `GET /comments/withheld/{comment_id}`, and may still delete it, which takes it away for good. A comment that was published or hidden when the decision arrived is withheld; one its writer deleted, or one the hub removed with its post or an account, is not.
 
@@ -158,7 +160,7 @@ No answer lists the content ids the hub delisted, apart from those of the manife
 
 ## 6. The statements of reasons about one's own content
 
-`GET /moderation/statements`, signed by an account, with the optional query `cursor`, the `next_cursor` of the page before. The statement of reasons (article 17 of the Digital Services Act) of each decision that restricts content the signer wrote: today each removal that withheld a post or a comment of theirs (section 4, `withheld` true). Newest first, 50 a page. The route names no account and answers only about the signer. The author reads the post itself, with its `case_id`, at `GET /posts/withheld/{post_id}` of the posts module, and the writer of a comment the comment at `GET /comments/withheld/{comment_id}` of the comments module. For a post the hub also puts a notification of kind `post_removed` with the `case_id` into the author's notifications, which the author's device reads at `GET /notifications/mine` (`crates/modules/notifications/README.md`). For a comment it puts one of kind `comment_removed` with the `case_id` into the writer's notifications.
+`GET /moderation/statements`, signed by an account, with the optional query `cursor`, the `next_cursor` of the page before. The statement of reasons (article 17 of the Digital Services Act) of each decision that restricts content the signer wrote: a removal that withheld a post or a comment (section 4, `withheld` true), and an appeal decision on a comment of theirs (section 4.1). Newest first, 50 a page. The route names no account and answers only about the signer. The author reads the post itself, with its `case_id`, at `GET /posts/withheld/{post_id}` of the posts module, and the writer of a comment the comment at `GET /comments/withheld/{comment_id}` of the comments module. For a post the hub also puts a notification of kind `post_removed` with the `case_id` into the author's notifications, which the author's device reads at `GET /notifications/mine` (`crates/modules/notifications/README.md`). For a comment it puts one of kind `comment_removed` with the `case_id` into the writer's notifications.
 
 ```json
 {"statements": [{"case_id": "9a3e...0c",
@@ -264,8 +266,9 @@ An account has one complaint per decision and party. Lodging writes no staff log
 - `possible`: the signer lodged no complaint against this decision. A client MAY offer to complain. It MUST NOT promise when or how a complaint will be decided, and MUST NOT name a last day for it.
 - `lodged`, with `complaint_id` and `lodged_at`, what the confirmation of section 8.1 gave. A client MAY say that the platform received the complaint on that day and that a person, not a model, decides complaints. It MUST NOT promise that this complaint will be decided, or when, since the platform sets no time and a reporter's complaint against a removal can stay open, and MUST NOT say anything about an outcome.
 - `decided`, with `complaint_id`, `lodged_at`, `outcome`, `decided_at` and `reasons`. `outcome` is `upheld`, the decision stands, or `reversed`, the decision no longer applies; `decided_at` is when a moderator decided; `reasons` is the moderator's plain text, which a client shows as text. A client MUST say the outcome and show the reasons, and MUST say that the decision of the complaint is final on the platform: a person has one complaint per decision. It MUST NOT offer to complain again. A client MUST NOT say that the decision was made by automated means: a person decides every complaint.
+- `not_available`: the platform does not take a complaint against this decision. Today this is the decision of an appeal case: the appeal was the complaint against the reviewer's verdict. A client MUST NOT offer to complain.
 
-For every value a client MUST also show that the person can turn to a certified out-of-court dispute settlement body (article 21) and to the courts, as sections 6 and 7 say; a decided complaint closes only the platform's own path.
+For every value except `not_available` a client MUST also show that the person can turn to a certified out-of-court dispute settlement body (article 21) and to the courts, as sections 6 and 7 say; a decided complaint closes only the platform's own path.
 
 Each read shows only the signer's own complaint as the party that read is for. The author's statement never says whether a reporter complained, and a reporter's entry never says whether the author or another reporter did. A complaint's text reaches staff only, in the case read (section 3). An account deletion takes the account off its complaints, which stay with their case with their text.
 

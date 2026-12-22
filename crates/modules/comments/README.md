@@ -221,6 +221,11 @@ These are the rules and defaults of the first version. The project owner may cha
 | A replacement in rephrase when comments are off | The writer cannot send it: `comments_closed` refuses any send. The original stays in `rephrase` | Accepting the replacement: it would appear as a new comment when published |
 | Rate limit of closing and opening | `comment_hide`, beside hiding and showing | A class of its own: the two routes cost no review and have the same character as hiding, one switch per post |
 | Closing comments in the export | Not in the export, as the author's hiding choices are not: the export holds the author's comments in their states, not the per-post settings the author chose | A new record kind `closed_post` in the export: more state to maintain for a one-bit setting that goes with the post |
+| One appeal per comment, ever | A second appeal answers the first, also after a rejection, so a moderator is not asked to read the same words again. A writer who rephrases sends a new comment with a new id, and that one can be appealed once | A new appeal after each rejection, which lets a writer keep a moderator busy with one text |
+| Both `held` and `rephrase` can be appealed | A wrong "rephrase" keeps a fair comment out just as a wrong "held" does | `held` only, since a wrong "rephrase" keeps a fair comment out just as well |
+| Rephrase and delete stay allowed while an appeal is open | The writer may still fix or withdraw the comment, and the moderator then reads `gone` | Locking the comment, which would take the faster way out from the writer |
+| The comments module publishes through methods on `PublishedComments` in one step | The upheld appeal calls the same publish step as the review's pass, so the two cannot drift | An outbox event, after which a decision could say "upheld" while the comment stays hidden |
+| No complaint against an appeal's decision | The appeal is itself the review of the reviewer model's verdict, and the platform does not take another. The legal reading is the owner's to confirm with a lawyer | A second instance for a decision that is itself the review of the reviewer model's |
 
 ## Account deletion
 
