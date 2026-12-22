@@ -836,6 +836,36 @@ export class Session {
         return SignedComment.__wrap(ret[0]);
     }
     /**
+     * Signs an image story that names the manifest and its original.
+     * @param {PostDraft} draft
+     * @param {Uint8Array | number[]} manifest
+     * @param {string | null | undefined} language
+     * @param {boolean} paid_partnership
+     * @param {number} created_at
+     * @returns {SignedStory}
+     */
+    signImageStory(draft, manifest, language, paid_partnership, created_at) {
+        _assertClass(draft, PostDraft);
+        const val3 = +paid_partnership;
+        const val4 = +created_at;
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passArray8ToWasm0(manifest, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = isLikeNone(language) ? 0 : passStringToWasm0(language, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.session_signImageStory(this.__wbg_ptr, draft.__wbg_ptr, ptr0, len0, ptr1, len1, val3, val4);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return SignedStory.__wrap(ret[0]);
+    }
+    /**
      * Signs the media manifest of the draft's originals at `provider`.
      * @param {PostDraft} draft
      * @param {Uint8Array | number[]} provider
@@ -927,6 +957,24 @@ export class Session {
         } finally {
             wasm.__wbindgen_free(deferred7_0, deferred7_1, 1);
         }
+    }
+    /**
+     * Signs the media manifest of one original for an image story.
+     * @param {PostDraft} draft
+     * @param {Uint8Array | number[]} provider
+     * @param {number} created_at
+     * @returns {SignedManifest}
+     */
+    signStoryManifest(draft, provider, created_at) {
+        _assertClass(draft, PostDraft);
+        const val2 = +created_at;
+        const ptr0 = passArray8ToWasm0(provider, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.session_signStoryManifest(this.__wbg_ptr, draft.__wbg_ptr, ptr0, len0, val2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return SignedManifest.__wrap(ret[0]);
     }
     /**
      * Signs a text story.
@@ -1723,7 +1771,7 @@ export class VerifiedPost {
 if (Symbol.dispose) VerifiedPost.prototype[Symbol.dispose] = VerifiedPost.prototype.free;
 
 /**
- * A verified text story, with its times checked by [`number`].
+ * A verified story, with its times checked by [`number`].
  */
 export class VerifiedStory {
     static __wrap(ptr) {
@@ -1759,6 +1807,27 @@ export class VerifiedStory {
         }
     }
     /**
+     * The alt text of an image story.
+     * @returns {string | undefined}
+     */
+    get altText() {
+        const ret = wasm.verifiedstory_altText(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
+     * The aspect ratio code of an image story.
+     * @returns {number | undefined}
+     */
+    get aspectRatio() {
+        const ret = wasm.verifiedstory_aspectRatio(this.__wbg_ptr);
+        return ret === 0xFFFFFF ? undefined : ret;
+    }
+    /**
      * When the creator's device says it made the story.
      * @returns {number}
      */
@@ -1775,11 +1844,79 @@ export class VerifiedStory {
         return ret;
     }
     /**
+     * The provider ids of an image story's original, hex.
+     * @returns {string[]}
+     */
+    get imageLocations() {
+        const ret = wasm.verifiedstory_imageLocations(this.__wbg_ptr);
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * The media type code of an image story's original.
+     * @returns {number | undefined}
+     */
+    get imageMediaType() {
+        const ret = wasm.verifiedstory_imageMediaType(this.__wbg_ptr);
+        return ret === 0xFFFFFF ? undefined : ret;
+    }
+    /**
+     * The content id of an image story's original, hex.
+     * @returns {string | undefined}
+     */
+    get imageOriginal() {
+        const ret = wasm.verifiedstory_imageOriginal(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
+     * The size in bytes of an image story's original.
+     * @returns {number | undefined}
+     */
+    get imageSize() {
+        const ret = wasm.verifiedstory_imageSize(this.__wbg_ptr);
+        return ret[0] === 0 ? undefined : ret[1];
+    }
+    /**
+     * `"text"` or `"image"`.
+     * @returns {string}
+     */
+    get kind() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.verifiedstory_kind(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * The language tag, if any.
      * @returns {string | undefined}
      */
     get language() {
         const ret = wasm.verifiedstory_language(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
+     * The manifest id of an image story, hex.
+     * @returns {string | undefined}
+     */
+    get manifestIdText() {
+        const ret = wasm.verifiedstory_manifestIdText(this.__wbg_ptr);
         let v1;
         if (ret[0] !== 0) {
             v1 = getStringFromWasm0(ret[0], ret[1]);
@@ -1828,7 +1965,7 @@ export class VerifiedStory {
         }
     }
     /**
-     * The text.
+     * The text of a text story, empty for an image story.
      * @returns {string}
      */
     get text() {
@@ -2153,34 +2290,38 @@ export class ViewerState {
         }
     }
     /**
-     * Verifies one text story of an account's list.
+     * Verifies one story of an account's list.
      * @param {Uint8Array | number[]} record
      * @param {Uint8Array | number[]} story
+     * @param {Uint8Array | number[] | null | undefined} manifest
      * @param {Uint8Array[]} standings
      * @param {Uint8Array | number[]} requested_account
      * @param {number} system_time
      * @returns {VerifiedStory}
      */
-    verifyStory(record, story, standings, requested_account, system_time) {
-        const val5 = +system_time;
-        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
+    verifyStory(record, story, manifest, standings, requested_account, system_time) {
+        const val6 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4;
         try {
             ptr0 = passArray8ToWasm0(record, wasm.__wbindgen_malloc);
             len0 = WASM_VECTOR_LEN;
             ptr1 = passArray8ToWasm0(story, wasm.__wbindgen_malloc);
             len1 = WASM_VECTOR_LEN;
-            ptr2 = passArrayJsValueToWasm0(standings, wasm.__wbindgen_malloc);
+            ptr2 = isLikeNone(manifest) ? 0 : passArray8ToWasm0(manifest, wasm.__wbindgen_malloc);
             len2 = WASM_VECTOR_LEN;
-            ptr3 = passArray8ToWasm0(requested_account, wasm.__wbindgen_malloc);
+            ptr3 = passArrayJsValueToWasm0(standings, wasm.__wbindgen_malloc);
             len3 = WASM_VECTOR_LEN;
+            ptr4 = passArray8ToWasm0(requested_account, wasm.__wbindgen_malloc);
+            len4 = WASM_VECTOR_LEN;
         } catch (e) {
-            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
-            if (ptr2) { wasm.__externref_drop_slice(ptr2, len2); wasm.__wbindgen_free(ptr2, len2 * 4, 4); }
+            if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
+            if (ptr3) { wasm.__externref_drop_slice(ptr3, len3); wasm.__wbindgen_free(ptr3, len3 * 4, 4); }
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
             if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
             if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
             throw e;
         }
-        const ret = wasm.viewerstate_verifyStory(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, val5);
+        const ret = wasm.viewerstate_verifyStory(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, val6);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
