@@ -235,7 +235,9 @@ describe("the sentences of a statement", () => {
       ["statements.reversedMediaStaysOff"],
     ],
   ])("say %s", (_, change, present, absent) => {
-    const all = allIds(statementText(statement(change)));
+    const text = statementText(statement(change));
+    const all = allIds(text);
+    expect(text.complete).toBe(true);
     expect(all).toEqual(expect.arrayContaining(present));
     for (const id of absent) expect(all).not.toContain(id);
   });

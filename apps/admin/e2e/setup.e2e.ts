@@ -1346,6 +1346,11 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   // The hub refuses what an older read offered, and the form keeps what it holds.
   await claimRecord(first.caseId);
   await fillRemoval(first.caseId, "A first illegal post.");
+  // Another ground drops the choice, which it may not offer.
+  await page.getByRole("button", { name: en["decide.ground_guideline"] }).click();
+  await page.getByRole("button", { name: en["decide.ground_illegal"] }).click();
+  await expect(suspend).not.toBeChecked();
+  await suspend.click();
   await page.getByRole("button", { name: "90 days", exact: true }).click();
   await expect(days).toHaveValue("90");
   await days.fill("9");

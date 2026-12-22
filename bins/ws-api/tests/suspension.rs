@@ -256,8 +256,13 @@ async fn breaches_after_two_warnings_suspend_an_author_and_then_close_the_accoun
     let (status, _) = site.breach(&poem, json!({})).await;
     assert_eq!(status, StatusCode::CREATED);
     site.reverse(&poem).await;
+    let (gone, deleted) = site.reported("One its author deletes.").await;
+    let path = format!("/posts/{gone}");
+    site.setup.call(&site.author, "DELETE", &path).await;
+    let (_, decided) = site.breach(&deleted, json!({})).await;
+    assert_eq!(decided["withheld"], json!(false));
     let (_, second) = site.reported("A call for violence.").await;
-    refused(&second, "a reversed removal").await;
+    refused(&second, "a reversed removal, and one of a deleted post").await;
     assert_eq!(site.remove(&second, None).await.0, StatusCode::CREATED);
     let contest = json!({"case_id": second, "explanation": "I disagree."});
     let path = "/moderation/complaints";
@@ -286,6 +291,12 @@ async fn breaches_after_two_warnings_suspend_an_author_and_then_close_the_accoun
     site.clock.set(until);
     let (_, last) = site.reported("Hateful after the suspension.").await;
     assert_eq!(record(&last).await["suspended"], json!(true));
+    // As a profile has none: the opening of each case stands in.
+    let untimed = sqlx::query("UPDATE moderation.decisions SET published_at = NULL");
+    ok(untimed.execute(&pool).await);
+    age(-1).await;
+    let counted = record(&last).await["removals"].as_array().map(Vec::len);
+    assert_eq!(counted, Some(5));
     assert_eq!(site.breach(&last, closing).await.0, StatusCode::CREATED);
     assert!(!site.follows().await);
 }
