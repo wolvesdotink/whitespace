@@ -4563,6 +4563,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-node"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "ws-app",
+ "ws-crypto",
+ "ws-protocol",
+ "ws-storage",
+ "ws-storage-http",
+]
+
+[[package]]
 name = "ws-notifications"
 version = "0.1.0"
 dependencies = [

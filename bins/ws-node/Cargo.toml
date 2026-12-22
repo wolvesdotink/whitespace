@@ -1,0 +1,33 @@
+[package]
+name = "ws-node"
+description = "A self-hostable Whitespace storage provider: one binary that serves the storage protocol's HTTP binding for one hub."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sqlx.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
+tracing.workspace = true
+ws-app.workspace = true
+ws-crypto.workspace = true
+ws-protocol.workspace = true
+ws-storage.workspace = true
+ws-storage-http.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+sqlx = { workspace = true, features = ["macros", "migrate"] }
+tokio = { workspace = true, features = ["io-util"] }
+ws-app.workspace = true
+ws-crypto.workspace = true
+ws-protocol.workspace = true
+ws-storage.workspace = true
+ws-storage-http.workspace = true
+
+[lints]
+workspace = true
