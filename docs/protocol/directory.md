@@ -354,7 +354,7 @@ A viewer SHOULD pin the root key of every account it follows, when it follows. I
 
 ### 8.3 The account's own devices
 
-A device knows the root key of its own account: the root key signed its device certificate, so the device knows the root key's key id from the certificate's signer key id, and the root key itself from enrolment. A device SHOULD fetch the root key statement of its own account at least once a day and check it against that key id, and SHOULD fetch the key standing answers of its account and show the user every device key it does not know. A statement with another root key, or a device key the user did not add, is shown to the user at once.
+A device knows the root key of its own account: the root key signed its device certificate, so the device knows the root key's key id from the certificate's signer key id, and the root key itself from enrolment. A device SHOULD fetch the root key statement of its own account at least once a day and check it against that key id, and SHOULD read the hub's list of the account's device keys (identity section 9.7) and show the user every one it does not know. It does not ask for the key standing answers of all of them, which a thief who adds devices can make too many to answer. A statement with another root key, or a device key the user did not add, is shown to the user at once.
 
 This is how version 1 makes a change of root key visible to the account's devices, as identity section 18 asks. It does not make the change visible to every verifier: the hub can show the true root key to the account's devices and another one to others.
 
@@ -579,7 +579,7 @@ If the root key of the account changed (section 8.6), "the pinned root key" of s
 
 - **The certificate.** Its signer is a key of the pinned chain, current or replaced: otherwise `wrong_signer`. The verifier verifies the certificate with that key. Then it goes through the changes from the one that replaced the signer on, until one does not list the device key as going on. If that one does not list it at all: `wrong_signer`. If it lists it as ended, that change ends the device key, and an answer without a revocation gives `wrong_signer`.
 - **A device revocation.** Its signer is a root key that was current after the last change that lists the device key as going on, or from the certificate's signer on if none does, and before the change that ends it, if one does: otherwise `wrong_signer`. So a replaced root key cannot revoke a device that went on.
-- **A root key change as the revocation.** The verifier verifies it by identity section 9.6, with the answer's account and the hub root key's id. It lists the certificate's device key as ended: otherwise `revocation_mismatch`. It is, byte for byte, the change that ends the key in the pinned chain: otherwise `wrong_signer`. A verifier that has not taken the change yet fetches the changes then (section 8.6), and verifies the answer again. Its signed at more than 300 seconds after R: `not_yet_valid`.
+- **A root key change as the revocation.** It is, byte for byte, the change that ends the key in the pinned chain, which the verifier verified when it took the chain: otherwise `wrong_signer`. A verifier that has not taken the change yet fetches the changes then (section 8.6), and verifies the answer again. Its signed at more than 300 seconds after R: `not_yet_valid`.
 - **A sign-out** needs no root key.
 
 So a post, a comment or a story that the hub received before a change verifies as before: a device that went on has no revocation, and one that a change lists as ended has one with R at the change, or before if it was revoked before. No protocol of content needs a new rule. A verifier that has the change accepts no answer in which the hub hides that it ended a device.
@@ -699,7 +699,7 @@ This document uses the codes of storage section 18 and identity section 16, and 
 | `expired` | an answer at or past the freshness bound |
 | `wrong_account` | a certificate or revocation names another account than the answer; a root key statement for another account than the one the verifier asked about |
 | `wrong_provider` | a provider entry for another provider than the one looked up |
-| `revocation_mismatch` | a device revocation in an answer names another device key than the answer's certificate, or a root key change in it does not end that key |
+| `revocation_mismatch` | a device revocation in an answer names another device key than the answer's certificate |
 | `root_key_changed` | a root key statement, or a pin, names another root key than the one pinned for the account, and no root key changes lead from one to the other |
 | `broken_chain` | the root key changes served for an account do not follow one another, or do not end at the root key of its statement |
 | `role_conflict` | a hub key certificate names a key the keyring holds for another role |
