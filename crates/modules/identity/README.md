@@ -156,6 +156,7 @@ The last line is the end line. A bundle without it is incomplete:
 | `account` (one) | `account`, `root_key`, `root_key_id`, `recorded_at` (when the hub recorded the root key), `id_issued_at` (when the hub handed out the id) |
 | `device` (one per device key, by key id) | `key_id`, `certificate` (the envelope as received), `recorded_at`, `revocation`: `null` or `kind` (`device_revocation`, `sign_out` or `root_key_change`), `envelope` (`null` for a root key change), `change` (the number of the root key change, else `null`), `recorded_at` (R) |
 | `suspension` (one per suspension that no complaint ended) | `case_id`, `ends_at` |
+| `root_key_change` (one per change, in their order) | `number`, from 1, `envelope` (as received), `recorded_at` (C) |
 | `replay_record` (one per accepted request still remembered) | `key_id`, `nonce`, `expires_at` |
 
 The other sections are described in the README of their module: `crates/modules/profiles`, `crates/modules/social`, `crates/modules/posts`, `crates/modules/media` and `crates/modules/costs`.

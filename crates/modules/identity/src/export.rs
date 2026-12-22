@@ -11,7 +11,7 @@ use crate::store::{self, Device};
 use crate::text;
 
 /// Writes what the hub records about the account's keys: the account with
-/// its root key, its suspensions, each device key with its certificate and
+/// its root key, its suspensions, its root key changes, each device key with its certificate and
 /// revocation, and the replay records of its keys. The format is in the crate README.
 pub(crate) struct IdentityExport;
 
@@ -71,6 +71,15 @@ async fn write(
     for (case_id, ends_at) in suspensions {
         let record = json!({"case_id": text::hex(&case_id), "ends_at": ends_at});
         sink.record("suspension", &record).await?;
+    }
+
+    let changes = store::root_key_changes(conn, account)
+        .await
+        .map_err(export_error)?;
+    for (number, envelope, recorded_at) in changes {
+        let envelope = text::base64(&envelope);
+        let record = json!({"number": number, "envelope": envelope, "recorded_at": recorded_at});
+        sink.record("root_key_change", &record).await?;
     }
 
     let mut after: Option<KeyId> = None;

@@ -343,9 +343,10 @@ fn get_request(path: &str) -> axum::http::Request<axum::body::Body> {
 #[sqlx::test(migrations = false)]
 async fn the_export_holds_every_key_record_of_the_account(pool: PgPool) {
     let hub = Hub::start(pool).await;
-    let account = hub.create_account().await;
-    let second = device_key();
+    let mut account = hub.create_account().await;
+    let (second, ended) = (device_key(), device_key());
     hub.add_device(&account, &second).await;
+    hub.add_device(&account, &ended).await;
     let revoked = hub
         .revoke(
             &account,
@@ -353,8 +354,13 @@ async fn the_export_holds_every_key_record_of_the_account(pool: PgPool) {
         )
         .await;
     revoked.assert_status(StatusCode::CREATED);
+    let new_root = root_key();
+    let change = hub.root_key_change(&account, &new_root, None, &[&account.device], &[]);
+    let changed = hub.change_root_key(&account, &change, &account.device);
+    changed.await.assert_status(StatusCode::CREATED);
+    account.root = new_root;
     // Enough requests that the replay records take more than one page.
-    for _ in 0..100 {
+    for _ in 0..99 {
         hub.read_keys(&account, &account.device)
             .await
             .assert_status(StatusCode::OK);
@@ -434,17 +440,26 @@ async fn the_export_holds_every_key_record_of_the_account(pool: PgPool) {
     );
     assert_eq!(accounts[0]["data"]["id_issued_at"], T0);
     let devices = of_kind("device");
-    assert_eq!(devices.len(), 2);
-    let revoked_device = devices
-        .iter()
-        .find(|d| d["data"]["key_id"] == hex(key_id(&second).as_bytes()))
-        .unwrap_or_else(|| panic!("the revoked device is missing"));
+    assert_eq!(devices.len(), 3);
+    let revocation_of = |key: &_| {
+        let id = hex(key_id(key).as_bytes());
+        let device = devices.iter().find(|d| d["data"]["key_id"] == id);
+        device.unwrap_or_else(|| panic!("the revoked device is missing"))["data"]["revocation"]
+            .clone()
+    };
+    assert_eq!(revocation_of(&second)["kind"], "device_revocation");
     assert_eq!(
-        revoked_device["data"]["revocation"]["kind"],
-        "device_revocation"
+        revocation_of(&ended),
+        json!({"kind": "root_key_change", "envelope": null, "change": 1, "recorded_at": T0})
     );
-    // The creation, 100 reads, and the export's own request. The records of
-    // the revoked key went with its revocation.
+    let changes = of_kind("root_key_change");
+    assert_eq!(changes.len(), 1);
+    assert_eq!(
+        changes[0]["data"],
+        json!({"number": 1, "envelope": b64(&change), "recorded_at": T0})
+    );
+    // The creation, the root key change, 99 reads, and the export's own request. The records of
+    // the revoked keys went with their revocations.
     let replay = of_kind("replay_record");
     assert_eq!(replay.len(), 102);
     let mut nonces: Vec<&str> = replay
@@ -454,7 +469,7 @@ async fn the_export_holds_every_key_record_of_the_account(pool: PgPool) {
     nonces.sort_unstable();
     nonces.dedup();
     assert_eq!(nonces.len(), 102, "no record twice across pages");
-    assert_eq!(records.len(), 1 + 2 + 102);
+    assert_eq!(records.len(), 1 + 1 + 3 + 102);
     // Nothing of the other account.
     assert!(!String::from_utf8_lossy(&body).contains(&other.hex()));
 

@@ -2335,6 +2335,21 @@ pub(crate) async fn exported_account(
     .transpose()
 }
 
+/// The root key changes of `account` in the order the hub recorded them: the
+/// number, the envelope and C of each. An account has at most 32.
+pub(crate) async fn root_key_changes(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Vec<(i32, Vec<u8>, i64)>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT number, envelope, recorded_at FROM identity.root_key_changes
+         WHERE account = $1 ORDER BY number",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
 /// One page of the account's devices with their revocations, after the key
 /// id `after`, in key id order.
 pub(crate) async fn device_page(
