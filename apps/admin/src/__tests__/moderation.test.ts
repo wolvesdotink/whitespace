@@ -69,8 +69,13 @@ test.each([
     "Story. Opened Jan 1, 2026, 12:00 AM. 1 report.",
   ],
   [
-    "a report of a kind this version does not know",
+    "a report of a profile",
     summary(1, false, "profile"),
+    "Profile. Opened Jan 1, 2026, 12:00 AM. 1 report.",
+  ],
+  [
+    "a report of a kind this version does not know",
+    summary(1, false, "later"),
     "Of a kind this version cannot show. Opened Jan 1, 2026, 12:00 AM. 1 report.",
   ],
   [
