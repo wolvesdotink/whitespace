@@ -6,9 +6,10 @@
 #![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 use openmls::prelude::{
-    tls_codec::{Deserialize as _, Serialize as _},
+    tls_codec::{Deserialize as _, Serialize as _, VLBytes},
     *,
 };
+use openmls_traits::signatures::Signer as _;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_mls::{CIPHERSUITE, DeviceSigner, Provider, capabilities};
 use ws_protocol::post::KeyStatus;
@@ -339,4 +340,32 @@ pub fn serialize(message: &MlsMessageOut) -> Vec<u8> {
 
 pub fn serialize_key_package(key_package: &KeyPackage) -> Vec<u8> {
     key_package.tls_serialize_detached().expect("serialize")
+}
+
+/// Where the init key and the leaf's encryption key start in a serialized
+/// key package of our suite: after the version, the suite and a two-byte
+/// length, and after the init key and another length.
+pub const INIT_KEY_AT: usize = 6;
+pub const ENCRYPTION_KEY_AT: usize = INIT_KEY_AT + 1568 + 2;
+
+/// `package` with the ML-KEM key at `at` replaced by bytes that fail the
+/// FIPS 203 modulus check, signed again by `signer`. The leaf's signature,
+/// an empty extension list and the package's signature end the package, each
+/// signature with a two-byte length.
+pub fn with_broken_key(package: &[u8], at: usize, signer: &DeviceSigner) -> Vec<u8> {
+    let sign = |label: &str, content: &[u8]| {
+        let label = VLBytes::new(format!("MLS 1.0 {label}").into_bytes());
+        let content = VLBytes::new(content.to_vec());
+        let signed = (label, content).tls_serialize_detached().expect("encode");
+        signer.sign(&signed).expect("sign")
+    };
+    let mut bytes = package.to_vec();
+    bytes[at..at + 1568].fill(0xff);
+    let package_end = bytes.len() - 4629;
+    let leaf_end = package_end - 1 - 4629;
+    let signature = sign("LeafNodeTBS", &bytes[ENCRYPTION_KEY_AT - 2..leaf_end]);
+    bytes[leaf_end + 2..package_end - 1].copy_from_slice(&signature);
+    let signature = sign("KeyPackageTBS", &bytes[..package_end]);
+    bytes[package_end + 2..].copy_from_slice(&signature);
+    bytes
 }

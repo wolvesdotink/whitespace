@@ -4,7 +4,7 @@
 use openmls::prelude::SignatureScheme;
 use openmls_traits::{OpenMlsProvider, crypto::OpenMlsCrypto, signatures::Signer};
 use ws_crypto::{Signature, SignatureAlgorithm, SigningContext, SigningKey, VerifyingKey};
-use ws_mls::{DeviceSigner, MLS_SIGNING_CONTEXT};
+use ws_mls::DeviceSigner;
 
 const PAYLOAD: &[u8] = b"serialized SignContent";
 
@@ -66,7 +66,7 @@ fn ws_crypto_verifies_provider_signatures() {
 
     let key = VerifyingKey::from_bytes(&tagged(0x41, &public)).expect("verifying key");
     let signature = Signature::from_bytes(&tagged(0x42, &signature)).expect("signature");
-    key.verify(&MLS_SIGNING_CONTEXT, PAYLOAD, &signature)
+    key.verify(&SigningContext::mls(), PAYLOAD, &signature)
         .expect("ws-crypto accepts a provider signature with the empty context");
 }
 
@@ -95,7 +95,7 @@ fn nonempty_context_signatures_do_not_pass_as_mls_signatures() {
             .is_err()
     );
 
-    let mls_signature = key.sign(&MLS_SIGNING_CONTEXT, PAYLOAD).expect("sign");
+    let mls_signature = key.sign(&SigningContext::mls(), PAYLOAD).expect("sign");
     assert!(
         key.verifying_key()
             .verify(&POST_MANIFEST, PAYLOAD, &mls_signature)

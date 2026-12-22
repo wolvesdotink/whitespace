@@ -20,9 +20,8 @@
 //! - [`verify_leaf`]: the seven checks of messaging section 5.3 on one
 //!   leaf of the ratchet tree.
 //! - [`verify_all_leaves`]: runs [`verify_leaf`] on every leaf in a group.
-//! - [`verify_staged_commit_leaves`]: runs the same checks on every leaf a
-//!   staged commit brings in, before the merge: added leaves, updated
-//!   leaves and the leaf in the committer's update path.
+//! - [`verify_staged_commit_leaves`]: checks a commit before the merge: its
+//!   sender, the kinds of its proposals, and every leaf it brings in.
 //! - [`ensure_post_quantum`]: checks that a group, and every member in it,
 //!   uses only post-quantum and symmetric algorithms, that the group has
 //!   no external senders, and that every member's capabilities list the
@@ -30,13 +29,15 @@
 //!
 //! # What a client must call and in which order
 //!
-//! After processing a message with `MlsGroup::process_message`:
+//! Before merging a commit, also one this device made itself:
 //!
-//! 1. If the result is a `StagedCommitMessage`, call
-//!    [`verify_staged_commit_leaves`] on the staged commit. If it fails,
-//!    do not merge the commit: the sender or an added member has a bad
-//!    credential. The group stays at the previous epoch.
-//! 2. Merge the staged commit with `MlsGroup::merge_staged_commit`.
+//! 1. Call [`verify_staged_commit_leaves`]. The staged commit comes from
+//!    `MlsGroup::process_message`, or from `MlsGroup::pending_commit` for an
+//!    own commit. The key packages of an own Add come from the hub, and
+//!    nobody else checks them before they are in the group. If the check
+//!    fails, do not merge and do not send: the group stays at the previous
+//!    epoch.
+//! 2. Merge the commit.
 //! 3. Call [`ensure_post_quantum`] on the merged group.
 //!
 //! After joining through a welcome:
@@ -79,14 +80,15 @@
 use openmls::group::LeafNodeLifetimePolicy;
 use openmls::prelude::{
     BasicCredential, Capabilities, Ciphersuite, CredentialType, CredentialWithKey, ExtensionType,
-    LeafNode, MlsGroup, Sender, SignaturePublicKey, SignatureScheme, StagedCommit,
+    LeafNode, MlsGroup, Proposal, Sender, SignaturePublicKey, SignatureScheme, StagedCommit,
     UnknownExtension,
+    tls_codec::{Deserialize as _, Serialize as _, VLBytes},
 };
 use openmls_traits::{
     signatures::{Signer, SignerError},
     types::{AeadType, HashType, HpkeAeadType, HpkeKdfType, HpkeKemType},
 };
-use ws_crypto::{SignatureAlgorithm, SigningContext, SigningKey, VerifyingKey};
+use ws_crypto::{EncapsulationKey, SignatureAlgorithm, SigningContext, SigningKey, VerifyingKey};
 use ws_protocol::identity::{MlsKeyCertificate, SignedMlsKeyCertificate};
 use ws_protocol::post::KeyStatus;
 use ws_protocol::{AccountId, Signed, UnixTime};
@@ -110,16 +112,6 @@ pub const CERTIFICATE_EXTENSION_TYPE: ExtensionType = ExtensionType::Unknown(0xF
 /// The `u16` value of [`CERTIFICATE_EXTENSION_TYPE`], for OpenMLS calls
 /// that take the raw code point.
 const CERTIFICATE_EXTENSION_TYPE_ID: u16 = 0xF001;
-
-/// The FIPS 204 context for MLS signatures.
-///
-/// The draft fixes it to the empty string. MLS separates its own signatures
-/// with the label inside `SignContent` (RFC 9420, section 5.1.2). The empty
-/// context also keeps MLS signatures apart from other `ws-crypto`
-/// signatures, as long as every other purpose uses a non-empty context.
-/// `SigningContext::new` refuses the empty context, so only
-/// `SigningContext::mls()` gives it. See `docs/decisions/0002-mls.md`.
-pub const MLS_SIGNING_CONTEXT: SigningContext = SigningContext::mls();
 
 /// The OpenMLS provider: libcrux for the algorithms, memory for storage.
 pub type Provider = openmls_libcrux_crypto::Provider;
@@ -170,6 +162,22 @@ pub enum Error {
     #[error("leaf {0}: certificate MLS key differs from leaf key")]
     CertificateKeyMismatch(u32),
 
+    /// The leaf's encryption key is not a usable ML-KEM-1024 key.
+    #[error("leaf {0}: the encryption key is not an ML-KEM-1024 key")]
+    BadEncryptionKey(u32),
+
+    /// The commit gives a member's leaf to another account.
+    #[error("leaf {0}: the commit gives it to another account")]
+    AccountChanged(u32),
+
+    /// The commit, or a proposal in it, does not come from a member.
+    #[error("the commit or one of its proposals does not come from a member")]
+    NotAMember,
+
+    /// The commit holds a proposal that is neither an Add nor a Remove.
+    #[error("the commit holds a proposal that is neither an Add nor a Remove")]
+    ForbiddenProposal,
+
     /// The certificate failed to parse or verify (wraps the protocol error).
     #[error("leaf {0}: {1}")]
     CertificateInvalid(u32, ws_protocol::Error),
@@ -191,7 +199,8 @@ pub fn capabilities() -> Capabilities {
 
 /// An OpenMLS [`Signer`] backed by a `ws-crypto` ML-DSA-87 signing key.
 ///
-/// It signs with [`MLS_SIGNING_CONTEXT`], as the draft requires. MLS wants
+/// It signs with the empty FIPS 204 context, as the draft requires, and is
+/// the only code that may (messaging section 5.1). MLS wants
 /// the bare FIPS 204 encodings, so the signer strips the one-byte
 /// `ws-crypto` tag from the public key and from each signature.
 pub struct DeviceSigner {
@@ -238,7 +247,7 @@ impl Signer for DeviceSigner {
     fn sign(&self, payload: &[u8]) -> Result<Vec<u8>, SignerError> {
         let signature = self
             .key
-            .sign(&MLS_SIGNING_CONTEXT, payload)
+            .sign(&SigningContext::mls(), payload)
             .map_err(|_| SignerError::SigningError)?;
         Ok(untagged(signature.as_bytes()).to_vec())
     }
@@ -338,6 +347,10 @@ pub struct DeviceKeyAnswer<'a> {
 /// 4. The certificate names the claimed account.
 /// 5. The certificate's MLS key is the leaf's signature key.
 ///
+/// It also refuses an encryption key that is not a usable ML-KEM-1024 key.
+/// OpenMLS takes any bytes there, and once such a leaf is in a group, no
+/// other member can encrypt a commit to it, so nobody can change the group.
+///
 /// Steps 4, 7 and the revocation half of step 6 are inside
 /// `messaging_key::verify`.
 ///
@@ -366,6 +379,12 @@ pub fn verify_leaf<'a>(
     claim.check(leaf, leaf_index, &answer, now)
 }
 
+/// Whether `bytes` are a FIPS 203 ML-KEM-1024 encapsulation key, as MLS
+/// carries it: without the `ws-crypto` tag.
+fn is_ml_kem_1024_key(bytes: &[u8]) -> bool {
+    EncapsulationKey::from_bytes(&[&[ML_KEM_1024_ENCAPSULATION_KEY_TAG], bytes].concat()).is_ok()
+}
+
 /// What a leaf claims before the directory is asked: the account in its
 /// credential and the certificate in its extension (steps 1 to 3).
 struct LeafClaim {
@@ -375,6 +394,16 @@ struct LeafClaim {
 
 impl LeafClaim {
     fn read(leaf: &LeafNode, leaf_index: u32) -> Result<Self, Error> {
+        // OpenMLS shows the bytes of an encryption key only in its TLS form.
+        let encryption_key = leaf
+            .encryption_key()
+            .tls_serialize_detached()
+            .and_then(|bytes| VLBytes::tls_deserialize_exact(&bytes[..]))
+            .map_err(|_| Error::BadEncryptionKey(leaf_index))?;
+        if !is_ml_kem_1024_key(encryption_key.as_slice()) {
+            return Err(Error::BadEncryptionKey(leaf_index));
+        }
+
         // Step 1: basic credential.
         if leaf.credential().credential_type() != CredentialType::Basic {
             return Err(Error::NotBasicCredential(leaf_index));
@@ -457,38 +486,66 @@ pub fn verify_all_leaves<'a>(
     Ok(())
 }
 
-/// Checks every leaf a staged commit brings into the group, before the
-/// merge (messaging section 5.3): the leaves of its Add proposals, of its
-/// Update proposals, and the leaf in the committer's own update path,
-/// which is also how an external commit enters.
+/// Checks a commit before the merge: who sent it, what it proposes and
+/// every leaf it brings into the group.
 ///
-/// Call this after `MlsGroup::process_message` returns a staged commit
-/// and before `merge_staged_commit`. If this fails, do not merge: the
-/// group stays at the previous epoch.
+/// - The committer and the sender of every proposal are members. An
+///   external commit and the proposal of an external sender are refused.
+/// - Every proposal is an Add or a Remove. Any other kind could change what
+///   the group is, such as its external senders, for all members at once.
+/// - Every added leaf and the leaf in the committer's update path pass
+///   [`verify_leaf`] and the member checks of [`ensure_post_quantum`], so a
+///   commit that passes cannot make that guard fail after the merge.
+/// - The update path leaves the committer's leaf with the same account.
+///   Otherwise a member could hand its place to an account that nobody
+///   added.
+///
+/// `group` is the group before the merge. `committer` is
+/// `ProcessedMessage::sender` for a commit that was received, and the own
+/// leaf for a commit this device made, whose staged commit is
+/// `MlsGroup::pending_commit`. If this fails, do not merge: the group stays
+/// at the previous epoch.
 ///
 /// # Errors
 ///
-/// The first bad leaf. The index is the sender's leaf for an Update
-/// proposal and 0 for an added leaf and for the path's leaf, whose place
-/// in the tree the staged commit does not give.
+/// The first check that fails. The index is the committer's leaf for the
+/// path's leaf and 0 for an added leaf, whose place in the tree the staged
+/// commit does not give.
 pub fn verify_staged_commit_leaves<'a>(
+    group: &MlsGroup,
+    committer: &Sender,
     commit: &StagedCommit,
     lookup: &dyn Fn(&ws_protocol::KeyId) -> Option<DeviceKeyAnswer<'a>>,
     now: UnixTime,
 ) -> Result<(), Error> {
-    for add in commit.add_proposals() {
-        let leaf = add.add_proposal().key_package().leaf_node();
-        verify_leaf(leaf, 0, lookup, now)?;
-    }
-    for update in commit.update_proposals() {
-        let index = match update.sender() {
-            Sender::Member(index) => index.u32(),
-            _ => 0,
-        };
-        verify_leaf(update.update_proposal().leaf_node(), index, lookup, now)?;
+    let Sender::Member(committer) = *committer else {
+        return Err(Error::NotAMember);
+    };
+    let before = group
+        .public_group()
+        .leaf(committer)
+        .ok_or(Error::NotAMember)?;
+    for queued in commit.queued_proposals() {
+        if !matches!(queued.sender(), Sender::Member(_)) {
+            return Err(Error::NotAMember);
+        }
+        match queued.proposal() {
+            Proposal::Add(add) => {
+                let leaf = add.key_package().leaf_node();
+                ensure_leaf_post_quantum(leaf, 0)?;
+                verify_leaf(leaf, 0, lookup, now)?;
+            }
+            Proposal::Remove(_) => {}
+            _ => return Err(Error::ForbiddenProposal),
+        }
     }
     if let Some(leaf) = commit.update_path_leaf_node() {
-        verify_leaf(leaf, 0, lookup, now)?;
+        let index = committer.u32();
+        if leaf.credential() != before.credential() {
+            return Err(Error::AccountChanged(index));
+        }
+        ensure_leaf_post_quantum(leaf, index)?;
+        verify_leaf(leaf, index, lookup, now)?;
     }
     Ok(())
 }
@@ -545,19 +602,15 @@ pub fn is_post_quantum(ciphersuite: Ciphersuite) -> bool {
 ///
 /// It does not check:
 ///
-/// - Leaf encryption keys and key package init keys. The group suite fixes
-///   their algorithm to ML-KEM-1024, and the check does not parse them.
+/// - Leaf encryption keys. The group suite fixes their algorithm to
+///   ML-KEM-1024, and [`verify_leaf`] checks that they are such keys.
 /// - Other group context extensions. Unknown extensions are opaque bytes
 ///   that OpenMLS ignores. The required capabilities extension names types,
 ///   not keys.
-/// - Proposals that are not yet committed, such as a ReInit proposal that
-///   names another suite, or a group context extensions proposal that adds
-///   external senders. Call the check again after every merged commit.
+/// - Proposals that are not yet committed. [`verify_staged_commit_leaves`]
+///   checks them with the commit that holds them.
 /// - Pre-shared keys. They are symmetric secrets that the application puts
 ///   in the provider's storage, outside the group state.
-///
-/// A member that joins through an external commit becomes an ordinary leaf,
-/// so the member checks cover it once the commit is merged.
 ///
 /// # Errors
 ///
@@ -580,49 +633,49 @@ pub fn ensure_post_quantum(group: &MlsGroup) -> Result<(), Error> {
     }
     for member in group.members() {
         let index = member.index.u32();
-        let mut tagged = Vec::with_capacity(member.signature_key.len().saturating_add(1));
-        tagged.push(ML_DSA_87_VERIFYING_KEY_TAG);
-        tagged.extend_from_slice(&member.signature_key);
-        let key = VerifyingKey::from_bytes(&tagged).map_err(|_| {
-            Error::NotPostQuantum(format!("signature key of leaf {index} is not ML-DSA-87"))
-        })?;
-        if key.algorithm() != SignatureAlgorithm::MlDsa87 {
-            return Err(Error::NotPostQuantum(format!(
-                "signature key of leaf {index} is not ML-DSA-87"
-            )));
-        }
-        if member.credential.credential_type() != CredentialType::Basic {
-            return Err(Error::NotPostQuantum(format!(
-                "credential of leaf {index} is not a basic credential"
-            )));
-        }
         let leaf = group
             .public_group()
             .leaf(member.index)
             .ok_or_else(|| Error::NotPostQuantum(format!("leaf {index} is missing")))?;
-        for advertised in leaf.capabilities().ciphersuites() {
-            let value = advertised.value();
-            if openmls_traits::grease::is_grease_value(value) {
-                continue;
-            }
-            match Ciphersuite::try_from(value) {
-                Ok(suite) if is_post_quantum(suite) => {}
-                _ => {
-                    return Err(Error::NotPostQuantum(format!(
-                        "leaf {index} advertises cipher suite {value:#06x}"
-                    )));
-                }
-            }
+        ensure_leaf_post_quantum(leaf, index)?;
+    }
+    Ok(())
+}
+
+/// The checks of [`ensure_post_quantum`] on one member's leaf.
+fn ensure_leaf_post_quantum(leaf: &LeafNode, index: u32) -> Result<(), Error> {
+    // Every byte string of this length is an ML-DSA-87 key, and no other
+    // parameter set has it.
+    let tagged_len = leaf.signature_key().as_slice().len().saturating_add(1);
+    if tagged_len != SignatureAlgorithm::MlDsa87.verifying_key_len() {
+        return Err(Error::NotPostQuantum(format!(
+            "signature key of leaf {index} is not ML-DSA-87"
+        )));
+    }
+    if leaf.credential().credential_type() != CredentialType::Basic {
+        return Err(Error::NotPostQuantum(format!(
+            "credential of leaf {index} is not a basic credential"
+        )));
+    }
+    for advertised in leaf.capabilities().ciphersuites() {
+        let value = advertised.value();
+        if openmls_traits::grease::is_grease_value(value) {
+            continue;
         }
-        if !leaf
-            .capabilities()
-            .extensions()
-            .contains(&CERTIFICATE_EXTENSION_TYPE)
-        {
+        if !Ciphersuite::try_from(value).is_ok_and(is_post_quantum) {
             return Err(Error::NotPostQuantum(format!(
-                "leaf {index} does not list extension 0xF001 in capabilities"
+                "leaf {index} advertises cipher suite {value:#06x}"
             )));
         }
+    }
+    if !leaf
+        .capabilities()
+        .extensions()
+        .contains(&CERTIFICATE_EXTENSION_TYPE)
+    {
+        return Err(Error::NotPostQuantum(format!(
+            "leaf {index} does not list extension 0xF001 in capabilities"
+        )));
     }
     Ok(())
 }
@@ -646,7 +699,6 @@ pub fn verify_key_package(
     device: &DeviceKeyAnswer<'_>,
     now: UnixTime,
 ) -> Result<UnixTime, KeyPackageCheckError> {
-    use openmls::prelude::tls_codec::Deserialize as _;
     use openmls::prelude::{KeyPackageIn, KeyPackageVerifyError as Refused, ProtocolVersion};
     use openmls_traits::OpenMlsProvider as _;
 
@@ -667,6 +719,9 @@ pub fn verify_key_package(
         })?;
     if key_package.ciphersuite() != CIPHERSUITE {
         return Err(KeyPackageCheckError::WrongSuite);
+    }
+    if !is_ml_kem_1024_key(key_package.hpke_init_key().as_slice()) {
+        return Err(KeyPackageCheckError::Malformed);
     }
     let leaf = key_package.leaf_node();
     if leaf.capabilities() != &capabilities() {
@@ -710,5 +765,5 @@ pub enum KeyPackageCheckError {
     Leaf(#[from] Error),
 }
 
-/// The `ws-crypto` tag of an encoded ML-DSA-87 verifying key.
-const ML_DSA_87_VERIFYING_KEY_TAG: u8 = 0x41;
+/// The `ws-crypto` tag of an encoded ML-KEM-1024 encapsulation key.
+const ML_KEM_1024_ENCAPSULATION_KEY_TAG: u8 = 0x21;
