@@ -116,24 +116,27 @@ test("a draft the hub would refuse is refused before any request", async () => {
   }
 });
 
+// The last column: whether the signed story stays, because the hub may hold it.
 test.each([
-  [GRANT, 409, "storage_full", "storage_full"],
-  [UPLOAD, 403, "delisted", "delisted"],
-  [REGISTER, 422, "image_location_metadata", "image_location_metadata"],
-  [REGISTER, 403, "wrong_signer", "device_not_accepted"],
-  [REGISTER, 503, "unavailable", "retry unavailable 7"],
-  [PUBLISH, 401, "expired", "device_clock"],
-  [PUBLISH, 403, "wrong_signer", "device_not_accepted"],
-  [PUBLISH, 409, "media_not_scanned", "media_not_scanned"],
-  [PUBLISH, 409, "story_deleted", "story_deleted"],
-  [PUBLISH, 418, "new_code", "unexpected"],
-  [PUBLISH, 422, "not_yet_valid", "device_clock"],
-  [PUBLISH, 422, "aspect_mismatch", "aspect_mismatch"],
-  [PUBLISH, 429, "rate_limited", "retry rate_limited 7"],
-])("%s answers %i %s: %s %s", async (match, status, code, expected) => {
+  [GRANT, 409, "storage_full", "storage_full", false],
+  [UPLOAD, 403, "delisted", "delisted", false],
+  [REGISTER, 422, "image_location_metadata", "image_location_metadata", false],
+  [REGISTER, 403, "wrong_signer", "device_not_accepted", false],
+  [REGISTER, 503, "unavailable", "retry unavailable 7", false],
+  [PUBLISH, 401, "expired", "device_clock", true],
+  [PUBLISH, 403, "wrong_signer", "device_not_accepted", true],
+  [PUBLISH, 409, "media_not_scanned", "media_not_scanned", false],
+  [PUBLISH, 409, "story_deleted", "story_deleted", true],
+  [PUBLISH, 418, "new_code", "unexpected", true],
+  [PUBLISH, 422, "not_yet_valid", "device_clock", false],
+  [PUBLISH, 422, "aspect_mismatch", "aspect_mismatch", false],
+  [PUBLISH, 429, "rate_limited", "retry rate_limited 7", true],
+])("%s answers %i %s: %s", async (match, status, code, expected, kept) => {
   const world = new StoryWorld(START);
   world.once(match, () => problem(status, code, {}, { "Retry-After": "7" }));
-  expect(outcome(await publish(world))).toBe(expected);
+  const result = await publish(world);
+  expect(outcome(result)).toBe(expected);
+  expect(resumable(result).story !== null).toBe(kept);
 });
 
 test.each([GRANT, UPLOAD, REGISTER, PUBLISH])(
