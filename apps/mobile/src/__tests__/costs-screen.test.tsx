@@ -212,7 +212,8 @@ describe("a month on the cost page", () => {
 /** The rate of 4.61 percent that follows from October to December 2026. */
 const CALCULATION = {
   quarter: "2026-10",
-  since: "2027-01-15",
+  calculated_on: "2027-01-15",
+  since: "2027-02-01",
   costs_minor: "1500000",
   borne_minor: "6900",
   late_costs_minor: "0",
@@ -227,19 +228,19 @@ const CALCULATION = {
   volume_minor: "40000000",
 };
 
-/** The page of a hub that takes payments, at `rate` by `calculation`. */
+/** The page of a hub that takes payments, at `rate` by `calculation`, with `nextRate` after it. */
 const paying = (
   rate: number,
   calculation: typeof CALCULATION | null,
   payments: WireMonth["payments"] = null,
+  nextRate: number | null = null,
 ): WireMonths => ({
   ...page([{ ...november(), payments }]),
   commission: {
     rate_basis_points: rate,
     ceiling_basis_points: 1000,
     reserve_months: 6,
-    next_quarter: "2027-01",
-    next_from: "2027-04-15",
+    next: calculation && { quarter: "2027-01", from: "2027-05-01", rate_basis_points: nextRate },
     calculation,
   },
 });
@@ -262,9 +263,8 @@ describe("the payments on the cost page", () => {
     expect(shown[at + 1]).toBe(en["costs.withoutWaiting"]);
     expect(screen.getByText(en["costs.waits"])).toBeOnTheScreen();
     // No rate was calculated yet: the panel says so, and shows no number.
-    const panel = screen.getByTestId("cost-commission");
-    expect(within(panel).getByText(en["costs.rateStart"])).toBeOnTheScreen();
-    expect(within(panel).queryByTestId("cost-amount")).toBeNull();
+    const panel = texts(screen.getByTestId("cost-commission"));
+    expect(panel.slice(2)).toEqual([en["costs.rateStart"], en["costs.rateFirst"]]);
     expect(screen.queryByText(en["costs.notYet"])).toBeNull();
   });
 
@@ -276,19 +276,14 @@ describe("the payments on the cost page", () => {
     await renderCosts(serve(paying(1000, null, { ...amounts, difference_minor })));
     const month = await screen.findByTestId("cost-month-2026-11");
     expect(texts(month)).toContain(words);
-    expect(within(month).queryByText(en["costs.withoutWaiting"])).toBeNull();
   });
 
   it("says how the rate follows from the numbers, and when it can change, in German too", async () => {
     await renderCosts(serve(paying(461, CALCULATION)), "de");
     const panel = await screen.findByTestId("cost-commission");
-    expect(within(panel).getByRole("heading", { name: /Provision/ })).toHaveTextContent(
-      /^Provision: 4,61\s%$/,
-    );
     const shown = texts(panel);
-    expect(shown[2]).toMatch(
-      /^Der Satz gilt seit dem 15\. Januar 2027 .* Oktober 2026 bis Dezember/,
-    );
+    expect(shown[0]).toBe("Provision: 4,61 %");
+    expect(shown[2]).toMatch(/seit dem 1\. Februar 2027\. .* Oktober 2026 bis Dezember 2026,/);
     expect(shown.slice(3, 16)).toEqual([
       de["costs.rateCosts"],
       "15.000,00 €",
@@ -304,18 +299,18 @@ describe("the payments on the cost page", () => {
       "400.000,00 €",
       "Was sie einbringen muss, geteilt durch diese Zahlungen und abgerundet, ergibt 4,61 %.",
     ]);
-    expect(shown.at(-1)).toMatch(/am 15\. April 2027\. .* Januar 2027 bis März 2027 /);
+    expect(shown.at(-1)).toMatch(/frühestens ab dem 1\. Mai 2027\. .* Januar 2027 bis März 2027 /);
   });
 
   it.each([
     ["at the upper limit", 1000, {}, /keep 10% of these payments or more/],
     ["with nothing to bring in", 0, { needed_minor: "-1" }, /so there is no commission/],
     ["with a reserve above its target", 461, { reserve_top_up_minor: "-1" }, /More in the reserve/],
+    ["after which a set one comes", 461, {}, /from May 1, 2027 and is 6\.85%\./],
     ["with a late cost", 461, { late_costs_minor: "4000" }, /entered late/],
   ])("explains a rate %s", async (_, rate, numbers, words) => {
-    await renderCosts(serve(paying(rate, { ...CALCULATION, ...numbers })));
-    const panel = await screen.findByTestId("cost-commission");
-    expect(within(panel).getByText(words)).toBeOnTheScreen();
+    await renderCosts(serve(paying(rate, { ...CALCULATION, ...numbers }, null, 685)));
+    expect(texts(await screen.findByTestId("cost-commission")).join("\n")).toMatch(words);
   });
 });
 

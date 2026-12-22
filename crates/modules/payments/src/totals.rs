@@ -14,7 +14,8 @@ const FEWEST_PARTS: i64 = 10;
 ///
 /// A total is held back unless it has no part, or has at least ten of which
 /// none makes up more than half: one large gift among small ones would
-/// otherwise show as nearly the whole total.
+/// otherwise show as nearly the whole total. The volume and the commission
+/// each have to pass, and wait together.
 #[derive(Debug, Clone, Copy)]
 pub struct LedgerTotals;
 
@@ -60,7 +61,12 @@ impl PaymentCosts for LedgerTotals {
                      HAVING sum(part.amount) <> 0 OR sum(part.commission) <> 0 \
                  ) \
                  SELECT total, \
-                        CASE WHEN count(*) >= $4 AND 2 * max(abs(amount)) <= sum(abs(amount)) \
+                        CASE WHEN (sum(abs(amount)) = 0 \
+                                   OR count(*) FILTER (WHERE amount <> 0) >= $4 \
+                                      AND 2 * max(abs(amount)) <= sum(abs(amount))) \
+                              AND (sum(abs(commission)) = 0 \
+                                   OR count(*) FILTER (WHERE commission <> 0) >= $4 \
+                                      AND 2 * max(abs(commission)) <= sum(abs(commission))) \
                              THEN sum(amount)::bigint END, \
                         sum(commission)::bigint, \
                         (SELECT bool_or(currency <> $3) FROM moved) \

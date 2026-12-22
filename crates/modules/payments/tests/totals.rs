@@ -83,6 +83,18 @@ async fn a_total_waits_until_ten_parts_make_it_up_and_none_is_more_than_half(poo
     assert_eq!(totals(&site, 1, 1).await, all);
 }
 
+/// Eleven recipients make up the volume, and one of them the commission.
+#[sqlx::test(migrations = false)]
+async fn the_commission_of_one_person_waits_with_the_volume(pool: PgPool) {
+    let site = Site::start(pool).await;
+    for seed in 1..=10 {
+        charged(&site, person(seed), 1000, 0).await;
+    }
+    assert_eq!(totals(&site, 1, 1).await.earned, earned(10_000, 0));
+    charged(&site, person(11), 1000, 1000).await;
+    assert_eq!(totals(&site, 1, 1).await.earned, None);
+}
+
 #[sqlx::test(migrations = false)]
 async fn what_goes_back_counts_when_it_goes_back(pool: PgPool) {
     let site = Site::start(pool).await;

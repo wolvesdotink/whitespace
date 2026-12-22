@@ -12826,16 +12826,14 @@
         "required": [
           "rate_basis_points",
           "ceiling_basis_points",
-          "reserve_months",
-          "next_quarter",
-          "next_from"
+          "reserve_months"
         ],
         "properties": {
           "calculation": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/RateCalculation",
-                "description": "The numbers that produced the rate. Null until the first quarter was\ncalculated: the rate starts at the ceiling."
+                "description": "The numbers that produced the rate. Null while it is the ceiling it\nstarts at."
               },
               {
                 "type": "null"
@@ -12847,26 +12845,26 @@
             "format": "int32",
             "description": "The highest rate possible."
           },
-          "next_from": {
-            "type": "string",
-            "description": "The UTC day from which the next rate can be set, `YYYY-MM-DD`. It is\nset once each month of that quarter has a cost, and this rate stays\nuntil then.",
-            "example": "2027-04-15"
-          },
-          "next_quarter": {
-            "type": "string",
-            "description": "The first of the three months the next rate comes from, `YYYY-MM`."
+          "next": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NextRate",
+                "description": "The change after this rate. Null before the first calculation, which\nfollows once a quarter has a cost in each month."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "rate_basis_points": {
             "type": "integer",
             "format": "int32",
-            "description": "The rate in hundredths of a percent.",
-            "example": 1000
+            "description": "The rate in hundredths of a percent."
           },
           "reserve_months": {
             "type": "integer",
             "format": "int32",
-            "description": "How many months of costs the reserve is to hold.",
-            "example": 6
+            "description": "How many months of costs the reserve is to hold."
           }
         }
       },
@@ -15145,6 +15143,33 @@
         },
         "additionalProperties": false
       },
+      "NextRate": {
+        "type": "object",
+        "description": "The rate after the one in force.",
+        "required": [
+          "quarter",
+          "from"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "The UTC day since when it applies, `YYYY-MM-DD`: the first of a month.\nWhile `rate_basis_points` is null, the earliest day possible.",
+            "example": "2027-05-01"
+          },
+          "quarter": {
+            "type": "string",
+            "description": "The first of the three months it comes from, `YYYY-MM`."
+          },
+          "rate_basis_points": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The rate. Null until it is calculated, which waits for a cost in each\nmonth of the quarter."
+          }
+        }
+      },
       "Notification": {
         "type": "object",
         "description": "One notification of the caller.",
@@ -16432,6 +16457,7 @@
         "description": "The numbers that produced a rate, from one finished quarter. They never\nchange. An amount that waits in a month is not in them.",
         "required": [
           "quarter",
+          "calculated_on",
           "since",
           "costs_minor",
           "borne_minor",
@@ -16451,13 +16477,18 @@
             "type": "string",
             "description": "What the platform bore itself in the quarter."
           },
+          "calculated_on": {
+            "type": "string",
+            "description": "The UTC day of the calculation, `YYYY-MM-DD`.",
+            "example": "2027-01-15"
+          },
           "commission_minor": {
             "type": "string",
             "description": "The commission of the quarter."
           },
           "costs_minor": {
             "type": "string",
-            "description": "The costs of the quarter, as entered by that day."
+            "description": "The costs of the quarter, as entered by the day of the calculation."
           },
           "founders_minor": {
             "type": "string",
@@ -16473,8 +16504,7 @@
           },
           "quarter": {
             "type": "string",
-            "description": "The first of the quarter's three months, `YYYY-MM`.",
-            "example": "2026-10"
+            "description": "The first of the quarter's three months, `YYYY-MM`."
           },
           "reserve_before_minor": {
             "type": "string",
@@ -16494,8 +16524,8 @@
           },
           "since": {
             "type": "string",
-            "description": "The UTC day since when the rate applies, `YYYY-MM-DD`.",
-            "example": "2027-01-15"
+            "description": "The UTC day since when the rate applies: the first of the next month.",
+            "example": "2027-02-01"
           },
           "support_minor": {
             "type": "string",

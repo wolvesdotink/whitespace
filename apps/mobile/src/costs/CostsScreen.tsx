@@ -301,12 +301,17 @@ function CommissionPanel({ commission }: { commission: Commission }) {
           </View>
         </>
       )}
-      <Hairline />
       <Text>
-        {intl.formatMessage(
-          { id: "costs.rateNext" },
-          { day: formatDay(intl, next.from), ...quarter(next.quarter) },
-        )}
+        {next === null
+          ? intl.formatMessage({ id: "costs.rateFirst" })
+          : intl.formatMessage(
+              { id: next.rate === null ? "costs.rateNext" : "costs.rateNextSet" },
+              {
+                day: formatDay(intl, next.from),
+                rate: formatRate(intl, next.rate ?? 0),
+                ...quarter(next.quarter),
+              },
+            )}
       </Text>
     </Panel>
   );

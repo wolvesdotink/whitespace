@@ -7,7 +7,8 @@
 //!    `month_payments`. The day in between lets in what was being entered as
 //!    the month ended.
 //! 2. From the 15th day after a quarter, once each of its months has a cost
-//!    in the ledger, it stores the rate in `rates`.
+//!    in the ledger, it stores the rate in `rates`. The rate applies from the
+//!    first day of the next month, so a month's charges have one rate.
 //!
 //! A step holds the lock of a take-in (`ledger::store`). So of two processes
 //! the second finds the step done, and no cost arrives between two reads of
@@ -22,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool};
 use time::Date;
+use utoipa::ToSchema;
 use ws_core::{BasisPoints, CommissionRate, LookupError, LookupFuture, PaymentCosts};
 
 use crate::error::Failure;
@@ -29,20 +31,22 @@ use crate::ledger::Month;
 use crate::ledger::store::begin_take_in;
 
 /// The highest rate, in basis points, and the rate until the first is set.
-pub(crate) const CEILING: i16 = 1000;
+const CEILING: i16 = 1000;
 
 /// How many months of costs the reserve is to hold.
-pub(crate) const RESERVE_MONTHS: i16 = 6;
+const RESERVE_MONTHS: i16 = 6;
 
-/// The commission rate the costs module set last, or the ceiling before the
-/// first.
+/// The commission rate the costs module set last before this month, or the
+/// ceiling before the first.
 #[derive(Debug, Clone, Copy)]
 pub struct StoredRate;
 
 impl CommissionRate for StoredRate {
     fn rate<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, BasisPoints> {
         Box::pin(async move {
-            let query = "SELECT rate FROM costs.rates ORDER BY quarter DESC LIMIT 1";
+            let query = "SELECT rate FROM costs.rates \
+                         WHERE set_on < date_trunc('month', costs.ledger_today()::timestamp) \
+                         ORDER BY quarter DESC LIMIT 1";
             let rate: Option<i16> = sqlx::query_scalar(query).fetch_optional(conn).await?;
             let rate = u16::try_from(rate.unwrap_or(CEILING)).ok();
             rate.and_then(BasisPoints::new)
@@ -67,23 +71,23 @@ pub enum Settled {
 /// The inputs are read without what [`Calculation::calculate`] fills in.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub(crate) struct Calculation {
-    pub(crate) quarter: String,
-    pub(crate) set_on: String,
-    pub(crate) rate: i16,
-    pub(crate) ceiling: i16,
-    pub(crate) reserve_months: i16,
-    pub(crate) costs: i64,
-    pub(crate) late_costs: i64,
-    pub(crate) borne: i64,
-    pub(crate) commission: i64,
-    pub(crate) support: i64,
-    pub(crate) volume: i64,
-    pub(crate) reserve_before: i64,
-    pub(crate) founders: i64,
-    pub(crate) reserve: i64,
-    pub(crate) reserve_target: i64,
-    pub(crate) needed: i64,
+struct Calculation {
+    quarter: String,
+    set_on: String,
+    rate: i16,
+    ceiling: i16,
+    reserve_months: i16,
+    costs: i64,
+    late_costs: i64,
+    borne: i64,
+    commission: i64,
+    support: i64,
+    volume: i64,
+    reserve_before: i64,
+    founders: i64,
+    reserve: i64,
+    reserve_target: i64,
+    needed: i64,
     ledger_total: i64,
 }
 
@@ -170,8 +174,9 @@ enum Due {
 }
 
 /// The month after the last one stored, or at first the month before today's;
-/// else the quarter after the last one, or at first that of the first month.
-/// Without a cost there is no currency, and so nothing to store.
+/// else the quarter after the last one, or at first the earliest with a cost
+/// in each month since the one of the first month stored. A hub that starts
+/// in the middle of a quarter never has all costs of that one. Without a cost there is no currency, and so nothing to store.
 async fn due(conn: &mut PgConnection) -> Result<Option<Due>, Failure> {
     let month: Option<(String, Date, Date)> = sqlx::query_as(
         "SELECT currency, month, until \
@@ -189,34 +194,22 @@ async fn due(conn: &mut PgConnection) -> Result<Option<Due>, Failure> {
         let currency = currency.ok_or(Failure::Internal("a currency payments cannot have"))?;
         return Ok(Some(Due::Month(currency, month, until)));
     }
-    let Some((quarter, from)) = next_rate(&mut *conn).await? else {
-        return Ok(None);
-    };
-    let due: bool = sqlx::query_scalar(
-        "SELECT costs.ledger_today() >= $2 \
-            AND (SELECT count(DISTINCT month) FROM costs.ledger_entries \
-                 WHERE month >= $1 AND month < $1 + interval '3 months') = 3",
-    )
-    .bind(quarter)
-    .bind(from)
-    .fetch_one(conn)
-    .await?;
-    Ok(due.then_some(Due::Quarter(quarter)))
-}
-
-/// The quarter the next rate comes from, by its first day, and the day from
-/// which that rate can be set. `None` before the first month of payments.
-async fn next_rate(conn: &mut PgConnection) -> Result<Option<(Date, Date)>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT quarter, (quarter + interval '3 months 14 days')::date \
-         FROM (SELECT coalesce( \
-                   (SELECT max(quarter) + interval '3 months' FROM costs.rates), \
-                   (SELECT date_trunc('quarter', min(month)::timestamp) \
-                    FROM costs.month_payments))::date) AS q (quarter) \
-         WHERE quarter IS NOT NULL",
+    let quarter: Option<Date> = sqlx::query_scalar(
+        "SELECT date_trunc('quarter', month::timestamp)::date AS quarter \
+         FROM costs.ledger_entries \
+         WHERE CASE WHEN EXISTS (SELECT 1 FROM costs.rates) \
+                    THEN date_trunc('quarter', month::timestamp) \
+                         = (SELECT max(quarter) + interval '3 months' FROM costs.rates) \
+                    ELSE month >= (SELECT date_trunc('quarter', min(month)::timestamp) \
+                                   FROM costs.month_payments) END \
+         GROUP BY 1 HAVING count(DISTINCT month) = 3 \
+             AND costs.ledger_today() \
+                 >= date_trunc('quarter', min(month)::timestamp) + interval '3 months 14 days' \
+         ORDER BY 1 LIMIT 1",
     )
     .fetch_optional(conn)
-    .await
+    .await?;
+    Ok(quarter.map(Due::Quarter))
 }
 
 /// Stores the payments of `month`, each total with the months before for
@@ -262,13 +255,17 @@ async fn close(
 /// Calculates and stores the rate from `quarter`.
 async fn set_rate(conn: &mut PgConnection, quarter: Date) -> Result<i16, Failure> {
     // An entry of an earlier quarter that the rate before did not see is late.
-    // Before the first rate none is: the founders paid what came before it.
+    // Before the first rate none is: what the payments since the first month
+    // stored left after the costs of their months begins the reserve, and the
+    // founders paid the rest.
     let Json(inputs): Json<Calculation> = sqlx::query_scalar(
         "WITH before AS ( \
              SELECT reserve, ledger_total FROM costs.rates ORDER BY quarter DESC LIMIT 1 \
          ), ledger AS ( \
              SELECT coalesce(sum(amount) FILTER (WHERE month >= $1), 0) AS costs, \
-                    coalesce(sum(amount) FILTER (WHERE month < $1), 0) AS earlier \
+                    coalesce(sum(amount) FILTER (WHERE month < $1), 0) AS earlier, \
+                    coalesce(sum(amount) FILTER (WHERE month < $1 AND month >= \
+                        (SELECT min(month) FROM costs.month_payments)), 0) AS started \
              FROM costs.ledger_entries WHERE month < $1 + interval '3 months' \
          ), paid AS ( \
              SELECT coalesce(sum(volume), 0) AS volume, \
@@ -276,13 +273,18 @@ async fn set_rate(conn: &mut PgConnection, quarter: Date) -> Result<i16, Failure
                     coalesce(sum(support), 0) AS support, coalesce(sum(borne), 0) AS borne \
              FROM costs.month_payments \
              WHERE month >= $1 AND month < $1 + interval '3 months' \
+         ), start AS ( \
+             SELECT coalesce(sum(coalesce(commission, 0) + coalesce(support, 0) \
+                                 - coalesce(borne, 0)), 0) AS income \
+             FROM costs.month_payments WHERE month < $1 \
          ) \
          SELECT to_jsonb(inputs) FROM ( \
              SELECT $1 AS quarter, costs.ledger_today() AS set_on, paid.*, costs, \
                     costs + earlier AS ledger_total, \
                     coalesce(earlier - before.ledger_total, 0) AS late_costs, \
-                    coalesce(before.reserve, 0) AS reserve_before \
-             FROM ledger CROSS JOIN paid LEFT JOIN before ON true) AS inputs",
+                    coalesce(before.reserve, greatest(income - started, 0)) \
+                        AS reserve_before \
+             FROM ledger CROSS JOIN paid CROSS JOIN start LEFT JOIN before ON true) AS inputs",
     )
     .bind(quarter)
     .fetch_one(&mut *conn)
@@ -319,24 +321,142 @@ pub(crate) async fn month_payments(
     months.fetch_all(conn).await
 }
 
-/// The rate in force and when the next one can come.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct InForce {
-    /// What produced the rate, or `None` for the ceiling before the first.
-    pub(crate) calculation: Option<Calculation>,
-    /// As [`next_rate`] answers it.
-    pub(crate) next: (Date, Date),
+/// The commission rate in force.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub(crate) struct CommissionInForce {
+    /// The rate in hundredths of a percent.
+    pub rate_basis_points: i16,
+    /// The highest rate possible.
+    pub ceiling_basis_points: i16,
+    /// How many months of costs the reserve is to hold.
+    pub reserve_months: i16,
+    /// The change after this rate. Null before the first calculation, which
+    /// follows once a quarter has a cost in each month.
+    pub next: Option<NextRate>,
+    /// The numbers that produced the rate. Null while it is the ceiling it
+    /// starts at.
+    pub calculation: Option<RateCalculation>,
 }
 
-/// The rate in force, or `None` on a hub that never took payments.
-pub(crate) async fn in_force(conn: &mut PgConnection) -> Result<Option<InForce>, sqlx::Error> {
-    let Some(next) = next_rate(&mut *conn).await? else {
+/// The rate after the one in force.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub(crate) struct NextRate {
+    /// The first of the three months it comes from, `YYYY-MM`.
+    pub quarter: String,
+    /// The UTC day since when it applies, `YYYY-MM-DD`: the first of a month.
+    /// While `rate_basis_points` is null, the earliest day possible.
+    #[schema(example = "2027-05-01")]
+    pub from: String,
+    /// The rate. Null until it is calculated, which waits for a cost in each
+    /// month of the quarter.
+    pub rate_basis_points: Option<i16>,
+}
+
+/// The numbers that produced a rate, from one finished quarter. They never
+/// change. An amount that waits in a month is not in them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub(crate) struct RateCalculation {
+    /// The first of the quarter's three months, `YYYY-MM`.
+    pub quarter: String,
+    /// The UTC day of the calculation, `YYYY-MM-DD`.
+    #[schema(example = "2027-01-15")]
+    pub calculated_on: String,
+    /// The UTC day since when the rate applies: the first of the next month.
+    #[schema(example = "2027-02-01")]
+    pub since: String,
+    /// The costs of the quarter, as entered by the day of the calculation.
+    pub costs_minor: String,
+    /// What the platform bore itself in the quarter.
+    pub borne_minor: String,
+    /// What entries for earlier quarters changed after their rate was set.
+    pub late_costs_minor: String,
+    /// The commission of the quarter.
+    pub commission_minor: String,
+    /// Support given to the platform in the quarter.
+    pub support_minor: String,
+    /// The reserve at the start of the quarter.
+    pub reserve_before_minor: String,
+    /// What the founders paid, because the income and the reserve did not
+    /// cover the costs.
+    pub founders_minor: String,
+    /// The reserve at the end: `reserve_before_minor`, `commission_minor`,
+    /// `support_minor` and `founders_minor`, less `costs_minor`,
+    /// `borne_minor` and `late_costs_minor`.
+    pub reserve_minor: String,
+    /// What the reserve is to hold: `reserve_months` months of the quarter's
+    /// `costs_minor` and `borne_minor`, rounded down.
+    pub reserve_target_minor: String,
+    /// `reserve_target_minor` less `reserve_minor`. Below zero, the reserve
+    /// holds more than it is to, which lowers the rate.
+    pub reserve_top_up_minor: String,
+    /// What the commission has to bring: `costs_minor`, `borne_minor` and
+    /// `reserve_top_up_minor`, less `support_minor`.
+    pub needed_minor: String,
+    /// The charges of the quarter that carry the commission. The rate is
+    /// `needed_minor` divided by it, rounded down to a hundredth of a
+    /// percent, at least zero and at most the ceiling.
+    pub volume_minor: String,
+}
+
+/// The rate that [`StoredRate`] answers, with the numbers that produced it and
+/// the change after it. `None` on a hub that never took payments.
+pub(crate) async fn in_force(
+    conn: &mut PgConnection,
+) -> Result<Option<CommissionInForce>, sqlx::Error> {
+    let paid = "SELECT EXISTS (SELECT 1 FROM costs.month_payments)";
+    if !sqlx::query_scalar(paid).fetch_one(&mut *conn).await? {
         return Ok(None);
-    };
-    let query = "SELECT to_jsonb(r) FROM costs.rates r ORDER BY quarter DESC LIMIT 1";
-    let last: Option<Json<Calculation>> = sqlx::query_scalar(query).fetch_optional(conn).await?;
-    let calculation = last.map(|Json(calculation)| calculation);
-    Ok(Some(InForce { calculation, next }))
+    }
+    // The last rate that does not apply yet, then the last that does. Each has
+    // the day since when it applies, and the quarter and day of the change
+    // after today: its own, or those of the calculation that comes after it.
+    let mut rates: Vec<(Json<Calculation>, bool, Date, Date, Date)> = sqlx::query_as(
+        "SELECT DISTINCT ON (applies) to_jsonb(r), applies, since, \
+                CASE WHEN applies THEN (quarter + interval '3 months')::date ELSE quarter END, \
+                CASE WHEN applies THEN greatest(quarter + interval '7 months', \
+                                                this_month + interval '1 month')::date \
+                     ELSE since END \
+         FROM costs.rates r, \
+              date_trunc('month', costs.ledger_today()::timestamp) AS this_month, \
+              LATERAL (SELECT set_on < this_month, \
+                              (date_trunc('month', set_on::timestamp) + interval '1 month')::date \
+              ) AS s (applies, since) \
+         ORDER BY applies, quarter DESC",
+    )
+    .fetch_all(conn)
+    .await?;
+    let next = rates
+        .first()
+        .map(|(rate, applies, _, quarter, from)| NextRate {
+            quarter: Month::of(*quarter).to_string(),
+            from: ws_core::format_day(*from),
+            rate_basis_points: (!applies).then_some(rate.rate),
+        });
+    let current = rates.pop().filter(|(_, applies, ..)| *applies);
+    let numbers = current.as_ref();
+    Ok(Some(CommissionInForce {
+        rate_basis_points: numbers.map_or(CEILING, |(c, ..)| c.rate),
+        ceiling_basis_points: numbers.map_or(CEILING, |(c, ..)| c.ceiling),
+        reserve_months: numbers.map_or(RESERVE_MONTHS, |(c, ..)| c.reserve_months),
+        next,
+        calculation: current.map(|(Json(c), _, since, ..)| RateCalculation {
+            quarter: c.quarter.chars().take("YYYY-MM".len()).collect(),
+            calculated_on: c.set_on,
+            since: ws_core::format_day(since),
+            costs_minor: c.costs.to_string(),
+            borne_minor: c.borne.to_string(),
+            late_costs_minor: c.late_costs.to_string(),
+            commission_minor: c.commission.to_string(),
+            support_minor: c.support.to_string(),
+            reserve_before_minor: c.reserve_before.to_string(),
+            founders_minor: c.founders.to_string(),
+            reserve_minor: c.reserve.to_string(),
+            reserve_target_minor: c.reserve_target.to_string(),
+            reserve_top_up_minor: (c.reserve_target - c.reserve).to_string(),
+            needed_minor: c.needed.to_string(),
+            volume_minor: c.volume.to_string(),
+        }),
+    }))
 }
 
 #[cfg(test)]

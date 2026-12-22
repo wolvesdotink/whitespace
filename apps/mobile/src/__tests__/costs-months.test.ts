@@ -292,8 +292,8 @@ describe("an answer of the hub", () => {
       { ...page([]), months: [{ ...november(), categories: [7] }] },
     ],
     [
-      "a rate that does not say when the next one can come",
-      { ...page([]), commission: { ...RATE, next_quarter: "2026-10" } },
+      "a next rate without its day",
+      { ...page([]), commission: { ...RATE, next: { quarter: "2026-10" } } },
     ],
     ["an entry that is no object", { ...page([]), months: [{ ...november(), entered: [null] }] }],
   ])("refuses %s without throwing", (_, body) => {

@@ -1,5 +1,4 @@
-// The public cost page of a hub that takes payments, whose database holds what
-// it stored of them: four months and the rate that follows from the first three.
+// The public cost page of a hub that takes payments, from what its database holds of them.
 
 import { expect, test } from "../fixtures";
 import { openApp } from "../support/app";
@@ -15,7 +14,7 @@ const STORED = `{
     {"month": "2025-07-01", "volume": 10000000, "commission": 1000000, "support": null, "borne": 2300},
     {"month": "2025-08-01", "volume": 10000000, "commission": 1000000, "support": 60000, "borne": 2300},
     {"month": "2025-09-01", "volume": 20000000, "commission": 2000000, "support": 30000, "borne": 2300},
-    {"month": "2025-10-01", "volume": 1200000, "commission": 55320, "support": null, "borne": 2300}
+    {"month": "2025-10-01", "volume": 1200000, "commission": 120000, "support": null, "borne": 2300}
   ],
   "rates": [
     {"quarter": "2025-07-01", "set_on": "2025-10-15", "rate": 461, "ceiling": 1000,
@@ -42,11 +41,11 @@ test("anyone reads what came in, what waits and how the rate follows @desktop", 
   const rate = page.getByTestId("cost-commission");
   await expect(rate.getByRole("heading", { level: 2, name: "Commission: 4.61%" })).toBeVisible();
   await expect(rate.getByText("€18,476.00")).toBeVisible();
-  await expect(rate.getByText(/on January 15, 2026 at the earliest/)).toBeVisible();
+  await expect(rate.getByText(/^It has applied since November 1, 2025\./)).toBeVisible();
 
   const october = page.getByTestId("cost-month-2025-10");
   await expect(october.getByText(text("costs.waiting"))).toBeVisible();
-  await expect(october.getByText(/€4,469\.80 is missing/)).toBeVisible();
+  await expect(october.getByText(/€3,823\.00 is missing/)).toBeVisible();
 
   await expectNoHorizontalOverflow(page, "costs with payments");
   await shoot(page, "costs with payments");

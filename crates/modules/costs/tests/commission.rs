@@ -124,8 +124,7 @@ async fn the_page_shows_the_payments_and_the_rate_that_follows_from_them(pool: P
     assert_eq!(
         page["commission"],
         json!({"rate_basis_points": 1000, "ceiling_basis_points": 1000, "reserve_months": 6,
-               "next_quarter": "2026-07", "next_from": "2026-10-15", "calculation": null}),
-        "the start"
+               "next": null, "calculation": null})
     );
     // One gift waits, and the difference is one of the numbers beside it.
     assert_eq!(
@@ -151,29 +150,38 @@ async fn the_page_shows_the_payments_and_the_rate_that_follows_from_them(pool: P
     enter(&site, "2027-01-20", &["2026-12"], "100.00").await;
     let rates = settle(&site, &payments, "2027-01-20").await;
     assert_eq!(rates, ["rate 685 from 2026-10"]);
+    // All charges of a month have one rate.
+    assert_eq!(rate(&site).await, BasisPoints::new(1000).unwrap());
+    let page = site.months("").await.body;
+    let next = json!({"quarter": "2026-10", "from": "2027-02-01", "rate_basis_points": 685});
+    assert_eq!(page["commission"]["next"], next);
+    assert_eq!(page["commission"]["rate_basis_points"], 1000);
+    site.set_ledger_day(day("2027-02-01")).await;
     assert_eq!(rate(&site).await, BasisPoints::new(685).unwrap());
     let calculation = json!({
-        "quarter": "2026-10", "since": "2027-01-20", "costs_minor": "30000",
-        "borne_minor": "0", "late_costs_minor": "0", "commission_minor": "70000",
-        "support_minor": "1000", "reserve_before_minor": "0", "founders_minor": "0",
-        "reserve_minor": "41000", "reserve_target_minor": "60000",
-        "reserve_top_up_minor": "19000", "needed_minor": "48000", "volume_minor": "700000",
+        "quarter": "2026-10", "calculated_on": "2027-01-20", "since": "2027-02-01",
+        "costs_minor": "30000", "borne_minor": "0", "late_costs_minor": "0",
+        "commission_minor": "70000", "support_minor": "1000", "volume_minor": "700000",
+        "reserve_before_minor": "0", "founders_minor": "0", "reserve_minor": "41000",
+        "reserve_target_minor": "60000", "reserve_top_up_minor": "19000", "needed_minor": "48000",
     });
     let page = site.months("").await.body;
     assert_eq!(page["commission"]["calculation"], calculation);
-    assert_eq!(page["commission"]["next_quarter"], "2027-01");
-    assert_eq!(page["commission"]["next_from"], "2027-04-15");
+    assert_eq!(page["commission"]["rate_basis_points"], 685);
+    let next = json!({"quarter": "2027-01", "from": "2027-05-01", "rate_basis_points": null});
+    assert_eq!(page["commission"]["next"], next);
 
-    // A late cost changes no rate. The next one has it.
+    // The next rate has a late cost.
     let months = ["2026-12", "2027-01", "2027-02", "2027-03"];
     enter(&site, "2027-04-10", &months, "40.00").await;
     let months = settle(&site, &payments, "2027-04-14").await;
     assert_eq!(months, ["month 2027-01", "month 2027-02", "month 2027-03"]);
-    let page = site.months("").await.body;
-    assert_eq!(page["commission"]["calculation"], calculation);
     let rates = settle(&site, &payments, "2027-04-15").await;
     assert_eq!(rates, ["rate 1000 from 2027-01"]);
+    site.set_ledger_day(day("2027-08-03")).await;
     let page = site.months("").await.body;
+    // The next quarter has no costs yet, so August keeps this rate too.
+    assert_eq!(page["commission"]["next"]["from"], "2027-09-01");
     let calculation = &page["commission"]["calculation"];
     assert_eq!(calculation["late_costs_minor"], "4000");
     assert_eq!(calculation["reserve_minor"], "25000");
@@ -189,6 +197,28 @@ async fn the_page_shows_the_payments_and_the_rate_that_follows_from_them(pool: P
         let refused = sqlx::query(sql).execute(&site.pool).await.unwrap_err();
         assert!(refused.to_string().contains("cannot change or go"), "{sql}");
     }
+}
+
+/// The quarter of the start never gets all its costs. What its payments left
+/// is in the reserve, so nobody's commission is lost.
+#[sqlx::test(migrations = false)]
+async fn a_hub_that_starts_within_a_quarter_gets_its_rate_from_the_next(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let payments = Payments::default();
+    payments.add("2026-12-10", Kind::Charge, 100_000);
+    payments.add("2026-12-11", Kind::Charge, 100_000);
+    enter(&site, "2027-01-15", &["2026-12", "2027-01"], "100.00").await;
+    let start = settle(&site, &payments, "2027-01-15").await;
+    assert_eq!(start, ["month 2026-12"]);
+    payments.add("2027-02-10", Kind::Charge, 300_000);
+    payments.add("2027-02-11", Kind::Charge, 300_000);
+    enter(&site, "2027-04-10", &["2027-02", "2027-03"], "100.00").await;
+    let rates = settle(&site, &payments, "2027-04-15").await;
+    assert_eq!(rates.last().unwrap(), "rate 833 from 2027-01");
+    site.set_ledger_day(day("2027-05-01")).await;
+    let first = &site.months("").await.body["commission"]["calculation"];
+    assert_eq!(first["reserve_before_minor"], "10000");
+    assert_eq!(first["founders_minor"], "0");
 }
 
 /// Both see that the rate is due, and both wait for whoever has the ledger.

@@ -75,7 +75,7 @@ On a hub that takes payments, `payments` and `commission` hold objects instead. 
 {"payments": {"volume_minor": "1200000", "commission_minor": "120000", "support_minor": null,
               "borne_minor": "2300", "difference_minor": "-420540"},
  "commission": {"rate_basis_points": 1000, "ceiling_basis_points": 1000, "reserve_months": 6,
-                "next_quarter": "2026-10", "next_from": "2027-01-15", "calculation": null}}
+                "next": null, "calculation": null}}
 ```
 
 Where each number comes from:
@@ -93,8 +93,8 @@ Where each number comes from:
 | `payments` | The month's row of `month_payments`, see "The commission rate". Null without one: on a hub that took no payments by then, and on the first day after the month. An amount in it is null while it waits; zero means that nothing moved |
 | `difference_minor` in `payments` | `commission_minor` plus `support_minor`, less `borne_minor` and `total_cost_minor`. An amount that waits is left out, so the difference gives none away. It follows a late cost, as the total does |
 | `commission` | The rate in force, the same on every page. Null on a hub that never took payments |
-| `calculation` in `commission` | The last row of `rates`. Null before the first, while the rate is the ceiling |
-| `next_quarter`, `next_from` in `commission` | The quarter the next rate comes from, by its first month, and the first day it can be set. The day can lie in the past, while a month of that quarter has no cost |
+| `calculation` in `commission` | The last row of `rates` that applies, with the day it was calculated and the day since when it applies. Null before the first applies, while the rate is the ceiling |
+| `next` in `commission` | The rate after this one: the quarter it comes from, the first of the month from which it applies, and the rate once it is calculated. Until then the day is the earliest possible, and it moves on while a month of that quarter has no cost. Null before the first calculation, since no quarter is sure to be the first |
 
 Every amount is a whole number of minor units, as decimal digits in a string with a `-` for a fall; divide by 10^`currency_digits` for units. A sum can pass 2^53, which a JavaScript `Number` rounds, so a client parses the strings as big integers (`BigInt`). The sums are exact. The one division, the cost per account, is rounded once, from the exact total; nothing is rounded twice. `src/ledger/totals.rs` tests the rounding.
 
@@ -225,7 +225,7 @@ Entries arrive through the trait `CostSource`: a source reads its entries, each 
 The hub calls `settle_payments` every minute if it takes payments. It does what is due, one step for each call, and a hub that was off catches up in order. All days are UTC days of the database's clock.
 
 1. **From the second day after a month** it stores the month's payments, once: volume, commission, support and what the platform bore. A total the payments module holds back stays empty, and the first later month that can show it holds it with its own.
-2. **From the 15th day after a quarter**, once each of its three months has a cost in the ledger, it stores the rate with every number that produced it. The first quarter is the one of the first month stored.
+2. **From the 15th day after a quarter**, once each of its three months has a cost in the ledger, it stores the rate with every number that produced it. The rate applies from the first day of the next month, so all charges of a month have one rate. The first quarter is the earliest that has such costs and is not over before the first month stored: a hub that starts in the middle of a quarter keeps the ceiling until the next one is over. What its payments left after the costs of the months before that quarter begins the reserve.
 
 The formula, in whole minor units:
 
@@ -233,17 +233,18 @@ The formula, in whole minor units:
 left           = reserve before + commission + support - costs - borne - late costs
 reserve        = left, at least 0
 founders       = what left lacks to 0
-reserve target = (costs + borne) * 6 / 3, rounded down
+reserve target = (costs + borne, at least 0) * 6 / 3, rounded down
 needed         = costs + borne + (reserve target - reserve) - support
 rate           = needed / volume, rounded down to 0.01 percent, from 0 to the ceiling of 10 percent
 ```
 
-`StoredRate` answers the last rate, or the ceiling before the first. It waits for no lock, so a payment during the calculation gets the rate before.
+`StoredRate` answers the last rate set before this month, or the ceiling before the first. It waits for no lock.
 
 - **A late cost**, entered after the rate of its quarter was set, changes no stored rate. The next calculation takes it out of the reserve.
 - **A quarter without volume** gets the ceiling if anything is needed, and zero if not.
 - **A month without a cost** holds the rate back, and the rate before stays. If a month cost nothing, the operator enters a cost and corrects it to zero.
 - **An amount that is held back** does not count until it shows. So the rate gives no hidden amount away, and whoever sees both tables can repeat it.
+- **Volume and commission of two rates in one total** show how much fell under each rate: when a total waited over a change of the rate, or holds a refund of a payment from before it. That can be one person's amount, without a name. Rejected: a total for each rate that waits for ten parts of its own, because a few refunds from earlier rates could hold every total back for good, and without a volume the rate stays at the ceiling.
 
 ## What it stores
 
@@ -347,7 +348,7 @@ These are the rules and defaults of the first version. The project owner may cha
 | Ceiling and months of reserve | Constants of this module, stored with each rate | Settings, as the plan says: two processes with different ones would answer two rates before the first is stored |
 | Payments on a hub that takes none | `payments` and `commission` are null | Zeros: a client would claim that the platform earned nothing |
 | An amount that waits | Null in its month, and left out of the difference | Leaving the field out: a client could not tell it from an older hub. A difference that counts it: it would give the amount away |
-| When the next rate can come | The hub serves the quarter and the first day, from the query that sets the rate | A client that works out the day: the rule would stand in two places |
+| When the next rate applies | The hub serves the quarter and the day | A client that works out the day: the rule would stand in two places. The day of the calculation alone: a reader would take it for the day of the change |
 | The share of media from self-hosted nodes | Left out | 0 percent: not measured is not zero. The hub's served bytes per month: on a small hub, about one creator's reads, which stay with that creator |
 | A month without entries | Left out of the read | Served with zero: nobody entered its costs, which is not a cost of zero |
 | Paging | By month, with `before`, 12 a page by default, 120 at most, newest first. The database sums the entries of at most 120 months and hands the hub one row per month, category, day and kind, so the memory of a read does not grow with the number of entries or their notes | An opaque cursor: a month is a stable, public position. Reading the entries and summing them in the hub: a read of a large ledger held every entry, notes included, in memory |
@@ -384,7 +385,7 @@ The event names its accounts for the outbox's account index, so an erasure waits
 
 The handler removes every row of the account in `account_days` in one statement. It is idempotent. Usage that arrives after the deletion is dropped, so no row comes back. The platform totals stay. From the moment the hub accepts the deletion, the usage route answers 401 to the account's former devices, or 410 `account_deleted` to a request already authenticated.
 
-The ledger holds no account id and nothing about a person: `ledger_currency`, `ledger_entries` and `month_accounts` name no account, and a deletion changes none of them. Neither do `month_payments` and `rates`, which hold only days, sums and rates. A deletion lowers the number of accounts of the next month the hub closes, never that of a closed month. The database search of `bins/ws-api/tests/deletion.rs` covers these tables with rows in them.
+The ledger holds no account id and nothing about a person: `ledger_currency`, `ledger_entries` and `month_accounts` name no account, and a deletion changes none of them. Neither do `month_payments` and `rates`, which hold only days, sums and rates. A deletion lowers the number of accounts of the next month the hub closes, never that of a closed month. The database search of `bins/ws-api/tests/deletion.rs` covers the first three with rows in them.
 
 ## Account export
 

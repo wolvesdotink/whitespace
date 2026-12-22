@@ -12,7 +12,7 @@ use ws_core::{AppState, Problem};
 use ws_protocol::identity::CanonicalQuery;
 
 use super::{Query, RouteClock, malformed, page_limit, query};
-use crate::commission::{CEILING, InForce, MonthPayments, RESERVE_MONTHS};
+use crate::commission::{CommissionInForce, MonthPayments};
 use crate::error::{Code, Failure};
 use crate::ledger::totals::{EntryKind, cost_per_account, month_totals};
 use crate::ledger::{self, Category, Month};
@@ -86,73 +86,6 @@ pub(crate) struct CostMonthPayments {
     /// `total_cost_minor`, without the amounts that wait.
     #[schema(example = "-390540")]
     pub difference_minor: String,
-}
-
-/// The commission rate in force.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub(crate) struct CommissionInForce {
-    /// The rate in hundredths of a percent.
-    #[schema(example = 1000)]
-    pub rate_basis_points: i16,
-    /// The highest rate possible.
-    pub ceiling_basis_points: i16,
-    /// How many months of costs the reserve is to hold.
-    #[schema(example = 6)]
-    pub reserve_months: i16,
-    /// The first of the three months the next rate comes from, `YYYY-MM`.
-    pub next_quarter: String,
-    /// The UTC day from which the next rate can be set, `YYYY-MM-DD`. It is
-    /// set once each month of that quarter has a cost, and this rate stays
-    /// until then.
-    #[schema(example = "2027-04-15")]
-    pub next_from: String,
-    /// The numbers that produced the rate. Null until the first quarter was
-    /// calculated: the rate starts at the ceiling.
-    pub calculation: Option<RateCalculation>,
-}
-
-/// The numbers that produced a rate, from one finished quarter. They never
-/// change. An amount that waits in a month is not in them.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub(crate) struct RateCalculation {
-    /// The first of the quarter's three months, `YYYY-MM`.
-    #[schema(example = "2026-10")]
-    pub quarter: String,
-    /// The UTC day since when the rate applies, `YYYY-MM-DD`.
-    #[schema(example = "2027-01-15")]
-    pub since: String,
-    /// The costs of the quarter, as entered by that day.
-    pub costs_minor: String,
-    /// What the platform bore itself in the quarter.
-    pub borne_minor: String,
-    /// What entries for earlier quarters changed after their rate was set.
-    pub late_costs_minor: String,
-    /// The commission of the quarter.
-    pub commission_minor: String,
-    /// Support given to the platform in the quarter.
-    pub support_minor: String,
-    /// The reserve at the start of the quarter.
-    pub reserve_before_minor: String,
-    /// What the founders paid, because the income and the reserve did not
-    /// cover the costs.
-    pub founders_minor: String,
-    /// The reserve at the end: `reserve_before_minor`, `commission_minor`,
-    /// `support_minor` and `founders_minor`, less `costs_minor`,
-    /// `borne_minor` and `late_costs_minor`.
-    pub reserve_minor: String,
-    /// What the reserve is to hold: `reserve_months` months of the quarter's
-    /// `costs_minor` and `borne_minor`, rounded down.
-    pub reserve_target_minor: String,
-    /// `reserve_target_minor` less `reserve_minor`. Below zero, the reserve
-    /// holds more than it is to, which lowers the rate.
-    pub reserve_top_up_minor: String,
-    /// What the commission has to bring: `costs_minor`, `borne_minor` and
-    /// `reserve_top_up_minor`, less `support_minor`.
-    pub needed_minor: String,
-    /// The charges of the quarter that carry the commission. The rate is
-    /// `needed_minor` divided by it, rounded down to a hundredth of a
-    /// percent, at least zero and at most the ceiling.
-    pub volume_minor: String,
 }
 
 /// What the platform cost in one finished month. Its amounts are decimal
@@ -238,36 +171,6 @@ fn payments(paid: &MonthPayments, total: i128) -> CostMonthPayments {
         support_minor: text(paid.support),
         borne_minor: text(paid.borne),
         difference_minor: (income - shown(paid.borne) - total).to_string(),
-    }
-}
-
-/// The rate in force, which is the ceiling before the first calculation.
-fn in_force(rate: InForce) -> CommissionInForce {
-    let InForce { calculation, next } = rate;
-    let (next_quarter, next_from) = next;
-    let numbers = calculation.as_ref();
-    CommissionInForce {
-        rate_basis_points: numbers.map_or(CEILING, |c| c.rate),
-        ceiling_basis_points: numbers.map_or(CEILING, |c| c.ceiling),
-        reserve_months: numbers.map_or(RESERVE_MONTHS, |c| c.reserve_months),
-        next_quarter: Month::of(next_quarter).to_string(),
-        next_from: ws_core::format_day(next_from),
-        calculation: calculation.map(|c| RateCalculation {
-            quarter: c.quarter.chars().take("YYYY-MM".len()).collect(),
-            since: c.set_on,
-            costs_minor: c.costs.to_string(),
-            borne_minor: c.borne.to_string(),
-            late_costs_minor: c.late_costs.to_string(),
-            commission_minor: c.commission.to_string(),
-            support_minor: c.support.to_string(),
-            reserve_before_minor: c.reserve_before.to_string(),
-            founders_minor: c.founders.to_string(),
-            reserve_minor: c.reserve.to_string(),
-            reserve_target_minor: c.reserve_target.to_string(),
-            reserve_top_up_minor: (c.reserve_target - c.reserve).to_string(),
-            needed_minor: c.needed.to_string(),
-            volume_minor: c.volume.to_string(),
-        }),
     }
 }
 
@@ -409,7 +312,7 @@ pub(super) async fn get_months(
         currency_digits: page.currency.map(ledger::Currency::digits),
         months,
         next_before: page.next.map(|month| month.to_string()),
-        commission: page.commission.map(in_force),
+        commission: page.commission,
     };
     Ok((
         [(

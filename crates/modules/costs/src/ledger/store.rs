@@ -46,7 +46,7 @@ use super::totals::{Entered, EntryKind};
 use super::{
     Category, Change, CostSource, Currency, EntryId, Month, Note, Refusal, Source, Sourced,
 };
-use crate::commission::{self, InForce, MonthPayments};
+use crate::commission::{self, CommissionInForce, MonthPayments};
 use crate::error::Failure;
 
 /// What a take-in did.
@@ -323,8 +323,8 @@ pub(crate) struct MonthsPage {
     pub(crate) months: Vec<LedgerMonth>,
     /// The `before` of the next page, or `None` on the last one.
     pub(crate) next: Option<Month>,
-    /// The commission rate, or `None` on a hub that never took payments.
-    pub(crate) commission: Option<InForce>,
+    /// The commission rate, if the hub ever took payments.
+    pub(crate) commission: Option<CommissionInForce>,
 }
 
 /// A row of the public read's sums: month, category, UTC day, whether the

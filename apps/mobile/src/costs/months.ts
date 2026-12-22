@@ -93,16 +93,23 @@ export type Commission = {
   readonly ceiling: number;
   /** How many months of costs the reserve is to hold. */
   readonly reserveMonths: number;
-  /** The first month the next rate comes from, and the day from which it can be set. */
-  readonly next: { readonly quarter: CalendarMonth; readonly from: CalendarDay };
+  /**
+   * The first month the next rate comes from and the day it applies from, the
+   * earliest possible while `rate` is null. Null before the first calculation.
+   */
+  readonly next: {
+    readonly quarter: CalendarMonth;
+    readonly from: CalendarDay;
+    readonly rate: number | null;
+  } | null;
   /** What produced the rate, or null for the ceiling it starts at. */
   readonly calculation: Calculation | null;
 };
 
 /** The numbers of one quarter that produced a rate, as the hub calculated them. */
 export type Calculation = {
-  /** The first month of the quarter. */
   readonly quarter: CalendarMonth;
+  /** The day since when the rate applies. */
   readonly since: CalendarDay;
   readonly costs: Money;
   readonly borne: Money;
@@ -292,10 +299,10 @@ function parseCommission(wire: NonNullable<Wire["commission"]>, money: Read): Co
   const ceiling = wire.ceiling_basis_points;
   const reserveMonths = wire.reserve_months;
   if (![rate, ceiling, reserveMonths].every((n) => Number.isInteger(n) && n >= 0)) return null;
-  const nextQuarter = monthOf(wire.next_quarter);
-  const from = dayOf(wire.next_from);
-  if (nextQuarter === null || from === null) return null;
-  const force = { rate, ceiling, reserveMonths, next: { quarter: nextQuarter, from } };
+  const after = wire.next ?? null;
+  const next = after === null ? null : parseNext(after);
+  if (after !== null && next === null) return null;
+  const force = { rate, ceiling, reserveMonths, next };
   const numbers = wire.calculation ?? null;
   if (numbers === null) return { ...force, calculation: null };
   const quarter = monthOf(numbers.quarter);
@@ -316,6 +323,14 @@ function parseCommission(wire: NonNullable<Wire["commission"]>, money: Read): Co
     lateCosts: amount(numbers.late_costs_minor),
   }));
   return calculation && { ...force, calculation };
+}
+
+function parseNext(wire: components["schemas"]["NextRate"]): Commission["next"] {
+  const quarter = monthOf(wire.quarter);
+  const from = dayOf(wire.from);
+  const rate = wire.rate_basis_points ?? null;
+  if (quarter === null || from === null || (rate !== null && !Number.isInteger(rate))) return null;
+  return { quarter, from, rate };
 }
 
 function parsePayments(

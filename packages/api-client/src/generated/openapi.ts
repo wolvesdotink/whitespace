@@ -3093,25 +3093,15 @@ export interface components {
              * @description The highest rate possible.
              */
             ceiling_basis_points: number;
-            /**
-             * @description The UTC day from which the next rate can be set, `YYYY-MM-DD`. It is
-             *     set once each month of that quarter has a cost, and this rate stays
-             *     until then.
-             * @example 2027-04-15
-             */
-            next_from: string;
-            /** @description The first of the three months the next rate comes from, `YYYY-MM`. */
-            next_quarter: string;
+            next?: components["schemas"]["NextRate"] | null;
             /**
              * Format: int32
              * @description The rate in hundredths of a percent.
-             * @example 1000
              */
             rate_basis_points: number;
             /**
              * Format: int32
              * @description How many months of costs the reserve is to hold.
-             * @example 6
              */
             reserve_months: number;
         };
@@ -4451,6 +4441,23 @@ export interface components {
              */
             story: string;
         };
+        /** @description The rate after the one in force. */
+        NextRate: {
+            /**
+             * @description The UTC day since when it applies, `YYYY-MM-DD`: the first of a month.
+             *     While `rate_basis_points` is null, the earliest day possible.
+             * @example 2027-05-01
+             */
+            from: string;
+            /** @description The first of the three months it comes from, `YYYY-MM`. */
+            quarter: string;
+            /**
+             * Format: int32
+             * @description The rate. Null until it is calculated, which waits for a cost in each
+             *     month of the quarter.
+             */
+            rate_basis_points?: number | null;
+        };
         /** @description One notification of the caller. */
         Notification: {
             /** @description What it points to. */
@@ -5169,9 +5176,14 @@ export interface components {
         RateCalculation: {
             /** @description What the platform bore itself in the quarter. */
             borne_minor: string;
+            /**
+             * @description The UTC day of the calculation, `YYYY-MM-DD`.
+             * @example 2027-01-15
+             */
+            calculated_on: string;
             /** @description The commission of the quarter. */
             commission_minor: string;
-            /** @description The costs of the quarter, as entered by that day. */
+            /** @description The costs of the quarter, as entered by the day of the calculation. */
             costs_minor: string;
             /**
              * @description What the founders paid, because the income and the reserve did not
@@ -5185,10 +5197,7 @@ export interface components {
              *     `reserve_top_up_minor`, less `support_minor`.
              */
             needed_minor: string;
-            /**
-             * @description The first of the quarter's three months, `YYYY-MM`.
-             * @example 2026-10
-             */
+            /** @description The first of the quarter's three months, `YYYY-MM`. */
             quarter: string;
             /** @description The reserve at the start of the quarter. */
             reserve_before_minor: string;
@@ -5209,8 +5218,8 @@ export interface components {
              */
             reserve_top_up_minor: string;
             /**
-             * @description The UTC day since when the rate applies, `YYYY-MM-DD`.
-             * @example 2027-01-15
+             * @description The UTC day since when the rate applies: the first of the next month.
+             * @example 2027-02-01
              */
             since: string;
             /** @description Support given to the platform in the quarter. */
