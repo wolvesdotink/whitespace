@@ -30,6 +30,9 @@
 )]
 
 mod book;
+mod error;
+mod onboarding;
+mod payees;
 mod store;
 mod transfers;
 mod webhook;
@@ -38,12 +41,15 @@ mod words;
 use std::sync::Arc;
 
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AppState, CommissionRate, Migration, Module, PaymentProvider, ProviderError, Task};
+use ws_core::{
+    AccountExport, AppState, CommissionRate, Migration, Module, PaymentProvider, ProviderError,
+    Subscription, Task,
+};
 
 pub use book::INTENT_METADATA;
 pub use store::{
     Error, Outcome, Recipient, Seen, apply, apply_balance_transaction, apply_platform_payout,
-    connect_account, needs_staff, open_payment,
+    needs_staff, open_payment,
 };
 pub use transfers::transfer_step;
 
@@ -58,6 +64,8 @@ pub struct PaymentService {
     pub provider: Arc<dyn PaymentProvider>,
     /// What says which commission a charge carries.
     pub rates: Arc<dyn CommissionRate>,
+    /// Where the provider sends the browser back, the same for everybody.
+    pub onboarding_page: String,
 }
 
 /// The payments module.
@@ -78,14 +86,24 @@ impl Module for Payments {
 
     fn migrations(&self) -> Vec<Migration> {
         let transfers = include_str!("../migrations/0002_transfers.sql");
+        let onboarding = include_str!("../migrations/0003_onboarding.sql");
         vec![
             Migration::new(1, "ledger", include_str!("../migrations/0001_ledger.sql")),
             Migration::new(2, "transfers", transfers),
+            Migration::new(3, "onboarding", onboarding),
         ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
-        webhook::router()
+        webhook::router().merge(onboarding::router())
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription> {
+        vec![payees::erase_on_deletion()]
+    }
+
+    fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
+        Some(Arc::new(payees::PaymentsExport))
     }
 
     fn tasks(&self) -> Vec<Task> {

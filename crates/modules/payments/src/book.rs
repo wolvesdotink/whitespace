@@ -40,12 +40,12 @@ const TRANSFER_DELAY: i64 = 7 * 24 * 60 * 60;
 
 /// How many seconds after it stored `sent` the worker calls again under the
 /// same key when it finds no transfer. The provider keeps a key for 24 hours.
-const SAME_KEY: i64 = 30 * 60;
+pub(crate) const SAME_KEY: i64 = 30 * 60;
 
 /// How many seconds after it stored `sent` the worker takes a transfer it
 /// does not find for one that was not made: an hour after the last call
 /// under the attempt's key.
-const NOT_MADE: i64 = SAME_KEY + 60 * 60;
+pub(crate) const NOT_MADE: i64 = SAME_KEY + 60 * 60;
 
 /// One entry of the ledger, in the payment's currency.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -547,14 +547,15 @@ impl Book {
         let shares = shares.filter(|e| matches!(e.kind, Kind::Fee | Kind::Commission));
         let rest = shares.fold(self.amount, |rest, e| rest.saturating_sub(e.amount));
         if self.payee.is_some() && rest > 0 {
-            let first = self.intents.is_empty();
+            // A transfer in place of one that went back stays due when that was.
+            let due_at = self.intents.first().map(|first| first.due_at);
             self.intents.push(Intent {
                 id: Uuid::now_v7(),
                 amount: rest,
                 state: waiting,
                 attempt: 0,
                 sent_at: 0,
-                due_at: now.saturating_add(if first { TRANSFER_DELAY } else { 0 }),
+                due_at: due_at.unwrap_or_else(|| now.saturating_add(TRANSFER_DELAY)),
                 transfer_id: None,
                 reverse_from: None,
             });

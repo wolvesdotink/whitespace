@@ -158,6 +158,8 @@ classes! {
     KeyPackagePublish = "key_package_publish",
     /// Fetching another account's MLS key packages.
     KeyPackageFetch = "key_package_fetch",
+    /// Setting up to receive money, which calls the payment provider.
+    PaymentSetup = "payment_setup",
     /// Creating MLS groups.
     GroupCreate = "group_create",
     /// Commits to an MLS group, and leaving one.
@@ -207,6 +209,7 @@ impl LimitClass {
             | LimitClass::InvitationWrite
             | LimitClass::KeyPackagePublish
             | LimitClass::KeyPackageFetch
+            | LimitClass::PaymentSetup
             | LimitClass::GroupCreate
             | LimitClass::GroupCommit
             | LimitClass::MessageQueue => true,

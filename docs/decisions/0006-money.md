@@ -1,6 +1,6 @@
 # 0006: How money flows through the platform
 
-Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 10, the webhooks, and of step 11 the transfer worker. No live provider exists yet and nothing opens a payment, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
+Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, step 10, the webhooks, and of step 11 the transfer worker. No live provider exists yet and nothing opens a payment, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
 
 ## Decision
 
@@ -254,7 +254,7 @@ The costs module sets the rate once a quarter (docs/PLAN.md, "Commission at cost
 
 ## 7. Onboarding to receive
 
-A person or organisation creates a connected account through the hub, with Stripe's hosted onboarding and the Express Dashboard. The hub stores the account's id and state (`pending`, `enabled`, `disabled`), and nothing of the identity documents. Stripe calls the account type `express` deprecated for new platforms (docs.stripe.com/connect/express-accounts): the hub asks for the same properties one by one or through Stripe's newer accounts interface, which step 17 settles. The platform answers for the accounts' negative balances, as Stripe recommends for this charge type.
+A person or organisation creates a connected account through the hub, with Stripe's hosted onboarding and the Express Dashboard. The hub stores the account's id and state (`pending`, `in_review`, `enabled`, `disabled`), and nothing of the identity documents. Stripe calls the account type `express` deprecated for new platforms (docs.stripe.com/connect/express-accounts): the hub asks for the same properties one by one or through Stripe's newer accounts interface, which step 17 settles. The platform answers for the accounts' negative balances, as Stripe recommends for this charge type.
 
 **Payout countries.** docs.stripe.com/connect/cross-border-payouts lists 35 countries that a German platform can transfer to: AT, AU, BE, BG, CA, CH, CY, CZ, DE, DK, EE, ES, FI, FR, GB, GR, HR, HU, IE, IT, LI, LT, LU, LV, MT, NL, NO, PL, PT, RO, SE, SG, SI, SK, US. The page on separate charges and transfers names only the US, Canada, the UK, the EEA and Switzerland, so AU and SG stay closed until the live account shows otherwise. Accounts abroad need Stripe's full service agreement (docs.stripe.com/connect/service-agreement-types). Latin America, Africa and most of Asia are not covered. Posting works everywhere; receiving opens country by country.
 
@@ -292,7 +292,7 @@ The plan: "a payment is final, except after fraud or a technical error. A charge
   1. The hub expires the account's open Checkout sessions, as supporter and as recipient. A charge that still lands is refunded at once.
   2. It cancels every monthly support the account gives, which would otherwise be charged on, and every one it receives.
   3. A `scheduled` intent to the account that is due is sent; one that is not due is refunded. A `held`, `sent` or `failed` intent keeps its connected account until it is paid or cancelled. So does a due one whose recipient cannot receive transfers, until question 12's rule ends it. For a member of a split, only their part of the charge follows these rules; step 22 builds that. Reversing a later loss needs only the transfer's id.
-  4. The mapping from the account to its payee id and its payments goes, so the records left name nobody. A hash of the account id would not do, since the hub keeps deleted account ids for good. Stripe keeps its own records.
+  4. The account goes from the row that maps it to its payee id, and its payments name only that id, so the records left name nobody. The row itself keeps the connected account and the statement until the questions on retention are answered. A hash of the account id would not do, since the hub keeps deleted account ids for good. Stripe keeps its own records.
 
 Whether erasure and the retention duty can both be met is a question for the lawyer.
 
@@ -314,7 +314,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 - **Idempotency keys.** Every call that moves money carries one: from the intent's id and attempt for a transfer, from the payment id and the operation for a refund, from the transfer's id and the day for a reversal. Stripe keeps a key for at least 24 hours and answers a repeat with the first result, refusals and server errors included, unless the call failed before it began (docs.stripe.com/api/idempotent_requests). So the same key serves an unknown outcome, and a new one a known refusal. After 24 hours the hub lists what exists before it calls again.
 - **The provider's secret key** is an environment variable that `ws-api` and `ws-worker` will read, and no module. The provider travels in `AppState` as an extension of a type of `ws-payments`, which no other module can name. `ws-payments` and a crate for Stripe's HTTP interface go into `HOSTILE_CRATES`. Rejected: the key in the database, where a dump would carry it.
 - **Amounts.** The hub checks the supporter's amount against the minimum of 2.00 and the two caps, and decides every other amount itself. The owner chose 2.00: the card fee of 0.28 and a commission of 0.20 then leave the recipient 1.52. Rejected: 1.00, where the card fee alone takes 0.27.
-- **Rate limits.** New classes: `support_write`, 10 per account per 10 minutes, and `payment_webhook`, per client address.
+- **Rate limits.** New classes: `support_write`, 10 per account per 10 minutes, `payment_setup`, 10 per account per 10 minutes, and `payment_webhook`, per client address.
 
 ## Build steps
 
@@ -324,7 +324,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 2 | `CommissionRate` trait and a fixed rate of 10 percent (built) | Nothing | Nothing |
 | 3 | `PaymentCosts` trait (built) | Nothing | Nothing |
 | 4 | The `payments` module: ledger, transfer intents, their rules and tests, with every order of events of section 2 (built) | Steps 1, 2 | Nothing |
-| 5 | Onboarding: create an account, read its state, the adult statement and the legal-notice prompt | Steps 1, 4 | Nothing |
+| 5 | Onboarding: create an account, read its state, the adult statement and the legal-notice prompt (built for people, without a screen; organisations come with step 22) | Steps 1, 4 | Nothing |
 | 6 | The `PaymentCosts` implementation | Steps 3, 4 | Nothing |
 | 7 | The commission rate computed and stored in the costs module | Step 6 | Nothing |
 | 8 | The revenue, support, platform-borne costs and difference lines on the cost page | Steps 6, 7 | Nothing |
@@ -334,7 +334,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 12 | Refunds and disputes: the staff actions, failed refunds, the rarer paths of section 2 | Steps 4, 10, 11 | Nothing |
 | 13 | Reconciliation | Steps 4, 10, 11 | Nothing |
 | 14 | Receipts, supporter and recipient lists, the terms a supporter agrees to | Steps 4, 10 | Nothing |
-| 15 | Export and deletion | Steps 4, 10, 11 | Nothing |
+| 15 | Export and deletion (built for what step 5 stores: the export of the statement, and a deletion that takes the name off and lets what was not due wait) | Steps 4, 10, 11 | Nothing |
 | 16 | One-off support end to end against the double, with refund and dispute | Steps 9 to 15 | Nothing |
 | 17 | The same against a Stripe test account | Step 16 | A Stripe account (owner) |
 | 18 | One-off support live | Step 17 | Lawyer Q1, Q4 to Q10; Tax Q1 to Q5; owner (store rules) |

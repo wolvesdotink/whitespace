@@ -1,25 +1,46 @@
 # ws-payments
 
-The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4 and 10 of [decision 0006](../../../docs/decisions/0006-money.md) and the transfer worker of step 11. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
+The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, and 10 of [decision 0006](../../../docs/decisions/0006-money.md) and the transfer worker of step 11. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
 
-No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService`, the provider with the commission rate, into the `AppState`.
-
-## The webhook
+No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, and the page to which the provider sends a browser back.
 
 | Route | Does | Answers |
 |---|---|---|
+| `POST /payments/onboarding` | Stores the statement, creates the connected account and answers a link to the provider's pages | 200, 400, 401, 409, 410, 413, 422, 429, 503 |
+| `POST /payments/onboarding/link` | Answers a new link. It takes no statement, so none is stored for a person who only goes on | 200, 400, 401, 409, 410, 413, 429, 503 |
+| `GET /payments/onboarding` | Whether the caller can receive money | 200, 400, 401, 410, 413, 429, 503 |
 | `POST /payments/webhook` | Verifies the provider's signature over the raw body, reads the object the event names from the provider, and applies it | 204, 400, 413, 429, 503 |
+
+## The webhook
 
 It takes no session and no signed request, reads at most 256 KiB, and has the rate limit class `payment_webhook`. The provider repeats an event for days until the answer is a success, so the answer says whether it should:
 
 | Code | Status | When |
 |---|---|---|
-| none | 204 | The object is applied, was applied before, or the ledger needs nothing of it: a checkout nobody paid, a payout of a connected account, an event of another kind |
+| none | 204 | The object is applied, was applied before, or the ledger needs nothing of it: a checkout nobody paid, a payout of a connected account, a connected account the hub does not know, an event of another kind |
 | `bad_webhook_signature` | 400 | The provider did not sign these bytes. Nothing is stored |
 | `send_again` | 503 | The object's charge is not entered yet, the charge has no fee yet, or the provider or the database failed |
 | `payments_off` | 503 | The hub has no payment provider |
 
 **An event whose object says something else than the event.** The hub never acts on what an event says, only on the object it reads when the event comes. The read can be newer than the event, and then the later event finds its work done.
+
+## Setting up to receive money
+
+The three routes under `/payments/onboarding` are signed, answer about the caller only and are never cached. No route tells anybody else that a person set this up. The log says that the provider failed, and never for whom.
+
+**The statement** is `adult`, `legal_notice_read`, the version of the `words` and the `country`. The hub takes only `true` for the first two, and keeps the first statement with its time, whatever comes again. It says, in version 1:
+
+> I am 18 or older. I know that the law can ask me to publish a legal notice when I receive money here.
+>
+> Ich bin 18 oder älter. Ich weiß, dass das Gesetz von mir ein Impressum verlangen kann, wenn ich hier Geld erhalte.
+
+The screen that shows it takes its text from the app's translations. Other words, which the lawyer's answers can bring (questions 6 and 8), need a new version in `WORDS` and a decision whether everybody states them again.
+
+**The state** is `null` before the statement, then `pending` (a link leads to the provider's questions, at first or again), `in_review` (wait), `enabled` (money can arrive) or `disabled` (the provider closed the account). The app has a sentence for each; nothing of the provider's text passes through. The hub reads the account when the provider says that it changed. Each read takes a number before it asks, and an answer older than the stored one is dropped, so an account that was disabled does not come back as able.
+
+**One account for one person.** The row of `payments.payees` is stored before the first call, and its id is the account's `reference` at the provider. While no account is stored, a request first looks for one with this reference. If there is none, it calls under the key of the attempt in its first 30 minutes, waits until 90 minutes have passed, and then begins a new attempt, for the same reasons as the transfer worker. A refusal waits the same time, so one rule covers every failure. The account stored first stays, and every link is for the stored one, so an account too many would be one that no person and no transfer ever reaches.
+
+**The country** cannot change after the first statement, because the provider fixes it at creation and an account may exist whose answer got lost: `country_fixed`. A person who chose the wrong one needs staff, for whom no action exists yet.
 
 ## The transfer worker
 
@@ -27,7 +48,7 @@ A task of `ws-worker` works on one intent at a time. It claims the intent that h
 
 | The intent | What the worker does |
 |---|---|
-| `scheduled` and due | Reads the payee's connected account at the provider. If it cannot receive, or there is none, the worker asks again after an hour. Otherwise it stores `sent` with the next attempt, and then calls |
+| `scheduled` and due | Reads the payee's connected account at the provider. If it cannot receive, or there is none, the worker asks again after an hour. Otherwise it stores `sent` with the next attempt, and then calls. An intent that was not due when its payee's account was deleted waits |
 | `sent` | Lists the payment's transfers and looks for the intent's id. Found: it applies the transfer. Not found: it makes the same call again in the first 30 minutes of the attempt, then only looks, and after 90 minutes sets the intent back to `scheduled`, which begins a new attempt under a new key |
 | `confirmed`, and the transfer has to go back (`reverse_from`) | Lists the transfers, and reverses this one unless it went back already. A refusal is entered and tried again each day for 90 days |
 
@@ -47,7 +68,6 @@ A refusal of a transfer makes the intent `failed`. The worker needs a `PaymentSe
 |---|---|
 | `open_payment` | Stores a payment under the id the client made, before its checkout exists. The id is the `transfer_group` of the checkout. A repeat changes nothing, and an id that stands for another payment answers `false` |
 | `apply` | Brings one payment to what the provider says of its charge, its transfer, a refund or a dispute, or to a reversal the provider refused or a refund staff settle |
-| `connect_account` | Stores the provider's connected account of a payee. Onboarding (build step 5) calls it; until then nothing does, and no intent is sent |
 | `needs_staff` | The payments staff must look at, each with a reason |
 | `transfer_step` | One step of the transfer worker |
 | `apply_platform_payout` | Enters a payout of the platform's own balance, and its return when it failed |
@@ -74,7 +94,19 @@ A dispute counts as won once its money is back, not when its status says so.
 
 ## Accounts and deletion
 
-`payments.payees` maps an account to a random id and to its connected account. No other row names an account. The export and the deletion of an account are build step 15: until then the module has no handler for either, and no route may call `open_payment` or `connect_account`, which write the first row about an account.
+`payments.payees` maps an account to a random id and to its connected account. No other row names an account.
+
+**The export** has the section `payments` with one record of kind `recipient` for a person who made the statement: `stated_at`, `words`, `country`, `connected_account` and `state`. It leaves out the random id and the hub's bookkeeping of its calls.
+
+**A deletion** takes the account off its row and keeps the rest: the random id, the connected account, its state, the statement and the country. What stays names nobody at the hub; the provider knows who the connected account belongs to. The hub closes nothing there and asks for nothing back. A transfer that was due before the deletion is still sent, also when a dispute held it back or it has to be made a second time. One that was not due waits, and `sent` or `failed` ones run their course.
+
+That waiting keeps three answers open, none of which the row could give once it was gone:
+
+- The owner's question 10: a transfer that was not due is refunded or paid to the last known account.
+- The lawyer's question 9 and the tax adviser's question 2: how long the statement and the country are kept.
+- What becomes of the connected account. The hub alone starts its payouts, so money on it needs the id. The trait has no call that closes an account.
+
+Build step 15 carries the answers out. It also adds a person's payments to the export, and until then no route may call `open_payment`.
 
 ## Decisions
 
@@ -86,7 +118,11 @@ A dispute counts as won once its money is back, not when its status says so.
 | The provider in the `AppState` | A `PaymentService` extension, a type no other module can name, which holds the provider and the rate together | An accessor of `AppState` that every module can call, with a test that forbids it |
 | A charge without its fee | The provider repeats the event until the fee is there | A job of its own that reads the charge again, which the reconciliation will do anyway |
 | An event about several transfers | Each is applied, and the event's id is not stored | Storing the id with the first, which would keep a repeat from the others after a crash |
-| Whether a payee can receive | Read from the provider before each first call | A state stored in the hub, which no event of the trait keeps current |
+| Whether a payee can receive | The person reads the stored state. The worker reads the provider again before each first call | The stored state for both: an event can be late, and then money leaves for an account that cannot take it. The provider for both: each look at the page would be a call |
+| The row of a deleted account | Kept without the account | Removed: the hub could not name the connected account, neither to pay out what is on it nor to close it |
+| Finding an account whose answer got lost | A `reference` and a list in the trait | The idempotency key alone, which the provider forgets after 24 hours and which can hold an error of a call that worked |
+| Where the provider sends the browser | One page for everybody, from the hub's settings | An address the client sends, which could lead a person anywhere |
+| An outdated statement in a repeat | Refused with `words_outdated` | Stored as the current one, which the person did not read |
 | The time | The database's clock, one for every process | Each process's own, so that a worker whose clock is ahead would think an hour had passed |
 | An object before its charge | Refused with `Waits`, and its event is not stored | A table of objects that wait, a second queue beside the provider's repeats |
 | Two disputes on one charge | The payee bears one, whichever is still out: the win of one goes to the losses while another is out | The payee bears the first the hub saw: when the win of the first arrives after the second dispute, a loss of the second would never reach the payee |

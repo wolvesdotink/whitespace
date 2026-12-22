@@ -569,6 +569,28 @@ export const operationTable = {
       }
     }
   },
+  "/payments/onboarding": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/payments/onboarding/link": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/payments/webhook": {
     "post": {
       "signed": false,
