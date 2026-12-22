@@ -1002,9 +1002,10 @@ export class SessionController {
   /**
    * Creates an account: the root key, the device key and the registration
    * with the hub. `terms` is the text the person accepted, and is missing
-   * only when the hub publishes none.
+   * only when the hub publishes none. `invitation` is the code they typed,
+   * where the hub asks for one.
    */
-  create(terms?: LegalText): Promise<void> {
+  create(terms?: LegalText, invitation?: string): Promise<void> {
     return this.#action("none", async (env, crypto) => {
       this.#set({ status: "none", busy: true, problem: null });
       let result: CreateAccountResult;
@@ -1012,6 +1013,7 @@ export class SessionController {
         result = await env.core.createAccount(crypto, {
           ...this.#options(env),
           ...(terms && { terms: { text: terms, minimumAge: MINIMUM_AGE } }),
+          ...(invitation !== undefined && { invitation }),
         });
       } catch (error: unknown) {
         // Another tab created a record first, or the store failed. The
@@ -1637,9 +1639,11 @@ export class SessionController {
                     : "sign_in",
               );
       // The hub's refusal closed the reservation, so these keys can never
-      // have an account, and the person reads the terms again. If another tab
-      // got the account first, the app goes on with it.
-      if (problem.kind === "terms_changed" && result.step === "account") {
+      // have an account, and the person reads the terms again or needs another
+      // invitation. If another tab got the account first, the app goes on
+      // with it.
+      const closed = problem.kind === "terms_changed" || problem.kind === "invitation";
+      if (closed && result.step === "account") {
         if (result.record.state !== "pending") {
           await this.#settle({ resumePending: false });
           return;

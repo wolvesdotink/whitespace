@@ -9,6 +9,7 @@ import { Linking } from "react-native";
 import LegalRoute from "../app/legal-texts/[document]";
 import type { LegalText } from "../legal/useLegalText";
 import { Welcome } from "../onboarding/OnboardingScreens";
+import type { SignUp } from "../onboarding/useSignUp";
 import type { Problem } from "../session/problems";
 import { problem } from "../testing/fakeHub";
 import { deferred, memoryApi } from "../testing/memoryApi";
@@ -50,10 +51,21 @@ afterEach(() => {
 
 type Answer = { status: number; body: unknown } | "lost";
 
-/** Answers the reads in order, the last one again and again, and records them. */
+/** What the hub says about who can create an account. */
+let signUp: SignUp | Promise<SignUp>;
+beforeEach(() => {
+  signUp = "everybody";
+});
+
+/** Answers the reads of texts in order, the last one again and again, and records them. */
 function hub(...answers: (Answer | Promise<Answer>)[]) {
   const reads: { url: string; cache: string | null }[] = [];
   globals.fetch = async (url: string, init: RequestInit) => {
+    if (url.endsWith("/identity/sign-up")) {
+      return new Response(JSON.stringify({ sign_up: await signUp }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }
     reads.push({ url, cache: new Headers(init.headers).get("cache-control") });
     const answer = await (answers.length > 1 ? answers.shift() : answers[0]);
     if (answer === undefined || answer === "lost") throw new TypeError("connection reset");
@@ -173,4 +185,31 @@ it("asks nobody to accept terms that the server does not publish", async () => {
   expect(screen.getByText(/at least 16 years old\. .* publishes no terms/)).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("link", { name: en["legal.contact"] }));
   expect(await screen.findByText(en["legal.none"])).toBeOnTheScreen();
+});
+
+it("asks for the invitation before it offers an account, and holds nothing else up meanwhile", async () => {
+  const says = deferred<SignUp>();
+  signUp = says.promise;
+  hub({ status: 200, body: TERMS });
+  const onCreate = jest.fn();
+  await open("/", undefined, onCreate);
+  expect(await screen.findByText(/By creating an account you/)).toBeOnTheScreen();
+  expect(screen.getByRole("link", { name: en["welcome.signIn"] })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: en["welcome.create"] })).toBeNull();
+  says.resolve("invited");
+  expect(await button(en["welcome.create"])).toBeDisabled();
+  await fireEvent.changeText(screen.getByLabelText(en["welcome.invitation"]), "10ab cdef");
+  await fireEvent.press(await button(en["welcome.create"]));
+  expect(onCreate.mock.calls).toEqual([[TERMS, "10ab cdef"]]);
+});
+
+it("says that nobody can sign up, and still offers the sign-in, the texts and the report", async () => {
+  signUp = "nobody";
+  hub({ status: 200, body: TERMS });
+  await open("/");
+  expect(await screen.findByText(en["welcome.closed"])).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["welcome.create"] })).toBeNull();
+  for (const link of ["welcome.signIn", "legal.privacy", "openReport.title"] as const) {
+    expect(screen.getByRole("link", { name: en[link] })).toBeEnabled();
+  }
 });

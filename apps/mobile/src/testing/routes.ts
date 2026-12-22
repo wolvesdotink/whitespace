@@ -20,6 +20,7 @@ import FollowingScreen from "../app/following";
 import FootprintScreen from "../app/footprint";
 import HiddenCommentsScreen from "../app/hidden-comments/[post]";
 import NotificationsScreen from "../app/inbox";
+import InvitationScreen from "../app/invitation";
 import LegalRoute from "../app/legal-texts/[document]";
 import LikersScreen from "../app/likes/[post]";
 import NewOrganisationScreen from "../app/new-organisation";
@@ -70,6 +71,7 @@ export const ROUTES = {
   account: AccountScreen,
   footprint: FootprintScreen,
   "platform-costs": CostsScreen,
+  invitation: InvitationScreen,
   "legal-texts/[document]": LegalRoute,
   "export-data": ExportDataScreen,
   decisions: DecisionsScreen,

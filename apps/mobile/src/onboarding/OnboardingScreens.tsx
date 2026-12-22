@@ -1,6 +1,6 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Icon, Panel, PillButton, Text, TextLink } from "@whitespace/ui";
-import { useRouter } from "expo-router";
+import { Icon, Panel, PillButton, Text, TextField, TextLink } from "@whitespace/ui";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -13,10 +13,11 @@ import { type LegalState, type LegalText, useLegalText } from "../legal/useLegal
 import { useLinkTo } from "../navigation/useLinkTo";
 import { ProfileForm } from "../profile/ProfileForm";
 import type { AccountApi, Outcome, SessionController, SessionState } from "../session/controller";
-import type { Problem } from "../session/problems";
+import { messageOf, type Problem } from "../session/problems";
 import type { Ended, GoneReason } from "../session/progress";
 import { Confirm, useConfirmation } from "./Confirm";
 import { KeepPhrase } from "./KeepPhrase";
+import { useSignUp } from "./useSignUp";
 
 type Actions = SessionController;
 
@@ -37,7 +38,7 @@ export function Onboarding({ state, actions }: { state: SessionState; actions: A
           busy={state.busy}
           {...(state.ended !== undefined && { ended: state.ended })}
           problem={state.problem}
-          onCreate={(terms) => void actions.create(terms)}
+          onCreate={(terms, invitation) => void actions.create(terms, invitation)}
         />
       );
     case "pending":
@@ -113,7 +114,10 @@ function endedMessage(ended: Ended): MessageId {
 /**
  * The start, with the one act that makes an account. It reads the terms
  * first and offers that act only once it holds them, or knows that this
- * server publishes none: nobody accepts a text that could not be read.
+ * server publishes none: nobody accepts a text that could not be read. Where
+ * the hub asks for an invitation, it asks for the code first, and where
+ * nobody can have a new account, it does not offer the act. The code of an
+ * invitation link stands after the `#`, so a reload keeps it.
  */
 export function Welcome({
   busy,
@@ -125,12 +129,22 @@ export function Welcome({
   /** How the account that was here until now left this device. */
   ended?: Ended;
   problem: Problem | null;
-  /** Gets the terms the person accepted, or nothing on a server that publishes none. */
-  onCreate: (terms?: LegalText) => void;
+  /**
+   * Gets the terms the person accepted, or nothing on a server that
+   * publishes none, and the invitation code where the hub asks for one.
+   */
+  onCreate: (terms?: LegalText, invitation?: string) => void;
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   const { state: terms, retry } = useLegalText("terms");
+  const read = useSignUp(terms.kind !== "error");
+  const link = useLocalSearchParams<{ "#"?: string }>();
+  const [code, setCode] = useState(link["#"] ?? "");
+  const refused = problem?.kind === "invitation" ? problem : null;
+  // A refusal is newer than what the screen read.
+  const closed = read === "nobody" || problem?.kind === "sign_up_closed";
+  const invited = !closed && (read === "invited" || refused !== null);
   // The hub refused the terms this screen holds. Each refusal is a new problem.
   useEffect(() => {
     if (problem?.kind === "terms_changed") retry();
@@ -147,15 +161,21 @@ export function Welcome({
             {...linkTo("/sign-in-with-phrase")}
             disabled={busy}
           />
-          <Agreement terms={terms} />
-          {terms.kind !== "loading" && (
+          {!closed && <Agreement terms={terms} />}
+          {!closed && terms.kind !== "loading" && read !== undefined && (
             <PillButton
               variant="primary"
               label={intl.formatMessage({ id: label })}
               onPress={
-                failed ? retry : () => onCreate(terms.kind === "ready" ? terms.text : undefined)
+                failed
+                  ? retry
+                  : () =>
+                      onCreate(
+                        terms.kind === "ready" ? terms.text : undefined,
+                        invited ? code : undefined,
+                      )
               }
-              disabled={busy}
+              disabled={busy || (invited && !failed && code.trim() === "")}
             />
           )}
         </>
@@ -170,7 +190,21 @@ export function Welcome({
         )}
         <Text>{intl.formatMessage({ id: "welcome.body" })}</Text>
         <Text tone="muted">{intl.formatMessage({ id: "welcome.keys" })}</Text>
-        {problem !== null && <ProblemNotice problem={problem} />}
+        {closed && <Text>{intl.formatMessage({ id: "welcome.closed" })}</Text>}
+        {invited && (
+          <TextField
+            label={intl.formatMessage({ id: "welcome.invitation" })}
+            hint={intl.formatMessage({ id: "welcome.invited" })}
+            value={code}
+            onChangeText={setCode}
+            {...(refused && { error: intl.formatMessage({ id: messageOf(refused).id }) })}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            spellCheck={false}
+            disabled={busy}
+          />
+        )}
+        {problem !== null && refused === null && !closed && <ProblemNotice problem={problem} />}
       </Panel>
       <LegalLinks />
       <View style={{ flexDirection: "row" }}>

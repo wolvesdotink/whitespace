@@ -326,7 +326,11 @@ export class AccountRecordDamagedError extends Error {
  */
 export async function createAccount(
   crypto: WhitespaceCrypto,
-  options: CreateAccountOptions & { readonly terms?: AcceptedTerms },
+  options: CreateAccountOptions & {
+    readonly terms?: AcceptedTerms;
+    /** The invitation code as the person typed it, for a hub that asks for one. */
+    readonly invitation?: string;
+  },
 ): Promise<CreateAccountResult> {
   checkHubKey(crypto, options.hubRootKey);
   await checkSlotFree(options.store);
@@ -337,7 +341,10 @@ export async function createAccount(
   let held: Held;
   try {
     const reserved = await unsigned.post("/identity/reservations", {
-      body: rootKey.reservationBody(),
+      body: {
+        ...rootKey.reservationBody(),
+        ...(options.invitation !== undefined && { invitation: options.invitation }),
+      },
     });
     if (!reserved.ok) return { ok: false, step: "reservation", error: reserved.error };
 
