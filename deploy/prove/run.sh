@@ -79,7 +79,7 @@ BACKUP_PATH=/box/backups
 ALERT_URL=http://$net.4:8000
 TLS_ISSUER=internal
 TLS_WARN_HOURS=0
-WS_API_SIGN_UP=everybody
+WS_API_SIGN_UP=invited
 DISK_WARN_PERCENT=100
 WS_WEB_PUSH_CONTACT=mailto:push@example.org
 WS_REVIEWER_URL=http://$net.4:8000
@@ -114,6 +114,10 @@ both ""
 web_push() { [ "$(grep -c "\"browsers\":$1" "$work/hub.log")" = 2 ]; }
 web_push false
 say "installed on two new servers"
+invite() { on hub /opt/whitespace/current/deploy/invite.sh "$@"; }
+fails invite 3 1 many
+INVITATION=$(invite 3 1)
+export INVITATION
 on box touch /deaf
 node client.mjs publish
 node client.mjs check anna ben
