@@ -232,15 +232,17 @@ fn leaf_verification_refusals() {
     let bob_name = bob.as_bytes();
 
     type Refused = fn(&ws_mls::Error) -> bool;
-    // The leaf, then what the directory says of the certificate's signer.
-    let cases: [(
-        &str,
+    // The leaf, then what the directory says of the certificate's signer:
+    // its key, its account and its standing.
+    type Case<'a> = (
+        &'a str,
         KeyPackage,
-        &SigningKey,
+        &'a SigningKey,
         AccountId,
         KeyStatus,
         Option<Refused>,
-    ); 8] = [
+    );
+    let cases: [Case<'_>; 8] = [
         (
             "Bob's own certified leaf",
             leaf_package(

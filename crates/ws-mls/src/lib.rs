@@ -20,8 +20,9 @@
 //! - [`verify_leaf`]: the seven checks of messaging section 5.3 on one
 //!   leaf of the ratchet tree.
 //! - [`verify_all_leaves`]: runs [`verify_leaf`] on every leaf in a group.
-//! - [`verify_staged_commit_leaves`]: runs [`verify_leaf`] on the leaves a
-//!   staged commit adds or updates, before the merge.
+//! - [`verify_staged_commit_leaves`]: runs the same checks on every leaf a
+//!   staged commit brings in, before the merge: added leaves, updated
+//!   leaves and the leaf in the committer's update path.
 //! - [`ensure_post_quantum`]: checks that a group, and every member in it,
 //!   uses only post-quantum and symmetric algorithms, that the group has
 //!   no external senders, and that every member's capabilities list the
