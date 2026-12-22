@@ -37,7 +37,30 @@ const WAIT_REASONS: Record<Extract<Draft["publishing"], { kind: "waiting" }>["re
     in_flight: "compose.wait.inFlight",
   };
 
-function refusalText(intl: IntlShape, refused: PickRefusal): string {
+/** Why a post or a story waits, and when the app tries again, if by itself. */
+export function WaitingStatus({
+  reason,
+  dueAt,
+}: Omit<Extract<Draft["publishing"], { kind: "waiting" }>, "kind">) {
+  const intl = useIntl();
+  const theme = useTheme();
+  return (
+    <View testID="compose-waiting" style={{ gap: theme.space.xs }}>
+      <Text>{intl.formatMessage({ id: WAIT_REASONS[reason] })}</Text>
+      <Text tone="muted">
+        {dueAt === null
+          ? intl.formatMessage({ id: "compose.wait.stopped" })
+          : intl.formatMessage(
+              { id: "compose.wait.at" },
+              { time: intl.formatTime(dueAt, { timeStyle: "short" }) },
+            )}
+      </Text>
+    </View>
+  );
+}
+
+/** Why the app did not take a picked file, and what to do instead. */
+export function refusalText(intl: IntlShape, refused: Omit<PickRefusal, "key">): string {
   const { name, refusal } = refused;
   switch (refusal.kind) {
     case "not_image":
@@ -460,19 +483,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
             : intl.formatMessage({ id: "compose.progress.publishing" })}
         </Text>
       )}
-      {publishing.kind === "waiting" && (
-        <View testID="compose-waiting" style={{ gap: theme.space.xs }}>
-          <Text>{intl.formatMessage({ id: WAIT_REASONS[publishing.reason] })}</Text>
-          <Text tone="muted">
-            {publishing.dueAt === null
-              ? intl.formatMessage({ id: "compose.wait.stopped" })
-              : intl.formatMessage(
-                  { id: "compose.wait.at" },
-                  { time: intl.formatTime(publishing.dueAt, { timeStyle: "short" }) },
-                )}
-          </Text>
-        </View>
-      )}
+      {publishing.kind === "waiting" && <WaitingStatus {...publishing} />}
       {held !== null && <Notice text={intl.formatMessage({ id: held })} />}
       {screenProblem !== null && <ProblemNotice problem={screenProblem} />}
       {editable && blocked !== null && (
