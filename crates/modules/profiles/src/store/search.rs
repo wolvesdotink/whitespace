@@ -29,6 +29,9 @@ const MAX_LEXEMES: i64 = 8;
 /// The most rows one batch of [`search`] reads.
 const MAX_SEARCH_BATCH: i64 = 1024;
 
+/// After how many matches a search ends for a reader without a pass.
+const MAX_STRANGER_MATCHES: i64 = 1000;
+
 /// The sort orders a search caller may choose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SearchSort {
@@ -132,8 +135,9 @@ fn can_be_handle_prefix(query: &str) -> bool {
 /// `limit + 1` live profiles or the matches end. So a page is short only
 /// at the end of the matches, and its cursor names a profile the page
 /// shows, never one it left out. The profile of a deleted account stays only
-/// until [`erase`](super::erase) has run. Nothing but the matches bounds the
-/// batches of a reader without a pass where many accounts keep theirs.
+/// until [`erase`](super::erase) has run. For a reader without a pass the
+/// matches end after [`MAX_STRANGER_MATCHES`], so accounts that keep their
+/// profile cannot make one request read them all.
 pub(crate) async fn search(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -152,10 +156,13 @@ pub(crate) async fn search(
 
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut batch = i64::from(limit) + 1;
+    let mut read = 0;
     let mut live: Vec<Profile> = Vec::with_capacity(take + 1);
     loop {
         let found = matches(&mut conn, &prefix, &words, sort, after.as_ref(), batch).await?;
-        let ended = i64::try_from(found.len()).unwrap_or(i64::MAX) < batch;
+        read += batch;
+        let ended = i64::try_from(found.len()).unwrap_or(i64::MAX) < batch
+            || (read >= MAX_STRANGER_MATCHES && !reader.is_signed_in());
         if let Some(last) = found.last() {
             after = Some(SearchCursor::of(last, sort)?);
         }

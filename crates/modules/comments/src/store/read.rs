@@ -173,6 +173,9 @@ macro_rules! page_query {
 /// The largest batch a page reads at once.
 const MAX_BATCH: i64 = 400;
 
+/// After how many comments a list ends for a reader without a pass.
+const MAX_STRANGER_ROWS: i64 = 1000;
+
 type ShownRow = (
     Vec<u8>,
     Vec<u8>,
@@ -224,16 +227,17 @@ async fn servable(
     hub: &dyn HubDirectory,
     standing: &dyn AccountStanding,
     reader: &Reader,
-    rows: Vec<Shown>,
+    mut rows: Vec<Shown>,
 ) -> Result<Vec<Shown>, Failure> {
-    if rows.is_empty() {
-        return Ok(rows);
-    }
     let mut writers: Vec<AccountId> = rows.iter().map(|row| row.account).collect();
     writers.sort_unstable();
     writers.dedup();
     let deleted = standing.deleted(conn, &writers).await?;
     let closed = reader.closed_to(conn, &writers).await?;
+    rows.retain(|row| !deleted.contains(&row.account) && !closed.contains(&row.account));
+    if rows.is_empty() {
+        return Ok(rows);
+    }
     let mut signers: Vec<KeyId> = rows.iter().map(|row| row.signer_key_id).collect();
     signers.sort_unstable();
     signers.dedup();
@@ -248,13 +252,11 @@ async fn servable(
     Ok(rows
         .into_iter()
         .filter(|row| {
-            !deleted.contains(&row.account)
-                && !closed.contains(&row.account)
-                && may_serve(
-                    standing_of(&row.signer_key_id),
-                    &row.account,
-                    row.received_at,
-                )
+            may_serve(
+                standing_of(&row.signer_key_id),
+                &row.account,
+                row.received_at,
+            )
         })
         .collect())
 }
@@ -288,7 +290,9 @@ pub(crate) enum Listed {
 /// A page reads on past comments it may not serve until it holds `limit`
 /// comments and the one after them, or the comments end. So an answer
 /// with a withheld comment equals the answer with that comment deleted,
-/// and a cursor never names a comment the hub did not serve.
+/// and a cursor never names a comment the hub did not serve. For a reader
+/// without a pass the comments end after [`MAX_STRANGER_ROWS`], so writers
+/// who keep theirs cannot make one request read them all.
 pub(crate) async fn page(
     pool: &PgPool,
     with: &Readers<'_>,
@@ -343,6 +347,7 @@ pub(crate) async fn page(
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut above = text::u64_to_db(after)?;
     let mut batch = i64::from(limit).saturating_add(1);
+    let mut read = 0_i64;
     let mut kept: Vec<Shown> = Vec::with_capacity(take.saturating_add(1));
     loop {
         let rows: Vec<ShownRow> = sqlx::query_as(query)
@@ -351,7 +356,9 @@ pub(crate) async fn page(
             .bind(batch)
             .fetch_all(&mut *tx)
             .await?;
-        let ended = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
+        read = read.saturating_add(batch);
+        let ended = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch
+            || (read >= MAX_STRANGER_ROWS && !reader.is_signed_in());
         let rows: Vec<Shown> = rows.into_iter().map(shown).collect::<Result<_, _>>()?;
         if let Some(last) = rows.last() {
             above = text::u64_to_db(last.position)?;
