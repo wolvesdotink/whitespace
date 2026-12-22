@@ -5,11 +5,21 @@ import { NO_PUSH, type PushPlatform } from "./push";
 
 const WORKER = "/push-worker.js";
 
+/**
+ * Only WebKit has `standalone`. A Mac has it too, and no touch screen. A page
+ * without HTTPS gets no pushes on the home screen either.
+ */
+const inTabOfIos = () =>
+  window.isSecureContext &&
+  "standalone" in navigator &&
+  navigator.standalone === false &&
+  navigator.maxTouchPoints > 0;
+
 export function webPush(): PushPlatform {
   // Missing on a page without HTTPS, in some private windows, and on an
-  // iPhone outside a web app on the home screen.
+  // iPhone or iPad outside a web app on the home screen.
   if (!("serviceWorker" in navigator && "PushManager" in window && "Notification" in window)) {
-    return NO_PUSH;
+    return { ...NO_PUSH, permission: () => (inTabOfIos() ? "home_screen" : "unsupported") };
   }
   return {
     permission: () => Notification.permission,
