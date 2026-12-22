@@ -19,6 +19,7 @@ http-body-util = "0.1.5"
 hyper = { version = "1.13.1", default-features = false, features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1.22", default-features = false, features = ["service", "tokio"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
 tower = { workspace = true, features = ["util"] }
 tracing.workspace = true
 ws-core.workspace = true

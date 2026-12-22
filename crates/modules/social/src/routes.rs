@@ -60,6 +60,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::AccountRead, routes!(list_followers)))
         .routes(limited(LimitClass::Follow, routes!(delete_follower)))
         .routes(limited(LimitClass::AccountRead, routes!(get_me)))
+        .routes(limited(LimitClass::AccountRead, routes!(get_block)))
         .routes(limited(
             LimitClass::Follow,
             routes!(put_block, delete_block),
@@ -881,6 +882,60 @@ async fn get_me(
 }
 
 // Blocks.
+
+/// Whether you block an account.
+///
+/// The answer says only whether the caller blocks the account, never
+/// whether the account blocks anyone, or whether an account has the id.
+#[utoipa::path(
+    get,
+    path = "/blocks/{account}",
+    tag = "social",
+    params(("account" = String, Path, description = "The account, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "Whether the caller blocks the account.", body = BlockView),
+        (
+            status = 400,
+            description = "`malformed`: the account id is not 32 lowercase hex digits, or \
+                           the request has a query. Or the signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The request has a body. No route of this module takes one.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn get_block(
+    State(state): State<AppState>,
+    account: AccountPath,
+    signed: SignedRequest,
+) -> Result<Json<BlockView>, Failure> {
+    let blocked = path_account(account)?;
+    no_query(&signed)?;
+    let blocker = signed.caller().account();
+    let is_blocked = store::blocks(state.pool(), standing(&state)?, &blocker, &blocked).await?;
+    Ok(Json(BlockView {
+        account: text::hex(blocked.as_bytes()),
+        blocked: is_blocked,
+    }))
+}
 
 /// Block an account.
 ///
