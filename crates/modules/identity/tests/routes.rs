@@ -432,6 +432,15 @@ async fn a_refused_creation_leaves_no_rows_and_keeps_the_clock(pool: PgPool) {
 
 // POST /identity/accounts/{account}/certificates
 
+/// The payloads of the events of `topic`.
+async fn published(hub: &Hub, topic: &str) -> Vec<serde_json::Value> {
+    sqlx::query_scalar("SELECT payload FROM ws_core.events WHERE topic = $1")
+        .bind(topic)
+        .fetch_all(&hub.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
 #[sqlx::test(migrations = false)]
 async fn add_certificate_records_a_second_device(pool: PgPool) {
     let hub = Hub::start(pool).await;
@@ -469,15 +478,9 @@ async fn add_certificate_records_a_second_device(pool: PgPool) {
 
     // One event, for the second device: none for the first, which has no
     // other device to tell, and none for the repeats.
-    let changes: Vec<serde_json::Value> =
-        sqlx::query_scalar("SELECT payload FROM ws_core.events WHERE topic = $1")
-            .bind("identity.account_keys_changed")
-            .fetch_all(&hub.pool)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
     let new = hex(key_id(&laptop).as_bytes());
     assert_eq!(
-        changes,
+        published(&hub, "identity.account_keys_changed").await,
         [json!({"account": hex(account.id.as_bytes()), "device_key_id": new})]
     );
 }
@@ -882,6 +885,10 @@ async fn revocation_records_r_and_stops_the_key(pool: PgPool) {
         );
     }
 
+    let events = published(&hub, "identity.device_revoked").await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["signed_out"], false);
+
     // The revoked key's requests are refused. The other device still works
     // and sees the revocation.
     hub.read_keys(&account, phone)
@@ -1062,6 +1069,10 @@ async fn sign_out_revokes_the_signing_key(pool: PgPool) {
             .assert_status(StatusCode::OK),
         &body
     );
+
+    let events = published(&hub, "identity.device_revoked").await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["signed_out"], true);
 
     hub.read_keys(&account, &laptop)
         .await

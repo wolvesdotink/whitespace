@@ -18,6 +18,11 @@ pub struct DeviceRevoked {
     pub account: String,
     /// The id of the device key, as 64 lowercase hex digits.
     pub device_key_id: String,
+    /// Whether the device signed itself out. If not, the root key revoked
+    /// it, which [`new`](Self::new) assumes, and so does a payload stored
+    /// before this member existed.
+    #[serde(default)]
+    pub signed_out: bool,
 }
 
 /// `identity.account_keys_changed`: something happened to the keys of an
@@ -38,13 +43,14 @@ pub struct AccountKeysChanged {
 }
 
 macro_rules! device_event {
-    ($event:ident, $topic:literal) => {
+    ($event:ident, $topic:literal $(, $member:ident: $value:expr)?) => {
         impl $event {
             /// The event for the key `device` of `account`.
             pub fn new(account: &AccountId, device: &KeyId) -> Self {
                 Self {
                     account: hex(account.as_bytes()),
                     device_key_id: hex(device.as_bytes()),
+                    $($member: $value,)?
                 }
             }
 
@@ -68,5 +74,5 @@ macro_rules! device_event {
     };
 }
 
-device_event!(DeviceRevoked, "identity.device_revoked");
+device_event!(DeviceRevoked, "identity.device_revoked", signed_out: false);
 device_event!(AccountKeysChanged, "identity.account_keys_changed");

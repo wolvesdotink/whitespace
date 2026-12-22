@@ -31,15 +31,19 @@ const MAX_ADDRESS: usize = 2048;
 /// How many targets one round wakes, at once.
 const BATCH: i64 = 32;
 
+/// The advisory lock class that gives an address one writer at a time. Two
+/// addresses with the same hash only wait for each other.
+const ADDRESS_LOCK_CLASS: i32 = 0x6e6f_7469;
+
 /// How long the task waits after a round that left nothing due.
 const POLL: Duration = Duration::from_secs(5);
 
-/// The longest one send may take. Below the two minutes for which a claim
-/// at least keeps the target from being claimed again.
+/// The longest one send may take. Below the minute for which a claim at
+/// least keeps the target from being claimed again.
 const SEND_TIME: Duration = Duration::from_secs(30);
 
-/// How often the hub tries to send one wake-up. The pauses double from two
-/// minutes up to six hours, so the last try comes in the sixth day, and the
+/// How often the hub tries to send one wake-up. The pauses double from a
+/// minute up to six hours, so the last try comes in the sixth day, and the
 /// owner still has a week of the 14 days in which to notice a new device.
 const MAX_TRIES: i32 = 30;
 
@@ -54,22 +58,12 @@ pub enum NewPushTarget {
         /// `application_server_key` of this hub.
         endpoint: String,
     },
-    /// Apple's push service.
-    Apple {
-        /// The device token the system gave the app.
-        token: String,
-    },
-    /// Google's push service.
-    Google {
-        /// The registration token the service gave the app.
-        token: String,
-    },
 }
 
 /// What the hub can wake, and whether it wakes the caller's device.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PushSettings {
-    /// The kinds of target the hub takes: `web`, `apple` and `google`.
+    /// The kinds of target the hub takes: `web`, or none.
     pub kinds: Vec<String>,
     /// The key a browser needs for its subscription, in base64url without
     /// padding, or null when the hub does not take `web`.
@@ -86,6 +80,19 @@ fn kinds(state: &AppState) -> impl Iterator<Item = &'static str> {
         .map(PushKind::code)
 }
 
+const MALFORMED: Failure = Failure::Refused {
+    code: Code::Malformed,
+    detail: "The body is not a push target, or the request has a query.",
+};
+
+/// Refuses a request that has a query.
+fn no_query(signed: &SignedRequest) -> Result<(), Failure> {
+    match signed.query_pairs() {
+        [] => Ok(()),
+        _ => Err(MALFORMED),
+    }
+}
+
 /// Whether the hub wakes the caller's device.
 ///
 /// Says which kinds of push target the hub takes, the key a browser needs
@@ -98,7 +105,7 @@ fn kinds(state: &AppState) -> impl Iterator<Item = &'static str> {
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "What the hub takes and what this device has.", body = PushSettings),
-        (status = 400, description = "The signature header does not parse.", body = Problem, content_type = PROBLEM_JSON),
+        (status = 400, description = "`malformed`: the request has a query. Or the signature header does not parse.", body = Problem, content_type = PROBLEM_JSON),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM_JSON),
     ),
 )]
@@ -106,6 +113,7 @@ pub(crate) async fn read_push(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Json<PushSettings>, Failure> {
+    no_query(&signed)?;
     let registered =
         sqlx::query_scalar("SELECT kind FROM notifications.push_targets WHERE device = $1")
             .bind(signed.caller().key_id().as_bytes().as_slice())
@@ -123,8 +131,9 @@ pub(crate) async fn read_push(
 ///
 /// For the device that signed, and no other. It replaces the target the
 /// device had, and takes the address from any other device that had it. It
-/// ends when the device signs out or is revoked, when the account is
-/// deleted, and when the push service says that it reaches nobody.
+/// ends when the device removes it, signs out or is revoked, when the
+/// account is deleted, and when the push service says that it reaches
+/// nobody.
 #[utoipa::path(
     put,
     path = "/push",
@@ -133,7 +142,7 @@ pub(crate) async fn read_push(
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "The hub wakes this device there."),
-        (status = 400, description = "`malformed`: the body is not a push target. Or the signature header does not parse.", body = Problem, content_type = PROBLEM_JSON),
+        (status = 400, description = "`malformed`: the body is not a push target, or the request has a query. Or the signature header does not parse.", body = Problem, content_type = PROBLEM_JSON),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM_JSON),
         (status = 409, description = "`revoked`: the device was signed out meanwhile.", body = Problem, content_type = PROBLEM_JSON),
         (status = 422, description = "`push_kind_unavailable`: the hub sends no push of this kind. `push_address_refused`: the address is not one of a push service the hub sends to.", body = Problem, content_type = PROBLEM_JSON),
@@ -143,15 +152,10 @@ pub(crate) async fn register_push(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
-    let target = serde_json::from_slice(signed.body()).map_err(|_| Failure::Refused {
-        code: Code::Malformed,
-        detail: "The body is not a push target.",
-    })?;
-    let (kind, address) = match target {
-        NewPushTarget::Web { endpoint } => (PushKind::Web, endpoint),
-        NewPushTarget::Apple { token } => (PushKind::Apple, token),
-        NewPushTarget::Google { token } => (PushKind::Google, token),
-    };
+    no_query(&signed)?;
+    let NewPushTarget::Web { endpoint: address } =
+        serde_json::from_slice(signed.body()).map_err(|_| MALFORMED)?;
+    let kind = PushKind::Web;
     let provider = state.push_provider(kind).ok_or(Failure::Refused {
         code: Code::PushKindUnavailable,
         detail: "This hub sends no push of this kind.",
@@ -177,6 +181,22 @@ pub(crate) async fn register_push(
         });
     }
     let device = caller.key_id();
+    // One writer per address, so that no two insert it. Then the rows in one
+    // order, so that two devices that swap addresses do not deadlock.
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
+        .bind(ADDRESS_LOCK_CLASS)
+        .bind(&address)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "SELECT FROM notifications.push_targets
+         WHERE device = $1 OR (kind = $2 AND address = $3) ORDER BY device FOR UPDATE",
+    )
+    .bind(device.as_bytes().as_slice())
+    .bind(kind.code())
+    .bind(&address)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "DELETE FROM notifications.push_targets WHERE kind = $1 AND address = $2 AND device <> $3",
     )
@@ -185,10 +205,14 @@ pub(crate) async fn register_push(
     .bind(device.as_bytes().as_slice())
     .execute(&mut *tx)
     .await?;
+    // A target with tries behind it waits for the next one, and starts
+    // anew. One without waits for the end of the hour after a push.
     sqlx::query(
-        "INSERT INTO notifications.push_targets (device, account, kind, address)
+        "INSERT INTO notifications.push_targets AS t (device, account, kind, address)
          VALUES ($1, $2, $3, $4)
-         ON CONFLICT (device) DO UPDATE SET kind = excluded.kind, address = excluded.address",
+         ON CONFLICT (device) DO UPDATE
+         SET kind = excluded.kind, address = excluded.address, tries = 0,
+             not_before = CASE WHEN t.tries > 0 THEN '-infinity' ELSE t.not_before END",
     )
     .bind(device.as_bytes().as_slice())
     .bind(caller.account().as_bytes().as_slice())
@@ -200,8 +224,37 @@ pub(crate) async fn register_push(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Remove the target of the caller's device, so that the hub wakes it no
+/// more.
+///
+/// Answers 204 also when the device has none.
+#[utoipa::path(
+    delete,
+    path = "/push",
+    tag = "notifications",
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "This device has no target."),
+        (status = 400, description = "`malformed`: the request has a query. Or the signature header does not parse.", body = Problem, content_type = PROBLEM_JSON),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub(crate) async fn remove_push(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    no_query(&signed)?;
+    sqlx::query("DELETE FROM notifications.push_targets WHERE device = $1")
+        .bind(signed.caller().key_id().as_bytes().as_slice())
+        .execute(state.pool())
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Marks every target of `account` to be woken, except that of the device
-/// `except`. A redelivery can wake a device once more, never once less.
+/// `except` and those of revoked devices. A redelivery can wake a device
+/// once more, never once less. It locks the rows in the order of
+/// [`register_push`].
 pub(crate) async fn mark(
     pool: &PgPool,
     account: &AccountId,
@@ -209,7 +262,10 @@ pub(crate) async fn mark(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE notifications.push_targets SET wake = gen_random_uuid()
-         WHERE account = $1 AND device <> $2",
+         WHERE device IN (
+             SELECT device FROM notifications.push_targets
+             WHERE account = $1 AND device <> $2 AND NOT ending
+             ORDER BY device FOR UPDATE)",
     )
     .bind(account.as_bytes().as_slice())
     .bind(except.as_bytes().as_slice())
@@ -218,23 +274,44 @@ pub(crate) async fn mark(
     .map(drop)
 }
 
-/// Removes the target of `device`.
-pub(crate) async fn end(pool: &PgPool, device: &KeyId) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM notifications.push_targets WHERE device = $1")
-        .bind(device.as_bytes().as_slice())
-        .execute(pool)
-        .await
-        .map(drop)
+/// Ends the target of `device`, whose key never acts again: at once if it
+/// signed out or the hub cannot send, and otherwise with a last push, which
+/// waits for no pause. A redelivery changes nothing.
+pub(crate) async fn end(
+    state: &AppState,
+    device: &KeyId,
+    signed_out: bool,
+) -> Result<(), sqlx::Error> {
+    let kinds: Vec<&str> = kinds(state).collect();
+    sqlx::query(
+        "DELETE FROM notifications.push_targets
+         WHERE device = $1 AND ($2 OR kind <> ALL($3))",
+    )
+    .bind(device.as_bytes().as_slice())
+    .bind(signed_out)
+    .bind(&kinds)
+    .execute(state.pool())
+    .await?;
+    sqlx::query(
+        "UPDATE notifications.push_targets
+         SET ending = true, wake = gen_random_uuid(), tries = 0, not_before = '-infinity'
+         WHERE device = $1 AND NOT ending",
+    )
+    .bind(device.as_bytes().as_slice())
+    .execute(state.pool())
+    .await
+    .map(drop)
 }
 
 /// The key ids of the devices of `account` that have a target, with its
-/// kind, for the export.
+/// kind, for the export. A revoked device is not one of them.
 pub(crate) async fn registered(
     conn: &mut PgConnection,
     account: &AccountId,
 ) -> Result<Vec<(Vec<u8>, String)>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT device, kind FROM notifications.push_targets WHERE account = $1 ORDER BY device",
+        "SELECT device, kind FROM notifications.push_targets
+         WHERE account = $1 AND NOT ending ORDER BY device",
     )
     .bind(account.as_bytes().as_slice())
     .fetch_all(conn)
@@ -262,16 +339,24 @@ FROM due WHERE t.device = due.device
 RETURNING t.device, t.kind, t.address, t.wake, t.tries
 ";
 
-/// Ends the wake-up `$3`, unless an event replaced it meanwhile, and holds
-/// the next one back for an hour. However often somebody signs in, the
-/// other devices get at most one push an hour, and one after the last.
-const SETTLE: &str = "
-UPDATE notifications.push_targets
-SET wake = nullif(wake, $3), tries = 0, not_before = now() + interval '1 hour'
-WHERE device = $1 AND address = $2
+/// Removes a target whose address is gone (`$4`), or whose last push, the
+/// wake-up `$3`, is settled. A push that was under way when the device was
+/// revoked is not the last one.
+const DROP: &str = "
+DELETE FROM notifications.push_targets
+WHERE device = $1 AND address = $2 AND ($4 OR (ending AND wake = $3))
 ";
 
-const DROP: &str = "DELETE FROM notifications.push_targets WHERE device = $1 AND address = $2";
+/// Ends the wake-up `$3`, unless an event replaced it meanwhile. After a
+/// push that was taken (`$4`) it holds the next one back for an hour, so
+/// however often somebody signs in, the other devices get at most one push
+/// an hour, and one after the last.
+const SETTLE: &str = "
+UPDATE notifications.push_targets
+SET wake = nullif(wake, $3), tries = 0,
+    not_before = CASE WHEN $4 THEN now() + interval '1 hour' ELSE '-infinity' END
+WHERE device = $1 AND address = $2 AND NOT ending
+";
 
 /// One round of the task: sends the wake-ups that are due, at most 32, and
 /// returns how many it took on. The log names no device and no account.
@@ -314,34 +399,29 @@ async fn send(
         return Ok(());
     };
     let sent = tokio::time::timeout(SEND_TIME, provider.wake(&address)).await;
-    let failure = match sent {
-        Ok(Ok(Wake::Taken)) => None,
-        Ok(Ok(Wake::Gone)) => {
-            return sqlx::query(DROP)
-                .bind(&device)
-                .bind(&address)
-                .execute(state.pool())
-                .await
-                .map(drop);
-        }
-        Ok(Err(err)) => Some(err.to_string()),
-        Err(_) => Some("the push took too long".to_owned()),
+    let sent = match sent {
+        Ok(Ok(wake)) => Ok(wake),
+        Ok(Err(err)) => Err(err.to_string()),
+        Err(_) => Err("the push took too long".to_owned()),
     };
-    match failure {
-        None => {}
-        Some(why) if tries < MAX_TRIES => {
+    match &sent {
+        Ok(_) => {}
+        Err(why) if tries < MAX_TRIES => {
             warn!(kind, tries, why, "notifications: a push failed, will retry");
             return Ok(());
         }
-        Some(why) => error!(kind, tries, why, "notifications: a push is given up"),
+        Err(why) => error!(kind, tries, why, "notifications: a push is given up"),
     }
-    sqlx::query(SETTLE)
-        .bind(&device)
-        .bind(&address)
-        .bind(wake)
-        .execute(state.pool())
-        .await
-        .map(drop)
+    for (settle, how) in [(DROP, Wake::Gone), (SETTLE, Wake::Taken)] {
+        sqlx::query(settle)
+            .bind(&device)
+            .bind(&address)
+            .bind(wake)
+            .bind(sent == Ok(how))
+            .execute(state.pool())
+            .await?;
+    }
+    Ok(())
 }
 
 /// The task: rounds of [`wake_due`] until shutdown.

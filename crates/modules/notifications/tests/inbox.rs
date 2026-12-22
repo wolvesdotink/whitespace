@@ -406,7 +406,7 @@ impl Site {
     async fn has_target(&self, signer: (u8, u8)) -> bool {
         let (status, body) = self.call("GET", "push", signer, Body::empty()).await;
         assert_eq!(status, StatusCode::OK, "{body}");
-        body["registered"] == "web"
+        !body["registered"].is_null()
     }
 
     /// Runs one round, and returns the addresses it sent to.
@@ -613,7 +613,7 @@ async fn an_account_deletion_erases_its_notifications(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_sign_in_wakes_every_other_device_of_the_account_once(pool: PgPool) {
+async fn a_sign_in_wakes_every_other_device_and_those_within_an_hour_share_a_push(pool: PgPool) {
     let site = Site::start(pool).await;
     site.devices(&[(1, 1), (1, 2), (2, 4)]).await;
     site.publish([sign_in(3)]).await;
@@ -621,131 +621,55 @@ async fn a_sign_in_wakes_every_other_device_of_the_account_once(pool: PgPool) {
     site.devices(&[(1, 3)]).await;
     site.run().await;
     assert_eq!(site.round().await, ["1", "2"]);
+    site.deliver([sign_in(3), sign_in(3)]).await;
+    // To register again does not end the hour.
+    site.devices(&[(1, 1)]).await;
+    assert_eq!(site.round().await, [""; 0]);
+    site.pauses_end().await;
+    assert_eq!(site.round().await, ["1", "2"]);
     site.pauses_end().await;
     assert_eq!(site.round().await, [""; 0]);
 }
 
 #[sqlx::test(migrations = false)]
-async fn sign_ins_within_an_hour_share_one_later_wake_up(pool: PgPool) {
+async fn a_slow_push_holds_up_no_event_and_does_not_count_for_a_later_one(pool: PgPool) {
     let site = Site::start(pool).await;
-    site.devices(&[(1, 1)]).await;
-    site.deliver([sign_in(2)]).await;
-    assert_eq!(site.round().await, ["1"]);
+    site.devices(&[(1, 1), (1, 2)]).await;
     site.deliver([sign_in(3)]).await;
-    site.deliver([sign_in(4)]).await;
-    assert_eq!(site.round().await, [""; 0]);
-    site.pauses_end().await;
-    assert_eq!(site.round().await, ["1"]);
-    site.pauses_end().await;
-    assert_eq!(site.round().await, [""; 0]);
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_slow_push_holds_up_no_event_and_misses_no_sign_in(pool: PgPool) {
-    let site = Site::start(pool).await;
-    site.devices(&[(1, 1)]).await;
-    site.deliver([sign_in(2)]).await;
     let gate = site.service.gate.clone();
     let closed = gate.lock().await;
     let (round, ()) = tokio::join!(site.round(), async {
-        while site.service.woken.lock().expect("no panic").is_empty() {
+        while site.service.woken.lock().expect("no panic").len() < 2 {
             tokio::task::yield_now().await;
         }
-        site.deliver([sign_in(3)]).await;
+        site.deliver([sign_in(4)]).await;
+        site.deliver([DeviceRevoked::new(&account(1), &device(2))])
+            .await;
         drop(closed);
     });
-    assert_eq!(round, ["1"]);
+    assert_eq!(round, ["1", "2"]);
+    assert_eq!(site.round().await, ["2"]);
+    assert!(!site.has_target((1, 2)).await);
     site.pauses_end().await;
     assert_eq!(site.round().await, ["1"]);
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_device_has_one_target_and_an_address_one_device(pool: PgPool) {
-    let site = Site::start(pool).await;
-    site.devices(&[(1, 1), (1, 2)]).await;
-    site.register((1, 1), web("new")).await;
-    site.deliver([sign_in(3)]).await;
-    assert_eq!(site.round().await, ["2", "new"]);
-    // Another account signs in on the installation of device 1.
-    site.register((2, 4), web("new")).await;
-    assert!(!site.has_target((1, 1)).await);
-    assert!(site.has_target((2, 4)).await);
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_target_ends_with_its_device_its_account_and_its_address(pool: PgPool) {
+async fn a_revoked_device_gets_one_last_push_and_leaves_the_export(pool: PgPool) {
     let site = Site::start(pool).await;
     site.devices(&[(1, 1), (1, 2), (2, 4)]).await;
-    site.deliver([DeviceRevoked::new(&account(1), &device(1))])
-        .await;
-    assert!(!site.has_target((1, 1)).await);
-    let (status, body) = site.register((1, 9), web("9")).await;
-    assert_eq!(
-        (status, &body["code"]),
-        (StatusCode::CONFLICT, &json!("revoked"))
-    );
-
     site.deliver([sign_in(3)]).await;
-    site.answers(Ok(Wake::Gone));
-    assert_eq!(site.round().await, ["2"]);
-    assert!(!site.has_target((1, 2)).await);
-
-    site.deliver([AccountDeleted::new(&account(2))]).await;
-    assert!(!site.has_target((2, 4)).await);
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_failed_push_is_tried_again_after_a_pause_and_not_for_ever(pool: PgPool) {
-    let site = Site::start(pool).await;
-    site.devices(&[(1, 1)]).await;
-    site.deliver([sign_in(2)]).await;
+    assert_eq!(site.round().await, ["1", "2"]);
+    // No push waits, and the hour after the last one has begun.
+    let revoked = DeviceRevoked::new(&account(1), &device(1));
+    site.deliver([revoked.clone()]).await;
     site.answers(Err(PushError("busy".to_owned())));
-    let mut tries = 0;
-    while !site.round().await.is_empty() {
-        tries += 1;
-        assert_eq!(site.round().await, [""; 0], "no pause after try {tries}");
-        site.pauses_end().await;
-    }
-    assert_eq!(tries, 30);
-    // The target stays, and the next sign-in is told of.
-    site.answers(Ok(Wake::Taken));
-    site.deliver([sign_in(3)]).await;
     assert_eq!(site.round().await, ["1"]);
-}
+    // The event again, and a later sign-in, neither renew nor keep it.
+    site.deliver([revoked]).await;
+    site.deliver([sign_in(5)]).await;
+    assert_eq!(site.round().await, [""; 0]);
 
-#[sqlx::test(migrations = false)]
-async fn a_target_the_hub_cannot_wake_is_refused(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let (_, settings) = site.call("GET", "push", (1, 1), Body::empty()).await;
-    assert_eq!(
-        settings,
-        json!({"kinds": ["web"], "application_server_key": "the-key", "registered": null})
-    );
-    let long = "a".repeat(2048);
-    for (target, status, code) in [
-        (json!({"kind": "web"}), 400, "malformed"),
-        (
-            json!({"kind": "apple", "token": "a"}),
-            422,
-            "push_kind_unavailable",
-        ),
-        (
-            json!({"kind": "web", "endpoint": "https://a.example/"}),
-            422,
-            "push_address_refused",
-        ),
-        (web(&long), 422, "push_address_refused"),
-    ] {
-        let (got, body) = site.register((1, 1), target).await;
-        assert_eq!((got.as_u16(), &body["code"]), (status, &json!(code)));
-    }
-    assert!(!site.has_target((1, 1)).await);
-}
-
-#[sqlx::test(migrations = false)]
-async fn the_export_names_the_device_and_the_kind_but_not_the_address(pool: PgPool) {
-    let site = Site::start(pool).await;
-    site.devices(&[(1, 1), (2, 4)]).await;
     let (mut sink, mut chunks) = ExportSink::channel(8, 1 << 16);
     let header = ws_core::BundleHeader {
         account: String::new(),
@@ -771,7 +695,125 @@ async fn the_export_names_the_device_and_the_kind_but_not_the_address(pool: PgPo
         .filter_map(|line| serde_json::from_slice(line).ok())
         .filter(|line: &Value| line["type"] == "record")
         .collect();
-    let target = json!({"device_key_id": "01".repeat(32), "kind": "web"});
+    let target = json!({"device_key_id": "02".repeat(32), "kind": "web"});
     let record = json!({"type": "record", "section": "notifications", "kind": "push_target", "data": target});
     assert_eq!(lines, [record]);
+
+    site.answers(Ok(Wake::Taken));
+    site.pauses_end().await;
+    assert_eq!(site.round().await, ["1", "2"]);
+    assert!(!site.has_target((1, 1)).await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_device_has_one_target_and_an_address_one_device(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1), (1, 2)]).await;
+    // At once: two devices swap their addresses, and both take a third.
+    for _ in 0..20 {
+        for (one, two) in [("x", "y"), ("y", "x"), ("z", "z")] {
+            let ((one, _), (two, _)) = tokio::join!(
+                site.register((1, 1), web(one)),
+                site.register((1, 2), web(two))
+            );
+            assert_eq!((one, two), (StatusCode::NO_CONTENT, StatusCode::NO_CONTENT));
+        }
+    }
+    site.devices(&[(1, 1), (1, 2)]).await;
+    site.register((1, 1), web("new")).await;
+    site.deliver([sign_in(3)]).await;
+    assert_eq!(site.round().await, ["2", "new"]);
+    // Another account signs in on the installation of device 1.
+    site.register((2, 4), web("new")).await;
+    assert!(!site.has_target((1, 1)).await);
+    assert!(site.has_target((2, 4)).await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_target_ends_with_its_device_its_account_and_its_address(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1), (1, 2), (1, 3), (2, 4)]).await;
+    site.deliver([sign_in(5)]).await;
+    let (status, _) = site.call("DELETE", "push", (1, 1), Body::empty()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let signed_out = DeviceRevoked {
+        signed_out: true,
+        ..DeviceRevoked::new(&account(1), &device(2))
+    };
+    site.deliver([signed_out]).await;
+    site.answers(Ok(Wake::Gone));
+    assert_eq!(site.round().await, ["3"]);
+    for device in [1, 2, 3] {
+        assert!(!site.has_target((1, device)).await, "{device}");
+    }
+    // Nor is there a last push of a kind the hub has no key for any more.
+    site.devices(&[(1, 1)]).await;
+    sqlx::query("UPDATE notifications.push_targets SET kind = 'apple' WHERE address LIKE '%/1'")
+        .execute(&site.pool)
+        .await
+        .expect("updates");
+    site.deliver([DeviceRevoked::new(&account(1), &device(1))])
+        .await;
+    assert!(!site.has_target((1, 1)).await);
+    let (status, body) = site.register((1, 9), web("9")).await;
+    assert_eq!(
+        (status, &body["code"]),
+        (StatusCode::CONFLICT, &json!("revoked"))
+    );
+    // The deletion of the account wins over the last push.
+    site.deliver([DeviceRevoked::new(&account(2), &device(4))])
+        .await;
+    site.deliver([AccountDeleted::new(&account(2))]).await;
+    assert_eq!(site.round().await, [""; 0]);
+    assert!(!site.has_target((2, 4)).await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_failed_push_is_tried_again_after_a_pause_and_not_for_ever(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1), (1, 2)]).await;
+    site.deliver([sign_in(3)]).await;
+    site.deliver([DeviceRevoked::new(&account(1), &device(2))])
+        .await;
+    site.answers(Err(PushError("busy".to_owned())));
+    assert_eq!(site.round().await, ["1", "2"]);
+    // To register again ends the pause and the count.
+    site.devices(&[(1, 1)]).await;
+    assert_eq!(site.round().await, ["1"]);
+    for tries in 2..=30 {
+        site.pauses_end().await;
+        assert_eq!(site.round().await, ["1", "2"], "try {tries}");
+        assert_eq!(site.round().await, [""; 0], "no pause after try {tries}");
+    }
+    assert!(!site.has_target((1, 2)).await);
+    // The target of the other device stays, and the next sign-in is told of
+    // at once.
+    site.answers(Ok(Wake::Taken));
+    site.deliver([sign_in(3)]).await;
+    assert_eq!(site.round().await, ["1"]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_target_the_hub_cannot_wake_is_refused(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (_, settings) = site.call("GET", "push", (1, 1), Body::empty()).await;
+    assert_eq!(
+        settings,
+        json!({"kinds": ["web"], "application_server_key": "the-key", "registered": null})
+    );
+    let elsewhere = json!({"kind": "web", "endpoint": "https://a.example/"});
+    for (target, status, code) in [
+        (json!({"kind": "web"}), 400, "malformed"),
+        (elsewhere, 422, "push_address_refused"),
+        (web(&"a".repeat(2048)), 422, "push_address_refused"),
+    ] {
+        let (got, body) = site.register((1, 1), target).await;
+        assert_eq!((got.as_u16(), &body["code"]), (status, &json!(code)));
+    }
+    for method in ["GET", "PUT", "DELETE"] {
+        let body = Body::from(web("1").to_string());
+        let (_, body) = site.call(method, "push?a=b", (1, 1), body).await;
+        assert_eq!(body["code"], "malformed", "{method}");
+    }
+    assert!(!site.has_target((1, 1)).await);
 }

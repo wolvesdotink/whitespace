@@ -155,15 +155,15 @@ pub(crate) fn wake_on_changed_keys() -> Subscription {
     )
 }
 
-/// The handler of `identity.device_revoked`: removes the device's push
-/// target.
+/// The handler of `identity.device_revoked`: removes the push target of a
+/// device that signed out, and has a revoked one woken a last time.
 pub(crate) fn end_target_on_revocation() -> Subscription {
     Subscription::new(
         "end_push_target",
         |state: AppState, delivery: Delivery<DeviceRevoked>| async move {
             let ids = delivery.event.ids();
             let (_, device) = ids.ok_or("the revocation event names no device")?;
-            push::end(state.pool(), &device)
+            push::end(&state, &device, delivery.event.signed_out)
                 .await
                 .map_err(|err| handler_error(&err.into()))
         },

@@ -1065,7 +1065,11 @@ pub(crate) async fn record_revocation(
             .bind(&key_id.as_bytes()[..])
             .execute(&mut *tx)
             .await?;
-        ws_core::publish(&mut tx, &ws_core::DeviceRevoked::new(account, key_id))
+        let revoked = ws_core::DeviceRevoked {
+            signed_out: kind == RevocationKind::SignOut,
+            ..ws_core::DeviceRevoked::new(account, key_id)
+        };
+        ws_core::publish(&mut tx, &revoked)
             .await
             .map_err(unpublished)?;
     }

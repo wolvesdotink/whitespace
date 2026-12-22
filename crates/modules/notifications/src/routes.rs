@@ -21,7 +21,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::AccountRead, routes!(push::read_push)))
         .routes(limited(
             LimitClass::PushTarget,
-            routes!(push::register_push),
+            routes!(push::register_push, push::remove_push),
         ))
 }
 

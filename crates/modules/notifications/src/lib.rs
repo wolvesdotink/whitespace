@@ -29,8 +29,9 @@
 //!
 //! A device registers at `PUT /notifications/push` where the hub wakes it.
 //! `identity.account_keys_changed` ([`ws_core::AccountKeysChanged`]) marks
-//! the other devices of the account, and a task in the worker sends each a
-//! push without content through a [`ws_core::PushProvider`].
+//! the other devices of the account, `identity.device_revoked` a device that
+//! the root key revoked, and a task in the worker sends each a push without
+//! content through a [`ws_core::PushProvider`].
 //!
 //! The module asks [`ws_core::AccountStanding`] whether the account
 //! exists before it writes. It depends on no other module crate and reads
