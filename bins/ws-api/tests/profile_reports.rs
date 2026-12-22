@@ -381,15 +381,20 @@ async fn a_reversal_shows_the_removed_words_only_while_the_owner_saved_no_others
     )
     .await;
 
-    // The reporter's complaint removes the words, the owner's shows them.
+    // The reporter's complaint removes the handle, also while a removal of
+    // the name stands, and the owner's complaints show both again.
     let reports = site.own(&site.reporter, "/moderation/reports").await;
     let report = &reports["profile_reports"][0];
     assert_eq!(report["account"], json!(id(&site.owner)));
     let of = json!({"report_id": report["report_id"]});
+    let name = site.case().await;
+    site.decide(&name, removed(&["display_name"])).await;
     let reversed = site.reverse(&site.reporter, of, Some(removal())).await;
     assert_eq!(site.shown(&first).await, Vec::<Value>::new());
     let of = json!({"case_id": reversed["removal_case_id"]});
     site.reverse(&site.owner, of, None).await;
+    site.reverse(&site.owner, json!({"case_id": name}), None)
+        .await;
     assert_eq!(site.shown(&first).await, vec![first.clone(); 4]);
 
     let case_id = site.case().await;
@@ -423,9 +428,9 @@ async fn a_reversal_shows_the_removed_words_only_while_the_owner_saved_no_others
     let entries = log["entries"].as_array().cloned().unwrap_or_default();
     let mut actions: Vec<String> = entries.iter().map(|e| text(&e["action"])).collect();
     actions.sort();
-    for action in ["bio_remove", "display_name_remove"] {
+    for (action, times) in [("bio_remove", 1), ("display_name_remove", 2)] {
         let logged = actions.iter().filter(|a| *a == action).count();
-        assert_eq!(logged, 1, "{actions:?}");
+        assert_eq!(logged, times, "{actions:?}");
     }
 
     // The owner reads both values, cannot save either again, and saves one
