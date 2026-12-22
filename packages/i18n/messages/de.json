@@ -580,6 +580,7 @@
   "notifications.heading": "Benachrichtigung vom {date, date, long}, {date, time, short}",
   "notifications.postRemoved": "Whitespace hat einen deiner Beiträge entfernt. Die Entscheidung und ihre Gründe stehen unter „Entscheidungen über deine Beiträge und Kommentare“.",
   "notifications.commentRemoved": "Whitespace hat einen deiner Kommentare entfernt. Die Entscheidung und ihre Gründe stehen unter „Entscheidungen über deine Beiträge und Kommentare“.",
+  "notifications.storyRemoved": "Whitespace hat eine deiner Storys entfernt. Die Entscheidung und ihre Gründe stehen unter „Entscheidungen über deine Beiträge und Kommentare“.",
   "notifications.reportDecided": "Whitespace hat über eine deiner Meldungen entschieden. Die Entscheidung steht unter „Deine Meldungen“.",
   "notifications.complaintDecided": "Whitespace hat über eine deiner Beschwerden entschieden. Die Entscheidung und ihre Gründe stehen unter „Entscheidungen über deine Beiträge und Kommentare“ oder unter „Deine Meldungen“.",
   "notifications.unknown": "Etwas ist geschehen, das diese Version der App nicht zeigen kann. Eine neuere Version zeigt es.",

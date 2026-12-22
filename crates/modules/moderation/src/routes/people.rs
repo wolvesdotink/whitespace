@@ -8,26 +8,28 @@ use ws_protocol::ContentId;
 
 use super::bodies::{
     AppealReceived, ComplaintReceived, NewAppeal, NewComplaint, NewReport, OwnReport,
-    OwnReportDecision, OwnReportList, ReplacingRemoval, ReportReceived, Statement, StatementList,
+    OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportReceived, Statement,
+    StatementList,
 };
 use super::parse::{
     malformed, next_cursor, parse_complaint, parse_report, read_time_cursor, time_cursor,
 };
-use super::{PROBLEM, answer, comments, content_ref, posts, standing};
+use super::{PROBLEM, answer, comments, content_ref, posts, standing, stories};
 use crate::error::Failure;
-use crate::store::{self, Verdict};
+use crate::store::{self, Named, OwnDecision, Verdict};
 use crate::{Ground, Outcome, hex};
 
-/// Report a post or a comment.
+/// Report a post, a comment or a story.
 ///
-/// The signed-in caller tells the platform that a published post, or a
-/// comment others can see under it, is illegal or breaks the guideline. A report of illegal content is a
-/// notice of article 16 of the Digital Services Act: it states good faith
-/// and, outside child sexual abuse material, gives the reporter's name and
-/// email address. The report opens a case for the post or the comment, or
-/// joins its open case. The answer is the reporter's confirmation.
-/// Reporting the same content again while its case is open answers the
-/// first report and changes nothing. Nobody but staff who moderate learns of a report.
+/// The signed-in caller tells the platform that a published post, a comment
+/// others can see under it, or a live story is illegal or breaks the
+/// guideline. A report of illegal content is a notice of article 16 of the
+/// Digital Services Act: it states good faith and, outside child sexual abuse
+/// material, gives the reporter's name and email address. The report opens a
+/// case for the content, or joins its open case. The answer is the reporter's
+/// confirmation. Reporting the same content again while its case is open
+/// answers the first report and changes nothing. Nobody but staff who moderate
+/// learns of a report.
 #[utoipa::path(
     post,
     path = "/reports",
@@ -37,9 +39,9 @@ use crate::{Ground, Outcome, hex};
     responses(
         (status = 201, description = "The hub took the report now.", body = ReportReceived),
         (status = 200, description = "The caller reported this content in its open case before: the first report, unchanged.", body = ReportReceived),
-        (status = 400, description = "`malformed`: the body is not JSON of this shape, names an unknown category or ground, or the post id or comment id does not parse. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 400, description = "`malformed`: the body is not JSON of this shape, names an unknown category or ground, names no content or two, or an id does not parse. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
-        (status = 404, description = "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld.", body = Problem, content_type = PROBLEM),
         (status = 410, description = "`account_deleted`: the hub deleted the caller's account.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_report`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; good faith is missing or false on an illegal report, or given on another; a name and email address are missing or malformed on an illegal report outside child sexual abuse, or given on another.", body = Problem, content_type = PROBLEM),
     ),
@@ -55,6 +57,7 @@ pub(super) async fn post_report(
     let with = store::Reporting {
         posts: posts(&state)?,
         comments: comments(&state)?,
+        stories: stories(&state)?,
         standing: standing(&state)?,
     };
     let written = store::report(state.pool(), with, &signed.caller().account(), &report).await?;
@@ -134,16 +137,16 @@ fn statement_view(statement: store::Statement) -> Statement {
 /// The statements of reasons about the caller's own content.
 ///
 /// Each decision of a moderator that restricts content the caller wrote,
-/// newest first: today a removal that withheld a post or a comment, the
-/// statements about comments in a list of their own. A statement says
-/// which post or comment, what was decided, how far it reaches and until when, when,
-/// what started the case and that a person decided, the ground with the
-/// law or the guideline rule, the moderator's explanation, whether the
-/// post's media was delisted, and whether the platform takes a complaint
-/// about it. It never says who reported, how often, or what a report
-/// said, and never names the moderator. A decision of no action is not
-/// listed. Reading writes nothing. Pass `cursor` from the last page for
-/// the next.
+/// newest first: today a removal that withheld a post, a comment or a story,
+/// the statements about comments and about stories each in a list of their
+/// own. A statement says which content, what was decided, how far it reaches
+/// and until when, when, what started the case and that a person decided, the
+/// ground with the law or the guideline rule, the moderator's explanation,
+/// whether the media of the post or the story was delisted, and whether the
+/// platform takes a complaint about it. It never says who reported, how often,
+/// or what a report said, and never names the moderator. A decision of no
+/// action is not listed. Reading writes nothing. Pass `cursor` from the last
+/// page for the next.
 #[utoipa::path(
     get,
     path = "/statements",
@@ -165,41 +168,39 @@ pub(super) async fn list_statements(
     let next_cursor = next_cursor(&page, |last| {
         time_cursor((last.decided.decided_at, last.case_id))
     });
-    let (comment_statements, statements) = page
-        .into_iter()
-        .map(statement_view)
-        .partition(|statement| statement.content.comment_id.is_some());
-    Ok(Json(StatementList {
-        statements,
-        comment_statements,
+    let mut list = StatementList {
+        statements: Vec::new(),
+        comment_statements: Vec::new(),
+        story_statements: Vec::new(),
         next_cursor,
-    }))
+    };
+    for statement in page {
+        match statement.content.named {
+            Named::Post(_) => &mut list.statements,
+            Named::Comment { .. } => &mut list.comment_statements,
+            Named::Story(_) => &mut list.story_statements,
+        }
+        .push(statement_view(statement));
+    }
+    Ok(Json(list))
 }
 
-fn own_report_view(report: store::OwnReport) -> OwnReport {
-    OwnReport {
-        report_id: hex(&report.received.report_id),
-        received_at: report.received.received_at,
-        post_id: report.content.post_id.to_text(),
-        comment_id: report.content.comment_id.map(|id| id.to_text()),
-        decision: report.decision.map(|decision| {
-            let (outcome, ground) = verdict_columns(decision.verdict);
-            OwnReportDecision {
-                decided_at: decision.decided_at,
+fn own_decision_view(decision: OwnDecision) -> OwnReportDecision {
+    let (outcome, ground) = verdict_columns(decision.verdict);
+    OwnReportDecision {
+        decided_at: decision.decided_at,
+        outcome,
+        ground,
+        automated: decision.automated,
+        complaint: decision.complaint,
+        reversed_at: decision.reversed_at,
+        replaced_by: decision.replaced_by.map(|replacement| {
+            let (outcome, ground) = verdict_columns(replacement.verdict);
+            ReplacingRemoval {
                 outcome,
                 ground,
-                automated: decision.automated,
-                complaint: decision.complaint,
-                reversed_at: decision.reversed_at,
-                replaced_by: decision.replaced_by.map(|replacement| {
-                    let (outcome, ground) = verdict_columns(replacement.verdict);
-                    ReplacingRemoval {
-                        outcome,
-                        ground,
-                        decided_at: replacement.decided_at,
-                        reversed_at: replacement.reversed_at,
-                    }
-                }),
+                decided_at: replacement.decided_at,
+                reversed_at: replacement.reversed_at,
             }
         }),
     }
@@ -216,12 +217,12 @@ fn verdict_columns(verdict: Verdict) -> (Outcome, Option<Ground>) {
 ///
 /// Each report the caller sent, newest first, with its id and the time
 /// the hub received it, as the confirmation gave them, the post it named,
-/// or the comment and the post it stands under, the reports of comments
-/// in a list of their own,
+/// the comment and the post it stands under, or the story, the reports of
+/// comments and of stories each in a list of their own,
 /// and the decision of its case once a moderator decided it: when, no
 /// action or removed, for a removal whether as illegal or as against the
 /// guideline, that a person decided, and whether the platform takes a
-/// complaint about it. It never names the post's author, another report
+/// complaint about it. It never names the content's author, another report
 /// or how many there are, the moderator, or the case. Reading writes
 /// nothing. Pass `cursor` from the last page for the next.
 #[utoipa::path(
@@ -245,20 +246,50 @@ pub(super) async fn list_own_reports(
     let next_cursor = next_cursor(&page, |last| {
         time_cursor((last.received.received_at, last.received.report_id))
     });
-    let (comment_reports, reports) = page
-        .into_iter()
-        .map(own_report_view)
-        .partition(|report| report.comment_id.is_some());
-    Ok(Json(OwnReportList {
-        reports,
-        comment_reports,
+    let mut list = OwnReportList {
+        reports: Vec::new(),
+        comment_reports: Vec::new(),
+        story_reports: Vec::new(),
         next_cursor,
-    }))
+    };
+    for report in page {
+        let report_id = hex(&report.received.report_id);
+        let received_at = report.received.received_at;
+        let decision = report.decision.map(own_decision_view);
+        let (reports, post_id, comment_id) = match report.named {
+            Named::Post(id) => (&mut list.reports, id, None),
+            Named::Comment {
+                comment_id,
+                post_id,
+            } => (
+                &mut list.comment_reports,
+                post_id,
+                Some(comment_id.to_text()),
+            ),
+            Named::Story(id) => {
+                list.story_reports.push(OwnStoryReport {
+                    report_id,
+                    received_at,
+                    story_id: id.to_text(),
+                    decision,
+                });
+                continue;
+            }
+        };
+        reports.push(OwnReport {
+            report_id,
+            received_at,
+            post_id: post_id.to_text(),
+            comment_id,
+            decision,
+        });
+    }
+    Ok(Json(list))
 }
 
 /// Complain about a decision.
 ///
-/// The author of a post a decision withheld contests it by the `case_id`
+/// The author of content a decision withheld contests it by the `case_id`
 /// of its statement of reasons; a reporter contests the decision of their
 /// report's case by the `report_id`. The hub takes a complaint at any
 /// time after the decision. The answer is the complainant's confirmation.

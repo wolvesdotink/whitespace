@@ -13,7 +13,7 @@ openmls.workspace = true
 openmls_libcrux_crypto.workspace = true
 openmls_traits.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 ws-crypto = { path = "../ws-crypto", default-features = false }
 ws-protocol = { path = "../ws-protocol", default-features = false }

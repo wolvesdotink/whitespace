@@ -40,6 +40,9 @@ pub(crate) enum Subject {
     CommentRemoved([u8; 16]),
     /// A moderator decided the complaint with this id.
     ComplaintDecided([u8; 16]),
+    /// A decision in the case with this id removed one of the account's
+    /// stories.
+    StoryRemoved([u8; 16]),
 }
 
 impl Subject {
@@ -49,6 +52,7 @@ impl Subject {
             Self::ReportDecided(_) => "report_decided",
             Self::CommentRemoved(_) => "comment_removed",
             Self::ComplaintDecided(_) => "complaint_decided",
+            Self::StoryRemoved(_) => "story_removed",
         }
     }
 
@@ -57,7 +61,8 @@ impl Subject {
             Self::PostRemoved(id)
             | Self::ReportDecided(id)
             | Self::CommentRemoved(id)
-            | Self::ComplaintDecided(id) => id,
+            | Self::ComplaintDecided(id)
+            | Self::StoryRemoved(id) => id,
         }
     }
 
@@ -67,6 +72,7 @@ impl Subject {
             "report_decided" => Self::ReportDecided,
             "comment_removed" => Self::CommentRemoved,
             "complaint_decided" => Self::ComplaintDecided,
+            "story_removed" => Self::StoryRemoved,
             _ => return Err(Failure::Internal("a stored kind is unknown")),
         };
         <[u8; 16]>::try_from(id)

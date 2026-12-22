@@ -4,12 +4,12 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
     AccountStanding, CommentRemoved, MediaDelisting, PostRemoved, PublishedComments,
-    PublishedPosts, ReportDecided, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
-    StaffResource, Standing,
+    PublishedPosts, PublishedStories, ReportDecided, StaffAction, StaffCaller, StaffId, StaffLog,
+    StaffLogEntry, StaffResource, Standing, StoryRemoved,
 };
-use ws_protocol::ContentId;
+use ws_protocol::{AccountId, ContentId};
 
-use super::{Content, Written, author, begin, content, id16, started_by};
+use super::{Content, Named, Written, author, begin, case_content, id16, started_by};
 use crate::error::{Code, Failure};
 use crate::{CaseState, Category, Ground, Outcome, Reach, StartedBy, hex};
 
@@ -160,24 +160,62 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
 pub(crate) struct Restrictions<'a> {
     pub(crate) posts: &'a dyn PublishedPosts,
     pub(crate) comments: &'a dyn PublishedComments,
+    pub(crate) stories: &'a dyn PublishedStories,
     pub(crate) delisting: &'a dyn MediaDelisting,
     pub(crate) standing: &'a dyn AccountStanding,
     pub(crate) directory: &'a dyn ws_core::KeyDirectory,
 }
 
+impl Restrictions<'_> {
+    /// Withholds the content `named` for the case `case_id`. Returns
+    /// whether it is withheld: false for content that is gone, and for a
+    /// story that ended.
+    pub(super) async fn withhold(
+        &self,
+        conn: &mut PgConnection,
+        named: Named,
+        case_id: [u8; 16],
+    ) -> Result<bool, Failure> {
+        Ok(match named {
+            Named::Post(id) => self.posts.withhold(conn, &id, case_id).await?,
+            Named::Comment { comment_id, .. } => {
+                self.comments.withhold(conn, &comment_id, case_id).await?
+            }
+            Named::Story(id) => self.stories.withhold(conn, &id, case_id).await?,
+        })
+    }
+
+    /// Lifts the withholding of the content `named` by the case `case_id`.
+    pub(super) async fn lift(
+        &self,
+        tx: &mut Transaction<'static, Postgres>,
+        named: Named,
+        case_id: [u8; 16],
+    ) -> Result<(), Failure> {
+        match named {
+            Named::Post(id) => self.posts.lift(tx, &id, case_id).await?,
+            Named::Comment { comment_id, .. } => {
+                self.comments.lift(tx, &comment_id, case_id).await?;
+            }
+            Named::Story(id) => self.stories.lift(tx, &id, case_id).await?,
+        }
+        Ok(())
+    }
+}
+
 /// Decides the case `case_id` for `caller`: for a removal withholds the
-/// post or the comment through `with`, and for one that withheld a post
-/// and delists media lists the post's media, then stores the decision,
-/// closes the case, publishes [`PostRemoved`] or [`CommentRemoved`] for a
-/// removal that withheld the post or the comment, and [`ReportDecided`]
-/// for each report that still names its reporter, and appends the entry `case_decide` to the staff log, and
-/// `media_delist` after it for such a removal that delists the post's
-/// media, on one transaction. A removal of a post that is gone stands as
-/// the case's decision and withholds and lists nothing, as does one of a
-/// comment that is gone. A comment has no media, so `delist_media` on a
-/// comment's case is refused. If the case is decided already, answers
-/// that decision when `caller` sent the same one, and refuses with
-/// `case_closed` otherwise, changing nothing.
+/// content through `with`, and for one that withheld it and delists media
+/// lists the media of the post or the story, then stores the decision, closes
+/// the case, publishes [`PostRemoved`], [`CommentRemoved`] or [`StoryRemoved`]
+/// for a removal that withheld the content, and [`ReportDecided`] for each
+/// report that still names its reporter, and appends the entry `case_decide`
+/// to the staff log, and `media_delist` after it for such a removal that
+/// delists media, on one transaction. A removal of content that is gone, or of
+/// a story that ended, stands as the case's decision and withholds and lists
+/// nothing. A comment has no media, so `delist_media` on a comment's case is
+/// refused. If the case is decided already, answers that decision when
+/// `caller` sent the same one, and refuses with `case_closed` otherwise,
+/// changing nothing.
 pub(crate) async fn decide(
     pool: &PgPool,
     with: &Restrictions<'_>,
@@ -187,21 +225,8 @@ pub(crate) async fn decide(
     decision: &Decision,
 ) -> Result<Written<Decided>, Failure> {
     let mut tx = begin(pool).await?;
-    // What a case names never changes, but for the author, which an account
-    // deletion clears: so it is read before the locks, and the author to
-    // tell again after them.
-    let row = sqlx::query(
-        "SELECT kind, author, content_id, post_id, started_by
-         FROM moderation.cases WHERE case_id = $1",
-    )
-    .bind(&case_id[..])
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(row) = row else {
-        return Err(Failure::refuse(Code::CaseNotFound, "No case has this id."));
-    };
-    let content = content(&row)?;
-    let started_by = started_by(&row)?;
+    // Read before the locks, and the author to tell again after them.
+    let (content, started_by) = case_content(&mut tx, case_id).await?;
     refuse_outcome_family(started_by, &decision.ruling)?;
     refuse_delisting(&content, decision, "/delist_media")?;
     // An appeal's case row comes first, so a repeat or a closed case answers
@@ -210,29 +235,26 @@ pub(crate) async fn decide(
     if of_appeal && let Some(earlier) = lock_case(&mut tx, case_id, caller, decision).await? {
         return Ok(Written::Existing(earlier));
     }
-    let withheld = match (&decision.ruling, content.comment_id) {
-        (Ruling::Removed(_), None) => {
-            with.posts
-                .withhold(&mut tx, &content.post_id, case_id)
-                .await?
-        }
-        (Ruling::Removed(_), Some(comment_id)) => {
-            with.comments
-                .withhold(&mut tx, &comment_id, case_id)
-                .await?
-        }
+    let withheld = match (&decision.ruling, content.named) {
+        (Ruling::Removed(_), named) => with.withhold(&mut tx, named, case_id).await?,
         (Ruling::NoAction, _) => false,
-        (Ruling::AppealUpheld, Some(comment_id)) => {
-            publish_appealed(&mut tx, with, &content, &comment_id).await?;
+        (
+            Ruling::AppealUpheld,
+            Named::Comment {
+                comment_id,
+                post_id,
+            },
+        ) => {
+            publish_appealed(&mut tx, with, content.author, &post_id, &comment_id).await?;
             false
         }
-        (Ruling::AppealRejected, Some(comment_id)) => {
+        (Ruling::AppealRejected, Named::Comment { comment_id, .. }) => {
             with.comments
                 .set_appeal(&mut tx, &comment_id, "rejected")
                 .await?;
             false
         }
-        (Ruling::AppealUpheld | Ruling::AppealRejected, None) => {
+        (Ruling::AppealUpheld | Ruling::AppealRejected, Named::Post(_) | Named::Story(_)) => {
             return Err(Failure::Internal("an appeal case names no comment"));
         }
     };
@@ -241,7 +263,7 @@ pub(crate) async fn decide(
     let delisted = withheld && decision.ruling.delists_media();
     if delisted {
         with.delisting
-            .delist_post_media(&mut tx, &content.post_id)
+            .delist_media(&mut tx, &content.named.content_id())
             .await?;
     }
     if !of_appeal && let Some(earlier) = lock_case(&mut tx, case_id, caller, decision).await? {
@@ -286,11 +308,12 @@ async fn lock_case(
 async fn publish_appealed(
     conn: &mut PgConnection,
     with: &Restrictions<'_>,
-    content: &Content,
+    writer: Option<AccountId>,
+    post_id: &ContentId,
     comment_id: &ContentId,
 ) -> Result<(), Failure> {
-    let post_author = with.posts.lock_post(conn, &content.post_id).await?;
-    let held = match (content.author, post_author) {
+    let post_author = with.posts.lock_post(conn, post_id).await?;
+    let held = match (writer, post_author) {
         (Some(writer), Some(post_author)) => !with
             .standing
             .lock_standing(conn, &[writer, post_author])
@@ -307,7 +330,7 @@ async fn publish_appealed(
     }
     let published = with
         .comments
-        .publish_on_appeal(conn, comment_id, &content.post_id, with.directory)
+        .publish_on_appeal(conn, comment_id, post_id, with.directory)
         .await?;
     if !published {
         return Err(Failure::refuse(
@@ -348,13 +371,13 @@ pub(super) fn refuse_delisting(
     decision: &Decision,
     pointer: &'static str,
 ) -> Result<(), Failure> {
-    if content.comment_id.is_some() && decision.ruling.delists_media() {
-        return Err(Failure::invalid_decision(
+    match content.named {
+        Named::Comment { .. } if decision.ruling.delists_media() => Err(Failure::invalid_decision(
             pointer,
             "A comment has no media to delist.",
-        ));
+        )),
+        Named::Comment { .. } | Named::Post(_) | Named::Story(_) => Ok(()),
     }
-    Ok(())
 }
 
 /// What the hub holds of a decision `caller` recorded now.
@@ -379,7 +402,8 @@ fn decided_now(
 
 /// Stores `decision` of the case `case_id`, whose row the caller locked,
 /// closes the case, publishes [`PostRemoved`] for a removal that
-/// withheld a post, [`CommentRemoved`] for one that withheld a comment
+/// withheld a post, [`StoryRemoved`] for one that withheld a story,
+/// [`CommentRemoved`] for one that withheld a comment
 /// whose writer the case still names,
 /// and [`ReportDecided`] for each report that still names its reporter.
 /// Returns when the hub recorded it. A decision of a case and a removal
@@ -429,18 +453,26 @@ pub(super) async fn record_decision(
     .fetch_one(&mut **tx)
     .await?;
     let account = author(stored)?.map(|author| hex(author.as_bytes()));
-    let published = match (withheld, content.comment_id, account) {
-        (false, _, _) | (true, Some(_), None) => Ok(()),
-        (true, None, account) => {
-            let event = PostRemoved {
+    let published = match (withheld, content.named, account) {
+        (false, _, _) | (true, Named::Comment { .. }, None) => Ok(()),
+        (true, Named::Story(_), account) => {
+            let event = StoryRemoved {
                 case_id: hex(&case_id),
-                post_id: content.post_id.to_text(),
                 account,
                 delist_media: decision.ruling.delists_media(),
             };
             ws_core::publish(tx, &event).await.map(drop)
         }
-        (true, Some(_), Some(writer)) => {
+        (true, Named::Post(post_id), account) => {
+            let event = PostRemoved {
+                case_id: hex(&case_id),
+                post_id: post_id.to_text(),
+                account,
+                delist_media: decision.ruling.delists_media(),
+            };
+            ws_core::publish(tx, &event).await.map(drop)
+        }
+        (true, Named::Comment { .. }, Some(writer)) => {
             let event = CommentRemoved {
                 case_id: hex(&case_id),
                 writer,
