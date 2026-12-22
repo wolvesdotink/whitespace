@@ -782,7 +782,8 @@ async fn the_export_bundles_every_module(pool: PgPool) {
             "stories",
             "moderation",
             "notifications",
-            "organisations"
+            "organisations",
+            "projects"
         ])
     );
     let end = &lines[lines.len() - 1];

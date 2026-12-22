@@ -10,6 +10,7 @@ import type { AccountApi, Outcome, Post, PublicProfile } from "../session/contro
 import { readStatementsPage, type StatementEntry } from "../statements/read";
 import { OpenedStories } from "../stories/opened";
 import { Announcer } from "./announcer";
+import { BlockStore } from "./blocks";
 import { DraftStore } from "./draft";
 import { FollowStore } from "./follows";
 import { ImageStore } from "./images";
@@ -38,6 +39,8 @@ export type AccountStores = {
   readonly ownPosts: PagedList<Post>;
   /** Whether this account follows the accounts whose pages are open. */
   readonly followStore: FollowStore;
+  /** Whether this account blocks the accounts whose pages are open. */
+  readonly blockStore: BlockStore;
   /**
    * Whether this account likes the posts its screens show: one entry per
    * post, shared by the feed, the account pages and the own profile.
@@ -94,6 +97,10 @@ export function storesFor(api: AccountApi): AccountStores {
       : answer;
   });
   const followStore = new FollowStore(api);
+  const blockStore = new BlockStore(api);
+  blockStore.onChange((account, on) => {
+    if (on) followStore.ended(account);
+  });
   followStore.onChange((account, on) => {
     // An unfollowed account's posts leave the feed at once. A followed
     // account's posts come with the next walk, which the hub starts on a
@@ -135,6 +142,7 @@ export function storesFor(api: AccountApi): AccountStores {
     feed,
     ownPosts,
     followStore,
+    blockStore,
     likes,
     draft,
     storyDraft,

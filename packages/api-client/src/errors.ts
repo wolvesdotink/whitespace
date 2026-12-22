@@ -657,6 +657,28 @@ export const notificationProblemCodes = ["malformed", "invalid_cursor"] as const
 export type NotificationProblemCode = (typeof notificationProblemCodes)[number];
 
 /**
+ * Every `code` the hub's projects module sends, in the order of
+ * `crates/modules/projects/src/error.rs`, checked against it by a test.
+ */
+export const projectProblemCodes = [
+  "malformed",
+  "invalid_cursor",
+  "invalid_limit",
+  "name_too_short",
+  "name_too_long",
+  "name_bad_characters",
+  "description_too_long",
+  "description_bad_characters",
+  "too_many_line_breaks",
+  "project_limit_reached",
+  "not_found",
+  "account_deleted",
+] as const;
+
+/** A `code` of the projects module, for `/projects/...`. */
+export type ProjectProblemCode = (typeof projectProblemCodes)[number];
+
+/**
  * Every `code` the hub's organisations module sends, in the order of
  * `crates/modules/organisations/src/error.rs`, checked against it by a test.
  */
