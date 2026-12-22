@@ -1,5 +1,6 @@
--- Indexes for profile search. The handle index serves prefix queries with
--- the C locale (handle ^@) and the handle_asc sort. The GIN expression
+-- Indexes for profile search. The handle index serves prefix queries
+-- (handle ^@) in the order newest; in the order handle the unique index
+-- of handles gives the order and the prefix is a filter. The GIN expression
 -- index serves word-prefix queries on display names with the simple
 -- dictionary, which lowercases without stemming. CREATE INDEX takes a
 -- SHARE lock: reads go on, writes wait while the three indexes build.

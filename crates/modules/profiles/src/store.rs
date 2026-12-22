@@ -1143,12 +1143,14 @@ pub(crate) async fn search(
         live.truncate(limit_usize);
     }
 
-    let next = if exhausted {
-        None
-    } else if has_more {
+    // A full page comes first: the rows cut off above must be read
+    // again, also when the last fetch reached the end of the matches.
+    let next = if has_more {
         live.last()
             .map(|p| cursor_of_row_from_profile(p, sort))
             .transpose()?
+    } else if exhausted {
+        None
     } else {
         cursor
     };

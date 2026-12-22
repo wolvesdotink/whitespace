@@ -11,9 +11,8 @@
 //! aggregate and no name in the SQL that looks like a count. See
 //! [`sql_counts`] for what that scan sees and what it does not. A count
 //! that only decides something inside the module, and never leaves it, is
-//! allowed where a comment says so, see [`INTERNAL_COUNT_MARKER`]. The
-//! module has no such count today, so [`ALLOWED_INTERNAL_COUNTS`] is
-//! empty.
+//! allowed where a comment says so, see [`INTERNAL_COUNT_MARKER`], and
+//! is listed in [`ALLOWED_INTERNAL_COUNTS`].
 
 mod common;
 
@@ -325,8 +324,8 @@ fn identifiers(source: &str) -> Vec<String> {
 const INTERNAL_COUNT_MARKER: &str = "internal count:";
 
 /// The count aggregates the module may use, as (file name, SQL finding),
-/// each marked with [`INTERNAL_COUNT_MARKER`] where it stands. Empty: the
-/// module counts nothing today.
+/// each marked with [`INTERNAL_COUNT_MARKER`] where it stands. The one
+/// entry is the search's count of a query's lexemes.
 const ALLOWED_INTERNAL_COUNTS: &[(&str, &str)] = &[("store.rs", "count(")];
 
 /// A token of SQL that [`sql_counts`] reads.

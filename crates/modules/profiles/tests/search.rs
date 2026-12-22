@@ -86,6 +86,8 @@ async fn search_matches_handle_prefix_and_name_words(pool: PgPool) {
             .get(&format!("/profiles/search?q={query}&sort=handle"))
             .await;
         let body = reply.assert_status(StatusCode::OK);
+        // Every answer, the empty ones too, may be cached as a profile is.
+        assert_eq!(reply.header("cache-control"), Some(PROFILE_CACHE));
         let handles: Vec<String> = body["profiles"]
             .as_array()
             .unwrap_or(&vec![])
@@ -105,11 +107,6 @@ async fn search_matches_handle_prefix_and_name_words(pool: PgPool) {
             );
         }
     }
-
-    // The empty answer still gets PROFILE_CACHE.
-    let reply = site.get("/profiles/search?q=zzz&sort=handle").await;
-    reply.assert_status(StatusCode::OK);
-    assert_eq!(reply.header("cache-control"), Some(PROFILE_CACHE));
 
     let reply = site.get("/profiles/search?q=r!&sort=handle").await;
     let body = reply.assert_status(StatusCode::OK);
@@ -219,13 +216,57 @@ async fn search_deleted_inside_a_page(pool: PgPool) {
         TestStanding::delete(&site.pool, account(i)).await;
     }
 
-    // Walk with limit=1, collecting all live profiles.
+    let found = walk(&site, "/profiles/search?q=Searchable&sort=newest&limit=1").await;
+    assert_eq!(found.len(), 5, "must find all 5 live profiles: {found:?}");
+
+    // With the 44 newest deleted, the ten rounds of a request with
+    // limit=1 read 20 rows and find nobody: the first page is empty and
+    // its cursor goes on to the one live profile.
+    for i in 42u8..=45 {
+        TestStanding::delete(&site.pool, account(i)).await;
+    }
+    let reply = site
+        .get("/profiles/search?q=Searchable&sort=newest&limit=1")
+        .await;
+    let body = reply.assert_status(StatusCode::OK);
+    assert!(body["profiles"].as_array().unwrap().is_empty());
+    assert!(body["next_cursor"].is_string());
+    let found = walk(&site, "/profiles/search?q=Searchable&sort=newest&limit=1").await;
+    assert_eq!(found, ["srch001"]);
+
+    // A deleted account with live ones after it, where the last fetch
+    // reaches the end of the matches and holds more than the page: the
+    // walk still shows every live profile.
+    for i in 46u8..=49 {
+        site.clock.advance(10);
+        TestStanding::add(&site.pool, account(i)).await;
+        site.put(
+            account(i),
+            &serde_json::json!({"handle": format!("edge{i:03}"), "display_name": "Edge Case"}),
+        )
+        .await
+        .assert_status(StatusCode::CREATED);
+    }
+    TestStanding::delete(&site.pool, account(47)).await;
+    for sort in ["newest", "handle"] {
+        let mut found = walk(
+            &site,
+            &format!("/profiles/search?q=Edge&sort={sort}&limit=1"),
+        )
+        .await;
+        found.sort();
+        assert_eq!(found, ["edge046", "edge048", "edge049"], "sort={sort}");
+    }
+}
+
+/// The handles of every page of a search, walked by cursor to its end.
+async fn walk(site: &Site, first: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     let mut cursor: Option<String> = None;
-    for _ in 0..50 {
+    for _ in 0..60 {
         let url = match &cursor {
-            Some(c) => format!("/profiles/search?q=Searchable&sort=newest&limit=1&cursor={c}"),
-            None => "/profiles/search?q=Searchable&sort=newest&limit=1".to_owned(),
+            Some(c) => format!("{first}&cursor={c}"),
+            None => first.to_owned(),
         };
         let reply = site.get(&url).await;
         let body = reply.assert_status(StatusCode::OK);
@@ -234,28 +275,10 @@ async fn search_deleted_inside_a_page(pool: PgPool) {
         }
         match body["next_cursor"].as_str() {
             Some(c) => cursor = Some(c.to_owned()),
-            None => break,
+            None => return found,
         }
     }
-    assert_eq!(found.len(), 5, "must find all 5 live profiles: {found:?}");
-
-    // A page with 35 deleted first must not be the end of the walk:
-    // delete accounts 1 through 35 (the first 35 newest), so the first
-    // page would be empty if the cursor stopped early.
-    for i in 1u8..=35 {
-        if !(2..=41).contains(&i) {
-            TestStanding::delete(&site.pool, account(i)).await;
-        }
-    }
-    let reply = site
-        .get("/profiles/search?q=Searchable&sort=newest&limit=5")
-        .await;
-    let body = reply.assert_status(StatusCode::OK);
-    let profiles = body["profiles"].as_array().unwrap();
-    assert!(
-        !profiles.is_empty() || body["next_cursor"].is_string(),
-        "a page with 35 deleted first must not end the walk"
-    );
+    panic!("the walk of {first} did not end");
 }
 
 #[sqlx::test(migrations = false)]
