@@ -10,7 +10,9 @@
 //! [`About::CommentRemoved`] says the same of one of the account's
 //! comments; the handler of `moderation.comment_removed`
 //! ([`ws_core::CommentRemoved`]) writes it. [`About::StoryRemoved`] and
-//! `moderation.story_removed` ([`ws_core::StoryRemoved`]) do so for a story.
+//! `moderation.story_removed` ([`ws_core::StoryRemoved`]) do so for a story,
+//! [`About::ProfileRemoved`] and `moderation.profile_removed`
+//! ([`ws_core::ProfileRemoved`]) for the account's profile.
 //! [`About::ReportDecided`] says that a moderator decided the case of one
 //! of the account's reports and names the report, whose decision the
 //! account reads at `GET /moderation/reports`; the handler of
@@ -62,7 +64,7 @@ use std::sync::Arc;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AppState, CommentRemoved, ComplaintDecided, Migration, Module, PostRemoved,
-    ReportDecided, StoryRemoved, Subscription,
+    ProfileRemoved, ReportDecided, StoryRemoved, Subscription,
 };
 
 pub use routes::{About, Notification, NotificationList};
@@ -111,6 +113,11 @@ impl Module for Notifications {
                 "story_removed",
                 include_str!("../migrations/0005_story_removed.sql"),
             ),
+            Migration::new(
+                6,
+                "profile_removed",
+                include_str!("../migrations/0006_profile_removed.sql"),
+            ),
         ]
     }
 
@@ -125,6 +132,7 @@ impl Module for Notifications {
             events::notify::<CommentRemoved>("notify_comment_removed"),
             events::notify::<ComplaintDecided>("notify_complaint_decided"),
             events::notify::<StoryRemoved>("notify_story_removed"),
+            events::notify::<ProfileRemoved>("notify_profile_removed"),
             events::erase_on_deletion(),
         ]
     }
