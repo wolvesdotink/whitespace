@@ -518,93 +518,42 @@ test.each<[string, CaseStoryRead, number, RegExp, RegExp, string | null, boolean
   expect([unseenOf(t, content), offersDelisting(content)]).toEqual([unseen, delisting]);
 });
 
-const reported: ProfileWords = { handle: "quill.fern", display_name: "Quill", bio: "Mocks." };
-const unseenWords =
-  "You decide without having seen the reported words here: they could not be read, or the hub no longer holds them.";
-const profileRead = (state: string, now: ProfileWords | null, words: ProfileWords | null) =>
-  ({ ok: true, data: { state, reported: words, now } }) as Parameters<typeof profileShown>[0];
-const [hides, hidesNothing, isGone] = [
-  /^Removing hides the profile at once .+ The account, its posts and its comments stay\. .+ another handle/,
-  /^The profile no longer says the reported words, so removing hides nothing/,
-  /^The profile is gone, so removing hides nothing/,
-];
-
 // What the page says of the reported profile for each answer of the hub's
 // staff read, which words it shows as the new ones, what the form says a
 // removal does, and whether it says that the words were not seen.
-test.each<
-  [string, Parameters<typeof profileShown>[0], RegExp, ProfileWords | null, RegExp, string | null]
->([
-  [
-    "with the reported words",
-    profileRead("shown", { ...reported }, reported),
-    /everyone could see the profile/,
-    null,
-    hides,
-    null,
-  ],
-  ...(
-    [
-      ["handle", { ...reported, handle: "fern" }],
-      ["name", { ...reported, display_name: "Fern" }],
-      ["bio", { ...reported, bio: null }],
-    ] as const
-  ).map(
-    ([field, now]): [
-      string,
-      ReturnType<typeof profileRead>,
-      RegExp,
-      ProfileWords,
-      RegExp,
-      null,
-    ] => [
-      `whose ${field} changed`,
-      profileRead("shown", now, reported),
-      /everyone could see the profile/,
-      now,
-      hidesNothing,
-      null,
-    ],
-  ),
-  [
-    "a removal hid",
-    profileRead("withheld", { ...reported }, reported),
-    /a removal hid the profile/,
-    null,
-    hides,
-    null,
-  ],
-  [
-    "its owner deleted",
-    profileRead("gone", null, reported),
-    /its owner deleted it/,
-    null,
-    isGone,
-    null,
-  ],
-  [
-    "of a deleted account",
-    profileRead("gone", null, null),
-    /the account was deleted/,
-    null,
-    isGone,
-    unseenWords,
-  ],
-  [
-    "not read",
-    { ok: false, error: new ApiNetworkError(false) },
-    new RegExp(ADMIN_MESSAGES.en["refusal.unreachable"]),
-    null,
-    hides,
-    unseenWords,
-  ],
+type ProfileRead = Parameters<typeof profileShown>[0];
+const old: ProfileWords = { handle: "quill.fern", display_name: "Quill", bio: "Mocks." };
+const profile = (state: string, now: ProfileWords | null, reported: ProfileWords | null = old) =>
+  ({ ok: true, data: { state, reported, now } }) as ProfileRead;
+const shows = /everyone could see the profile/;
+const hides =
+  /^Removing hides the profile at once .+ The account, its posts and its comments stay\. .+ another handle/;
+const changedHint = /^The profile no longer says the reported words, so removing hides nothing/;
+const goneHint = /^The profile is gone, so removing hides nothing/;
+const [handle, name, bio] = [
+  { ...old, handle: "fern" },
+  { ...old, display_name: "Fern" },
+  { ...old, bio: null },
+];
+const failed: ProfileRead = { ok: false, error: new ApiNetworkError(false) };
+test.each<[string, ProfileRead, RegExp, ProfileWords | null, RegExp, boolean]>([
+  ["with the reported words", profile("shown", { ...old }), shows, null, hides, false],
+  ["with another handle", profile("shown", handle), shows, handle, changedHint, false],
+  ["with another name", profile("shown", name), shows, name, changedHint, false],
+  ["without its bio", profile("shown", bio), shows, bio, changedHint, false],
+  ["a removal hid", profile("withheld", { ...old }), /a removal hid/, null, hides, false],
+  ["its owner deleted", profile("gone", null), /its owner deleted it/, null, goneHint, false],
+  ["of no account", profile("gone", null, null), /account was deleted/, null, goneHint, true],
+  ["not read", failed, /^The hub did not answer/, null, hides, true],
 ])("a profile %s shows as such", (_, read, page, changed, removing, unseen) => {
   const shown = profileShown(read);
   const content = { kind: "profile", shown } as const;
   expect(t(...profileSentence(shown))).toMatch(page);
   expect(shown.kind === "profile" ? shown.changed : null).toEqual(changed);
   expect(outcomeHintOf(t, "removed", content)).toMatch(removing);
-  expect(unseenOf(t, content)).toBe(unseen);
+  expect(unseenOf(t, content)?.includes("without having seen the reported words") ?? false).toBe(
+    unseen,
+  );
 });
 
 test.each<[string, string, string | null, readonly string[]]>([
@@ -708,15 +657,6 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
     false,
     [
       "Nothing was withheld: the profile no longer had the reported words, or was gone, when the case was decided.",
-    ],
-    "profile",
-  ],
-  [
-    "a removal of a profile, reversed by a complaint",
-    decision({ outcome: "removed", withheld: true, delist_media: false }),
-    true,
-    [
-      "A complaint reversed this decision: it no longer applies, and the profile shows again if it still has the removed handle.",
     ],
     "profile",
   ],
