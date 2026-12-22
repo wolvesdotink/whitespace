@@ -46,6 +46,8 @@
 //! - [`Task`]: a loop a module runs in the worker beside the dispatcher.
 //! - [`UsageRecorded`]: how a source of cost, such as the hub's storage
 //!   provider, reports usage to the costs module without depending on it.
+//! - [`text`]: validation and normalisation of names and descriptions,
+//!   shared by the modules that accept user-written text.
 //! - [`Event`], [`publish`] and [`Dispatcher`]: a transactional outbox.
 //!   Modules publish events in the same transaction as their domain change,
 //!   and the dispatcher delivers them to subscribed handlers.
@@ -131,6 +133,7 @@ mod records;
 mod review;
 mod staff;
 mod task;
+pub mod text;
 mod usage;
 
 pub use auth::{
@@ -159,11 +162,11 @@ pub use posts::PostDeleted;
 pub use problem::{PROBLEM_JSON, Problem};
 pub use record_signer::HubRecordSigner;
 pub use records::{
-    AccountCount, AccountStanding, AnsweredStanding, BUSY, CommentOf, CommentStanding,
-    DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment, HubDirectory, ImageHints,
-    KeyDirectory, KeyRecords, LookupError, LookupFuture, ManifestReceipt, ManifestRecords,
-    ManifestUsers, MediaDelisting, ObjectHints, PublishedComments, PublishedPosts, RecordedDevice,
-    RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
+    AccountCount, AccountStanding, AnsweredStanding, AppealCaseComment, AppealableComment, BUSY,
+    CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment,
+    HubDirectory, ImageHints, KeyDirectory, KeyRecords, LookupError, LookupFuture, ManifestReceipt,
+    ManifestRecords, ManifestUsers, MediaDelisting, ObjectHints, PublishedComments, PublishedPosts,
+    RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
 };
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
 pub use staff::{

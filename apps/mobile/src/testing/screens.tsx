@@ -49,6 +49,7 @@ export async function renderScreens(
     create: stand("create"),
     followers: stand("followers"),
     following: stand("following"),
+    "blocked-accounts": stand("blocked-accounts"),
     "u/[handle]": () => <AccountRoute api={api} />,
     ...routes,
   };

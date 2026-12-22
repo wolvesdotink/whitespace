@@ -264,6 +264,15 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/appeals": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
   "/moderation/cases": {
     "get": {
       "signed": true,
@@ -468,6 +477,29 @@ export const operationTable = {
   "/profiles/{handle}": {
     "get": {
       "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/projects": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
+  "/projects/{id}": {
+    "get": {
+      "signed": true,
       "success": {
         "200": "json"
       }

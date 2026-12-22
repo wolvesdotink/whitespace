@@ -215,6 +215,35 @@ describe("the sentences of a statement", () => {
     expect(all).toEqual(expect.arrayContaining(["statements.disputeBody", "statements.courts"]));
     expect(text.complete).toBe(false);
   });
+
+  it.each([
+    ["appeal_upheld", "statements.appealUpheld"],
+    ["appeal_rejected", "statements.appealRejected"],
+  ] as const)(
+    "say the sentence of %s, with no ground, no removal and no complaint form",
+    (outcome, id) => {
+      const text = statementText(
+        statement({
+          outcome,
+          started_by: "appeal",
+          ground: null,
+          law: null,
+          rule: null,
+          media_delisted: false,
+          complaint: { state: "not_available" },
+          content: COMMENT_REF,
+        }),
+      );
+      expect(ids(text.decision)).toEqual([id]);
+      expect(text.decision[0]?.values).toEqual({ date: new Date(DECIDED * 1000) });
+      expect(ids(text.facts)).toEqual(["statements.startedByAppeal"]);
+      expect(text.complaint?.lines.map((l) => l.id)).toEqual(["statements.complaintNotAvailable"]);
+      expect(text.complete).toBe(true);
+      const de = createIntl({ locale: "de", messages: MESSAGES.de, timeZone: "UTC" });
+      const formatted = de.formatMessage({ id }, text.decision[0]?.values);
+      expect(formatted).toMatch(/Moderation/);
+    },
+  );
 });
 
 describe("the page", () => {

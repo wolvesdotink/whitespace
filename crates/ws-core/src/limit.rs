@@ -148,6 +148,8 @@ classes! {
     ProfileSearch = "profile_search",
     /// Creating and later writing organisations.
     OrganisationWrite = "organisation_write",
+    /// Creating and later writing projects.
+    ProjectWrite = "project_write",
 }
 
 impl LimitClass {
@@ -181,7 +183,8 @@ impl LimitClass {
             | LimitClass::CommentWrite
             | LimitClass::CommentHide
             | LimitClass::Report
-            | LimitClass::OrganisationWrite => true,
+            | LimitClass::OrganisationWrite
+            | LimitClass::ProjectWrite => true,
             LimitClass::Health
             | LimitClass::Other
             | LimitClass::Preflight

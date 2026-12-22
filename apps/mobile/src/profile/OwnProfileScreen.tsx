@@ -208,6 +208,10 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
                 {...linkTo("/following")}
                 label={intl.formatMessage({ id: "ownProfile.followingLink" })}
               />
+              <PillButton
+                {...linkTo("/blocked-accounts")}
+                label={intl.formatMessage({ id: "block.listLink" })}
+              />
             </View>
           </View>
         }

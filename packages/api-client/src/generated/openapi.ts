@@ -910,6 +910,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/appeals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Appeal a reviewer's verdict on a comment.
+         * @description The writer of a comment in `held` or `rephrase` state appeals against
+         *     the reviewer's verdict. The appeal opens a case that a moderator
+         *     reads and decides. One appeal per comment: appealing again answers the
+         *     first, unchanged. The rate limit class is `report`.
+         */
+        post: operations["post_appeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/cases": {
         parameters: {
             query?: never;
@@ -1574,6 +1597,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your projects.
+         * @description The projects the caller is a member of, newest membership first,
+         *     in pages.
+         */
+        get: operations["list_my_projects"];
+        put?: never;
+        /**
+         * Create a project.
+         * @description The caller creates a project with a name and a description, and
+         *     becomes its owner. A retry with the same `creation_key` returns the
+         *     existing project and compares nothing of the body: the answer
+         *     shows the stored name, so it claims nothing false. An account creates
+         *     no project while it owns 25 or more.
+         */
+        post: operations["create_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one project.
+         * @description Returns the project if the caller is a member. For anyone else,
+         *     and for an id that does not exist, the same 404 with the same body
+         *     and headers, so the route tells nobody whether a project exists.
+         */
+        get: operations["get_project"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/readyz": {
         parameters: {
             query?: never;
@@ -2225,6 +2299,24 @@ export interface components {
              */
             next_cursor?: string | null;
         };
+        /**
+         * @description Where a comment's appeal stands.
+         * @enum {string}
+         */
+        Appeal: "open" | "rejected";
+        /**
+         * @description The confirmation of an appeal: the case id and when the hub received
+         *     it.
+         */
+        AppealReceived: {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /**
+             * Format: int64
+             * @description When the hub received the appeal, in seconds since the Unix epoch.
+             */
+            received_at: number;
+        };
         /** @description Whether the caller blocks an account. */
         BlockView: {
             /**
@@ -2248,9 +2340,15 @@ export interface components {
             /**
              * Format: int64
              * @description Hub data, outside every signature: when the hub published the
-             *     comment, in seconds since the Unix epoch, null when gone.
+             *     comment, in seconds since the Unix epoch, null when gone or not yet
+             *     published.
              */
             published_at?: number | null;
+            /**
+             * @description The reviewer's reason for holding or sending back the comment, for
+             *     `held` and `rephrase` only. Absent otherwise.
+             */
+            reason?: string | null;
             /** @description The comment record in base64url without padding, null when gone. */
             record?: string | null;
             /** @description Who the comment is served to now. */
@@ -2283,7 +2381,7 @@ export interface components {
          * @description Who the comment a case names is served to now.
          * @enum {string}
          */
-        CaseCommentState: "published" | "hidden" | "withheld" | "gone";
+        CaseCommentState: "published" | "hidden" | "withheld" | "held" | "rephrase" | "gone";
         /** @description A page of the queue. */
         CaseList: {
             /**
@@ -2318,9 +2416,11 @@ export interface components {
             /**
              * Format: int64
              * @description How many reports the case holds. Only the queue, which requires
-             *     `moderate`, shows it.
+             *     `moderate`, shows it. Zero for an appeal case.
              */
             report_count: number;
+            /** @description What started the case: `report` or `appeal`. */
+            started_by: components["schemas"]["StartedBy"];
         };
         /** @description A case with its reports. */
         CaseView: {
@@ -2336,8 +2436,10 @@ export interface components {
              * @description When the case opened, in seconds since the Unix epoch.
              */
             opened_at: number;
-            /** @description The reports, oldest first. */
+            /** @description The reports, oldest first. Empty for an appeal case. */
             reports: components["schemas"]["ReportView"][];
+            /** @description What started the case: `report` or `appeal`. */
+            started_by: components["schemas"]["StartedBy"];
             /** @description Where the case stands. */
             state: components["schemas"]["CaseState"];
         };
@@ -2413,6 +2515,9 @@ export interface components {
         Complaint: {
             /** @enum {string} */
             state: "possible";
+        } | {
+            /** @enum {string} */
+            state: "not_available";
         } | {
             /**
              * @description The complaint id, 32 lowercase hex digits, as the confirmation
@@ -2715,6 +2820,24 @@ export interface components {
             /**
              * @description 32 lowercase hex digits the client drew at random. A retry with
              *     the same key returns the existing organisation.
+             */
+            creation_key: string;
+            /**
+             * @description The description: 0 to 300 grapheme clusters, at most 5 line
+             *     breaks, same character rules as a bio.
+             */
+            description?: string;
+            /**
+             * @description The name: 1 to 60 grapheme clusters, at least one letter, number
+             *     or emoji, same character rules as a display name.
+             */
+            name: string;
+        };
+        /** @description The body of `POST /projects`. */
+        CreateProjectInput: {
+            /**
+             * @description 32 lowercase hex digits the client drew at random. A retry with
+             *     the same key returns the existing project.
              */
             creation_key: string;
             /**
@@ -3273,6 +3396,11 @@ export interface components {
              */
             deletion: string;
         };
+        /** @description An appeal against the reviewer's verdict on a comment. */
+        NewAppeal: {
+            /** @description The comment id, 66 lowercase hex digits. */
+            comment_id: string;
+        };
         /**
          * @description A device certificate for an existing account.
          *
@@ -3646,9 +3774,10 @@ export interface components {
          *     changes, which add outcomes.
          * @enum {string}
          */
-        Outcome: "no_action" | "removed";
+        Outcome: "no_action" | "removed" | "appeal_upheld" | "appeal_rejected";
         /** @description One of the caller's comments, as only its writer sees it. */
         OwnComment: {
+            appeal?: components["schemas"]["Appeal"] | null;
             /** @description The comment envelope, in base64url without padding. */
             comment: string;
             /** @description The comment id, 66 lowercase hex digits. */
@@ -3999,6 +4128,46 @@ export interface components {
              */
             handle: string;
         };
+        /** @description One project in a list. */
+        ProjectEntry: {
+            /**
+             * @description The id, 32 lowercase hex digits.
+             * @example 8f14e45fceea167a5a36dedd4bea2543
+             */
+            id: string;
+            /** @description The name. */
+            name: string;
+            /** @description The caller's role. */
+            role: string;
+        };
+        /** @description One page of the caller's projects. */
+        ProjectPage: {
+            /** @description The cursor of the next page, or null on the last page. */
+            next_cursor?: string | null;
+            /** @description The projects of this page, newest membership first. */
+            projects: components["schemas"]["ProjectEntry"][];
+        };
+        /** @description One project as a member sees it. */
+        ProjectViewResponse: {
+            /**
+             * Format: int64
+             * @description Seconds since the Unix epoch.
+             */
+            created_at: number;
+            /** @description The description. */
+            description: string;
+            /**
+             * @description The id, 32 lowercase hex digits.
+             * @example 8f14e45fceea167a5a36dedd4bea2543
+             */
+            id: string;
+            /** @description Whether the project is private. */
+            is_private: boolean;
+            /** @description The name. */
+            name: string;
+            /** @description The caller's role: `owner`, `admin` or `contributor`. */
+            role: string;
+        };
         /** @description The provider entry of a storage provider. */
         ProviderView: {
             /**
@@ -4239,7 +4408,7 @@ export interface components {
          * @description What started a case.
          * @enum {string}
          */
-        StartedBy: "report";
+        StartedBy: "report" | "appeal";
         /**
          * @description A statement of reasons (article 17(3) of the Digital Services Act)
          *     about content the caller wrote: what the decision stores, without
@@ -4277,8 +4446,7 @@ export interface components {
              *     the rule.
              */
             explanation: string;
-            /** @description Illegal or against the guideline. */
-            ground: components["schemas"]["Ground"];
+            ground?: components["schemas"]["Ground"] | null;
             /**
              * @description For the ground `illegal`, the law the content breaks; otherwise
              *     null.
@@ -7055,6 +7223,84 @@ export interface operations {
             };
         };
     };
+    post_appeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAppeal"];
+            };
+        };
+        responses: {
+            /** @description The caller appealed this comment before: the first case, unchanged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppealReceived"];
+                };
+            };
+            /** @description The hub took the appeal now. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppealReceived"];
+                };
+            };
+            /** @description `malformed`: the body is not JSON of this shape, or the comment id does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `comment_not_found`: no comment of this account in held or rephrase state has this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `report`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_cases: {
         parameters: {
             query?: {
@@ -7329,7 +7575,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `case_closed`: a moderator decided this case before, other than this. */
+            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7338,7 +7584,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -9013,6 +9259,242 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_my_projects: {
+        parameters: {
+            query?: {
+                /** @description A position, as the `next_cursor` of the page before gives it. Without it, the first page. */
+                cursor?: string;
+                /** @description How many entries a page holds at most: 1 to 100, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the caller's projects, newest membership first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectPage"];
+                };
+            };
+            /** @description `invalid_cursor`: the cursor is malformed. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectInput"];
+            };
+        };
+        responses: {
+            /** @description The creation key was used before. The existing project. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectViewResponse"];
+                };
+            };
+            /** @description The project was created. The caller is its owner. */
+            201: {
+                headers: {
+                    /** @description The path of this project. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectViewResponse"];
+                };
+            };
+            /** @description `malformed`: the body does not parse, the creation key is not 32 lowercase hex digits, or the request has a query. `name_too_short`, `name_too_long`, `name_bad_characters`: the name is invalid. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the description is invalid. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project_limit_reached`: the caller already owns 25 or more projects. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `project_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project, as the caller's membership sees it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectViewResponse"];
+                };
+            };
+            /** @description `malformed`: the id is not 32 lowercase hex digits, or the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: the project does not exist, or the caller is not a member. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
