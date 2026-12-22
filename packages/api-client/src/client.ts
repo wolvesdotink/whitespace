@@ -13,6 +13,7 @@ import {
 } from "./errors.ts";
 import { operationTable } from "./generated/operations.ts";
 import { opsOperationTable } from "./generated/ops.ts";
+import type { ReadingPasses } from "./passes.ts";
 import { type SealedExport, SealedExportFramer } from "./sealed.ts";
 import type {
   ApiFailure,
@@ -43,6 +44,11 @@ export interface ApiClientConfig {
   /** Signs the operations that the spec marks with `whitespace_signature`. */
   readonly signer?: Signer;
   /**
+   * Gives the reading pass to the operations that take one, so they also
+   * answer what accounts show only to people who are signed in.
+   */
+  readonly readingPasses?: ReadingPasses;
+  /**
    * Lets signed requests go to an `http:` base URL. Off by default: a signed
    * request must reach the hub with a request target in origin form, and over
    * cleartext HTTP a transport that uses a forward proxy sends the absolute
@@ -62,8 +68,8 @@ type Call<M extends HttpMethod, S> = <P extends PathsWith<M, S> & keyof S>(
 /**
  * One method per HTTP method. Each takes a path of the spec `S`, the hub's
  * by default, as written there with its `{parameters}`, and the operation's
- * options. It never throws and never retries: every failure comes back as
- * `{ ok: false, error }`.
+ * options. It never throws: every failure comes back as `{ ok: false, error }`.
+ * It retries nothing but a read whose reading pass the hub refused, once.
  */
 export interface ApiClient<S = paths> {
   readonly get: Call<"get", S>;
@@ -86,12 +92,15 @@ interface UntypedOptions {
 
 interface OperationEntry {
   readonly signed: boolean;
+  readonly pass?: true;
   readonly success: Readonly<Record<string, "json" | "sealed" | "none">>;
 }
 
 type OperationTable = Readonly<
   Record<string, Readonly<Partial<Record<HttpMethod, OperationEntry>>>>
 >;
+
+type Answer = { ok: true; status: number; data: unknown; headers: Headers } | ApiFailure;
 
 const encoder = new TextEncoder();
 const sealedExportType = "application/vnd.whitespace.sealed-export";
@@ -430,22 +439,21 @@ function clientOver<S>(config: ApiClientConfig, operations: OperationTable): Api
   const fetchFunction: FetchFunction = config.fetch ?? ((input, init) => fetch(input, init));
   const signer = config.signer;
   const allowCleartextSigning = config.allowCleartextSigning === true;
+  const passes = config.readingPasses;
 
   async function call(
     method: HttpMethod,
     template: string,
     options: UntypedOptions | undefined,
-  ): Promise<{ ok: true; status: number; data: unknown; headers: Headers } | ApiFailure> {
+  ): Promise<Answer> {
     const entry =
       typeof template === "string" && Object.hasOwn(operations, template)
         ? operations[template]?.[method]
         : undefined;
     if (entry === undefined) return failure(new ApiRequestError("unknown_operation"));
-    const { signed, success } = entry;
-
     // Everything from the first read of caller input up to the call of fetch
     // is guarded: a throwing getter or toString ends the call with a failure,
-    // before anything is signed or sent.
+    // before anything is signed or sent, the fetch of a reading pass included.
     let prepared: Prepared | ApiError;
     try {
       prepared = prepare(base, template, options);
@@ -453,8 +461,20 @@ function clientOver<S>(config: ApiClientConfig, operations: OperationTable): Api
       return failure(new ApiRequestError("invalid_options"));
     }
     if (prepared instanceof Error) return failure(prepared);
-    const { url, body, signal, onSealedBytes } = prepared;
+    if (!entry.pass || passes === undefined) return send(entry, method, prepared);
+    const pass = await passes.current();
+    const answer = await send(entry, method, prepared, pass);
+    if (pass === undefined || answer.ok || answer.error.kind !== "problem") return answer;
+    if (!answer.error.is("reading_pass_refused")) return answer;
+    return send(entry, method, prepared, await passes.current(pass));
+  }
 
+  async function send(
+    { signed, success }: OperationEntry,
+    method: HttpMethod,
+    { url, body, signal, onSealedBytes }: Prepared,
+    pass?: string,
+  ): Promise<Answer> {
     // An operation that answers a sealed export, the account export, asks for
     // one. Every other operation answers JSON.
     const answers = Object.values(success).includes("sealed")
@@ -496,16 +516,18 @@ function clientOver<S>(config: ApiClientConfig, operations: OperationTable): Api
       }
       headers["Whitespace-Signature"] = value;
     }
+    if (pass !== undefined) headers["Whitespace-Reading-Pass"] = pass;
+    const secret = signed || pass !== undefined;
 
     const init: RequestInit = {
       method: method.toUpperCase(),
       headers,
       // The hub uses no cookies, so none are sent.
       credentials: "omit",
-      // A redirect of a signed request would carry the signature header to
-      // wherever it points, another origin included: fetch keeps custom
-      // headers across redirects. So a signed request never follows one.
-      redirect: signed ? "manual" : "follow",
+      // A redirect would carry the signature or the reading pass to wherever
+      // it points, another origin included: fetch keeps custom headers
+      // across redirects. So a request with either never follows one.
+      redirect: secret ? "manual" : "follow",
       // No `cache` option: the fetch of React Native adds a `_=<time>` query
       // parameter for `no-store` and `no-cache`, which would change a signed
       // query after signing.
@@ -521,7 +543,7 @@ function clientOver<S>(config: ApiClientConfig, operations: OperationTable): Api
     }
 
     const status = response.status;
-    if (signed) {
+    if (secret) {
       // The evidence of a followed redirect comes first, see `wasRedirected`
       // for what counts. A transport that
       // ignores `redirect: "manual"` may follow a 307 and then get a 302
