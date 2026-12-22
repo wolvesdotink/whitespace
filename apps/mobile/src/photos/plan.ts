@@ -199,3 +199,38 @@ export function matches(width: number, height: number, aspect: AspectRatioCode):
   const [a, b] = ASPECTS[aspect];
   return 2 * Math.abs(width * b - height * a) <= Math.max(a, b);
 }
+
+/**
+ * `jpeg` without what an encoder wrote beside the picture, or `null` for
+ * bytes that are no JPEG. iOS adds an Exif and a Photoshop block to every
+ * JPEG, and the hub takes no file with the second one. Only what a viewer
+ * needs stays: the JFIF header (APP0), the colour profile (APP2) and the
+ * colour transform (APP14), so also a platform that copied a photo's place
+ * or camera into the new file would not get it out of the app.
+ */
+export function withoutMetadata(jpeg: Uint8Array): Uint8Array | null {
+  if (!startsWith(jpeg, 0, [0xff, 0xd8])) return null;
+  const kept = [jpeg.subarray(0, 2)];
+  let at = 2;
+  while (startsWith(jpeg, at, [0xff])) {
+    const marker = jpeg[at + 1] ?? 0;
+    const end = at + 2 + (((jpeg[at + 2] ?? 0) << 8) | (jpeg[at + 3] ?? 0));
+    if (end > jpeg.length || end < at + 4) return null;
+    // From the start of the scan on there is only the picture.
+    if (marker === 0xda) {
+      kept.push(jpeg.subarray(at));
+      const copy = new Uint8Array(kept.reduce((sum, part) => sum + part.length, 0));
+      let to = 0;
+      for (const part of kept) {
+        copy.set(part, to);
+        to += part.length;
+      }
+      return copy;
+    }
+    const application = marker >= 0xe0 && marker <= 0xef;
+    const dropped = marker === 0xfe || (application && ![0xe0, 0xe2, 0xee].includes(marker));
+    if (!dropped) kept.push(jpeg.subarray(at, end));
+    at = end;
+  }
+  return null;
+}

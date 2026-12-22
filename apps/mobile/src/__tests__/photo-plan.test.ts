@@ -16,6 +16,7 @@ import {
   PICK_MAX_BYTES,
   PUBLISH_LONG_SIDE,
   sniff,
+  withoutMetadata,
 } from "../photos/plan";
 
 const bytes = (...parts: (number[] | string)[]) =>
@@ -161,5 +162,41 @@ describe("the crop", () => {
       }
     }
     expect(misses).toEqual([]);
+  });
+});
+
+describe("the copy without metadata", () => {
+  const segment = (marker: number, body: string) => [
+    0xff,
+    marker,
+    0,
+    body.length + 2,
+    ...bytes(body),
+  ];
+  const picture = [0xff, 0xda, 0, 2, 0xff, 0xe1, 0, 9, 0xff, 0xd9];
+  const start = [0xff, 0xd8, ...segment(0xe0, "JFIF")];
+
+  it("keeps the picture, its header and its colours, and drops every other block", () => {
+    const colours = [...segment(0xe2, "ICC_PROFILE"), ...segment(0xee, "Adobe")];
+    const personal = [
+      ...segment(0xe1, "Exif GPS 52.5 13.4"),
+      ...segment(0xe1, "http://ns.adobe.com/xap/ owner"),
+      ...segment(0xed, "Photoshop byline"),
+      ...segment(0xef, "maker"),
+      ...segment(0xfe, "a comment"),
+    ];
+    const tables = segment(0xdb, "table");
+    const file = bytes([...start, ...personal, ...colours, ...personal, ...tables, ...picture]);
+    // Past the start of the scan the bytes are the picture, whatever they look like.
+    expect(withoutMetadata(file)).toEqual(bytes([...start, ...colours, ...tables, ...picture]));
+  });
+
+  it.each([
+    ["no JPEG", bytes([0x89], "PNG")],
+    ["a file cut inside a block", bytes([...start, 0xff, 0xe1, 1, 0, 1])],
+    ["a block shorter than its length", bytes([...start, 0xff, 0xe1, 0, 1])],
+    ["a file without a picture", bytes(start)],
+  ])("gives nothing of %s", (_, file) => {
+    expect(withoutMetadata(file)).toBeNull();
   });
 });

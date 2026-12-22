@@ -11,7 +11,7 @@ import {
   launchImageLibraryAsync,
   UIImagePickerPreferredAssetRepresentationMode,
 } from "expo-image-picker";
-import { PUBLISH_QUALITY } from "./plan";
+import { PUBLISH_QUALITY, withoutMetadata } from "./plan";
 import type { FileBytes, PhotoEncoder, PickedPhoto } from "./prepare";
 
 const FOLDER = "whitespace-images";
@@ -94,7 +94,8 @@ function decode(file: File, stated: { width: number; height: number }, pixels: n
 
 /**
  * Writes the copy with the platform's JPEG encoder from the pixels of a
- * bitmap, which has no place for the source's metadata.
+ * bitmap, which has no place for the source's metadata, and drops what the
+ * encoder adds.
  */
 export const nativePhotoEncoder: PhotoEncoder = async (source, mediaType, crop) => {
   const stated = headerSize(source, mediaType);
@@ -119,9 +120,13 @@ export const nativePhotoEncoder: PhotoEncoder = async (source, mediaType, crop) 
     const shown = new File(saved.uri);
     // The bytes stay in memory: what is hashed is what is sent, whatever
     // happens to the file, which only the preview draws.
-    const bytes = await shown.bytes();
+    const bytes = withoutMetadata(await shown.bytes());
     const { width, height } = saved;
     const release = () => discard(shown);
+    if (bytes === null) {
+      release();
+      return null;
+    }
     return { blob: inMemory(bytes), width, height, uri: shown.uri, release };
   } catch {
     return null;
