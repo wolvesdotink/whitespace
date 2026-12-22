@@ -1,10 +1,11 @@
 import { Panel, PillButton, SurfaceProvider, Text, useTheme } from "@whitespace/ui";
-import { usePathname } from "expo-router";
+import { usePathname, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { AppState, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { PushControl, usePushWords } from "../push/PushControl";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
@@ -15,14 +16,18 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Above every screen: who signed in to the account, until the person
- * dismisses it. It reads the devices when the app starts, when it comes to
- * the front and once a day.
+ * dismisses it, and otherwise the offer of a push. It reads the devices
+ * when the app starts, when it comes to the front and once a day, and
+ * checks the push at the start, once a day and when the worker says so.
  */
 export function AccountNotices({ api }: { api: AccountApi }) {
   const theme = useTheme();
+  const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { devices } = storesFor(api);
+  const { devices, push } = storesFor(api);
   const { items } = useSnapshot(devices);
+  const { offered } = useSnapshot(push);
+  const { title, body } = usePushWords();
   const storage = api.dismissedStorage();
   // Kept here too, for a storage that keeps nothing.
   const [here, setHere] = useState<readonly string[]>([]);
@@ -30,17 +35,27 @@ export function AccountNotices({ api }: { api: AccountApi }) {
   const notice = noticeOf(items, dismissed);
   useEffect(() => {
     const look = () => void devices.refresh();
+    const check = () => void push.check({ title, body });
     look();
+    check();
     const front = AppState.addEventListener("change", (state) => {
       if (state === "active") look();
     });
-    const daily = setInterval(look, DAY_MS);
+    const daily = setInterval(() => {
+      look();
+      check();
+    }, DAY_MS);
+    const stop = api.push.listen((message) => {
+      if (message === "open_devices") router.navigate(DEVICES_PATH);
+      else check();
+    });
     return () => {
       front.remove();
       clearInterval(daily);
+      stop();
     };
-  }, [devices]);
-  if (notice === null) return null;
+  }, [api, devices, push, router, title, body]);
+  if (notice === null && !offered) return null;
   const dismiss = (ids: readonly string[]) => {
     storage.write([...dismissed, ...ids]);
     setHere([...dismissed, ...ids]);
@@ -57,7 +72,13 @@ export function AccountNotices({ api }: { api: AccountApi }) {
         <View
           style={{ width: "100%", maxWidth: theme.layout.maxContentWidth, alignSelf: "center" }}
         >
-          <SignInNotice notice={notice} dismiss={() => dismiss(notice.ids)} />
+          {notice !== null ? (
+            <SignInNotice notice={notice} dismiss={() => dismiss(notice.ids)} />
+          ) : (
+            <Panel testID="push-offer">
+              <PushControl push={push} offer />
+            </Panel>
+          )}
         </View>
       </View>
     </SurfaceProvider>

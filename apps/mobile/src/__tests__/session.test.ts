@@ -9,6 +9,7 @@ import {
   readAccountRecord,
   type WhitespaceCrypto,
 } from "@whitespace/crypto";
+import { NO_PUSH } from "../push/push";
 import { readHubConfig } from "../session/config";
 import { CORE_LOAD_LIMIT_MS, SessionController, type SessionState } from "../session/controller";
 import { StorageError } from "../session/indexedDbStore";
@@ -618,9 +619,9 @@ describe("signed in", () => {
 });
 
 describe("signing out", () => {
-  async function signedInDevice() {
+  async function signedInDevice(extras: EnvironmentExtras = {}) {
     const { device, hub } = setup();
-    const controller = await start(device, hub);
+    const controller = await start(device, hub, hubRootKey, extras);
     await controller.create();
     controller.putPhraseOff();
     controller.finishOnboarding();
@@ -628,13 +629,18 @@ describe("signing out", () => {
   }
 
   it("signs out once the hub records it, keeps the root key, and forgets what this device remembers", async () => {
-    const { device, hub, controller, state } = await signedInDevice();
+    const end = jest.fn(async () => {});
+    const { device, hub, controller, state } = await signedInDevice({ push: { ...NO_PUSH, end } });
     await state.api.readProfile();
     state.api.openedStorage().write(new Set(["s1"]));
     state.api.seenStorage().write(5);
     state.api.dismissedStorage().write(["k"]);
+    state.api.pushChoice().write("on");
+    end.mockClear();
     await controller.signOut();
+    expect(end).toHaveBeenCalled();
     expect(device.dismissed.of(state.account).read()).toBeNull();
+    expect(device.pushChoice.of(state.account).read()).toBeNull();
     expect(device.opened.of(state.account).read().size).toBe(0);
     expect(device.seen.of(state.account).read()).toBeNull();
     // The ended session writes none again.

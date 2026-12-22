@@ -1,0 +1,144 @@
+// Whether this browser is told of a sign-in: the person's choice, the
+// browser's subscription and the hub's target stay in line, whatever failed
+// or changed between two checks.
+
+import { type PushPlatform, type PushState, PushStore } from "../push/push";
+import type { AccountApi, Outcome } from "../session/controller";
+import { memoryApi } from "../testing/memoryApi";
+
+const WORDS = { title: "t", body: "b" };
+const LOST = { ok: false, problem: { kind: "unreachable" } } as const;
+
+/** One browser and its hub. A test changes them as time does between two checks. */
+function world() {
+  const { api: base } = memoryApi();
+  const w = {
+    permission: "default" as ReturnType<PushPlatform["permission"]>,
+    /** What the person answers the browser's question. */
+    answer: "granted" as NotificationPermission,
+    asked: 0,
+    serviceDown: false,
+    subscription: null as string | null,
+    fresh: ["https://push.example/1", "https://push.example/2"],
+    key: "key" as string | null,
+    target: null as string | null,
+    takes: true,
+    /** The next answer of the hub, in place of its own, though it did as asked. */
+    lost: null as "readPush" | "registerPush" | "removePush" | null,
+  };
+  const answer = <T>(from: typeof w.lost, value: T): Outcome<T> => {
+    if (w.lost !== from) return { ok: true, value };
+    w.lost = null;
+    return LOST;
+  };
+  const push: PushPlatform = {
+    permission: () => w.permission,
+    ask: async () => {
+      w.asked += 1;
+      if (w.permission !== "unsupported") w.permission = w.answer;
+      return w.permission === "granted";
+    },
+    subscribe: async () => {
+      if (w.serviceDown) throw new Error("push service not available");
+      w.subscription ??= w.fresh.shift() ?? "";
+      return w.subscription;
+    },
+    end: async () => {
+      w.subscription = null;
+    },
+    listen: () => () => {},
+  };
+  const api: AccountApi = {
+    ...base,
+    push,
+    readPush: async () =>
+      answer("readPush", {
+        kinds: [],
+        application_server_key: w.key,
+        registered: w.target === null ? null : "web",
+      }),
+    registerPush: async (endpoint) => {
+      if (w.takes) w.target = endpoint;
+      return answer("registerPush", w.takes);
+    },
+    removePush: async () => {
+      w.target = null;
+      return answer("removePush", null);
+    },
+  };
+  /** The next start of the app: a new store over the same browser and hub. */
+  const start = async () => {
+    const store = new PushStore(api);
+    await store.check(WORDS);
+    return store;
+  };
+  return { w, start };
+}
+
+const kind = (store: PushStore): PushState["kind"] => store.getSnapshot().state.kind;
+
+async function turnedOn() {
+  const { w, start } = world();
+  const store = await start();
+  await store.press("turn_on", WORDS);
+  expect([kind(store), w.target]).toEqual(["on", "https://push.example/1"]);
+  return { w, start, store };
+}
+
+it("asks for the permission only in a press, and offers the push until the person answers", async () => {
+  const { w, start } = world();
+  const store = await start();
+  expect(store.getSnapshot()).toMatchObject({ state: { kind: "off" }, offered: true });
+  expect([w.asked, w.subscription]).toEqual([0, null]);
+  await store.press("turn_off", WORDS);
+  expect(store.getSnapshot().offered).toBe(false);
+  expect((await start()).getSnapshot()).toMatchObject({ state: { kind: "off" }, offered: false });
+  expect(w.asked).toBe(0);
+});
+
+it.each<[string, (w: ReturnType<typeof world>["w"]) => void, PushState["kind"]]>([
+  ["the person says no", (w) => (w.answer = "denied"), "denied"],
+  ["the browser takes no push", (w) => (w.permission = "unsupported"), "unsupported"],
+  ["the hub has no key", (w) => (w.key = null), "no_key"],
+  ["the browser gives no subscription", (w) => (w.serviceDown = true), "refused"],
+  ["the hub does not send to the service", (w) => (w.takes = false), "refused"],
+  ["the hub does not answer", (w) => (w.lost = "readPush"), "failed"],
+])("never says that it is on when %s", async (_, change, expected) => {
+  const { w, start } = world();
+  const store = await start();
+  change(w);
+  await store.press("turn_on", WORDS);
+  expect([kind(store), w.target]).toEqual([expected, null]);
+});
+
+it.each<[string, (w: ReturnType<typeof world>["w"]) => void]>([
+  ["the browser changed the subscription", (w) => (w.subscription = "https://push.example/new")],
+  ["the browser dropped the subscription", (w) => (w.subscription = null)],
+  ["the hub ended the target", (w) => (w.target = null)],
+])("registers again when %s", async (_, change) => {
+  const { w, start } = await turnedOn();
+  change(w);
+  expect(kind(await start())).toBe("on");
+  expect(w.target).not.toBeNull();
+  expect(w.target).toBe(w.subscription);
+});
+
+it("ends the target and the subscription when turned off, also after a lost answer", async () => {
+  const { w, start, store } = await turnedOn();
+  w.lost = "readPush";
+  await store.press("turn_off", WORDS);
+  expect([kind(store), w.target]).toEqual(["failed", "https://push.example/1"]);
+  expect(kind(await start())).toBe("off");
+  expect([w.target, w.subscription]).toEqual([null, null]);
+});
+
+it("ends what the browser no longer shows, and what another account left", async () => {
+  const { w, start } = await turnedOn();
+  w.permission = "denied";
+  expect(kind(await start())).toBe("denied");
+  expect([w.target, w.subscription]).toEqual([null, null]);
+  const next = world();
+  next.w.subscription = "https://push.example/former";
+  await next.start();
+  expect(next.w.subscription).toBeNull();
+});

@@ -20,6 +20,7 @@ import {
 import { type Device, storedDismissed } from "../devices/devices";
 import type { ImageRead, PostImage } from "../images/read";
 import { storedSeen } from "../notifications/seen";
+import { NO_PUSH, storedPushChoice } from "../push/push";
 import { subjectOf } from "../reports/reports";
 import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
@@ -273,6 +274,7 @@ export function memoryApi(
   const opened = storedOpened(options.storage ?? memoryStorage());
   const seen = storedSeen(options.storage ?? memoryStorage());
   const dismissed = storedDismissed(options.storage ?? memoryStorage());
+  const pushChoice = storedPushChoice(options.storage ?? memoryStorage());
   const state: World = {
     profiles: world.profiles ?? new Map(),
     posts: world.posts ?? new Map(),
@@ -1078,6 +1080,12 @@ export function memoryApi(
       return { ok: true, value: [...state.devices] };
     },
     dismissedStorage: () => dismissed.of(OWN),
+    // A hub that sends no push. The push tests bring their own.
+    readPush: async () => ({ ok: true, value: { kinds: [] } }),
+    registerPush: async () => ({ ok: true, value: false }),
+    removePush: async () => ({ ok: true, value: null }),
+    pushChoice: () => pushChoice.of(OWN),
+    push: NO_PUSH,
     ...(options.photos !== undefined && { photos: options.photos }),
     deletePost: async (postId) => {
       requests.push(`DELETE /posts/${postId}`);

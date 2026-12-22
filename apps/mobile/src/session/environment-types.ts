@@ -8,6 +8,7 @@ import type { SecretStore } from "@whitespace/crypto";
 import type { ImageDecoder } from "../images/read";
 import type { DeviceSeen } from "../notifications/seen";
 import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
+import type { PushPlatform } from "../push/push";
 import type { DeviceOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import type { HubConfig } from "./config";
@@ -111,6 +112,10 @@ export type SessionEnvironment =
       readonly seen: DeviceSeen;
       /** The device keys whose sign-in the person dismissed on this device. */
       readonly dismissed: DeviceValue<readonly string[]>;
+      /** What the person chose about pushes on this device (`push/push.ts`). */
+      readonly pushChoice: DeviceValue<string>;
+      /** How this device takes a push. Without it, as on the phones for now, it takes none. */
+      readonly push?: PushPlatform;
       readonly hub: HubConfig;
       /** The transport for every hub request, with a timeout. */
       readonly fetch: FetchFunction;

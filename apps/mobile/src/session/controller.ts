@@ -54,6 +54,7 @@ import {
   preparePhoto,
 } from "../photos/prepare";
 import { type ProjectsApi, projectsApi } from "../projects/api";
+import { NO_PUSH, type PushPlatform } from "../push/push";
 import type { OpenedStorage } from "../stories/opened";
 import {
   checkBundle,
@@ -676,6 +677,14 @@ export interface AccountApi {
   readDevices(): Promise<Outcome<readonly Device[]>>;
   /** The keys whose sign-in the person dismissed on this device (`devices/devices.ts`). */
   dismissedStorage(): AccountValue<readonly string[]>;
+  /** What the hub can wake, and whether it wakes this device. */
+  readPush(): Promise<Outcome<components["schemas"]["PushSettings"]>>;
+  /** Registers a browser's `endpoint` for this device. `false`: the hub takes none of that service. */
+  registerPush(endpoint: string): Promise<Outcome<boolean>>;
+  removePush(): Promise<Outcome<null>>;
+  /** What the person chose about pushes on this device (`push/push.ts`). */
+  pushChoice(): AccountValue<string>;
+  readonly push: PushPlatform;
   /**
    * Picking photos and writing their copies, where the platform can: the
    * web build. The native builds have neither yet, and offer text alone.
@@ -874,6 +883,12 @@ export class SessionController {
       this.#ready?.opened.clear(before.account);
       this.#ready?.seen.clear(before.account);
       this.#ready?.dismissed.clear(before.account);
+      this.#ready?.pushChoice.clear(before.account);
+    }
+    // However the account left, no push to this browser has a reader any
+    // more. The hub ends its own part with the sign-out or the deletion.
+    if (before.status !== state.status && ["none", "signed_out"].includes(state.status)) {
+      this.#ready?.push?.end().catch(() => {});
     }
     this.#state = state;
     for (const listener of this.#listeners) listener();
@@ -2623,6 +2638,29 @@ export class SessionController {
         return { ok: true, value: devices };
       },
       dismissedStorage: () => whileLive(env.dismissed.of(account)),
+      readPush: async () => {
+        const answer = await hub.get("/notifications/push");
+        return answer.ok
+          ? { ok: true, value: answer.data }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      registerPush: async (endpoint) => {
+        const answer = await hub.put("/notifications/push", { body: { kind: "web", endpoint } });
+        if (answer.ok) return { ok: true, value: true };
+        const error = answer.error;
+        return error.kind === "problem" &&
+          (error.is("push_address_refused") || error.is("push_kind_unavailable"))
+          ? { ok: true, value: false }
+          : { ok: false, problem: problemOf(error, "signed") };
+      },
+      removePush: async () => {
+        const answer = await hub.delete("/notifications/push");
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      pushChoice: () => whileLive(env.pushChoice.of(account)),
+      push: env.push ?? NO_PUSH,
       deletePost: async (postId) => {
         const answer = await hub.delete("/posts/{post_id}", { path: { post_id: postId } });
         if (answer.ok) return { ok: true, value: null };

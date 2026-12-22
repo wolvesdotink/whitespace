@@ -4,7 +4,7 @@
 import { type DeviceValue, storedValue } from "../session/deviceValue";
 import type { KeyValue } from "../stories/opened";
 
-/** The list's address. */
+/** The list's address. `public/push-worker.js` opens it too. */
 export const DEVICES_PATH = "/signed-in-devices";
 
 /** A device key of the account. The hub knows no name and no place of the device. */

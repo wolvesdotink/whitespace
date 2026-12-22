@@ -8,6 +8,7 @@ import { type NotificationEntry, readNotificationsPage } from "../notifications/
 import { NewNotifications } from "../notifications/seen";
 import type { OrganisationEntry } from "../organisations/api";
 import type { ProjectEntry } from "../projects/api";
+import { PushStore } from "../push/push";
 import { type ReportEntry, readReportsPage } from "../reports/reports";
 import type { AccountApi, Outcome, Post, PostsPage, PublicProfile } from "../session/controller";
 import { readStatementsPage, type StatementEntry } from "../statements/read";
@@ -77,6 +78,8 @@ export type AccountStores = {
   readonly newNotifications: NewNotifications;
   /** The devices that signed in to the account. */
   readonly devices: PagedList<Device>;
+  /** Whether the hub wakes this browser. */
+  readonly push: PushStore;
 };
 
 const stores = new WeakMap<AccountApi, AccountStores>();
@@ -177,6 +180,7 @@ export function storesFor(api: AccountApi): AccountStores {
       const answer = await api.readDevices();
       return answer.ok ? { ok: true, value: { items: answer.value, nextCursor: null } } : answer;
     }),
+    push: new PushStore(api),
   };
   stores.set(api, made);
   return made;
