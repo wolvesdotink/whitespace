@@ -5,7 +5,9 @@
 
 import { deviceStore, type Vault } from "@whitespace/crypto/device-store";
 import { requireNativeModule } from "expo";
+import { storedDismissed } from "../devices/devices";
 import { storedSeen } from "../notifications/seen";
+import { storedPushChoice } from "../push/push";
 import { storedOpened } from "../stories/opened";
 import { buildHubSettings, readHubConfig } from "./config";
 import type { SessionEnvironment } from "./environment-types";
@@ -23,6 +25,8 @@ export function defaultEnvironment(): SessionEnvironment {
     progress: localStorageProgress(values),
     opened: storedOpened(values),
     seen: storedSeen(values),
+    dismissed: storedDismissed(values),
+    pushChoice: storedPushChoice(values),
     hub: hub.config,
     fetch: timedFetch(),
   };
