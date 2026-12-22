@@ -25,9 +25,11 @@ function summary(
   started_by = "report",
 ): CaseSummary {
   const comment_id = kind === "comment" ? "02".repeat(33) : null;
+  const story_id = kind === "story" ? "03".repeat(33) : null;
+  const ids = { post_id: "01".repeat(33), comment_id, story_id };
   return {
     case_id: "9a3e8d7b41c2a6e0f1d2c3b4a5965f0c",
-    content: { author: "5f".repeat(16), post_id: "01".repeat(33), comment_id, kind } as ContentRef,
+    content: { author: "5f".repeat(16), ...ids, kind } as ContentRef,
     started_by: started_by as CaseSummary["started_by"],
     opened_at: 1767225600,
     report_count,
@@ -60,6 +62,11 @@ test.each([
     "a report of a comment",
     summary(1, false, "comment"),
     "Comment. Opened Jan 1, 2026, 12:00 AM. 1 report.",
+  ],
+  [
+    "a report of a story",
+    summary(1, false, "story"),
+    "Story. Opened Jan 1, 2026, 12:00 AM. 1 report.",
   ],
   [
     "a report of a kind this version does not know",

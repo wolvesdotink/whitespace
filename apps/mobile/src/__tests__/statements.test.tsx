@@ -70,6 +70,7 @@ function decided(outcome: string) {
 const REVERSED = { reversed_at: DECIDED + 2 * 86_400, complaint: decided("reversed") };
 const COMMENT = `01${"4".repeat(64)}`;
 const COMMENT_REF = { kind: "comment", author: OWN, post_id: POST, comment_id: COMMENT };
+const STORY_REF = { kind: "story", author: OWN, story_id: POST };
 /** A statement about a removed comment. */
 const aboutComment = (change: Change = {}) =>
   statement({ case_id: "7".repeat(32), content: COMMENT_REF, media_delisted: false, ...change });
@@ -113,6 +114,31 @@ describe("the sentences of a statement", () => {
       "A person decided. No automated means were used, neither to find the comment nor to decide.",
     ]);
     expect(text.complete).toBe(true);
+  });
+
+  it("say a removed story as removed until its end, and that it is not shown", () => {
+    const intl = createIntl({ locale: "en", messages: en, timeZone: "UTC" });
+    const say = (lines: ReturnType<typeof statementText>["decision"]) =>
+      lines.map((line) => intl.formatMessage({ id: line.id }, line.values));
+    const text = statementText(statement({ content: STORY_REF, media_delisted: false }));
+    expect(say(text.decision)).toEqual([
+      "Whitespace removed your story on January 15, 2027.",
+      en["statements.reachPlatform"],
+      en["statements.storyEnd"],
+      "The decision says the story breaks the law: \u2068Section 130 of the Criminal Code\u2069.",
+    ]);
+    expect(say(text.facts)).toEqual([
+      en["statements.startedByReport"],
+      "A person decided. No automated means were used, neither to find the story nor to decide.",
+      "If it had a photo, this decision did not ban the photo itself from Whitespace.",
+      en["statements.storyNotShown"],
+    ]);
+    expect(text.complete).toBe(true);
+    const reversed = statementText(statement({ content: STORY_REF, ...REVERSED }));
+    expect(say(reversed.decision)[1]).toMatch(/^If your story had not reached its end by then, /);
+    expect(allIds(reversed)).not.toContain("statements.storyEnd");
+    expect(allIds(reversed)).not.toContain("statements.storyNotShown");
+    expect(reversed.complete).toBe(true);
   });
 
   it.each(Object.entries(RULES))("names the guideline rule %s in words", (rule, id) => {
@@ -201,7 +227,7 @@ describe("the sentences of a statement", () => {
       ["statements.complaintUpheld", "statements.complaintReversed", "statements.complaintFinal"],
     ],
     ["member", { suspended_until: DECIDED }, []],
-    ["content", { content: { kind: "story", author: OWN, story_id: POST } }, REMOVAL],
+    ["content", { content: { kind: "message", author: OWN, post_id: POST } }, REMOVAL],
     [
       "media of a comment",
       { content: COMMENT_REF, media_delisted: true },
@@ -303,7 +329,7 @@ describe("the page", () => {
 
   it.each<[string, Change, boolean]>([
     ["another outcome", { outcome: "suspended" }, false],
-    ["another content", { content: { kind: "story", author: OWN, story_id: POST } }, false],
+    ["a removed story", { content: STORY_REF }, true],
     ["a removal that was reversed", REVERSED, true],
   ])("reads no post and shows no removed post for %s", async (_, change, complete) => {
     const memory = memoryApi({ statements: [statement(change)] });

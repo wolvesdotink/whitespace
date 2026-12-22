@@ -20,7 +20,10 @@
 //! the one entry point for a viewer, which follows section 9 of the
 //! specification step by step with [`PublishedStory::verify_bytes`]. No
 //! other call verifies a story for a viewer, so no viewer can run part of
-//! the checks. The hub verifies a story before it publishes it with
+//! the checks. The moderator of a case about a story reads it after its end
+//! with
+//! [`DirectoryState::verify_story_for_case`](crate::directory::DirectoryState::verify_story_for_case).
+//! The hub verifies a story before it publishes it with
 //! [`Signed::verify_for_publication`](crate::envelope::Signed), which runs
 //! the same steps against the record it is about to sign.
 //!
@@ -413,7 +416,8 @@ impl PublishedStory {
     /// Verifies a story for a viewer from the bytes it received: the
     /// publication record, the story envelope and, for an image, the
     /// manifest envelope. All of section 9 of the specification, in its
-    /// order, and the only way to verify a story.
+    /// order, and the only way to verify a story that is to be shown as
+    /// live.
     ///
     /// `requested_story` and `requested_account` are what the viewer asked
     /// the hub for: a story id, the stories of an account, both or
@@ -470,10 +474,59 @@ impl PublishedStory {
         requested_account: Option<&AccountId>,
         now: UnixTime,
     ) -> Result<Self, Error> {
+        let requested = (requested_story, requested_account);
+        Self::verify(record, story, manifest, directory, requested, now, |_| now)
+    }
+
+    /// As [`verify_bytes`](Self::verify_bytes), for the moderator of a case
+    /// about the story, who reads it after its end too (section 3.2 of
+    /// `docs/protocol/moderation.md`): the story's end and the manifest's
+    /// times are checked at the record's publication time, every other
+    /// time at `now`. What it answers may have ended, so it never goes to
+    /// a reader.
+    ///
+    /// # Errors
+    ///
+    /// As [`verify_bytes`](Self::verify_bytes), but never
+    /// [`Error::Expired`] for a story that ended after its publication.
+    pub fn verify_bytes_for_case(
+        record: &[u8],
+        story: &[u8],
+        manifest: Option<&[u8]>,
+        directory: &DirectoryAnswers<'_>,
+        requested_story: Option<&ContentId>,
+        requested_account: Option<&AccountId>,
+        now: UnixTime,
+    ) -> Result<Self, Error> {
+        let requested = (requested_story, requested_account);
+        Self::verify(
+            record,
+            story,
+            manifest,
+            directory,
+            requested,
+            now,
+            Publication::published_at,
+        )
+    }
+
+    /// Section 9 of the specification at `now`, with the story's end and
+    /// its manifest checked at the time `live_at` gives for the verified
+    /// record.
+    fn verify(
+        record: &[u8],
+        story: &[u8],
+        manifest: Option<&[u8]>,
+        directory: &DirectoryAnswers<'_>,
+        requested: (Option<&ContentId>, Option<&AccountId>),
+        now: UnixTime,
+        live_at: impl FnOnce(&Publication) -> UnixTime,
+    ) -> Result<Self, Error> {
         let publication = SignedPublication::from_bytes(record)?.verify(directory, now)?;
         let fields = publication.contents();
-        check_live(expires_at(fields), now)?;
-        publication.check_requested(requested_story, requested_account)?;
+        let live_at = live_at(fields);
+        check_live(expires_at(fields), live_at)?;
+        publication.check_requested(requested.0, requested.1)?;
         if ContentId::of(story) != fields.post() {
             return Err(Error::PublicationMismatch);
         }
@@ -483,6 +536,7 @@ impl PublishedStory {
             directory,
             manifest,
             now,
+            live_at,
         )?;
         Ok(Self {
             story,
@@ -532,17 +586,19 @@ impl Signed<Story> {
         now: UnixTime,
     ) -> Result<(Verified<Story>, Option<VerifiedManifest>), Error> {
         let fields = Publication::new(self.content_id(), account, receipts, published_at)?;
-        verify_story(self, &fields, directory, manifest, now)
+        verify_story(self, &fields, directory, manifest, now, now)
     }
 }
 
-/// Steps 5 to 12 of section 9 on `signed`, against the record `fields`.
+/// Steps 5 to 12 of section 9 on `signed`, against the record `fields`, at
+/// `now`, with the manifest verified at `media_at`.
 fn verify_story(
     signed: &SignedStory,
     fields: &Publication,
     directory: &DirectoryAnswers<'_>,
     manifest: Option<&[u8]>,
     now: UnixTime,
+    media_at: UnixTime,
 ) -> Result<(Verified<Story>, Option<VerifiedManifest>), Error> {
     let signer = directory
         .device_key(&signed.signer_key_id())
@@ -577,7 +633,7 @@ fn verify_story(
         directory,
         manifest,
         received_manifest.map(|(_, at)| at),
-        now,
+        media_at,
     )?;
     Ok((Verified::new(signed.clone(), contents), manifest))
 }

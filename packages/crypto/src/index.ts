@@ -92,6 +92,7 @@ export {
   imagesOf,
   type ProviderAddresses,
   type ProviderGate,
+  storyImageOf,
   type Timers,
   type VerifiedImage,
 } from "./download.ts";
@@ -127,6 +128,7 @@ export {
 } from "./publish.ts";
 export {
   type CaseCommentRead,
+  type CaseStoryRead,
   StaffClient,
   StaffOpsClient,
   type StaffRole,

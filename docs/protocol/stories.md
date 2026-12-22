@@ -209,6 +209,8 @@ A viewer that shows a story, in this order:
 
 At the signer lookups of steps 1, 5 and 12, the viewer uses signature-authenticated key standing within the directory's freshness bound, as posts section 11 says, and one reading of its directory time floor for every time check. The reference implementation gives a viewer one entry point, `DirectoryState::verify_published_story`, which resolves the answers and runs these steps, and offers no call that runs part of them.
 
+The moderator of a case about a story reads it after its end too ([moderation requests](moderation.md), section 3.2). Their client runs the same steps with P in place of now in step 2 and for the manifest in step 12, and with now for every other check. The reference implementation does this in a call of its own, `DirectoryState::verify_story_for_case`. A viewer MUST NOT show a story by this check.
+
 Only then does the viewer show the story, as published at P, and only until E minus 300 seconds. For an image it shows only the original the block names, under the display and delisting rules of storage sections 11 and 16, and withholds the story if the manifest or the image is unavailable, as posts section 10.3 says for posts. A viewer that holds two verified records for one story id that conflict (posts section 12.5) withholds the story.
 
 What the viewer may conclude: the creator's device signed this content for this account, and the holder of the hub media key states it received it at the receipt time and published it at P. Nothing about whether the story still exists, beyond its end.

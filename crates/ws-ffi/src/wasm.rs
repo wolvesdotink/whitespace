@@ -950,4 +950,32 @@ impl ViewerState {
             time(system_time)?,
         ))?)
     }
+
+    /// Verifies the story a moderation case names, also after its end.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of stories section 9, one by one"
+    )]
+    #[wasm_bindgen(js_name = verifyStoryForCase)]
+    pub fn verify_story_for_case(
+        &self,
+        record: &[u8],
+        story: &[u8],
+        manifest: Option<Vec<u8>>,
+        standings: Vec<Uint8Array>,
+        requested_story: &[u8],
+        requested_account: &[u8],
+        system_time: f64,
+    ) -> JsResult<VerifiedStory> {
+        let standings = standings.iter().map(Uint8Array::to_vec).collect();
+        VerifiedStory::new(wrap(self.0.verify_story_for_case(
+            record,
+            story,
+            manifest,
+            standings,
+            requested_story,
+            requested_account,
+            time(system_time)?,
+        ))?)
+    }
 }
