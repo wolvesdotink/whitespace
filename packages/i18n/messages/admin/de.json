@@ -391,6 +391,8 @@
   "log.action.complaint_decide": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat eine Beschwerde zum Fall {resource} entschieden.",
   "log.action.server_reboot": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat den Neustart des Servers mit der hexadezimalen Id {resource} angefordert.",
   "log.action.costs_enter": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat Kosteneinträge in das Kassenbuch eingetragen.",
+  "log.action.account_export": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat das Konto {resource} auf dem Server exportiert.",
+  "log.action.account_delete": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat das Konto {resource} auf dem Server gelöscht.",
   "log.action_unknown": "{actor, select, none {Der Hub} other {Mitglied {actor}}}: „{action}“ an {resource}. Diese Version der Admin-App kennt diese Aktion nicht.",
   "costs.title": "Kosten",
   "costs.not_in_role": "Deine Rollen umfassen das Eintragen von Kosten nicht.",

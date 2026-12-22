@@ -547,6 +547,8 @@ The identity module in `crates/modules/identity` is the hub's half of [docs/prot
 | `PUT /identity/readers` | a device key of the account | Sets it: `everybody`, or `signed_in` for only people who are signed in |
 | `GET /identity/reading-pass` | a device key of any account | The pass that public reads take to return also what is for people who are signed in |
 
+For a person who lost their keys, `ws-api --export-account` and `ws-api --delete-account` do the same on the server; `ws-api --help` shows the arguments, and [docs/deploy.md](docs/deploy.md#when-somebody-who-cannot-sign-in-asks) what to check first.
+
 [docs/data-export-and-deletion.md](docs/data-export-and-deletion.md) says what an export holds, what a deletion removes and what stays. A deletion removes the account's media records too, and the hub's own storage provider stops serving the account's objects at once and removes their bytes at its next sweep, unless another account holds the same bytes.
 
 The hub assigns account ids, so an account is created in two steps: reserve an id, then send a certificate signed over that id. A new device key signs the request that brings its own certificate, so no one can claim a device key they saw in flight for another account. The answers to the unsigned routes name only what the request carried, and the lookup the account of a root key, which anyone who knows the account can read from the key directory. The keys of an account come only from the signed `GET`. There is no email verification yet. The module docs (`cargo doc -p ws-identity --open`) give the reasons for each choice of signer, and `api/openapi.json` describes every request and response.

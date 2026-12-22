@@ -21056,7 +21056,9 @@
           "bio_remove",
           "complaint_decide",
           "server_reboot",
-          "costs_enter"
+          "costs_enter",
+          "account_export",
+          "account_delete"
         ]
       },
       "StartedBy": {

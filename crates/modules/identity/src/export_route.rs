@@ -1,6 +1,6 @@
 //! The route that serves the sealed account export.
 
-use std::sync::Once;
+use std::sync::{Arc, Once};
 
 use axum::Extension;
 use axum::body::{Body, Bytes};
@@ -10,6 +10,7 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use sqlx::pool::PoolConnection;
 use sqlx::{PgConnection, Postgres};
+use tokio::sync::mpsc::Receiver;
 use tokio::time::Instant;
 use tracing::{debug, warn};
 use utoipa::ToSchema;
@@ -19,10 +20,11 @@ use ws_core::{
 };
 use ws_crypto::EncapsulationKey;
 use ws_protocol::identity::{
-    EXPORT_KEM_ALGORITHM, ExportHeader, ExportSealer, RequestSignature, request_id,
+    Audience, EXPORT_KEM_ALGORITHM, ExportHeader, ExportSealer, RequestSignature, request_id,
 };
 use ws_protocol::{AccountId, UnixTime};
 
+use crate::clock::SystemClock;
 use crate::directory::IdentityDirectory;
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
@@ -230,23 +232,12 @@ pub(crate) async fn export(
     };
 
     // Pool acquisition, the locks and the clock reading count against the
-    // deadline. A timeout drops the connection, which closes it. The
-    // server's own timers can also end preparation first, and their
-    // errors mean the same.
-    let prepared = tokio::time::timeout_at(
-        deadline,
-        prepare(&state, signer, &account, &shared.env, deadline),
-    )
-    .await
-    .unwrap_or_else(|_| Err(busy()))
-    .map_err(|failure| match failure {
-        Failure::Database(err) if store::is_export_timeout(&err) => busy(),
-        other => other,
-    })?;
+    // deadline. A timeout drops the connection, which closes it.
+    let preparing = prepare(&state, Some(signer), &account, &shared.env, deadline);
     let Prepared {
         mut conn,
         exported_at,
-    } = prepared;
+    } = in_time(deadline, preparing).await?;
     // The directory key and its certificates must be usable at the time
     // the header carries, by the hub clock, however long the hub has run.
     // The export transaction holds the configuration row from before the
@@ -282,39 +273,11 @@ pub(crate) async fn export(
     // The header is signed: the export lets go of the configuration row,
     // so a start that activates does not wait for the rest of the export.
     // A failure here drops the connection, which ends the transaction.
-    match tokio::time::timeout_at(deadline, store::release_export_fence(&mut conn)).await {
-        Ok(Ok(())) => {}
-        Ok(Err(Failure::Database(err))) if store::is_export_timeout(&err) => {
-            drop(conn);
-            return Err(busy().into());
-        }
-        Ok(Err(failure)) => {
-            drop(conn);
-            return Err(failure.into());
-        }
-        Err(_) => {
-            drop(conn);
-            return Err(busy().into());
-        }
-    }
+    in_time(deadline, store::release_export_fence(&mut conn)).await?;
 
-    let bundle_header = BundleHeader {
-        account: text::hex(account.as_bytes()),
-        hub: text::hex(verifier.audience().as_bytes()),
-        exported_at: exported_at.as_secs(),
-    };
-    let limits = shared.env.export;
-    let (sink, chunks) = ExportSink::channel(limits.channel_chunks, limits.chunk_len);
-    let writer = Writer {
-        conn,
-        env: shared.env.clone(),
-        account,
-        header: bundle_header,
-        state,
-        sink,
-        deadline,
-    };
-    tokio::spawn(writer.run());
+    let prepared = Prepared { conn, exported_at };
+    let audience = verifier.audience();
+    let chunks = write(state, &shared.env, &audience, account, prepared, deadline);
 
     let body = Body::from_stream(sealed_stream(opening, sealer, chunks));
     Response::builder()
@@ -327,6 +290,57 @@ pub(crate) async fn export(
         )
         .body(body)
         .map_err(|_| Failure::Internal("the export response could not be built").into())
+}
+
+/// Starts the task that writes the bundle of `account`, and returns its
+/// chunks.
+fn write(
+    state: AppState,
+    env: &Env,
+    audience: &Audience,
+    account: AccountId,
+    prepared: Prepared,
+    deadline: Instant,
+) -> Receiver<ExportChunk> {
+    let header = BundleHeader {
+        account: text::hex(account.as_bytes()),
+        hub: text::hex(audience.as_bytes()),
+        exported_at: prepared.exported_at.as_secs(),
+    };
+    let (sink, chunks) = ExportSink::channel(env.export.channel_chunks, env.export.chunk_len);
+    let writer = Writer {
+        conn: prepared.conn,
+        env: env.clone(),
+        account,
+        header,
+        state,
+        sink,
+        deadline,
+    };
+    tokio::spawn(writer.run());
+    chunks
+}
+
+/// The bundle of `account` in the clear, for the operator: by the code of
+/// the account's own export, under the same slots, locks and deadline.
+/// `state` needs the export sections, the block check and the pool. A
+/// channel that closes without a chunk marked last holds an incomplete
+/// bundle.
+///
+/// # Errors
+///
+/// The problems of the export route that do not come from its request.
+pub async fn export_unsealed(
+    state: AppState,
+    audience: &Audience,
+    account: AccountId,
+) -> Result<Receiver<ExportChunk>, Problem> {
+    let env = Env::new(Arc::new(SystemClock));
+    let deadline = Instant::now() + env.export.deadline;
+    let preparing = prepare(&state, None, &account, &env, deadline);
+    let mut prepared = in_time(deadline, preparing).await?;
+    in_time(deadline, store::release_export_fence(&mut prepared.conn)).await?;
+    Ok(write(state, &env, audience, account, prepared, deadline))
 }
 
 fn unavailable() -> Failure {
@@ -344,6 +358,20 @@ fn busy() -> Failure {
         "The hub runs as many exports as it allows, could not lock the account in time, or \
          could not prepare the export before its deadline. Retry later.",
     )
+}
+
+/// `work`, or `export_busy` once `deadline` passed. The server's own timers
+/// can end `work` first, and their errors mean the same.
+async fn in_time<T>(
+    deadline: Instant,
+    work: impl Future<Output = Result<T, Failure>>,
+) -> Result<T, Failure> {
+    let done = tokio::time::timeout_at(deadline, work).await;
+    done.unwrap_or_else(|_| Err(busy()))
+        .map_err(|failure| match failure {
+            Failure::Database(err) if store::is_export_timeout(&err) => busy(),
+            other => other,
+        })
 }
 
 /// The export's connection, taken from the pool for the whole export.
@@ -406,7 +434,7 @@ struct Prepared {
 /// time of the export. The export uses no other connection of the pool.
 async fn prepare(
     state: &AppState,
-    signer: &dyn ExportHeaderSigner,
+    signer: Option<&dyn ExportHeaderSigner>,
     account: &AccountId,
     env: &Env,
     deadline: Instant,
@@ -452,7 +480,7 @@ async fn prepare(
 /// connection.
 async fn lock(
     conn: &mut PgConnection,
-    signer: &dyn ExportHeaderSigner,
+    signer: Option<&dyn ExportHeaderSigner>,
     account: &AccountId,
     env: &Env,
     deadline: Instant,
@@ -499,7 +527,7 @@ async fn lock(
 fn sealed_stream(
     opening: Vec<u8>,
     sealer: ExportSealer,
-    chunks: tokio::sync::mpsc::Receiver<ExportChunk>,
+    chunks: Receiver<ExportChunk>,
 ) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Send {
     enum Step {
         Opening(Vec<u8>),
