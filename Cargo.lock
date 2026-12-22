@@ -4473,6 +4473,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "rcgen",
  "rustls",
  "rustls-native-certs",
  "thiserror",
@@ -4891,6 +4892,7 @@ dependencies = [
  "tracing",
  "ws-core",
  "ws-crypto",
+ "ws-fetch",
  "ws-protocol",
  "ws-storage",
 ]
