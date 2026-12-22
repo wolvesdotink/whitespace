@@ -446,8 +446,11 @@ The media type is a code, not a string, so that no protocol structure can make a
 | 17   | `video/quicktime`               |
 | 18   | `video/mp2t`, MPEG-TS HLS segments |
 | 19   | `application/vnd.apple.mpegurl`, HLS playlists |
+| 20   | `audio/mp4`, a file of sound alone, also its fragmented MP4 HLS segments |
 
 Code 0 is invalid. Other codes are unknown in version 1. A parser MUST accept an unknown code in a manifest or derivation and keep it. A viewer MUST NOT display an object with an unknown media type. A viewer MUST decode an object as the media type the signed entry gives, never as the type a provider claims.
+
+Decision: sound without pictures has a code of its own, so a viewer knows from the signed entry whether it needs a video player, and an original that a post names as audio can be told from a video. Rejected: code 16 for both, where only the bytes would say.
 
 ### 7.2 Roles
 
@@ -609,7 +612,7 @@ Checks after parsing. The verifier has a manifest it has already verified:
 
 Check 4 runs against the current time, also when the verifier verified the manifest earlier. So a derivation never outlives its manifest. A derivation has no expiry time of its own, and the hub MUST NOT sign a derivation for a manifest whose expiry time has passed by its own clock. A retained manifest (section 8) is not a verified manifest, so no derivation verifies against it.
 
-Before serving a derivation, the hub MUST fetch, verify and scan each listed object and receive a present acknowledgement from each listed provider for a lease covering that object at least until the manifest expires. For a manifest without an expiry time, that lease may have no end or an end the hub renews while it serves the derivation. If an object is reported absent, the hub stores it at that provider again under a new grant, or signs a new derivation without that location, and runs the steps again.
+Before serving a derivation, the hub MUST fetch, verify and scan each listed object and receive a present acknowledgement from each listed provider for a lease covering that object at least until the manifest expires. For a manifest without an expiry time, that lease may have no end or an end the hub renews while it serves the derivation. If an object is reported absent, the hub stores it at that provider again under a new grant, or signs a new derivation without that location, and runs the steps again. An object that the hub itself wrote from an original it scanned, and stored at a provider it runs, which verified the bytes against the content id and size, counts as fetched, verified and scanned.
 
 A derivation verifies only while the hub media key that signed it is usable: while that key's certificate validity holds and the verifier has learned no revocation of it (section 12, directory section 6.4). The hub keeps the derivations of a retired media key verifiable by renewing the key's certificate or by signing them again with a current key.
 
@@ -619,9 +622,9 @@ One derivation covers one original. A post with three photos has up to three der
 
 ### 9.3 HLS
 
-A video reaches viewers as HLS playlists and segments, each an object in a derivation. A playlist names other resources by URI, and a player fetches whatever a playlist names. So a viewer checks every URI in a playlist before the player sees the playlist.
+A video or a sound recording reaches viewers as HLS playlists and segments, each an object in a derivation. A playlist names other resources by URI, and a player fetches whatever a playlist names. So a viewer checks every URI in a playlist before the player sees the playlist.
 
-One derivation per playback. A viewer plays a video from one verified manifest M and one original S that M lists. For that playback it uses exactly one derivation D that it verified by section 9.2 against M and whose source is S. Every playlist and segment of the playback MUST resolve to an entry of D. An entry of another derivation does not count, even one of the same manifest. If the hub serves more than one derivation for M and S, the viewer picks one and uses no other for that playback.
+One derivation per playback. A viewer plays it from one verified manifest M and one original S that M lists. For that playback it uses exactly one derivation D that it verified by section 9.2 against M and whose source is S. Every playlist and segment of the playback MUST resolve to an entry of D. An entry of another derivation does not count, even one of the same manifest. If the hub serves more than one derivation for M and S, the viewer picks one and uses no other for that playback.
 
 URIs. The hub MUST write every URI in a playlist as the text form of a content id (section 5.1), with no scheme, host, path, query or fragment. A viewer resolves such a URI only to the entry of D with that content id.
 
@@ -635,13 +638,15 @@ Tags that carry URIs. In HLS, URIs appear on the URI line of a media segment, on
 | media        | a media segment URI line                    | role HLS segment, media type 16 or 18 |
 | media        | `URI` of `EXT-X-MAP`                        | role HLS segment, media type 16       |
 
+If the entry of S has media type 20, the table takes 20 in both media rows in place of 16 and 18. So every segment of a recording is sound, and no playlist of a video names one of media type 20. Rejected: 20 as one more type in both rows, which would let a playlist mix the two.
+
 Tags without URIs that a viewer accepts: `EXTM3U`, `EXT-X-VERSION`, `EXT-X-INDEPENDENT-SEGMENTS`, `EXT-X-START`, `EXT-X-TARGETDURATION`, `EXT-X-MEDIA-SEQUENCE`, `EXT-X-DISCONTINUITY-SEQUENCE`, `EXT-X-PLAYLIST-TYPE`, `EXT-X-ENDLIST`, `EXT-X-I-FRAMES-ONLY`, `EXTINF`, `EXT-X-BYTERANGE`, `EXT-X-DISCONTINUITY`, `EXT-X-PROGRAM-DATE-TIME`, `EXT-X-GAP` and `EXT-X-BITRATE`. Media is public in this version, so nothing is encrypted: `EXT-X-KEY` and `EXT-X-SESSION-KEY` are accepted only with `METHOD=NONE` and no `URI`.
 
 Before it hands a playlist to the player, the viewer MUST:
 
 1. Verify the playlist by section 5.3 against an entry of D with role HLS playlist and media type 19.
 2. Reject the playlist if any line that starts with `#EXT` is a tag the two lists above do not allow. This rejects every other tag that carries a URI, known or unknown.
-3. Reject the playlist if any URI is not the text form of a content id, names no entry of D, or names an entry whose role and media type differ from the table.
+3. Reject the playlist if any URI is not the text form of a content id, names no entry of D, or names an entry whose role and media type differ from what the table and the rule below it allow.
 
 A rejected playlist is not played at all. The viewer applies the same checks to each playlist a multivariant playlist names, before the player gets it, and verifies each segment by section 5.3 before the player gets its bytes. The player MUST get every playlist and segment through these checks, for example through a local resource loader, and never fetch from the network itself.
 
@@ -931,7 +936,7 @@ The directory MUST meet these requirements:
 - Every answer is authenticated by signatures that a verifier checks, not by TLS.
 - Device keys are certified by the account's ML-DSA-87 root key. A verifier can check the chain itself, by section 8 of the identity protocol.
 - Viewers learn an account's root key in a way the hub cannot silently replace: for example key transparency, or pinning the root key of accounts a viewer follows. Without this, the hub can add a device key and sign manifests in a creator's name.
-- The hub keys are certified by a hub root key that ships with the app and with `ws-node`, so a key rotation needs no app update.
+- The hub keys are certified by a hub root key that ships with the app and that a `ws-node` learns by the key id its operator gives it, so a key rotation needs no app update and nothing from the operator.
 - Answers carry a time, so a verifier can bound how stale its knowledge of a revocation is.
 
 Rotation and revocation, as this protocol needs them:

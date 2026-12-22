@@ -1708,6 +1708,69 @@
         "x-whitespace-limit-class": "key_directory"
       }
     },
+    "/directory/hub-root-key": {
+      "get": {
+        "tags": [
+          "directory"
+        ],
+        "summary": "The hub root key.",
+        "description": "The public half of the offline key that signs the hub key certificates\nof `GET /directory/hub-keys`. It is for a verifier that was not built\nwith the key but knows its key id, such as a storage node: the verifier\ncomputes the key id of the answer and refuses any other key (section 3\nof docs/protocol/directory.md). A cache may keep it for an hour.",
+        "operationId": "hub_root_key",
+        "responses": {
+          "200": {
+            "description": "The hub root key. `Cache-Control: public, max-age=3600`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HubRootKeyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable`: the process cannot serve with its current directory configuration or key. `busy`: the lookup reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "key_directory"
+      }
+    },
     "/directory/key-standings/{key_id}": {
       "get": {
         "tags": [
@@ -6404,7 +6467,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider. `provider_unavailable`:\nit answered no link. A statement is stored: ask for a link later.",
+            "description": "`payments_off`: the hub has no payment provider.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13453,6 +13516,48 @@
           }
         }
       },
+      "DerivationView": {
+        "type": "object",
+        "description": "What the hub derived from an original of a manifest.",
+        "required": [
+          "source",
+          "derivation",
+          "locations",
+          "lost",
+          "delisted"
+        ],
+        "properties": {
+          "delisted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The content ids of the derived objects the hub delisted, which are\nall of them once it delisted the original. A viewer does not show\nthem and deletes its cached copies."
+          },
+          "derivation": {
+            "type": "string",
+            "description": "The derivation envelope the hub media key signed, structure type 3\nof docs/protocol/storage.md, in base64url without padding. It lists\nthe derived objects."
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocationView"
+            },
+            "description": "Where to fetch the derived objects, apart from the lost and the\ndelisted ones. Empty once the hub clock reaches the deadline that\nmakes the manifest's own objects `unconfirmed`."
+          },
+          "lost": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The content ids of the derived objects that the latest recorded\nacknowledgement reported absent."
+          },
+          "source": {
+            "type": "string",
+            "description": "The content id of the original, 66 lowercase hex digits."
+          }
+        }
+      },
       "DeviceStockEntry": {
         "type": "object",
         "description": "One device's stock in the count response.",
@@ -13904,6 +14009,19 @@
           }
         }
       },
+      "HubRootKeyView": {
+        "type": "object",
+        "description": "The hub root key.",
+        "required": [
+          "root_key"
+        ],
+        "properties": {
+          "root_key": {
+            "type": "string",
+            "description": "The encoded ML-DSA-87 verifying key, algorithm tag included, in\nbase64url without padding. Nothing signs it: a reader takes it only\nif its key id is the one it knows."
+          }
+        }
+      },
       "InvitationPage": {
         "type": "object",
         "description": "One page of the caller's open invitations.",
@@ -14223,6 +14341,13 @@
           "account": {
             "type": "string",
             "description": "The account the manifest names, 32 lowercase hex digits."
+          },
+          "derivations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DerivationView"
+            },
+            "description": "What the hub derived from the originals of the manifest, in the\norder of the originals. The member is absent if it derived nothing."
           },
           "expires_at": {
             "type": [
@@ -15815,6 +15940,14 @@
           "role"
         ],
         "properties": {
+          "archived_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the project was archived, in seconds since the Unix epoch, or\nnull."
+          },
           "id": {
             "type": "string",
             "description": "The id, 32 lowercase hex digits.",

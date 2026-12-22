@@ -196,8 +196,9 @@ where
         let key = self
             .inner
             .keys
-            .hub_grant_key(&signer, StructureType::DelistPage, clock);
-        let page = signed.verify(&key.key, &self.inner.id, after, clock)?;
+            .hub_grant_key(&signer, StructureType::DelistPage, clock)
+            .ok_or_else(|| signed.refusal_without_key())?;
+        let page = signed.verify(&key, &self.inner.id, after, clock)?;
         let page = page.contents();
         let mut detached = Vec::new();
         for content_id in page.content_ids() {

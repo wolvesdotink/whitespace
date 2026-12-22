@@ -108,7 +108,7 @@ The ledger does not store who gives. So ten gifts of one person pass as ten part
 
 **The export** has the section `payments` with one record of kind `recipient` for a person who made the statement: `stated_at`, `words`, `country`, `connected_account` and `state`. It leaves out the random id and the hub's bookkeeping of its calls.
 
-**A deletion** takes the account off its row and keeps the rest: the random id, the connected account, its state, the statement and the country. What stays names nobody at the hub; the provider knows who the connected account belongs to. The hub closes nothing there and asks for nothing back. A transfer that was due is still sent, one that is `held`, `sent` or `failed` runs its course, and one that was not due waits.
+**A deletion** takes the account off its row and keeps the rest: the random id, the connected account, its state, the statement and the country. What stays names nobody at the hub; the provider knows who the connected account belongs to. The hub closes nothing there and asks for nothing back. A transfer that was due before the deletion is still sent, also when a dispute held it back or it has to be made a second time. One that was not due waits, and `sent` or `failed` ones run their course.
 
 That waiting keeps three answers open, none of which the row could give once it was gone:
 

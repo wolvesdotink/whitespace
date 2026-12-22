@@ -80,7 +80,8 @@ export function Confirm({
  * person asked: if it changes, the question closes at once, and never opens
  * again with the new subject, so a tap that began on the old question
  * cannot confirm the new one. Focus that was in the question goes back to
- * the button that asked, which is in its place again, as on cancel.
+ * the button that asked, which is in its place again, as on cancel. `close`
+ * moves no focus, for an answer that leads to another screen.
  */
 export function useConfirmation(subject?: unknown) {
   const [asked, setAsked] = useState<{ readonly subject: unknown } | null>(null);
@@ -108,5 +109,6 @@ export function useConfirmation(subject?: unknown) {
     cancelled.current = true;
     setAsked(null);
   }, []);
-  return { confirming, ask, cancel, trigger };
+  const close = useCallback(() => setAsked(null), []);
+  return { confirming, ask, cancel, close, trigger };
 }

@@ -38,6 +38,7 @@
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /directory/hub-keys` | every hub key certificate |
+//! | `GET /directory/hub-root-key` | the hub root key, which signs them |
 //! | `GET /directory/key-standings/{key_id}` | the key standing answer of a device key |
 //! | `GET /directory/accounts/{account}/key-standings` | the answers of every device key of an account |
 //! | `GET /directory/accounts/{account}/root-key` | the root key statement of an account |
@@ -45,7 +46,8 @@
 //!
 //! No route is signed: answers are not secret (section 4), and storage
 //! providers hold no device key to sign with. Every answer is a signed
-//! envelope a verifier checks itself.
+//! envelope a verifier checks itself, or the hub root key, which it checks
+//! against the key id it knows.
 //!
 //! # Hub keys
 //!

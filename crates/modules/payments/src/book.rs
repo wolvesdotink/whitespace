@@ -547,14 +547,15 @@ impl Book {
         let shares = shares.filter(|e| matches!(e.kind, Kind::Fee | Kind::Commission));
         let rest = shares.fold(self.amount, |rest, e| rest.saturating_sub(e.amount));
         if self.payee.is_some() && rest > 0 {
-            let first = self.intents.is_empty();
+            // A transfer in place of one that went back stays due when that was.
+            let due_at = self.intents.first().map(|first| first.due_at);
             self.intents.push(Intent {
                 id: Uuid::now_v7(),
                 amount: rest,
                 state: waiting,
                 attempt: 0,
                 sent_at: 0,
-                due_at: now.saturating_add(if first { TRANSFER_DELAY } else { 0 }),
+                due_at: due_at.unwrap_or_else(|| now.saturating_add(TRANSFER_DELAY)),
                 transfer_id: None,
                 reverse_from: None,
             });

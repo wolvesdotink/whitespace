@@ -7,8 +7,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::routing::get;
 use base64::engine::{Engine, general_purpose::URL_SAFE_NO_PAD};
 use sqlx::{ConnectOptions, PgPool};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -18,16 +20,18 @@ use tokio_util::sync::CancellationToken;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_node::config::Config;
 use ws_node::connect::{connect, statement};
+use ws_node::hub_keys::{HubKeysError, NodeHubKeys};
 use ws_node::{NodeError, hex, identity};
 use ws_process::config::{CommonConfig, Vars};
+use ws_protocol::directory::{HubKeyCertificate, HubKeyRole, HubKeyState};
 use ws_protocol::http::{
     LeaseBatch, LeaseBatchAnswer, LeaseResult, ProviderDescription, encode_grant_header,
 };
 use ws_protocol::{
-    AccountId, ContentId, GrantId, KeyId, Lease, MediaType, ProviderId, UnixTime, UploadGrant,
-    UploadGrantFields, decode_connect_code,
+    AccountId, ContentId, GrantId, KeyId, Lease, MediaType, ProviderId, StructureType, UnixTime,
+    UploadGrant, UploadGrantFields, decode_connect_code,
 };
-use ws_storage::{DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, HubKeys};
+use ws_storage::{DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, KeySource, PgStateStore};
 use ws_storage_http::{HubConfig, Limits};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -62,13 +66,93 @@ fn now() -> UnixTime {
     UnixTime::from_secs(secs)
 }
 
-fn test_config(dir: &Path, hub_key: &SigningKey) -> Config {
+fn key(algorithm: SignatureAlgorithm) -> SigningKey {
+    SigningKey::generate(algorithm).unwrap()
+}
+
+/// A hub that serves its root key and the certificates a test gives it.
+struct Hub {
+    base: String,
+    root: SigningKey,
+    grant: SigningKey,
+    /// The text of the root key answer and the served certificates.
+    served: Arc<Mutex<(String, Vec<String>)>>,
+    task: JoinHandle<()>,
+}
+
+impl Hub {
+    /// A hub that certified its grant key.
+    async fn start() -> Self {
+        let root = key(SignatureAlgorithm::MlDsa87);
+        let served = Arc::new(Mutex::new((String::new(), Vec::new())));
+        let (keys, list) = (Arc::clone(&served), Arc::clone(&served));
+        let router = axum::Router::new()
+            .route(
+                "/directory/hub-root-key",
+                get(async move || format!(r#"{{"root_key":"{}"}}"#, keys.lock().unwrap().0)),
+            )
+            .route(
+                "/directory/hub-keys",
+                get(async move || format!(r#"{{"certificates":{:?}}}"#, list.lock().unwrap().1)),
+            );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
+        let hub = Self {
+            base,
+            root,
+            grant: key(SignatureAlgorithm::MlDsa65),
+            served,
+            task,
+        };
+        hub.serve_root(&hub.root);
+        hub.serve([hub.certify(&hub.root, &hub.grant, HubKeyState::Active)]);
+        hub
+    }
+
+    fn root_id(&self) -> String {
+        hex(KeyId::of(self.root.verifying_key()).as_bytes())
+    }
+
+    fn serve_root(&self, root: &SigningKey) {
+        let text = URL_SAFE_NO_PAD.encode(root.verifying_key().as_bytes());
+        self.served.lock().unwrap().0 = text;
+    }
+
+    fn serve<const N: usize>(&self, certificates: [String; N]) {
+        self.served.lock().unwrap().1 = certificates.to_vec();
+    }
+
+    fn certify(&self, root: &SigningKey, key: &SigningKey, state: HubKeyState) -> String {
+        Self::certify_at(now(), root, key, state)
+    }
+
+    fn certify_at(at: UnixTime, root: &SigningKey, key: &SigningKey, state: HubKeyState) -> String {
+        let until = at.saturating_add(86_400);
+        let role = HubKeyRole::Grant;
+        let certificate = HubKeyCertificate::new(role, key.verifying_key(), at, until, state);
+        URL_SAFE_NO_PAD.encode(certificate.unwrap().sign(root).unwrap().as_bytes())
+    }
+
+    /// Connects the node of `pool` to this hub for `account`.
+    async fn connect(&self, pool: &PgPool, account: [u8; 16]) {
+        let asked = statement(&self.root_id(), &hex(&account), BASE_URL, now()).unwrap();
+        connect(pool, &asked).await.unwrap();
+    }
+}
+
+impl Drop for Hub {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn test_config(dir: &Path, hub: &Hub) -> Config {
     Config {
         common: CommonConfig::from_vars(&Vars::from_process()).unwrap(),
         addr: SocketAddr::from(([127, 0, 0, 1], 0)),
         dir: dir.to_owned(),
-        hub_keys: HubKeys::new(hub_key.verifying_key().clone()),
-        hub: HubConfig::new("http://127.0.0.1:1"),
+        hub: HubConfig::new(&hub.base),
         sweep_interval: Duration::from_secs(300),
         max_account_bytes: DEFAULT_MAX_STORED_BYTES,
         max_uploads: DEFAULT_MAX_UPLOADS,
@@ -180,6 +264,17 @@ impl Node {
         }
     }
 
+    /// Waits until the node knows the grant key of `hub`.
+    async fn learned(&self, hub: &Hub) {
+        let learning = async {
+            while self.lease(&hub.grant, ACCOUNT).await == Err("wrong_signer".to_owned()) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let learned = tokio::time::timeout(WAIT, learning).await;
+        learned.expect("the node did not learn the hub's grant key");
+    }
+
     async fn provider(&self) -> ProviderId {
         let (status, body) = self.ask("GET /provider HTTP/1.1", b"").await;
         assert_eq!(status, 200, "description");
@@ -187,15 +282,11 @@ impl Node {
     }
 }
 
-fn hub_key() -> SigningKey {
-    SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap()
-}
-
 #[sqlx::test(migrations = false)]
-async fn a_running_node_serves_an_account_once_connected_and_keeps_its_objects_over_a_restart(
+async fn a_running_node_serves_once_connected_and_goes_on_after_a_restart_without_its_hub(
     pool: PgPool,
 ) {
-    let (dir, hub) = (TempDir::new(), hub_key());
+    let (dir, hub) = (TempDir::new(), Hub::start().await);
     let config = test_config(&dir.0, &hub);
     let node = Node::start(&config, &pool).await;
     let provider = node.provider().await;
@@ -211,23 +302,26 @@ async fn a_running_node_serves_an_account_once_connected_and_keeps_its_objects_o
 
     // The command runs beside the node, which serves nobody before it.
     let data = b"hello storage node";
-    let refused = Err("account_not_served".to_owned());
-    assert_eq!(node.upload(&hub, data).await, 403, "before --connect");
-    assert_eq!(node.lease(&hub, ACCOUNT).await, refused);
-    let printed = run_connect(&pool, [&hex(&HUB_ROOT), &hex(&ACCOUNT), BASE_URL]);
+    assert_eq!(node.upload(&hub.grant, data).await, 403, "before --connect");
+    let printed = run_connect(&pool, [&hub.root_id(), &hex(&ACCOUNT), BASE_URL]);
     assert!(printed.status.success(), "{printed:?}");
-    assert_eq!(node.upload(&hub, data).await, 204, "after --connect");
-    assert_eq!(node.lease(&hub, ACCOUNT).await, Ok(()));
-    assert_eq!(node.lease(&hub, [2; 16]).await, refused);
+    node.learned(&hub).await;
+    assert_eq!(node.upload(&hub.grant, data).await, 204, "after --connect");
+    assert_eq!(node.lease(&hub.grant, ACCOUNT).await, Ok(()));
+    let refused = Err("account_not_served".to_owned());
+    assert_eq!(node.lease(&hub.grant, [2; 16]).await, refused);
     node.stop().await;
 
     // The hub takes the printed code.
     let code = String::from_utf8(printed.stdout).unwrap();
-    let signed = verify_code(&code, now(), None);
+    let root = KeyId::of(hub.root.verifying_key());
+    let signed = verify_code(&code, root, now(), None);
     assert_eq!(signed, (provider, BASE_URL.as_bytes().to_vec()));
 
+    hub.task.abort();
     let node = Node::start(&config, &pool).await;
     assert_eq!(node.provider().await, provider);
+    assert_eq!(node.lease(&hub.grant, ACCOUNT).await, Ok(()), "hub away");
     let get = format!("GET /v1/objects/{} HTTP/1.1", ContentId::of(data).to_text());
     assert_eq!(node.ask(&get, b"").await, (200, data.to_vec()));
     node.stop().await;
@@ -240,7 +334,8 @@ async fn a_later_connect_gives_a_code_the_hub_takes_and_another_hub_is_refused(p
     for secs in [1000, 1001] {
         let at = UnixTime::from_secs(secs);
         let asked = statement(&hub, &account, BASE_URL, at).unwrap();
-        verify_code(&connect(&pool, &asked).await.unwrap(), at, last);
+        let code = connect(&pool, &asked).await.unwrap();
+        verify_code(&code, KeyId::from_bytes(HUB_ROOT), at, last);
         last = Some(at);
     }
 
@@ -293,12 +388,12 @@ async fn a_bad_argument_of_connect_is_refused_and_records_nothing(pool: PgPool) 
 /// three places. The hub renews their leases after the upgrade.
 #[sqlx::test(migrations = false)]
 async fn an_upgraded_node_serves_the_accounts_of_its_state(pool: PgPool) {
-    let (dir, hub) = (TempDir::new(), hub_key());
+    let (dir, hub) = (TempDir::new(), Hub::start().await);
     let config = test_config(&dir.0, &hub);
     Node::start(&config, &pool).await.stop().await;
     sqlx::raw_sql(
-        "DROP TABLE node.connected_hub, node.served_accounts;
-         DELETE FROM ws_core.schema_migrations WHERE module = 'node' AND version = 2;
+        "DROP TABLE node.connected_hub, node.served_accounts, node.hub_key_certificates;
+         DELETE FROM ws_core.schema_migrations WHERE module = 'node' AND version >= 2;
          INSERT INTO storage.objects (content_id, retain_until, account)
              VALUES (decode(repeat('01', 33), 'hex'), 9223372036854775807,
                      decode(repeat('0a', 16), 'hex'));
@@ -316,23 +411,29 @@ async fn an_upgraded_node_serves_the_accounts_of_its_state(pool: PgPool) {
     .unwrap();
 
     let node = Node::start(&config, &pool).await;
+    hub.connect(&pool, [9; 16]).await;
+    node.learned(&hub).await;
     for (named_by, account) in [("object", 0x0a), ("hold", 0x0b), ("upload", 0x0c)] {
-        assert_eq!(node.lease(&hub, [account; 16]).await, Ok(()), "{named_by}");
+        assert_eq!(
+            node.lease(&hub.grant, [account; 16]).await,
+            Ok(()),
+            "{named_by}"
+        );
     }
     let refused = Err("account_not_served".to_owned());
-    assert_eq!(node.lease(&hub, ACCOUNT).await, refused);
+    assert_eq!(node.lease(&hub.grant, ACCOUNT).await, refused);
     node.stop().await;
 }
 
 /// The state arrives after the node's own tables, so migration 2 found none.
 #[sqlx::test(migrations = false)]
 async fn a_node_serves_the_accounts_of_the_storage_it_adopts(pool: PgPool) {
-    let (dir, hub) = (TempDir::new(), hub_key());
+    let (dir, hub) = (TempDir::new(), Hub::start().await);
     let config = test_config(&dir.0, &hub);
     let node = Node::start(&config, &pool).await;
-    let asked = statement(&hex(&HUB_ROOT), &hex(&ACCOUNT), BASE_URL, now()).unwrap();
-    connect(&pool, &asked).await.unwrap();
-    assert_eq!(node.upload(&hub, b"stored before").await, 204);
+    hub.connect(&pool, ACCOUNT).await;
+    node.learned(&hub).await;
+    assert_eq!(node.upload(&hub.grant, b"stored before").await, 204);
     node.stop().await;
     sqlx::raw_sql("DELETE FROM storage.provider_owner; DELETE FROM node.served_accounts")
         .execute(&pool)
@@ -342,15 +443,175 @@ async fn a_node_serves_the_accounts_of_the_storage_it_adopts(pool: PgPool) {
 
     ws_node::adopt(&config, pool.clone()).await.unwrap();
     let node = Node::start(&config, &pool).await;
-    assert_eq!(node.lease(&hub, ACCOUNT).await, Ok(()));
+    assert_eq!(node.lease(&hub.grant, ACCOUNT).await, Ok(()));
     node.stop().await;
+}
+
+/// The keys of the node of `pool`, connected to `hub`, as a start loads them.
+async fn keys_of(pool: &PgPool, hub: &Hub) -> NodeHubKeys {
+    hub.connect(pool, ACCOUNT).await;
+    PgStateStore::new(pool.clone()).migrate().await.unwrap();
+    load(pool, hub).await.unwrap()
+}
+
+async fn load(pool: &PgPool, hub: &Hub) -> Result<NodeHubKeys, HubKeysError> {
+    NodeHubKeys::load(pool.clone(), PgStateStore::new(pool.clone()), &hub.base).await
+}
+
+/// Whether `keys` take a lease that `signer` signs `secs` from now.
+fn leases(keys: &NodeHubKeys, signer: &SigningKey, secs: u64) -> bool {
+    signs(keys, signer, StructureType::Lease, secs)
+}
+
+fn signs(keys: &NodeHubKeys, signer: &SigningKey, structure: StructureType, secs: u64) -> bool {
+    let id = KeyId::of(signer.verifying_key());
+    let at = now().saturating_add(secs);
+    keys.hub_grant_key(&id, structure, at).is_some()
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_read_the_root_key_does_not_vouch_for_leaves_the_node_its_keys(pool: PgPool) {
+    let hub = Hub::start().await;
+    let stranger = key(SignatureAlgorithm::MlDsa87);
+    let keys = keys_of(&pool, &hub).await;
+    hub.serve_root(&stranger);
+    let refused = keys.read().await;
+    assert!(
+        matches!(refused, Err(HubKeysError::OtherRoot(_))),
+        "{refused:?}"
+    );
+    hub.serve_root(&hub.root);
+    assert!(keys.read().await.unwrap());
+    assert!(leases(&keys, &hub.grant, 0));
+
+    let theirs = key(SignatureAlgorithm::MlDsa65);
+    hub.serve_root(&stranger);
+    hub.serve([
+        hub.certify(&stranger, &theirs, HubKeyState::Active),
+        hub.certify(&stranger, &hub.grant, HubKeyState::Revoked(now())),
+    ]);
+    let refused = keys.read().await;
+    assert!(
+        matches!(refused, Err(HubKeysError::NoCertificate)),
+        "{refused:?}"
+    );
+    hub.task.abort();
+    let refused = keys.read().await;
+    assert!(
+        matches!(refused, Err(HubKeysError::Fetch(_))),
+        "{refused:?}"
+    );
+    for keys in [&keys, &keys_of(&pool, &hub).await] {
+        assert!(leases(keys, &hub.grant, 0));
+        assert!(!leases(keys, &theirs, 0));
+    }
+}
+
+/// The node reads the old key's first certificate again after each step, as
+/// from a hub that lost the later ones, and loads what it stored.
+#[sqlx::test(migrations = false)]
+async fn a_rotated_key_ends_at_its_cut_offs_and_a_revoked_one_at_once(pool: PgPool) {
+    let hub = Hub::start().await;
+    let keys = keys_of(&pool, &hub).await;
+    let first = hub.served.lock().unwrap().1[0].clone();
+    keys.read().await.unwrap();
+
+    let next = key(SignatureAlgorithm::MlDsa65);
+    hub.serve([
+        hub.certify(&hub.root, &next, HubKeyState::Active),
+        hub.certify(&hub.root, &hub.grant, HubKeyState::Retired(now())),
+        "not a certificate".to_owned(),
+    ]);
+    keys.read().await.unwrap();
+    hub.serve([first.clone()]);
+    keys.read().await.unwrap();
+    for keys in [&keys, &keys_of(&pool, &hub).await] {
+        for (structure, end) in [
+            (StructureType::UploadGrant, 3900),
+            (StructureType::Lease, 3900),
+            (StructureType::DelistPage, 900),
+        ] {
+            // The test may take up to a minute.
+            assert!(
+                signs(keys, &hub.grant, structure, end - 60),
+                "{structure:?}"
+            );
+            assert!(!signs(keys, &hub.grant, structure, end), "{structure:?}");
+            assert!(signs(keys, &next, structure, end), "{structure:?}");
+        }
+    }
+
+    hub.serve([hub.certify(&hub.root, &next, HubKeyState::Revoked(now()))]);
+    keys.read().await.unwrap();
+    hub.serve([first, hub.certify(&hub.root, &next, HubKeyState::Active)]);
+    keys.read().await.unwrap();
+    for keys in [&keys, &keys_of(&pool, &hub).await] {
+        assert!(!leases(keys, &next, 0));
+        assert!(leases(keys, &hub.grant, 0));
+    }
+
+    // The system clock goes back after the node acted on a later time. What
+    // the hub signed since then still counts.
+    let later = now().saturating_add(1000);
+    sqlx::query("UPDATE storage.provider_clock SET value = $1")
+        .bind(i64::try_from(later.as_secs()).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let revoked = HubKeyState::Revoked(later);
+    hub.serve([Hub::certify_at(later, &hub.root, &hub.grant, revoked)]);
+    keys.read().await.unwrap();
+    assert!(!leases(&keys, &hub.grant, 0));
+
+    // Leaving out a stored certificate could bring a revoked key back.
+    let stranger = key(SignatureAlgorithm::MlDsa87);
+    let stranger = stranger.verifying_key().as_bytes();
+    for damage in [
+        "UPDATE node.hub_key_certificates SET envelope = '\\x00' WHERE $1 <> '' AND id = 1",
+        "UPDATE node.connected_hub SET root_key = NULL WHERE $1 <> ''",
+        "WITH gone AS (DELETE FROM node.hub_key_certificates)
+         UPDATE node.connected_hub SET root_key = $1",
+    ] {
+        let damage = sqlx::query(damage).bind(stranger).execute(&pool).await;
+        assert_eq!(damage.unwrap().rows_affected(), 1);
+        let refused = load(&pool, &hub).await.err();
+        assert!(
+            matches!(refused, Some(HubKeysError::Corrupt(_))),
+            "{refused:?}"
+        );
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_node_connected_to_the_hub_of_the_conformance_suite_passes_it(pool: PgPool) {
+    let grant = key(SignatureAlgorithm::MlDsa65);
+    let root = key(SignatureAlgorithm::MlDsa87);
+    let suite = ws_conformance::hub::Hub::new(&root, &grant, now()).unwrap();
+    let account = hex(&ACCOUNT);
+    let asked = statement(&suite.root_key_id(), &account, BASE_URL, now()).unwrap();
+    connect(&pool, &asked).await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (dir, mut hub) = (TempDir::new(), Hub::start().await);
+    hub.base = format!("http://{}", listener.local_addr().unwrap());
+    hub.grant = grant;
+    let serving = tokio::spawn(suite.serve(listener));
+    let node = Node::start(&test_config(&dir.0, &hub), &pool).await;
+    node.learned(&hub).await;
+    let base = format!("http://{}", node.addr);
+    let results = ws_conformance::run(&base, &hub.grant, now()).await.unwrap();
+    for result in results {
+        let line = ws_conformance::format_result(&result);
+        assert!(line.ends_with("passed"), "{line}");
+    }
+    node.stop().await;
+    serving.abort();
 }
 
 /// Another process may claim the state once the claim's connection is gone,
 /// so a node without its claim ends, with an error for its supervisor.
 #[sqlx::test(migrations = false)]
 async fn a_node_that_loses_its_claim_ends(pool: PgPool) {
-    let (dir, hub) = (TempDir::new(), hub_key());
+    let (dir, hub) = (TempDir::new(), Hub::start().await);
     let node = Node::start(&test_config(&dir.0, &hub), &pool).await;
     node.provider().await;
     let ended: Vec<bool> = sqlx::query_scalar(
@@ -374,7 +635,7 @@ async fn two_concurrent_key_creations_converge(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn state_bound_to_another_id_stops_the_start(pool: PgPool) {
-    let (dir, hub) = (TempDir::new(), hub_key());
+    let (dir, hub) = (TempDir::new(), Hub::start().await);
     let config = test_config(&dir.0, &hub);
     let node = Node::start(&config, &pool).await;
     node.provider().await;
@@ -403,11 +664,15 @@ fn run_connect(pool: &PgPool, arguments: [&str; 3]) -> std::process::Output {
         .unwrap()
 }
 
-/// Verifies a connect code for [`ACCOUNT`] and [`HUB_ROOT`] as the hub does
-/// at `now`. Returns the provider id and the base URL it names.
-fn verify_code(code: &str, now: UnixTime, last: Option<UnixTime>) -> (ProviderId, Vec<u8>) {
+/// Verifies a connect code for [`ACCOUNT`] and `hub` as the hub does at `now`. Returns the provider id and the base URL it names.
+fn verify_code(
+    code: &str,
+    hub: KeyId,
+    now: UnixTime,
+    last: Option<UnixTime>,
+) -> (ProviderId, Vec<u8>) {
     let (signed, key) = decode_connect_code(code).unwrap();
-    let (account, hub) = (AccountId::from_bytes(ACCOUNT), KeyId::from_bytes(HUB_ROOT));
+    let account = AccountId::from_bytes(ACCOUNT);
     let verified = signed.verify(&key, &account, &hub, now, last).unwrap();
     let base_url = verified.contents().base_url().to_vec();
     (verified.provider_id(), base_url)
@@ -426,7 +691,7 @@ async fn print_provider_id_prints_the_served_id(pool: PgPool) {
         .unwrap();
     assert!(printed.status.success(), "{printed:?}");
 
-    let (dir, hub) = (TempDir::new(), hub_key());
+    let (dir, hub) = (TempDir::new(), Hub::start().await);
     let node = Node::start(&test_config(&dir.0, &hub), &pool).await;
     let served = node.provider().await;
     let served = hex(served.as_bytes()) + "\n";
@@ -436,37 +701,38 @@ async fn print_provider_id_prints_the_served_id(pool: PgPool) {
 
 /// The required settings, all valid.
 fn required_settings() -> BTreeMap<&'static str, String> {
-    let key = URL_SAFE_NO_PAD.encode(hub_key().verifying_key().as_bytes());
     BTreeMap::from([
         ("DATABASE_URL", "postgres://127.0.0.1/ws_node".to_owned()),
         ("WS_NODE_DIR", "/tmp/x".to_owned()),
         ("WS_NODE_HUB_BASE", "http://127.0.0.1:8080".to_owned()),
-        ("WS_NODE_HUB_GRANT_KEY", key),
     ])
 }
 
 #[test]
 fn a_missing_or_wrong_setting_stops_the_start() {
-    let other_key = &URL_SAFE_NO_PAD.encode(hub_key().verifying_key().as_bytes());
-    let (retired, rotated) = ("WS_NODE_RETIRED_GRANT_KEY", "WS_NODE_GRANT_KEY_ROTATED_AT");
     // What to set, empty to unset, and the setting the error names.
     for (changes, named) in [
         (vec![("WS_NODE_DIR", "")], "WS_NODE_DIR"),
         (vec![("WS_NODE_HUB_BASE", "")], "WS_NODE_HUB_BASE"),
         (
-            vec![("WS_NODE_HUB_BASE", "https://hub.example.org")],
+            vec![("WS_NODE_HUB_BASE", "http://hub.example.org")],
             "WS_NODE_HUB_BASE",
         ),
-        (vec![("WS_NODE_HUB_GRANT_KEY", "")], "WS_NODE_HUB_GRANT_KEY"),
-        (
-            vec![("WS_NODE_HUB_GRANT_KEY", "not-a-key")],
-            "WS_NODE_HUB_GRANT_KEY",
-        ),
-        (vec![(retired, other_key)], rotated),
-        (vec![(rotated, "1000")], retired),
-        (vec![(retired, other_key), (rotated, "9999999999")], rotated),
         // Removed: the id follows from the identity key.
         (vec![("WS_NODE_PROVIDER_ID", "0f")], "WS_NODE_PROVIDER_ID"),
+        // Removed: the node reads the hub's keys itself.
+        (
+            vec![("WS_NODE_HUB_GRANT_KEY", "0f")],
+            "WS_NODE_HUB_GRANT_KEY",
+        ),
+        (
+            vec![("WS_NODE_RETIRED_GRANT_KEY", "0f")],
+            "WS_NODE_RETIRED_GRANT_KEY",
+        ),
+        (
+            vec![("WS_NODE_GRANT_KEY_ROTATED_AT", "1")],
+            "WS_NODE_GRANT_KEY_ROTATED_AT",
+        ),
     ] {
         let mut settings = required_settings();
         for &(name, value) in &changes {
@@ -514,11 +780,18 @@ fn the_readme_lists_every_setting_and_its_default() {
         .iter()
         .filter_map(|(name, default)| Some((name.as_str(), default.clone()?)));
     settings.extend(with_defaults);
-    assert_eq!(settings.len(), 4 + 8, "a default lost its backticks");
+    assert_eq!(settings.len(), 3 + 8, "a default lost its backticks");
     assert_eq!(read(&settings), defaults);
 
     let mut asked = asked.into_inner();
-    // The node reads this one to refuse it.
-    asked.remove("WS_NODE_PROVIDER_ID");
+    // The node reads these to refuse them.
+    for removed in [
+        "WS_NODE_PROVIDER_ID",
+        "WS_NODE_HUB_GRANT_KEY",
+        "WS_NODE_RETIRED_GRANT_KEY",
+        "WS_NODE_GRANT_KEY_ROTATED_AT",
+    ] {
+        assert!(asked.remove(removed), "{removed}");
+    }
     assert_eq!(asked, rows.into_keys().collect());
 }
