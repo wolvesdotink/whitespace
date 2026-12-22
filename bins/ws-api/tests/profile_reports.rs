@@ -4,51 +4,13 @@
 mod common;
 
 use axum::http::StatusCode;
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::Reply;
-use common::devices::{Device, Setup, hex, request};
-use common::staff::{enrolled_owner, staff_call};
+use common::devices::Device;
+use common::reports::{Site, id, removal, removed, text};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use ws_api::config::{Limits, RateLimits};
-use ws_core::{Dispatcher, DispatcherConfig};
-use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::identity::AccountDeletion;
-
-/// A hub with a moderator, the owner of a profile and a reporter.
-struct Site {
-    setup: Setup,
-    moderator: SigningKey,
-    moderator_id: String,
-    owner: Device,
-    reporter: Device,
-}
-
 impl Site {
-    async fn start(pool: PgPool) -> Self {
-        let limits = Limits {
-            rate: RateLimits::off(),
-            ..Limits::default()
-        };
-        let setup = Setup::start_with(pool, limits).await;
-        let moderator =
-            SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
-        Self {
-            moderator_id: enrolled_owner(&setup, &moderator).await,
-            owner: setup.device().await,
-            reporter: setup.device().await,
-            setup,
-            moderator,
-        }
-    }
-
-    async fn send(&self, device: &Device, method: &str, path: &str, body: &Value) -> Reply {
-        let request = self.setup.signed(device, method, path, &body.to_string());
-        self.setup.send(request).await
-    }
-
     async fn save(&self, device: &Device, words: &Value) -> Reply {
         self.send(device, "PUT", "/profiles/me", words).await
     }
@@ -60,61 +22,14 @@ impl Site {
     }
 
     async fn report(&self, by: &Device, account: &str) -> Reply {
-        let body = json!({"account": account, "category": "harassment", "ground": "guideline",
-                          "explanation": "The name mocks my brother."});
-        self.send(by, "POST", "/moderation/reports", &body).await
+        self.report_of(by, json!({"account": account})).await
     }
 
     /// Reports the owner's profile. Returns the id of the newest open case.
     async fn case(&self) -> String {
-        let reply = self.report(&self.reporter, &id(&self.owner)).await;
-        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
-        let cases = self.staff("GET", "/moderation/cases", None).await["cases"].clone();
-        let last = cases.as_array().and_then(|cases| cases.last());
-        let case = last.unwrap_or_else(|| panic!("no open case"));
-        assert_eq!(
-            case["content"],
-            json!({"kind": "profile", "author": id(&self.owner)})
-        );
-        text(&case["case_id"])
-    }
-
-    async fn try_staff(
-        &self,
-        method: &str,
-        path: &str,
-        body: Option<Value>,
-    ) -> (StatusCode, Value) {
-        let by = (&self.moderator, self.moderator_id.as_str());
-        staff_call(&self.setup, by, method, path, body).await
-    }
-
-    async fn staff(&self, method: &str, path: &str, body: Option<Value>) -> Value {
-        let (status, answer) = self.try_staff(method, path, body).await;
-        assert!(status.is_success(), "{path}: {status} {answer}");
-        answer
-    }
-
-    async fn decide(&self, case_id: &str, decision: Value) -> Value {
-        let path = format!("/moderation/cases/{case_id}/decision");
-        self.staff("POST", &path, Some(decision)).await["withheld"].clone()
-    }
-
-    /// Contests the decision `of` names as `device`, and lets the moderator
-    /// reverse it with `removal`.
-    async fn reverse(&self, device: &Device, mut of: Value, removal: Option<Value>) -> Value {
-        of["explanation"] = json!("It is my brother's name.");
-        let lodged = self
-            .send(device, "POST", "/moderation/complaints", &of)
-            .await;
-        assert_eq!(lodged.status, StatusCode::CREATED, "{:?}", lodged.body);
-        let complaint = text(&lodged.json()["complaint_id"]);
-        let path = format!("/moderation/complaints/{complaint}/decision");
-        let mut answer = json!({"outcome": "reversed", "reasons": "The complaint is right."});
-        if let Some(removal) = removal {
-            answer["removal"] = removal;
-        }
-        self.staff("POST", &path, Some(answer)).await
+        let reported = json!({"account": id(&self.owner)});
+        let content = json!({"kind": "profile", "author": id(&self.owner)});
+        self.case_of(reported, content).await
     }
 
     /// What the case serves its moderator: the state, the reported words
@@ -149,57 +64,10 @@ impl Site {
         found.retain(|handle| !handle.is_null());
         found
     }
-
-    async fn own(&self, device: &Device, path: &str) -> Value {
-        self.setup.call(device, "GET", path).await.json()
-    }
-
-    async fn export(&self, device: &Device) -> String {
-        let (_, bundle) = self.setup.export(device).await;
-        String::from_utf8_lossy(&bundle.unwrap_or_default()).into_owned()
-    }
-
-    async fn run_outbox(&self) {
-        let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
-        let state = ws_app::handler_state(self.setup.state.pool().clone());
-        Dispatcher::new(state, &registry, DispatcherConfig::default())
-            .unwrap_or_else(|err| panic!("{err}"))
-            .run_until_idle()
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
-    }
-
-    async fn delete_account(&self, device: &Device) {
-        let deletion = AccountDeletion::new(device.account, self.setup.audience, self.setup.now())
-            .sign(&device.root)
-            .unwrap_or_else(|err| panic!("{err}"));
-        let body = json!({ "deletion": URL_SAFE_NO_PAD.encode(deletion.as_bytes()) }).to_string();
-        let path = format!("/identity/accounts/{}/deletion", id(device));
-        let reply = self.setup.send(request("POST", &path, body, None)).await;
-        assert!(reply.status.is_success(), "{:?}", reply.body);
-    }
-}
-
-fn id(device: &Device) -> String {
-    hex(device.account.as_bytes())
-}
-
-fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_owned()
 }
 
 fn words(handle: &str, bio: Option<&str>) -> Value {
     json!({"handle": handle, "display_name": "Moss Eater", "bio": bio})
-}
-
-fn removal() -> Value {
-    json!({"ground": "guideline", "rule": "harassment", "explanation": "The name mocks a person."})
-}
-
-fn removed() -> Value {
-    let mut decision = removal();
-    decision["outcome"] = json!("removed");
-    decision
 }
 
 #[sqlx::test(migrations = false)]
