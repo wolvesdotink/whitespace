@@ -42,7 +42,10 @@ pub fn statement(
 ) -> Result<ConnectionStatement, ArgumentError> {
     let hub = parse_hex(hub_root_key_id).ok_or(ArgumentError::HubRootKeyId)?;
     let account = parse_hex(account).ok_or(ArgumentError::Account)?;
-    check_address(base_url).map_err(ArgumentError::Address)?;
+    check_address(base_url).map_err(|err| match err {
+        AddressError::Length => ArgumentError::AddressLength,
+        err => ArgumentError::Address(err),
+    })?;
     ConnectionStatement::new(
         KeyId::from_bytes(hub),
         AccountId::from_bytes(account),
@@ -87,6 +90,21 @@ pub async fn connect(pool: &PgPool, statement: &ConnectionStatement) -> Result<S
         .await?;
     tx.commit().await?;
     Ok(code)
+}
+
+/// Serves every account the provider state names, as migration 2 does for a
+/// node from before the table. Adopted state can come after that migration.
+pub(crate) async fn serve_stored_accounts(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO node.served_accounts (account)
+         SELECT account FROM storage.account_holds
+         UNION SELECT account FROM storage.objects WHERE account IS NOT NULL
+         UNION SELECT account FROM storage.grant_records WHERE account IS NOT NULL
+         ON CONFLICT DO NOTHING",
+    )
+    .execute(pool)
+    .await
+    .map(drop)
 }
 
 /// The served accounts in the node's database.

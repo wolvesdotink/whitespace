@@ -17,7 +17,7 @@ cargo run -p ws-conformance -- --print-key
 cargo run -p ws-conformance -- http://127.0.0.1:3010
 ```
 
-Every grant and lease names the account `01010101010101010101010101010101`, which belongs to nobody. A provider that serves only chosen accounts must serve it for the run. On a `ws-node`, run this first, with its hub's root key id; a node you throw away after the run takes any 64 hex digits:
+Every grant and lease names the account `01010101010101010101010101010101`, which belongs to nobody. A provider that serves only chosen accounts must serve it for the run. On a `ws-node`, run this first, with its hub's root key id; a node you throw away after the run takes any 64 lowercase hex digits:
 
 ```sh
 ws-node --connect <hub root key id> 01010101010101010101010101010101 https://node.example.org

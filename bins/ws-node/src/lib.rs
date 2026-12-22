@@ -196,8 +196,9 @@ pub async fn run(
 }
 
 /// Adopts existing unbound storage for a node: validates the files
-/// against the state, binds them, and releases the claim. `ws-node
-/// --adopt-storage` runs it.
+/// against the state, binds them, serves the accounts the state names, and
+/// releases the claim. `ws-node --adopt-storage` runs it, and a repeat
+/// changes nothing.
 ///
 /// # Errors
 ///
@@ -205,6 +206,7 @@ pub async fn run(
 /// provider or directory, or the validation finds a mismatch.
 pub async fn adopt(config: &Config, pool: PgPool) -> Result<(), NodeError> {
     let (_, _, _, claim) = claim(config, &pool, ClaimMode::Adopt).await?;
+    connect::serve_stored_accounts(&pool).await?;
     claim.release().await;
     info!("storage adopted");
     Ok(())

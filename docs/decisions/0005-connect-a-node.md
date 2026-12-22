@@ -205,7 +205,6 @@ Storage at a node is the person's own, and the hub charges nothing for it. The h
 ## Changes needed in the plan and the protocols
 
 - **Plan.** The sentences on the proxy ("Viewers and privacy") and on the cost page (above), and how the connect flow works.
-- **Storage protocol section 10.4 and HTTP binding sections 6.3, 9 and 10.** `account_not_served` on a lease also for an account the node never served, not only for one it ended.
 - **Storage protocol section 6.7.** The repeat rule of "Who may connect", and question 6 if the owner takes the recommendation.
 - **HTTP binding section 13.** What the hub does with a node.
 

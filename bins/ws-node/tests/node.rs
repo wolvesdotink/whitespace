@@ -234,7 +234,7 @@ async fn a_running_node_serves_an_account_once_connected_and_keeps_its_objects_o
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_repeated_connect_gives_a_newer_code_and_another_hub_is_refused(pool: PgPool) {
+async fn a_later_connect_gives_a_code_the_hub_takes_and_another_hub_is_refused(pool: PgPool) {
     let (hub, account) = (hex(&HUB_ROOT), hex(&ACCOUNT));
     let mut last = None;
     for secs in [1000, 1001] {
@@ -263,6 +263,7 @@ async fn a_bad_argument_of_connect_is_refused_and_records_nothing(pool: PgPool) 
         "+1".repeat(16),
     );
     let long = format!("{BASE_URL}/{}", "a".repeat(255));
+    let longer = format!("{BASE_URL}/{}", "a".repeat(2048));
     for (arguments, named) in [
         ([&account, &account, BASE_URL], "hub root key id"),
         ([&upper, &account, BASE_URL], "hub root key id"),
@@ -273,6 +274,7 @@ async fn a_bad_argument_of_connect_is_refused_and_records_nothing(pool: PgPool) 
         ([&hub, &account, "https://203.0.113.7"], "ip_literal"),
         ([&hub, &account, "https://node.example.org/"], "malformed"),
         ([&hub, &account, &long], "255 bytes"),
+        ([&hub, &account, &longer], "255 bytes"),
     ] {
         let refused = run_connect(&pool, arguments);
         let said = String::from_utf8(refused.stderr).unwrap();
@@ -319,6 +321,28 @@ async fn an_upgraded_node_serves_the_accounts_of_its_state(pool: PgPool) {
     }
     let refused = Err("account_not_served".to_owned());
     assert_eq!(node.lease(&hub, ACCOUNT).await, refused);
+    node.stop().await;
+}
+
+/// The state arrives after the node's own tables, so migration 2 found none.
+#[sqlx::test(migrations = false)]
+async fn a_node_serves_the_accounts_of_the_storage_it_adopts(pool: PgPool) {
+    let (dir, hub) = (TempDir::new(), hub_key());
+    let config = test_config(&dir.0, &hub);
+    let node = Node::start(&config, &pool).await;
+    let asked = statement(&hex(&HUB_ROOT), &hex(&ACCOUNT), BASE_URL, now()).unwrap();
+    connect(&pool, &asked).await.unwrap();
+    assert_eq!(node.upload(&hub, b"stored before").await, 204);
+    node.stop().await;
+    sqlx::raw_sql("DELETE FROM storage.provider_owner; DELETE FROM node.served_accounts")
+        .execute(&pool)
+        .await
+        .unwrap();
+    std::fs::remove_file(dir.0.join("instance")).unwrap();
+
+    ws_node::adopt(&config, pool.clone()).await.unwrap();
+    let node = Node::start(&config, &pool).await;
+    assert_eq!(node.lease(&hub, ACCOUNT).await, Ok(()));
     node.stop().await;
 }
 

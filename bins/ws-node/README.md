@@ -19,7 +19,7 @@ cargo run -p ws-node
 | `ws-node` | Serves until SIGINT or SIGTERM. Binds an empty database to an empty directory at the first start |
 | `ws-node --print-provider-id` | Prints the provider id, 64 lowercase hex digits, for the hub's configuration. Needs only `DATABASE_URL`, and makes the identity key if there is none |
 | `ws-node --connect <hub root key id> <account id> <https base URL>` | Records that the node serves this account, and prints the connect code. See "Serving an account". Needs only `DATABASE_URL` |
-| `ws-node --adopt-storage` | Binds a database and a directory that hold objects but record no owner. Refuses unless each has a match of the right size in the other |
+| `ws-node --adopt-storage` | Binds a database and a directory that hold objects but record no owner. Refuses unless each has a match of the right size in the other. The node then serves the accounts the database names |
 
 The node serves the endpoints of the binding and nothing else: no route reads settings, health or metrics. [Section 11](../../docs/protocol/storage-http.md#11-what-a-provider-operator-sees) lists what its operator sees of the people who load media. A proxy in front terminates TLS, and a local proxy reaches a hub behind TLS for the delist poll: delist pages are signed, so no security property depends on it ([section 13](../../docs/protocol/storage-http.md#13-the-reference-provider)).
 
@@ -54,7 +54,7 @@ ws-node --connect <hub root key id> <account id> https://node.example.org
 
 - The two ids are lowercase hex, 64 and 32 digits. The URL is the node's public address: `https`, a DNS name, port 443, at most 255 bytes, no slash at the end.
 - The code goes to standard output, and until when it is good, 60 minutes, to standard error. The account's owner pastes the code in the app.
-- Run it beside the serving node: the next request finds the account, without a restart. Running it again is safe and prints a fresh code, for a new address too.
+- Run it beside the serving node: the next request finds the account, without a restart. Running it again is safe and prints a fresh code, for a new address too. The hub takes only a code issued later than the last one it took, by the node's clock in whole seconds: if it says `expired`, check that clock and run the command again.
 - The first run fixes the hub root key id for good. A node serves one hub, so a later run with another id is refused. Copy the id, do not type it.
 - After an upgrade from a version without this command, restart the node before you run it. The first start or command of the new version records every account the node holds objects, leases or uploads for at that moment, so their renewals go on.
 
