@@ -288,7 +288,7 @@ function monthOf(text: string): CalendarMonth | null {
 }
 
 /** `YYYY-MM-DD` as a calendar day that exists, or null. */
-function dayOf(text: string): CalendarDay | null {
+export function dayOf(text: string): CalendarDay | null {
   const match = DAY.exec(text);
   if (match === null) return null;
   const year = Number(match[1]);

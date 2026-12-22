@@ -177,7 +177,7 @@ use ws_identity::{IdentityDirectory, IdentityVerifier};
 use ws_media::{Delister, HostedMedia, MediaRecords};
 use ws_protocol::directory::HubKeyRole;
 use ws_protocol::identity::Audience;
-use ws_social::SocialGraph;
+use ws_social::{SocialBlockCheck, SocialGraph};
 
 use crate::config::{Config, HostedConfig, Limits, STORAGE_PATH};
 use crate::rate_limit::{Clock, RateLimiter, SystemClock, UnclassifiedRoute};
@@ -379,6 +379,7 @@ pub fn state(
         .with_key_records(IdentityDirectory::new())
         .with_account_standing(IdentityDirectory::new())
         .with_follow_graph(SocialGraph::new())
+        .with_block_check(SocialBlockCheck::new())
         .with_account_exports(registry.account_exports())
         .with_hub_directory(directory)
         .with_export_signer(export_signer)
