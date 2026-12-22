@@ -218,6 +218,11 @@ async fn the_export_holds_every_own_comment_with_its_state_and_reason(pool: sqlx
         .await
         .assert_status(StatusCode::ACCEPTED);
 
+    sqlx::query("UPDATE comments.comments SET appeal = 'open' WHERE state = 'held'")
+        .execute(&site.pool)
+        .await
+        .unwrap();
+
     let records = site.export(ada.account).await;
     let id = |envelope: &[u8]| comment_id(envelope);
     let published = site.own(ada.account, &id(&sent[0])).await.body;
@@ -256,6 +261,7 @@ async fn the_export_holds_every_own_comment_with_its_state_and_reason(pool: sqlx
     assert_eq!(records[0]["data"]["comment"], b64(&sent[0]));
     assert_eq!(records[2]["data"]["state"], "held");
     assert_eq!(records[2]["data"]["reason"], "threat");
+    assert_eq!(records[2]["data"]["appeal"], "open");
     assert_eq!(records[4]["data"]["state"], "hidden");
     assert_eq!(records[4]["data"]["reason"], Value::Null);
     assert_eq!(records[4]["data"]["published_at"], START + 10);

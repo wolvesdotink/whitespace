@@ -264,6 +264,34 @@ export const operationTable = {
       }
     }
   },
+  "/messaging/key-packages": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/messaging/key-packages/{account}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/moderation/appeals": {
     "post": {
       "signed": true,
@@ -566,7 +594,54 @@ export const operationTable = {
       }
     }
   },
+  "/projects/invitations": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/projects/{id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/projects/{id}/invitations": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
+  "/projects/{id}/invitations/{invitation_id}": {
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/projects/{id}/invitations/{invitation_id}/accept": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/projects/{id}/members": {
     "get": {
       "signed": true,
       "success": {

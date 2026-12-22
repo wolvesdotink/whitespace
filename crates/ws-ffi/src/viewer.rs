@@ -1,5 +1,7 @@
 //! What a viewer keeps to verify what the hub serves.
 
+mod stored;
+
 use core::fmt;
 use std::sync::{Mutex, PoisonError};
 
@@ -12,10 +14,12 @@ use ws_protocol::{
     AccountId, ContentId, KeyId, Manifest, ObjectEntry, ProviderId, TimeFloor, UnixTime,
 };
 
+use self::stored::{MAGIC, Stored, VERSION, put_len, write_list};
 use crate::encoding::{self, hex};
 use crate::error::{ErrorCode, Result};
 use crate::{
-    BlockKind, PostBlock, VerifiedComment, VerifiedPost, VerifiedStory, VerifiedStoryContent,
+    BlockKind, PostBlock, StoryImage, VerifiedComment, VerifiedPost, VerifiedStory,
+    VerifiedStoryContent,
 };
 
 /// The key directory state of one viewer of one hub: the hub key
@@ -64,9 +68,6 @@ impl Inner {
         self.floor.now(UnixTime::from_secs(system_time))
     }
 }
-
-const MAGIC: [u8; 4] = *b"wsvs";
-const VERSION: u8 = 1;
 
 impl ViewerState {
     /// A new state for the hub whose root key is `hub_root_key`: no hub
@@ -470,7 +471,7 @@ impl ViewerState {
                     .and_then(|m| m.object(&image.original()))
                     .ok_or(ErrorCode::Unexpected)?;
                 let fields = image_fields(entry);
-                VerifiedStoryContent::Image {
+                VerifiedStoryContent::Image(StoryImage {
                     manifest_id_text: contents
                         .manifest()
                         .map(|id| id.to_text())
@@ -481,7 +482,7 @@ impl ViewerState {
                     image_size: fields.size,
                     image_media_type: fields.media_type_code,
                     image_locations: fields.locations,
-                }
+                })
             }
         };
         Ok(VerifiedStory {
@@ -614,117 +615,5 @@ impl fmt::Debug for ViewerState {
             .field("hub", &hex(self.hub.as_bytes()))
             .field("clock_floor", &self.clock_floor())
             .finish_non_exhaustive()
-    }
-}
-
-// The stored form. Local storage, not a protocol structure:
-//
-// | Bytes | Field |
-// |-------|-------|
-// | 4 | magic, ASCII `wsvs` |
-// | 1 | version, 1 |
-// | 32 | key id of the hub root key |
-// | 8 | the floor, big-endian seconds |
-// | 4 + ... | the hub key certificates: a count, then each as a length and its bytes |
-// | 4 + ... | the pins: a count, then each as 16 account bytes, a length and the root key |
-// | 4 + ... | the revocation evidence records of `DirectoryState::revocation_evidence` |
-// | 32 | BLAKE3 of everything before it |
-//
-// Counts and lengths are big-endian `u32`.
-
-fn put_len(out: &mut Vec<u8>, len: usize) {
-    // Every list and item is far below 4 GiB: envelopes are at most
-    // `MAX_ENVELOPE_LEN`, and lists grow by one per verified item.
-    let len = u32::try_from(len).unwrap_or(u32::MAX);
-    out.extend_from_slice(&len.to_be_bytes());
-}
-
-fn write_list<'a>(out: &mut Vec<u8>, items: impl ExactSizeIterator<Item = &'a [u8]>) {
-    put_len(out, items.len());
-    for item in items {
-        put_len(out, item.len());
-        out.extend_from_slice(item);
-    }
-}
-
-struct Stored<'a> {
-    hub: [u8; 32],
-    floor: u64,
-    certificates: Vec<&'a [u8]>,
-    pins: Vec<(&'a [u8], &'a [u8])>,
-    evidence: Vec<&'a [u8]>,
-}
-
-struct Reader<'a> {
-    rest: &'a [u8],
-}
-
-impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
-        if self.rest.len() < n {
-            return Err(ErrorCode::StateCorrupt.into());
-        }
-        let (head, tail) = self.rest.split_at(n);
-        self.rest = tail;
-        Ok(head)
-    }
-
-    fn len(&mut self) -> Result<usize> {
-        let bytes: [u8; 4] = encoding::array(self.take(4)?)?;
-        usize::try_from(u32::from_be_bytes(bytes)).map_err(|_| ErrorCode::StateCorrupt.into())
-    }
-
-    fn list(&mut self) -> Result<Vec<&'a [u8]>> {
-        let count = self.len()?;
-        // Each item takes at least its 4 length bytes, which bounds the
-        // count by what is left before memory is spent on it.
-        if count > self.rest.len() / 4 {
-            return Err(ErrorCode::StateCorrupt.into());
-        }
-        let mut items = Vec::with_capacity(count);
-        for _ in 0..count {
-            let len = self.len()?;
-            items.push(self.take(len)?);
-        }
-        Ok(items)
-    }
-}
-
-impl<'a> Stored<'a> {
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let corrupt = || ErrorCode::StateCorrupt.into();
-        let body_len = bytes.len().checked_sub(32).ok_or_else(corrupt)?;
-        let (body, checksum) = bytes.split_at(body_len);
-        if ContentHash::of(body).as_bytes().as_slice() != checksum {
-            return Err(corrupt());
-        }
-        let mut r = Reader { rest: body };
-        if r.take(4)? != MAGIC || r.take(1)? != [VERSION] {
-            return Err(corrupt());
-        }
-        let hub = encoding::array(r.take(32)?)?;
-        let floor = u64::from_be_bytes(encoding::array(r.take(8)?)?);
-        let certificates = r.list()?;
-        let pin_count = r.len()?;
-        if pin_count > r.rest.len() / 20 {
-            return Err(corrupt());
-        }
-        let mut pins = Vec::with_capacity(pin_count);
-        for _ in 0..pin_count {
-            let account = r.take(16)?;
-            let len = r.len()?;
-            pins.push((account, r.take(len)?));
-        }
-        let evidence = r.list()?;
-        if !r.rest.is_empty() {
-            return Err(corrupt());
-        }
-        Ok(Self {
-            hub,
-            floor,
-            certificates,
-            pins,
-            evidence,
-        })
     }
 }

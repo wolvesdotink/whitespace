@@ -910,6 +910,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/messaging/key-packages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your key package stock.
+         * @description Returns how many unused packages each of the caller's devices has.
+         */
+        get: operations["count_key_packages"];
+        put?: never;
+        /**
+         * Publish key packages.
+         * @description A device publishes a batch of key packages. The hub verifies each
+         *     against the seven checks of messaging section 6.1. One bad package
+         *     refuses the whole batch: the detail says which and why, and the pointer
+         *     names the entry. Publishing a batch again changes nothing and answers
+         *     as the first time.
+         */
+        post: operations["publish_key_packages"];
+        /**
+         * Delete key packages.
+         * @description A device deletes its own packages: those in `ids`, or all of them when
+         *     `ids` or the body is empty. An id the device does not hold is ignored.
+         */
+        delete: operations["delete_key_packages"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/messaging/key-packages/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fetch key packages.
+         * @description Returns one key package per device of the target account that is not
+         *     revoked. A regular package is handed out once; the last-resort package
+         *     only when no regular one is left. A block in either direction, a
+         *     missing or deleted account, and an account with no packages all answer
+         *     the same empty list with 200.
+         */
+        get: operations["fetch_key_packages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/appeals": {
         parameters: {
             query?: never;
@@ -1784,6 +1841,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your open project invitations.
+         * @description Newest first, in pages. Leaves out an invitation when a block stands
+         *     between the caller and its inviter.
+         */
+        get: operations["list_my_project_invitations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{id}": {
         parameters: {
             query?: never;
@@ -1798,6 +1876,96 @@ export interface paths {
          *     and headers, so the route tells nobody whether a project exists.
          */
         get: operations["get_project"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The open invitations of a project.
+         * @description For the owner and the admins, newest first, in pages.
+         */
+        get: operations["list_project_invitations"];
+        put?: never;
+        /**
+         * Invite a person to the project.
+         * @description The owner or an admin invites an account as `contributor` or `admin`.
+         *     While an invitation for the account is open, a repeat returns it
+         *     unchanged. An account that does not exist, a deleted one, the caller and
+         *     an account with a block between it and the caller get the same refusal.
+         */
+        post: operations["invite_to_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/invitations/{invitation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Decline or withdraw an invitation.
+         * @description The invited person declines, or the owner or an admin withdraws. A
+         *     caller who is not a member gets 204 whatever exists, and so does a
+         *     repeat.
+         */
+        delete: operations["remove_project_invitation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/invitations/{invitation_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept an invitation.
+         * @description The caller becomes a member with the offered role. A repeat answers
+         *     with the membership.
+         */
+        post: operations["accept_project_invitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The members of a project.
+         * @description For every member, newest first, in pages, with no count.
+         */
+        get: operations["list_project_members"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2334,7 +2502,8 @@ export interface paths {
          *     expiry time, must be as fresh as the story, and its original must
          *     match 9:16 with no other original in the manifest. Then the hub signs
          *     the publication record with P and stores it with the story. The story
-         *     is served until P plus 86400 seconds.
+         *     is served until P plus 86400 seconds, an image story no longer than
+         *     until its manifest expires.
          *
          *     A retry of a live story gets the record of its first publication, a
          *     retry of an ended one `expired`. A deleted story id is never published
@@ -2969,6 +3138,11 @@ export interface components {
             /** @description The `before` of the next page, or null on the last page. */
             next_before?: string | null;
         };
+        /** @description The response of `GET /messaging/key-packages`. */
+        CountResponse: {
+            /** @description The stock of each device of the caller. */
+            devices: components["schemas"]["DeviceStockEntry"][];
+        };
         /** @description The caller's own counts. Nobody else can read them. */
         CountsView: {
             /**
@@ -3063,6 +3237,14 @@ export interface components {
              */
             withheld: boolean;
         };
+        /** @description The body of `DELETE /messaging/key-packages`. */
+        DeleteInput: {
+            /**
+             * @description The ids to delete, at most 100, 32 lowercase hex digits each. If
+             *     empty, every package of the calling device.
+             */
+            ids?: string[];
+        };
         /** @description Where the deletion of an account stands. */
         DeletionView: {
             /** @description The account id, 32 lowercase hex digits. */
@@ -3097,6 +3279,18 @@ export interface components {
              *     the account and withholds its data from new origin reads.
              */
             deleted_at: number;
+        };
+        /** @description One device's stock in the count response. */
+        DeviceStockEntry: {
+            /** @description The device key id, 64 hex digits. */
+            device_key_id: string;
+            /** @description Whether the hub can hand out a last-resort package. */
+            last_resort: boolean;
+            /**
+             * Format: int64
+             * @description How many regular packages the hub can still hand out.
+             */
+            regular: number;
         };
         /** @description A device key of an account. */
         DeviceView: {
@@ -3232,6 +3426,18 @@ export interface components {
             posts: components["schemas"]["PostView"][];
             /** @description How the feed is sorted. */
             rule: components["schemas"]["Rule"];
+        };
+        /** @description The response of `GET /messaging/key-packages/{account}`. */
+        FetchResponse: {
+            /** @description One key package per device of the target account. */
+            key_packages: components["schemas"]["FetchedKeyPackageEntry"][];
+        };
+        /** @description One key package from a fetch. */
+        FetchedKeyPackageEntry: {
+            /** @description The MLS key package, base64url without padding. */
+            data: string;
+            /** @description The device key id of the device that published it, 64 hex digits. */
+            device_key_id: string;
         };
         /** @description Whether the caller follows an account. */
         FollowView: {
@@ -4374,6 +4580,20 @@ export interface components {
              */
             handle: string;
         };
+        /** @description The membership of a person who accepted an invitation. */
+        ProjectAcceptView: {
+            /**
+             * Format: int64
+             * @description When the caller joined, in seconds since the Unix epoch.
+             */
+            joined_at: number;
+            /** @description The project's name. */
+            name: string;
+            /** @description The project, 32 lowercase hex digits. */
+            project: string;
+            /** @description The caller's role. */
+            role: string;
+        };
         /** @description One project in a list. */
         ProjectEntry: {
             /**
@@ -4385,6 +4605,59 @@ export interface components {
             name: string;
             /** @description The caller's role. */
             role: string;
+        };
+        /** @description One open invitation, as the invited person and the project see it. */
+        ProjectInvitation: {
+            /** @description The invited account, 32 lowercase hex digits. */
+            account: string;
+            /** @description The invitation, 32 lowercase hex digits. */
+            id: string;
+            /**
+             * Format: int64
+             * @description Seconds since the Unix epoch.
+             */
+            invited_at: number;
+            /** @description Who invited, or null when the hub deleted that account. */
+            invited_by?: string | null;
+            /** @description The project's name. */
+            name: string;
+            /** @description The project, 32 lowercase hex digits. */
+            project: string;
+            /** @description The offered role. */
+            role: string;
+        };
+        /** @description One page of open invitations. */
+        ProjectInvitationPage: {
+            /** @description The invitations of this page, newest first. */
+            invitations: components["schemas"]["ProjectInvitation"][];
+            /** @description The cursor of the next page, or null on the last page. */
+            next_cursor?: string | null;
+        };
+        /** @description The body of `POST /projects/{id}/invitations`. */
+        ProjectInviteInput: {
+            /** @description The account to invite, 32 lowercase hex digits. */
+            account: string;
+            /** @description The role: `contributor` or `admin`. */
+            role: string;
+        };
+        /** @description One member of a project. */
+        ProjectMemberEntry: {
+            /** @description The account, 32 lowercase hex digits. */
+            account: string;
+            /**
+             * Format: int64
+             * @description When the person joined, in seconds since the Unix epoch.
+             */
+            joined_at: number;
+            /** @description The role. */
+            role: string;
+        };
+        /** @description One page of a project's members. */
+        ProjectMemberPage: {
+            /** @description The members of this page, newest first. */
+            members: components["schemas"]["ProjectMemberEntry"][];
+            /** @description The cursor of the next page, or null on the last page. */
+            next_cursor?: string | null;
         };
         /** @description One page of the caller's projects. */
         ProjectPage: {
@@ -4422,6 +4695,23 @@ export interface components {
              */
             entry: string;
         };
+        /** @description The body of `POST /messaging/key-packages`. */
+        PublishInput: {
+            /** @description The key packages to publish, 1 to 20. */
+            key_packages: components["schemas"]["PublishKeyPackageEntry"][];
+        };
+        /** @description One key package in a publish request. */
+        PublishKeyPackageEntry: {
+            /** @description The MLS key package, base64url without padding. */
+            data: string;
+            /** @description Whether this is the last-resort package. */
+            last_resort?: boolean;
+        };
+        /** @description The response of `POST /messaging/key-packages`. */
+        PublishResponse: {
+            /** @description The packages of the batch, in its order. */
+            published: components["schemas"]["PublishedKeyPackage"][];
+        };
         /**
          * @description One published comment as a viewer verifies it: the envelope and the
          *     record, exactly as the hub stores them.
@@ -4439,6 +4729,13 @@ export interface components {
             published_at: number;
             /** @description The comment record, in base64url without padding. */
             record: string;
+        };
+        /** @description One published key package in the response. */
+        PublishedKeyPackage: {
+            /** @description The hub's id for this package, 32 hex digits. */
+            id: string;
+            /** @description Whether the hub holds it as the last-resort package. */
+            last_resort: boolean;
         };
         /** @description A published post's id and its publication record. */
         PublishedView: {
@@ -7474,6 +7771,293 @@ export interface operations {
             };
         };
     };
+    count_key_packages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Counts per device. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CountResponse"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publish_key_packages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishInput"];
+            };
+        };
+        responses: {
+            /** @description Published. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishResponse"];
+                };
+            };
+            /** @description `malformed` or `batch_too_large`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `device_package_limit_reached` or `too_many_devices`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_key_package` naming which entry and why. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_package_publish`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_key_packages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DeleteInput"] | null;
+            };
+        };
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_package_publish`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    fetch_key_packages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The target account, 32 hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Key packages, possibly empty. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FetchResponse"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_package_fetch`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     post_appeal: {
         parameters: {
             query?: never;
@@ -10477,6 +11061,76 @@ export interface operations {
             };
         };
     };
+    list_my_project_invitations: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. Without it, the first page. */
+                cursor?: string;
+                /** @description How many entries a page holds at most, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the caller's open invitations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectInvitationPage"];
+                };
+            };
+            /** @description `invalid_cursor`, `invalid_limit`, or `malformed`: the query has another parameter, or one twice. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_project: {
         parameters: {
             query?: never;
@@ -10508,6 +11162,454 @@ export interface operations {
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: the project does not exist, or the caller is not a member. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_project_invitations: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. Without it, the first page. */
+                cursor?: string;
+                /** @description How many entries a page holds at most, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the project's open invitations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectInvitationPage"];
+                };
+            };
+            /** @description `invalid_cursor`, `invalid_limit`, or `malformed`: an id or another parameter is wrong. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: the caller is a contributor. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: the project does not exist, or the caller is not a member. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    invite_to_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectInviteInput"];
+            };
+        };
+        responses: {
+            /** @description The invitation that is already open. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectInvitation"];
+                };
+            };
+            /** @description The person is invited. */
+            201: {
+                headers: {
+                    /** @description The path of the invitation. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectInvitation"];
+                };
+            };
+            /** @description `malformed`: the id or the body does not parse, or the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: the caller is a contributor. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: the project does not exist, or the caller is not a member. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `already_a_member`, or `invitation_limit_reached`: the project has 100 open invitations. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_role`: the role is not `contributor` or `admin`. `cannot_invite_account`: this account cannot be invited. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_project_invitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+                /** @description The invitation, 32 lowercase hex digits. */
+                invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller has no such invitation to answer or withdraw any more. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: an id does not parse, or the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: the caller is a contributor. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    accept_project_invitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+                /** @description The invitation, 32 lowercase hex digits. */
+                invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller is a member. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAcceptView"];
+                };
+            };
+            /** @description `malformed`: an id does not parse, or the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invitation_not_found`: no open invitation with this id for the caller. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_project_members: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. Without it, the first page. */
+                cursor?: string;
+                /** @description How many entries a page holds at most, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the project's members. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectMemberPage"];
+                };
+            };
+            /** @description `invalid_cursor`, `invalid_limit`, or `malformed`: an id or another parameter is wrong. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
             401: {
                 headers: {
                     [name: string]: unknown;

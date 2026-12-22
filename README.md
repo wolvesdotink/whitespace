@@ -47,6 +47,7 @@ crates/       Rust library crates
     stories   Text stories: publishing, an account's live stories until each ends, the followed accounts with one, deleting
     moderation Reports of posts and comments, the cases moderators work on and their decisions
     notifications Each account's list of what was done to it or decided about it
+    messaging MLS key packages: publishing, handing one out per device, counting, deleting
 api/          OpenAPI documents of the hub and of ws-ops, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
@@ -334,7 +335,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `handle_lookup` | `GET /profiles/{handle}`, `GET /profiles/by-account/{account}` | 3000/60 | | 50 a second per address serves the users of a carrier address opening profiles, and slows one address that walks the handle space. It cannot stop probing spread across many addresses |
 | `profile_search` | `GET /profiles/search` | 600/60 | | A search runs three statements and a common word sorts every match, so it costs more than a single handle lookup. 10 a second per address is enough for a person searching and stops one address from sorting the table faster |
 | `profile_write` | `PUT` and `DELETE /profiles/me` | 6000/60 | 10/600 | A 409 tells whether a handle is taken or held, so writes are probes. 10 tries per account, then one a minute, is enough to pick a handle. Many accounts can still probe together |
-| `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /media/manifests/{manifest_id}`, `GET /costs/usage`, `GET /comments/{comment_id}`, `GET /comments/withheld/{comment_id}`, `GET /comments/mine`, `GET /comments/by-post/{post_id}/hidden`, `GET /moderation/statements`, `GET /moderation/reports`, `GET /posts/withheld/{post_id}`, `GET /notifications/mine`, `GET /organisations/{id}`, `GET /organisations`, `GET /organisations/{id}/invitations`, `GET /organisations/{id}/members`, `GET /organisations/invitations`, `GET /projects/{id}`, `GET /projects` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
+| `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /media/manifests/{manifest_id}`, `GET /costs/usage`, `GET /comments/{comment_id}`, `GET /comments/withheld/{comment_id}`, `GET /comments/mine`, `GET /comments/by-post/{post_id}/hidden`, `GET /moderation/statements`, `GET /moderation/reports`, `GET /posts/withheld/{post_id}`, `GET /notifications/mine`, `GET /organisations/{id}`, `GET /organisations`, `GET /organisations/{id}/invitations`, `GET /organisations/{id}/members`, `GET /organisations/invitations`, `GET /projects/{id}`, `GET /projects`, `GET /projects/{id}/members`, `GET /projects/{id}/invitations`, `GET /projects/invitations`, `GET /messaging/key-packages` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
 | `follow` | `PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}`, `PUT` and `DELETE /social/blocks/{account}` | 6000/60 | 60/600 | Follows and blocks change the graph and publish events inside the hub. 60, then one every 10 seconds, covers following friends after sign-up and stops follow spam from one account |
 | `like` | `PUT` and `DELETE /social/post-likes/{post_id}` | 6000/60 | 120/600 | A like writes two rows and sends no event. 120, then one every 5 seconds, covers liking while scrolling a feed, whose pages come at most one a second, and bounds the rows one account adds |
 | `post_write` | `PUT` and `DELETE /posts/{post_id}`, `PUT` and `DELETE /stories/{story_id}` | 6000/60 | 30/600 | Each publication verifies a signature and is signed by the hub media key. 30, then one every 20 seconds per account |
@@ -350,7 +351,9 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `report` | `POST /moderation/reports`, `POST /moderation/appeals`, `POST /moderation/complaints` | 6000/60 | 10/3600 | Each report, appeal or complaint is a row a moderator reads. A person reports a few posts a day at most; 10, then one every 6 minutes per account, leaves room for a bad day and stops one account from flooding the queue. A repeated report of the same post spends the budget too |
 | `organisation_write` | `POST /organisations` | 6000/60 | 10/600 | Creating an organisation inserts rows and locks the caller's standing. 10, then one a minute, is enough for anyone and bounds the rows one account adds. A class of its own so creating organisations does not stop the person from editing their profile |
 | `project_write` | `POST /projects` | 6000/60 | 10/600 | Creating a project inserts rows and locks the caller's standing, the same cost as creating an organisation. A class of its own so creating projects does not stop the person from creating organisations |
-| `invitation_write` | `POST /organisations/{id}/invitations`, `DELETE /organisations/{id}/invitations/{invitation_id}`, `POST /organisations/{id}/invitations/{invitation_id}/accept`, `PUT /organisations/{id}/members/{account}`, `DELETE /organisations/{id}/members/{account}`, `POST /organisations/{id}/leave` | 6000/60 | 60/600 | Inviting, accepting, declining or withdrawing invitations and changing, removing or leaving memberships insert or delete rows and lock the caller's standing. 60, then one every 10 seconds per account, is enough for an admin who invites a team at once. A class of its own so the team invite does not compete with the 10 of organisation creation |
+| `invitation_write` | `POST /organisations/{id}/invitations`, `DELETE /organisations/{id}/invitations/{invitation_id}`, `POST /organisations/{id}/invitations/{invitation_id}/accept`, `PUT /organisations/{id}/members/{account}`, `DELETE /organisations/{id}/members/{account}`, `POST /organisations/{id}/leave`, `POST /projects/{id}/invitations`, `DELETE /projects/{id}/invitations/{invitation_id}`, `POST /projects/{id}/invitations/{invitation_id}/accept` | 6000/60 | 60/600 | Inviting, accepting, declining or withdrawing invitations and changing, removing or leaving memberships insert or delete rows and lock the caller's standing. 60, then one every 10 seconds per account, is enough for an admin who invites a team at once. A class of its own so the team invite does not compete with the 10 of organisation creation |
+| `key_package_publish` | `POST /messaging/key-packages`, `DELETE /messaging/key-packages` | 6000/60 | 100/3600 | Publishing and deleting MLS key packages. Each publish verifies the key package's MLS signature and certificate. 100 requests an hour for all devices of an account together, where the protocol asks for 100 per device (messaging section 13.1) |
+| `key_package_fetch` | `GET /messaging/key-packages/{account}` | 6000/60 | 50/3600 | Fetching another account's key packages to start a conversation. Each fetch consumes one regular package per device. 50 per hour per account is the protocol's limit (messaging section 13.1) |
 
 Existing limits stay where they are: the export slots, the media module's `rate_limited` for concurrent uploads and unexpired grants, the hosted provider's own upload limits and its connection admission.
 
@@ -652,8 +655,27 @@ The projects module in `crates/modules/projects` keeps projects and their member
 | `POST /projects` | yes | The caller creates a project with a name and description, and becomes its owner. A retry with the same creation key returns the existing one |
 | `GET /projects/{id}` | yes | One project the caller is a member of |
 | `GET /projects` | yes | The projects the caller is a member of, newest membership first, in pages |
+| `GET /projects/{id}/members` | yes | The members (any member) |
+| `POST /projects/{id}/invitations` | yes | The owner or an admin invites a person as contributor or admin |
+| `GET /projects/{id}/invitations` | yes | The open invitations (admin or owner) |
+| `DELETE /projects/{id}/invitations/{invitation_id}` | yes | The invited person declines, or the owner or an admin withdraws |
+| `POST /projects/{id}/invitations/{invitation_id}/accept` | yes | The caller accepts an invitation and becomes a member |
+| `GET /projects/invitations` | yes | The caller's own open invitations |
 
-A member sees the projects it belongs to. For anyone else, and for an id that does not exist, the same 404, so the route tells nobody whether a project exists. No count of members anywhere. An account creates no project while it owns 25 or more. Roles are stored as integers: 0 = contributor, 1 = admin, 2 = owner. Only `owner` is written today. One owner per project, enforced by a partial unique index. When an account is deleted, its memberships go; today the owner is the only member, so the project goes with it. `crates/modules/projects/README.md` lists each decision and why.
+A member sees the projects it belongs to. For anyone else, and for an id that does not exist, the same 404, so the route tells nobody whether a project exists. No count of members anywhere. An account creates no project while it owns 25 or more. Roles are stored as integers: 0 = contributor, 1 = admin, 2 = owner. One owner per project, enforced by a partial unique index. When an account is deleted, its memberships and received invitations go, and `invited_by` is set to null on the invitations it sent. When the owner goes, the longest-serving admin becomes the owner; a project with no member left goes. The caller's invitation list leaves out invitations whose inviter blocks the caller or vice versa. `crates/modules/projects/README.md` lists each decision and why.
+
+## Messaging
+
+The messaging module in `crates/modules/messaging` keeps MLS key packages, in the Postgres schema `messaging`. A device fetches one to add another account's device to an encrypted conversation. The hub does not deliver messages yet.
+
+| Route | Signed | Does |
+|---|---|---|
+| `POST /messaging/key-packages` | yes | The calling device publishes a batch of key packages, which the hub checks |
+| `GET /messaging/key-packages/{account}` | yes | One key package per device of an account; a regular one is handed out once |
+| `GET /messaging/key-packages` | yes | How many key packages each of the caller's devices has left |
+| `DELETE /messaging/key-packages` | yes | The calling device deletes its key packages, all or by id |
+
+A fetch answers the same when either side blocks the other and when the account is deleted, does not exist or has no key packages. The hub does not store who fetched whose. `crates/modules/messaging/README.md` lists the limits, the codes and the decisions.
 
 ## Key directory
 
@@ -690,7 +712,7 @@ The tool never uses a network or a database, never replaces an existing path, an
 
 ## Storage provider
 
-The crate `crates/ws-storage` is the provider side of the storage protocol in `docs/protocol/storage.md`. It takes uploads under grants the hub signed, keeps each object as long as its leases and the upload hold say, serves the bytes by content id, and deletes them afterwards. It keeps its state in the Postgres schema `storage` and the bytes in a directory. The hosted provider is served by `ws-storage-http` in `ws-api`. The self-hostable `ws-node` binary is future work.
+The crate `crates/ws-storage` is the provider side of the storage protocol in `docs/protocol/storage.md`. It takes uploads under grants the hub signed, keeps each object as long as its leases and the upload hold say, serves the bytes by content id, and deletes them afterwards. It keeps its state in the Postgres schema `storage` and the bytes in a directory. `ws-storage-http` serves it, in `ws-api` for the hosted provider and in the self-hostable `ws-node`.
 
 Per-account holds and admission keep these invariants:
 

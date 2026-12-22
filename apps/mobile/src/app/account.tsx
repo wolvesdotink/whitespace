@@ -31,7 +31,13 @@ export default function AccountScreen() {
     });
     if (actions.getState().status === "signed_in") draft.signOutFailed();
   };
-  return <SignedInDevice state={state} signOut={(withdraw) => void signOut(withdraw)} />;
+  return (
+    <SignedInDevice
+      key={state.record}
+      state={state}
+      signOut={(withdraw) => void signOut(withdraw)}
+    />
+  );
 }
 
 function SignedInDevice({

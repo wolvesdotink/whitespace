@@ -598,7 +598,7 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
             ws_ffi::VerifiedStoryContent::Text { text } => {
                 assert_eq!(text.as_str(), fields["content"]["text"], "{name}");
             }
-            ws_ffi::VerifiedStoryContent::Image {
+            ws_ffi::VerifiedStoryContent::Image(ws_ffi::StoryImage {
                 manifest_id_text,
                 image_original,
                 aspect_ratio,
@@ -606,7 +606,7 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
                 image_size,
                 image_media_type,
                 image_locations,
-            } => {
+            }) => {
                 assert_eq!(
                     image_original.as_str(),
                     fields["content"]["original"],
@@ -677,4 +677,26 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
         let result = verify(text, answered, at, requested);
         assert_eq!(result.err().map(|e| e.code()), refused, "{label}");
     }
+}
+
+/// The creator can sign a manifest that expires before the story's day is
+/// over. `expires_at`, less the skew, is then the first second the story
+/// no longer verifies.
+#[test]
+fn an_image_story_ends_with_a_manifest_that_expires_sooner() {
+    let f = Fixture::build();
+    let verify = |at: u64| {
+        ready(&f).verify_story(
+            &f.short_story.record,
+            &f.short_story.story,
+            Some(f.short_story.manifest.clone()),
+            vec![f.short_story.standing.clone()],
+            f.account.as_bytes(),
+            at,
+        )
+    };
+    let stops = verify(NOW).unwrap().expires_at - 300;
+    assert_eq!(stops, NOW + 900);
+    assert!(verify(stops - 1).is_ok());
+    assert_eq!(code(verify(stops)), ErrorCode::Expired);
 }

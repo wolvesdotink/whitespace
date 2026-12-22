@@ -195,6 +195,18 @@ async fn fill(setup: &Setup) -> Filled {
         &setup.call(&gone, "DELETE", &path).await,
         StatusCode::NO_CONTENT,
     );
+    // A key package of its device. The row stands in for a real one, which
+    // only an MLS client can make.
+    sqlx::query(
+        "INSERT INTO messaging.key_packages \
+         (id, account, device_key_id, key_package, published_at, expires_at) \
+         VALUES (substr($2, 1, 16), $1, $2, '', 0, 1)",
+    )
+    .bind(&gone.account.as_bytes()[..])
+    .bind(&KeyId::of(gone.key.verifying_key()).as_bytes()[..])
+    .execute(setup.state.pool())
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
     // The directory signs and stores answers about the account: its root
     // key statement and the key standing of each of its device keys.
     for what in ["root-key", "key-standings"] {

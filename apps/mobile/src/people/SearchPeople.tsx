@@ -1,49 +1,59 @@
+import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
-import { type ReactElement, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  memo,
+  type ReactElement,
+  type Ref,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
-import { type FocusTarget, refocus } from "../components/focus";
+import type { FocusTarget } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { BylineView } from "../page/Timeline";
+import { useShowMore } from "../page/useShowMore";
 import type { AccountApi, PublicProfile } from "../session/controller";
-import { messageOf, type Problem } from "../session/problems";
-import { storesFor } from "../state/accountStores";
+import { messageOf } from "../session/problems";
+import { storesFor, useSnapshot } from "../state/accountStores";
+import { PagedList } from "../state/pagedList";
 import { bylineOf } from "./PeopleList";
 import { pageHref } from "./routes";
 
-type Sort = "newest" | "handle";
+/** The orders a person can choose, each with its button's label. */
+const SORTS = [
+  ["newest", "search.sortNewest"],
+  ["handle", "search.sortHandle"],
+] as const;
+type Sort = (typeof SORTS)[number][0];
 
-type SearchResult = {
-  readonly profiles: readonly PublicProfile[];
-  readonly nextCursor: string | null;
+type Found = { readonly id: string; readonly profile: PublicProfile };
+
+type Search = {
+  readonly query: string;
+  readonly list: PagedList<Found>;
+  /**
+   * It runs the shown query in another order. The buttons for the order
+   * then stay on screen while it reads, or focus on the pressed one would
+   * fall to the page.
+   */
+  readonly resorted: boolean;
 };
 
-type ListState =
-  | { readonly kind: "idle" }
-  | { readonly kind: "searching" }
-  | {
-      readonly kind: "done";
-      readonly result: SearchResult;
-      readonly moreLoading: boolean;
-      readonly moreProblem: Problem | null;
-      /**
-       * The row focus goes to after "Show more": the first new one, or the
-       * last one when the page brought none. A new object each time.
-       */
-      readonly landing: { readonly account: string } | null;
-    }
-  | { readonly kind: "empty" }
-  | { readonly kind: "error"; readonly problem: Problem };
+/** What the screen reads while there is no search: a list nothing loads. */
+const NO_RESULTS = new PagedList<Found>(() => Promise.reject(new Error("no search runs")));
 
 /**
  * Searches for people by name or handle. The search runs when the person
  * presses Enter or the button, never per keystroke. The request is
- * unsigned: the hub does not learn who searched.
+ * unsigned: the hub does not learn who searched. A search that another one
+ * replaces is aborted, and nothing shows its list any more.
  *
- * When embedded in the Explore tab, `onActive` tells the parent whether
- * search results are showing, and `idle` renders under the form when the
- * search is at rest.
+ * `onActive` tells the parent whether a search shows, and `idle` renders
+ * under the form while none does.
  */
 export function SearchPeople({
   api,
@@ -51,175 +61,65 @@ export function SearchPeople({
   idle,
 }: {
   api: AccountApi;
-  onActive?: (active: boolean) => void;
-  idle?: ReactElement;
+  onActive: (active: boolean) => void;
+  idle: ReactElement;
 }) {
   const intl = useIntl();
   const theme = useTheme();
-  const linkTo = useLinkTo();
   const { announcer } = storesFor(api);
 
   const [value, setValue] = useState("");
-  const [fieldError, setFieldError] = useState<string | undefined>();
+  const [fieldError, setFieldError] = useState<MessageId | null>(null);
   const [sort, setSort] = useState<Sort>("newest");
-  const [list, setList] = useState<ListState>({ kind: "idle" });
-  const [activeQuery, setActiveQuery] = useState("");
-  const focusRef = useRef<FocusTarget>(null);
-  const abortRef = useRef<AbortController | null>(null);
-  const genRef = useRef(0);
+  const [search, setSearch] = useState<Search | null>(null);
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => () => running.current?.abort(), []);
 
-  const active = list.kind !== "idle";
-  const activeRef = useRef(active);
-  useLayoutEffect(() => {
-    if (activeRef.current !== active) {
-      activeRef.current = active;
-      onActive?.(active);
-    }
-  }, [active, onActive]);
+  const list = search?.list ?? NO_RESULTS;
+  const { first, items, more } = useSnapshot(list);
+  const { showMore, rowRef } = useShowMore(list);
+  const problem = first.kind === "error" ? first.problem : null;
+  // What the hub refuses about the query shows at the field, as the app's own check does.
+  const refused = problem?.kind === "query_too_short" || problem?.kind === "search_malformed";
+  const error = refused ? messageOf(problem).id : fieldError;
 
-  // "Show more" left the screen while its page was read, so focus fell to
-  // the page's start: it goes to the row the page names. Focus that the
-  // person moved elsewhere meanwhile stays where they put it.
-  const landing = list.kind === "done" ? list.landing : null;
-  useEffect(() => {
-    if (landing !== null) refocus(focusRef.current);
-  }, [landing]);
+  const active = search !== null && !refused;
+  useLayoutEffect(() => onActive(active), [active, onActive]);
 
-  /** Ends the request in flight: an aborted read is no problem to show, and its answer is dropped. */
-  const cancel = () => {
-    abortRef.current?.abort();
-    genRef.current += 1;
-  };
-  useEffect(
-    () => () => {
-      abortRef.current?.abort();
-      genRef.current += 1;
-    },
-    [],
-  );
-
-  const runSearch = async (query: string, sortOrder: Sort, cursor: string | null) => {
-    cancel();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    const gen = genRef.current;
-    if (cursor === null) {
-      setList({ kind: "searching" });
-      setActiveQuery(query);
-    } else {
-      setList((prev) =>
-        prev.kind === "done" ? { ...prev, moreLoading: true, moreProblem: null } : prev,
-      );
-    }
-    const answer = await api.searchProfiles(query, sortOrder, cursor, controller.signal);
-    if (genRef.current !== gen) return;
-    if (!answer.ok) {
-      const { problem } = answer;
-      if (
-        cursor === null &&
-        (problem.kind === "query_too_short" || problem.kind === "search_malformed")
-      ) {
-        setFieldError(intl.formatMessage(messageOf(problem)));
-        setList({ kind: "idle" });
-        return;
-      }
-      if (cursor !== null) {
-        setList((prev) =>
-          prev.kind === "done" ? { ...prev, moreLoading: false, moreProblem: problem } : prev,
-        );
-        return;
-      }
-      setList({ kind: "error", problem });
-      return;
-    }
-    const page = answer.value;
-    if (cursor === null) {
-      if (page.profiles.length === 0) {
-        setList({ kind: "empty" });
-        announcer.say("search.emptyAnnounce");
-      } else {
-        setList({
-          kind: "done",
-          result: page,
-          moreLoading: false,
-          moreProblem: null,
-          landing: null,
-        });
-        announcer.say("search.resultsAnnounce");
-      }
-    } else {
-      setList((prev) => {
-        if (prev.kind !== "done") return prev;
-        const existing = new Set(prev.result.profiles.map((p) => p.account));
-        const fresh = page.profiles.filter((p) => !existing.has(p.account));
-        const merged: SearchResult = {
-          profiles: [...prev.result.profiles, ...fresh],
-          nextCursor: page.nextCursor,
-        };
-        const account = (fresh[0] ?? prev.result.profiles.at(-1))?.account;
-        return {
-          kind: "done",
-          result: merged,
-          moreLoading: false,
-          moreProblem: null,
-          landing: account === undefined ? null : { account },
-        };
-      });
-    }
+  const stop = () => {
+    running.current?.abort();
+    setSearch(null);
   };
 
-  const prepareQuery = (raw: string): string | null => {
-    const stripped = raw.trim().replace(/^@/, "").trim();
-    const normalized = stripped.normalize("NFC");
-    const codePoints = [...normalized].length;
-    if (codePoints < 2) {
-      setFieldError(intl.formatMessage({ id: "search.error.tooShort" }));
-      return null;
-    }
-    if (codePoints > 100) {
-      setFieldError(intl.formatMessage({ id: "search.error.malformed" }));
-      return null;
-    }
-    return normalized;
+  const run = (query: string, order: Sort, resorted: boolean) => {
+    running.current?.abort();
+    const abort = new AbortController();
+    running.current = abort;
+    const found = new PagedList<Found>(async (cursor) => {
+      const answer = await api.searchProfiles(query, order, cursor, abort.signal);
+      if (!answer.ok) return answer;
+      const { profiles, nextCursor } = answer.value;
+      const people = profiles.map((profile) => ({ id: profile.account, profile }));
+      return { ok: true, value: { items: people, nextCursor } };
+    });
+    setSearch({ query, list: found, resorted });
+    void found.load().then(() => {
+      const answer = found.getSnapshot();
+      if (abort.signal.aborted || answer.first.kind !== "ready") return;
+      announcer.say(answer.items.length === 0 ? "search.emptyAnnounce" : "search.resultsAnnounce");
+    });
   };
 
   const submit = () => {
-    setFieldError(undefined);
-    const query = prepareQuery(value);
-    if (query === null) {
-      // Nothing is sent, and what was being read stops with it.
-      cancel();
-      setList((prev) =>
-        prev.kind === "searching"
-          ? { kind: "idle" }
-          : prev.kind === "done"
-            ? { ...prev, moreLoading: false }
-            : prev,
-      );
-      return;
-    }
-    void runSearch(query, sort, null);
+    const query = value.trim().replace(/^@/, "").trim().normalize("NFC");
+    const length = [...query].length;
+    const wrong =
+      length < 2 ? "search.error.tooShort" : length > 100 ? "search.error.malformed" : null;
+    setFieldError(wrong);
+    if (wrong === null) run(query, sort, false);
+    // Nothing is sent, and a search that was being read stops with it.
+    else if (first.kind === "loading") stop();
   };
-
-  const switchSort = (next: Sort) => {
-    if (next === sort) return;
-    setSort(next);
-    if (activeQuery !== "") {
-      void runSearch(activeQuery, next, null);
-    }
-  };
-
-  const loadMore = () => {
-    if (list.kind !== "done" || list.result.nextCursor === null || list.moreLoading) return;
-    void runSearch(activeQuery, sort, list.result.nextCursor);
-  };
-
-  const retrySearch = () => {
-    if (activeQuery !== "") void runSearch(activeQuery, sort, null);
-  };
-
-  const profiles = list.kind === "done" ? list.result.profiles : [];
-  const hasResults = profiles.length > 0;
 
   return (
     <View style={{ gap: theme.space.lg }}>
@@ -234,121 +134,97 @@ export function SearchPeople({
           value={value}
           onChangeText={(text) => {
             setValue(text);
-            setFieldError(undefined);
-            if (text.trim() === "") {
-              cancel();
-              setList({ kind: "idle" });
-              setActiveQuery("");
-            }
+            setFieldError(null);
+            if (refused || text.trim() === "") stop();
           }}
           autoCapitalize="none"
           autoCorrect={false}
           spellCheck={false}
           returnKeyType="search"
           onSubmitEditing={submit}
-          {...(fieldError !== undefined && { error: fieldError })}
+          {...(error !== null && { error: intl.formatMessage({ id: error }) })}
         />
         <PillButton
           variant="primary"
           label={intl.formatMessage({ id: "search.go" })}
           onPress={submit}
-          disabled={list.kind === "searching"}
+          disabled={first.kind === "loading"}
         />
         <Text variant="caption" tone="muted">
           {intl.formatMessage({ id: "search.privacy" })}
         </Text>
       </Panel>
 
-      {list.kind === "searching" && (
+      {active && (items.length > 0 || search.resorted) && (
+        <View
+          style={{
+            flexDirection: "row",
+            gap: theme.space.sm,
+            flexWrap: "wrap",
+            alignItems: "center",
+          }}
+        >
+          {SORTS.map(([order, label]) => (
+            <PillButton
+              key={order}
+              variant={sort === order ? "primary" : "outline"}
+              active={sort === order}
+              label={intl.formatMessage({ id: label })}
+              onPress={() => {
+                if (order === sort) return;
+                setSort(order);
+                run(search.query, order, true);
+              }}
+            />
+          ))}
+        </View>
+      )}
+
+      {first.kind === "loading" && (
         <Text tone="muted" aria-live="polite" testID="search-loading">
           {intl.formatMessage({ id: "search.loading" })}
         </Text>
       )}
 
-      {list.kind === "error" && (
+      {active && problem !== null && (
         <ProblemNotice
-          problem={list.problem}
+          problem={problem}
           action={{
             label: intl.formatMessage({ id: "common.tryAgain" }),
-            onPress: retrySearch,
+            onPress: () => run(search.query, sort, search.resorted),
           }}
           testID="search-error"
         />
       )}
 
-      {list.kind === "empty" && (
+      {first.kind === "ready" && items.length === 0 && (
         <Panel gap="sm" testID="search-empty">
           <Text>{intl.formatMessage({ id: "search.empty" })}</Text>
         </Panel>
       )}
 
-      {hasResults && (
+      {items.length > 0 && (
         <View style={{ gap: theme.space.md }} testID="search-results">
-          <View
-            style={{
-              flexDirection: "row",
-              gap: theme.space.sm,
-              flexWrap: "wrap",
-              alignItems: "center",
-            }}
-          >
-            <PillButton
-              variant={sort === "newest" ? "primary" : "outline"}
-              active={sort === "newest"}
-              label={intl.formatMessage({ id: "search.sortNewest" })}
-              onPress={() => switchSort("newest")}
-            />
-            <PillButton
-              variant={sort === "handle" ? "primary" : "outline"}
-              active={sort === "handle"}
-              label={intl.formatMessage({ id: "search.sortHandle" })}
-              onPress={() => switchSort("handle")}
-            />
-          </View>
-
-          {profiles.map((profile) => (
-            <View
-              key={profile.account}
-              ref={profile.account === landing?.account ? focusRef : undefined}
-              tabIndex={-1}
-            >
-              <Panel gap="sm">
-                <BylineView
-                  byline={bylineOf({ kind: "profile", profile }, intl, (handle) =>
-                    linkTo(pageHref(handle, profile.account)),
-                  )}
-                />
-              </Panel>
-            </View>
+          {items.map(({ id, profile }) => (
+            <ResultRow key={id} ref={rowRef(id)} profile={profile} />
           ))}
-
-          {list.kind === "done" && list.moreLoading && (
+          {more.kind === "loading" && (
             <Text tone="muted">{intl.formatMessage({ id: "search.loadingMore" })}</Text>
           )}
-
-          {list.kind === "done" && list.moreProblem !== null && (
+          {more.kind === "error" && (
             <ProblemNotice
-              problem={list.moreProblem}
-              action={{
-                label: intl.formatMessage({ id: "common.tryAgain" }),
-                onPress: loadMore,
-              }}
+              problem={more.problem}
+              action={{ label: intl.formatMessage({ id: "common.tryAgain" }), onPress: showMore }}
             />
           )}
-
-          {list.kind === "done" &&
-            !list.moreLoading &&
-            list.moreProblem === null &&
-            (list.result.nextCursor !== null ? (
-              <PillButton
-                label={intl.formatMessage({ id: "search.showMore" })}
-                onPress={loadMore}
-              />
-            ) : (
-              <Text tone="muted" testID="search-end">
-                {intl.formatMessage({ id: "search.end" })}
-              </Text>
-            ))}
+          {more.kind === "idle" && (
+            <PillButton label={intl.formatMessage({ id: "search.showMore" })} onPress={showMore} />
+          )}
+          {more.kind === "end" && (
+            <Text tone="muted" testID="search-end">
+              {intl.formatMessage({ id: "search.end" })}
+            </Text>
+          )}
         </View>
       )}
 
@@ -356,3 +232,25 @@ export function SearchPeople({
     </View>
   );
 }
+
+/** One result. It renders again only when its own props change, not with every key typed above it. */
+const ResultRow = memo(function ResultRow({
+  profile,
+  ref,
+}: {
+  profile: PublicProfile;
+  ref: Ref<FocusTarget> | undefined;
+}) {
+  const intl = useIntl();
+  const linkTo = useLinkTo();
+  const byline = bylineOf({ kind: "profile", profile }, intl, (handle) =>
+    linkTo(pageHref(handle, profile.account)),
+  );
+  return (
+    <View ref={ref} tabIndex={-1}>
+      <Panel gap="sm">
+        <BylineView byline={byline} />
+      </Panel>
+    </View>
+  );
+});

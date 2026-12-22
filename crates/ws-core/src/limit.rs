@@ -152,6 +152,10 @@ classes! {
     ProjectWrite = "project_write",
     /// Inviting, accepting, declining and withdrawing invitations.
     InvitationWrite = "invitation_write",
+    /// Publishing and deleting MLS key packages.
+    KeyPackagePublish = "key_package_publish",
+    /// Fetching another account's MLS key packages.
+    KeyPackageFetch = "key_package_fetch",
 }
 
 impl LimitClass {
@@ -187,7 +191,9 @@ impl LimitClass {
             | LimitClass::Report
             | LimitClass::OrganisationWrite
             | LimitClass::ProjectWrite
-            | LimitClass::InvitationWrite => true,
+            | LimitClass::InvitationWrite
+            | LimitClass::KeyPackagePublish
+            | LimitClass::KeyPackageFetch => true,
             LimitClass::Health
             | LimitClass::Other
             | LimitClass::Preflight

@@ -674,6 +674,12 @@ export const projectProblemCodes = [
   "project_limit_reached",
   "not_found",
   "account_deleted",
+  "forbidden",
+  "cannot_invite_account",
+  "already_a_member",
+  "invitation_limit_reached",
+  "invitation_not_found",
+  "invalid_role",
 ] as const;
 
 /** A `code` of the projects module, for `/projects/...`. */
@@ -707,6 +713,19 @@ export const organisationProblemCodes = [
 
 /** A `code` of the organisations module, for `/organisations/...`. */
 export type OrganisationProblemCode = (typeof organisationProblemCodes)[number];
+
+/** Codes the messaging module returns. */
+export const messagingProblemCodes = [
+  "malformed",
+  "account_deleted",
+  "invalid_key_package",
+  "batch_too_large",
+  "device_package_limit_reached",
+  "too_many_devices",
+] as const;
+
+/** A `code` of the messaging module, for `/messaging/...`. */
+export type MessagingProblemCode = (typeof messagingProblemCodes)[number];
 
 /**
  * The code of `problem` if it is one of `codes`, otherwise null: a code
