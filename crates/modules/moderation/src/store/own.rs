@@ -8,7 +8,7 @@ use ws_protocol::AccountId;
 
 use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
 use super::decisions::{Decided, decided};
-use super::{Content, PAGE, Received, content, id16, received};
+use super::{Content, PAGE, Person, Received, content, id16, received};
 use crate::error::Failure;
 use crate::{Complaint, Ground, Outcome, Party, StartedBy, hex};
 
@@ -65,7 +65,7 @@ pub(crate) async fn statements(
     .await?;
     let case_ids = case_ids(&rows)?;
     let reversed = reversals(pool, &case_ids).await?;
-    let lodged = lodged(pool, Party::Author, author, &case_ids).await?;
+    let lodged = lodged(pool, Party::Author, Some(author), &case_ids).await?;
     rows.iter()
         .zip(&case_ids)
         .map(|(row, case_id)| {
@@ -160,9 +160,10 @@ pub(crate) struct OwnReport {
 /// writes nothing.
 pub(crate) async fn own_reports(
     pool: &PgPool,
-    reporter: &AccountId,
+    reporter: &Person,
     after: Option<TimePosition>,
 ) -> Result<Vec<OwnReport>, Failure> {
+    let (account, digest) = reporter.columns();
     let (received_at, report_id) = after.unzip();
     let rows = sqlx::query(
         "SELECT r.report_id, r.received_at, r.case_id,
@@ -170,21 +171,22 @@ pub(crate) async fn own_reports(
                 d.outcome, d.ground, d.automated, d.decided_at
          FROM moderation.reports r JOIN moderation.cases c USING (case_id)
               LEFT JOIN moderation.decisions d USING (case_id)
-         WHERE r.reporter = $1
+         WHERE (r.reporter = $1 OR r.code_digest = $5)
            AND ($2::bigint IS NULL OR (r.received_at, r.report_id) < ($2, $3))
          ORDER BY r.received_at DESC, r.report_id DESC
          LIMIT $4",
     )
-    .bind(&reporter.as_bytes()[..])
+    .bind(account)
     .bind(received_at)
     .bind(report_id.as_ref().map(|id| &id[..]))
     .bind(PAGE)
+    .bind(digest)
     .fetch_all(pool)
     .await?;
     let case_ids = case_ids(&rows)?;
     let reversed = reversals(pool, &case_ids).await?;
     let replaced = replacements(pool, &case_ids).await?;
-    let lodged = lodged(pool, Party::Reporter, reporter, &case_ids).await?;
+    let lodged = lodged(pool, Party::Reporter, reporter.account(), &case_ids).await?;
     rows.iter()
         .zip(&case_ids)
         .map(|(row, case_id)| {
@@ -194,7 +196,10 @@ pub(crate) async fn own_reports(
                     verdict: Verdict::parse(outcome, row.try_get("ground")?)?,
                     automated: row.try_get("automated")?,
                     decided_at: row.try_get("decided_at")?,
-                    complaint: complaint(lodged.get(case_id).cloned()),
+                    complaint: match reporter {
+                        Person::Account(_) => complaint(lodged.get(case_id).cloned()),
+                        Person::Code(_) => Complaint::ByContact,
+                    },
                     reversed_at: reversed.get(case_id).copied(),
                     replaced_by: replaced.get(case_id).copied(),
                 }),
@@ -267,7 +272,7 @@ pub(crate) fn complaint(lodged: Option<(Lodged, Option<ComplaintDecided>)>) -> C
 async fn lodged(
     pool: &PgPool,
     party: Party,
-    complainant: &AccountId,
+    complainant: Option<&AccountId>,
     case_ids: &[Vec<u8>],
 ) -> Result<HashMap<Vec<u8>, (Lodged, Option<ComplaintDecided>)>, Failure> {
     let rows = sqlx::query(
@@ -277,7 +282,7 @@ async fn lodged(
          WHERE party = $1 AND complainant = $2 AND case_id = ANY($3)",
     )
     .bind(party.as_str())
-    .bind(&complainant.as_bytes()[..])
+    .bind(complainant.map(|account| &account.as_bytes()[..]))
     .bind(case_ids)
     .fetch_all(pool)
     .await?;

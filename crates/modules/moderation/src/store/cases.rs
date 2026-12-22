@@ -103,7 +103,7 @@ pub(crate) struct CaseComplaint {
     pub(crate) decided: Option<ComplaintDecided>,
 }
 
-/// A report of a case, without the reporter's account.
+/// A report of a case, without the reporter's account or code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CaseReport {
     pub(crate) report_id: [u8; 16],
@@ -112,6 +112,8 @@ pub(crate) struct CaseReport {
     pub(crate) ground: Ground,
     pub(crate) explanation: String,
     pub(crate) contact: Option<(String, String)>,
+    /// Whether its reporter had no account.
+    pub(crate) without_account: bool,
 }
 
 /// The report a row of `moderation.reports` holds.
@@ -126,6 +128,7 @@ pub(super) fn case_report(row: &PgRow) -> Result<CaseReport, Failure> {
             .ok_or(Failure::Internal("a stored ground is unknown"))?,
         explanation: row.try_get("explanation")?,
         contact: name.zip(row.try_get("email")?),
+        without_account: row.try_get("without_account")?,
     })
 }
 
@@ -151,7 +154,8 @@ pub(crate) async fn read_case(
         return Ok(None);
     };
     let reports = sqlx::query(
-        "SELECT report_id, received_at, category, ground, explanation, name, email
+        "SELECT report_id, received_at, category, ground, explanation, name, email,
+                code_digest IS NOT NULL AS without_account
          FROM moderation.reports WHERE case_id = $1 ORDER BY seq",
     )
     .bind(&case_id[..])

@@ -142,6 +142,7 @@ pub(super) async fn get_case(
                 ground: report.ground,
                 explanation: report.explanation,
                 contact: report.contact.map(|(name, email)| Contact { name, email }),
+                without_account: report.without_account,
             })
             .collect(),
         decision: case.decision.map(decision_view),
