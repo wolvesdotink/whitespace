@@ -2,6 +2,11 @@
 //! from `sqlx::test`, a stand-in verifier of signed requests, and
 //! requests to the routes.
 
+#![allow(
+    dead_code,
+    reason = "shared test helpers used by different test targets"
+)]
+
 use std::sync::Arc;
 
 use axum::Router;
@@ -11,7 +16,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use ws_core::{
-    AppState, Caller, ModuleRegistry, Problem, RequestVerifier, UnverifiedRequest, VerifyFuture,
+    AppState, BlockCheck, Caller, LookupFuture, ModuleRegistry, Problem, RequestVerifier,
+    UnverifiedRequest, VerifyFuture,
 };
 use ws_projects::Projects;
 use ws_protocol::{AccountId, KeyId};
@@ -220,6 +226,55 @@ impl ws_core::AccountStanding for TestStanding {
     }
 }
 
+/// A stand-in for the social module's blocks, in the test schema
+/// `test_social`.
+pub struct TestBlockCheck;
+
+impl TestBlockCheck {
+    pub async fn install(pool: &PgPool) {
+        for sql in [
+            "CREATE SCHEMA test_social",
+            "CREATE TABLE test_social.blocks (blocker bytea, blocked bytea)",
+        ] {
+            sqlx::query(sql).execute(pool).await.unwrap();
+        }
+    }
+
+    pub async fn block(pool: &PgPool, blocker: AccountId, blocked: AccountId) {
+        sqlx::query("INSERT INTO test_social.blocks (blocker, blocked) VALUES ($1, $2)")
+            .bind(&blocker.as_bytes()[..])
+            .bind(&blocked.as_bytes()[..])
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+}
+
+impl BlockCheck for TestBlockCheck {
+    fn blocked_among<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        account: &'a AccountId,
+        others: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async move {
+            let others: Vec<&[u8]> = others.iter().map(|a| &a.as_bytes()[..]).collect();
+            let rows: Vec<[u8; 16]> = sqlx::query_scalar(
+                "SELECT blocked FROM test_social.blocks
+                 WHERE blocker = $1 AND blocked = ANY($2)
+                 UNION
+                 SELECT blocker FROM test_social.blocks
+                 WHERE blocked = $1 AND blocker = ANY($2)",
+            )
+            .bind(&account.as_bytes()[..])
+            .bind(&others)
+            .fetch_all(conn)
+            .await?;
+            Ok(rows.into_iter().map(AccountId::from_bytes).collect())
+        })
+    }
+}
+
 /// The projects module on a test database.
 #[derive(Clone)]
 pub struct Site {
@@ -239,9 +294,11 @@ impl Site {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         TestStanding::install(&pool).await;
+        TestBlockCheck::install(&pool).await;
         let state = AppState::new(pool.clone())
             .with_request_verifier(TestVerifier)
             .with_account_standing(TestStanding)
+            .with_block_check(TestBlockCheck)
             .with_account_exports(registry.account_exports());
         let (router, _openapi) = registry.router().split_for_parts();
         Self {
@@ -431,7 +488,7 @@ impl Site {
             .unwrap_or_else(|err| panic!("{err}"))
     }
 
-    /// Inserts a member row directly (no route adds members yet).
+    /// Inserts a member row directly.
     pub async fn insert_member(&self, project_id: &[u8; 16], account: AccountId, role: i16) {
         sqlx::query(
             "INSERT INTO projects.members (project, member_kind, member, role) VALUES ($1, 0, $2, $3)",
@@ -442,5 +499,73 @@ impl Site {
         .execute(&self.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// An active account.
+    pub async fn person(&self, seed: u8) -> AccountId {
+        TestStanding::add(&self.pool, account(seed)).await;
+        account(seed)
+    }
+
+    /// The id of a new project of a new account `owner`.
+    pub async fn project_of(&self, owner: u8) -> String {
+        let owner = self.person(owner).await;
+        let reply = self.create(owner, "Alpha", "", &hex(&[1; 16])).await;
+        reply.assert_status(StatusCode::CREATED);
+        reply.body["id"].as_str().unwrap().to_owned()
+    }
+
+    /// A request without a body to `/projects{path}` as `caller`.
+    pub async fn ask(&self, method: &str, caller: AccountId, path: &str) -> Reply {
+        let path = format!("/projects{path}");
+        self.call(method, &path, Some(caller), Body::empty()).await
+    }
+
+    /// `POST /projects/{id}/invitations` as `caller`.
+    pub async fn invite(
+        &self,
+        caller: AccountId,
+        project: &str,
+        target: AccountId,
+        role: &str,
+    ) -> Reply {
+        let body = json!({"account": hex(target.as_bytes()), "role": role}).to_string();
+        let path = format!("/projects/{project}/invitations");
+        self.call("POST", &path, Some(caller), Body::from(body))
+            .await
+    }
+
+    /// The path of a new open invitation, below `/projects`.
+    pub async fn invited(
+        &self,
+        caller: AccountId,
+        project: &str,
+        target: AccountId,
+        role: &str,
+    ) -> String {
+        let reply = self.invite(caller, project, target, role).await;
+        reply.assert_status(StatusCode::CREATED);
+        let id = reply.body["id"].as_str().unwrap();
+        format!("/{project}/invitations/{id}")
+    }
+
+    /// Waits until `count` requests wait for a lock.
+    pub async fn until_waiting(&self, count: i64) {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(DISTINCT l.pid) FROM pg_locks l
+                 JOIN pg_stat_activity a ON a.pid = l.pid
+                 WHERE a.datname = current_database() AND NOT l.granted",
+            )
+            .fetch_one(&self.pool)
+            .await
+            .unwrap();
+            if waiting >= count {
+                return;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "nobody waits");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
     }
 }

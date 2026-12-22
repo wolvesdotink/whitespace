@@ -10,21 +10,13 @@ import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { listMore, listStatus } from "../page/lists";
 import { BylineView, Timeline, type TimelineByline } from "../page/Timeline";
-import type { AccountApi, Outcome } from "../session/controller";
+import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
-import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
-import { type Page, PagedList } from "../state/pagedList";
-import { bylineOf } from "./PeopleList";
+import { storesFor, useSnapshot } from "../state/accountStores";
+import { PagedList } from "../state/pagedList";
+import { bylineOf, PEOPLE_LABELS, type Person, withBylines } from "./PeopleList";
 import { pageHref } from "./routes";
 import { useLeave } from "./useLeave";
-
-type Person = { readonly id: string; readonly byline: Byline };
-
-const LABELS = {
-  loading: "people.loading",
-  loadingMore: "people.loadingMore",
-  loadMore: "people.loadMore",
-} as const;
 
 type UnblockState =
   | { readonly kind: "idle" }
@@ -47,8 +39,7 @@ export function BlockedList({ api }: { api: AccountApi }) {
     () =>
       new PagedList<Person>(async (cursor) => {
         const answer = await api.readBlocks(cursor);
-        if (!answer.ok) return answer;
-        return withBylines(api, answer.value);
+        return answer.ok ? withBylines(api, answer.value) : answer;
       }),
   );
   const snapshot = useSnapshot(list);
@@ -113,8 +104,8 @@ export function BlockedList({ api }: { api: AccountApi }) {
           title: intl.formatMessage({ id: "block.emptyTitle" }),
           body: intl.formatMessage({ id: "block.emptyBody" }),
         }}
-        status={listStatus(snapshot, list, intl, LABELS)}
-        more={listMore(snapshot, list, intl, LABELS)}
+        status={listStatus(snapshot, list, intl, PEOPLE_LABELS)}
+        more={listMore(snapshot, list, intl, PEOPLE_LABELS)}
         refresh={{ refreshing: snapshot.refreshing, onRefresh: () => void list.refresh() }}
       />
       <BottomBar>
@@ -122,17 +113,6 @@ export function BlockedList({ api }: { api: AccountApi }) {
       </BottomBar>
     </View>
   );
-}
-
-async function withBylines(
-  api: AccountApi,
-  page: { readonly accounts: readonly string[]; readonly nextCursor: string | null },
-): Promise<Outcome<Page<Person>>> {
-  const bylines = await bylinesOf(api, page.accounts);
-  const people = page.accounts.map(
-    (account): Person => ({ id: account, byline: bylines.get(account) ?? { kind: "unknown" } }),
-  );
-  return { ok: true, value: { items: people, nextCursor: page.nextCursor } };
 }
 
 function BlockedRow({
