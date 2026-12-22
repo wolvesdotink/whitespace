@@ -280,7 +280,7 @@
   "decide.delist_facts": "This cannot be undone. It also takes the same pictures out of every other post and story that shows them, of any account.",
   "decide.delist_unseen": "{kind, select, story {You have not seen the picture of this story here.} other {{count, plural, one {You have not seen # image of this post here.} other {You have not seen # images of this post here.}}}}",
   "decide.suspend": "Also suspend the author's account for a time",
-  "decide.suspend_facts": "Until the end, the person cannot post, comment, like, follow, upload, start a conversation or change their profile. They can still read, report, write in the conversations they are in, export their data and delete the account. What they published stays. They read your explanation among their decisions and can complain. The hub suspends only after an earlier removal of their content as illegal, which was their warning.",
+  "decide.suspend_facts": "Until the end, the person cannot post, comment, like, follow, upload, start a conversation or change their profile, organisations or projects. They can still read, report, write in the conversations they are in, export their data and delete the account. What they published stays. They read your explanation among their decisions and can complain. The hub suspends only after an earlier removal of their content as illegal, which was their warning.",
   "decide.suspend_for": "Length of the suspension",
   "decide.suspend_days": "{days, plural, one {# day} other {# days}}",
   "decide.suspend_number": "Number of days",
