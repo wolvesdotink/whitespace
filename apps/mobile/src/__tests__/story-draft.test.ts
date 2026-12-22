@@ -158,6 +158,7 @@ it.each([
   await flush();
   store.end();
   expect(memory.imageStoryRuns[0]?.signal.aborted).toBe(true);
+  expect(time.pending()).toEqual([]);
   await time.advance(60_000);
   expect(memory.imageStoryRuns).toHaveLength(1);
   expect(photos.revoked).toEqual(photos.made);
