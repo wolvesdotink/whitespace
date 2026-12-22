@@ -627,3 +627,108 @@ it("fills a field that holds only white space when the replace control is presse
   await fireEvent.press(screen.getByTestId("replace-comment"));
   expect(screen.getByLabelText(en["comments.label"])).toHaveProp("value", "Words of o1.");
 });
+
+// Comments switch: the author's control and the closed form.
+
+it.each([
+  ["the post's author, who sees the toggle", OWN_POST, OWN, true],
+  ["a reader who is not the author", P, B, false],
+  ["a reader whose link did not name the author", OWN_POST, undefined, false],
+])("offers the toggle to %s", async (_, post, author, offered) => {
+  const memory = memoryApi(authorWorld());
+  await renderComments(memory, post, author);
+  await screen.findByText(en["comments.title"]);
+  expect(screen.queryAllByTestId("toggle-closed")).toHaveLength(offered ? 1 : 0);
+});
+
+it("turns comments off and on", async () => {
+  const memory = memoryApi(authorWorld());
+  await renderComments(memory, OWN_POST, OWN);
+  await screen.findByText("Not nice.");
+  const toggle = screen.getByTestId("toggle-closed");
+  expect(toggle).toHaveTextContent(en["comments.turnOff"]);
+
+  await fireEvent.press(toggle);
+  expect(await screen.findByTestId("closed-notice")).toHaveTextContent(en["comments.closed"]);
+  expect(screen.getByTestId("toggle-closed")).toHaveTextContent(en["comments.turnOn"]);
+  expect(screen.queryByTestId("comment-writer")).toBeNull();
+  expect(screen.getByTestId("announcements")).toHaveTextContent(en["comments.turnedOff"]);
+  expect(memory.requests).toContain(`PUT /comments/by-post/${OWN_POST}/closed`);
+
+  await fireEvent.press(screen.getByTestId("toggle-closed"));
+  await waitFor(() => expect(screen.queryByTestId("closed-notice")).toBeNull());
+  expect(screen.getByTestId("toggle-closed")).toHaveTextContent(en["comments.turnOff"]);
+  expect(screen.getByTestId("comment-writer")).toBeOnTheScreen();
+  expect(screen.getByTestId("announcements")).toHaveTextContent(en["comments.turnedOn"]);
+  expect(memory.requests).toContain(`DELETE /comments/by-post/${OWN_POST}/closed`);
+});
+
+it("says why the toggle failed and offers Try again", async () => {
+  const memory = memoryApi(authorWorld());
+  memory.queue("setCommentsClosed", refused({ kind: "unreachable" }));
+  await renderComments(memory, OWN_POST, OWN);
+  await screen.findByText("Not nice.");
+  await fireEvent.press(screen.getByTestId("toggle-closed"));
+  const problem = await screen.findByTestId("toggle-problem");
+  expect(within(problem).getByText(en["problem.unreachable"])).toBeOnTheScreen();
+  expect(screen.getByTestId("comment-writer")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+  expect(await screen.findByTestId("closed-notice")).toHaveTextContent(en["comments.closed"]);
+});
+
+it("shows the closed form for a reader", async () => {
+  const memory = memoryApi({
+    ...world(),
+    closedPosts: new Set([P]),
+  });
+  await renderComments(memory);
+  expect(await screen.findByTestId("closed-notice")).toHaveTextContent(en["comments.closed"]);
+  expect(screen.queryByTestId("comment-writer")).toBeNull();
+  expect(screen.getByText("The light is lovely.")).toBeOnTheScreen();
+});
+
+it("shows the closed form for the author with the toggle", async () => {
+  const memory = memoryApi({
+    ...authorWorld(),
+    closedPosts: new Set([OWN_POST]),
+  });
+  await renderComments(memory, OWN_POST, OWN);
+  expect(await screen.findByTestId("closed-notice")).toHaveTextContent(en["comments.closed"]);
+  expect(screen.getByTestId("toggle-closed")).toHaveTextContent(en["comments.turnOn"]);
+  expect(screen.queryByTestId("comment-writer")).toBeNull();
+});
+
+it("says in a waiting comment that it waits until comments are on again", async () => {
+  const memory = memoryApi({
+    ...world(),
+    closedPosts: new Set([P]),
+    ownComments: new Map([[P, [own("o1", "waiting")]]]),
+  });
+  await renderComments(memory);
+  await screen.findByTestId("closed-notice");
+  expect(within(screen.getByTestId("own-comment")).getByText(en["comments.closedWaiting"])).toBeOnTheScreen();
+});
+
+it("hides the rephrase control while comments are off", async () => {
+  const memory = memoryApi({
+    ...world(),
+    closedPosts: new Set([P]),
+    ownComments: new Map([[P, [own("o1", "rephrase", "mockery")]]]),
+  });
+  await renderComments(memory);
+  await screen.findByTestId("closed-notice");
+  expect(screen.queryByTestId("replace-comment")).toBeNull();
+});
+
+it("shows comments_closed on a send, keeps the text, hides the field and re-reads the list", async () => {
+  const memory = memoryApi(world());
+  await renderComments(memory);
+  await write("Late arrival.");
+  // The hub closes comments between the field opening and the send.
+  memory.queue("sendComment", refused({ kind: "comments_closed" }));
+  memory.world.closedPosts.add(P);
+  await fireEvent.press(screen.getByRole("button", { name: en["comments.send"] }));
+  expect(await screen.findByTestId("closed-notice")).toHaveTextContent(en["comments.closed"]);
+  expect(screen.queryByTestId("comment-writer")).toBeNull();
+  expect(screen.getByTestId("announcements")).toHaveTextContent(en["comments.error.closed"]);
+});

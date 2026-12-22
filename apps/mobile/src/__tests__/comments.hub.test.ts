@@ -98,6 +98,25 @@ it("lists a comment the reviewer sent back among the account's own, with its rea
   });
 });
 
+it("refuses a send with comments_closed after the author closes, and takes it after they open", async () => {
+  const { api, postId, signal } = await commented("pass");
+  // The author closes comments.
+  expect(await api.setCommentsClosed(postId, true)).toEqual({ ok: true, value: "done" });
+  // A writer's send is refused.
+  const signed = api.signComment(postId, "After closing.", "en");
+  if (!signed.ok) throw new Error(signed.problem.kind);
+  const refused = await api.sendComment(signed.comment, signal);
+  expect(refused).toEqual({ ok: false, problem: { kind: "comments_closed" } });
+  // The list says closed.
+  const page = await api.readComments(postId, null, signal);
+  expect(page.ok && page.value?.closed).toBe(true);
+  // The author opens comments again.
+  expect(await api.setCommentsClosed(postId, false)).toEqual({ ok: true, value: "done" });
+  // A send is taken.
+  const taken = await api.sendComment(signed.comment, signal);
+  expect(taken).toMatchObject({ ok: true });
+});
+
 it("replaces a comment the reviewer sent back, and the retry of a lost answer ends as a sent comment", async () => {
   const { api, postId, comment, signal } = await commented("rephrase");
   let tries = 0;
