@@ -10,7 +10,9 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main goes on: a cancelled one saves no cache, and every pull
+  # request then builds cold. Of the runs that wait, GitHub keeps the newest.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -277,6 +279,13 @@ jobs:
     # A cold Rust cache takes most of it. The browser suite has a limit of
     # its own below.
     timeout-minutes: 30
+    # Two machines, because this job is the longest of a run. Each runs half
+    # of the browser suite, and the other steps are shared out so that both
+    # take about as long. Both build the same, and the first saves the cache.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     services:
       postgres:
         # Keep the image in step with compose.yaml.
@@ -295,6 +304,8 @@ jobs:
     env:
       # The test hub creates a database of its own on this server.
       DATABASE_URL: postgres://whitespace:whitespace@localhost:5432/whitespace
+      # As in the rust job: a smaller build, and a smaller cache.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -302,6 +313,8 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ matrix.part == 1 }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -316,8 +329,10 @@ jobs:
         run: |
           cargo build --locked -p ws-api --example test_hub
           cargo build --locked -p ws-ops --example test_ops
-      - run: pnpm --filter @whitespace/crypto test:hub
-      - run: pnpm --filter @whitespace/mobile test:hub
+      - if: ${{ matrix.part == 1 }}
+        run: pnpm --filter @whitespace/crypto test:hub
+      - if: ${{ matrix.part == 1 }}
+        run: pnpm --filter @whitespace/mobile test:hub
       - name: Read the Playwright version
         id: playwright
         working-directory: apps/mobile
@@ -340,15 +355,16 @@ jobs:
           else
             pnpm exec playwright install --with-deps chromium-headless-shell
           fi
-      - name: Run the browser suite
+      - name: Run half of the browser suite
         timeout-minutes: 14
-        run: pnpm --filter @whitespace/mobile test:e2e
+        run: pnpm --filter @whitespace/mobile test:e2e --shard=${{ matrix.part }}/2
         env:
           # Expo CLI sends anonymous usage data unless this is set.
           EXPO_NO_TELEMETRY: "1"
       # The admin app's one path, through the same harness. Its screenshots
       # land with the suite's, under apps/mobile/e2e/output/screens/setup.
       - name: Run the admin app's browser test
+        if: ${{ matrix.part == 2 }}
         timeout-minutes: 10
         run: pnpm --filter @whitespace/admin test:e2e
         env:
@@ -357,7 +373,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: web-e2e
+          name: web-e2e-${{ matrix.part }}
           path: |
             apps/mobile/e2e/output/screens
             apps/mobile/e2e/output/results
@@ -366,6 +382,64 @@ jobs:
             apps/admin/e2e/output/report
           if-no-files-found: ignore
           retention-days: 14
+
+  # Packs a release and installs it on fresh servers, which are containers
+  # with systemd on this runner: sign-ups, posts with photos, an update, and
+  # both servers lost and restored from the backups. Publishes nothing: the
+  # hub's keys and the archive go with the runner.
+  release:
+    runs-on: ubuntu-latest
+    # A release build of the workspace with a cold cache takes most of it.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: shellcheck -x -S warning -P deploy deploy/*.sh deploy/prove/run.sh
+      - name: Make the keys and pack the release
+        env:
+          WS_ROOTKEY: target/release/ws-rootkey
+        run: |
+          RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo" cargo build --release --locked -p ws-rootkey
+          deploy/keys.sh new "$RUNNER_TEMP/keys"
+          deploy/keys.sh certify "$RUNNER_TEMP/keys"
+          mkdir "$RUNNER_TEMP/release"
+          deploy/release.sh https://hub.example.org "$RUNNER_TEMP/keys/root/root.public" "$RUNNER_TEMP/release"
+      - name: Read the Playwright version
+        id: playwright
+        working-directory: apps/mobile
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      # The browser build belongs to the Playwright version, so the key
+      # pins it.
+      - name: Cache the browser
+        id: browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
+      - name: Install the browser and its system libraries
+        working-directory: apps/mobile
+        env:
+          CACHED: ${{ steps.browsers.outputs.cache-hit }}
+        run: |
+          if [ "$CACHED" = "true" ]; then
+            pnpm exec playwright install-deps chromium-headless-shell
+          else
+            pnpm exec playwright install --with-deps chromium-headless-shell
+          fi
+      - name: Install it, use it, lose it and restore it
+        env:
+          WS_ROOTKEY: ${{ github.workspace }}/target/release/ws-rootkey
+        run: deploy/prove/run.sh "$RUNNER_TEMP"/release/*.tar.gz "$RUNNER_TEMP/keys"
 
   deny:
     runs-on: ubuntu-latest

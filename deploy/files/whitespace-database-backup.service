@@ -1,0 +1,9 @@
+[Unit]
+Description=Full backup of the database, encrypted here
+After=postgresql.service network-online.target
+OnFailure=whitespace-check.service
+
+[Service]
+Type=oneshot
+User=postgres
+ExecStart=/usr/bin/pgbackrest --stanza=whitespace --type=full backup
