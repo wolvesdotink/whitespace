@@ -837,8 +837,8 @@ impl Signed<Post> {
     ///
     /// # Errors
     ///
-    /// [`Error::WrongStructureType`] and the payload errors of
-    /// [`verify`](Self::verify).
+    /// [`Error::WrongStructureType`], [`Error::UnsupportedAlgorithm`] and
+    /// the payload errors of [`verify`](Self::verify).
     pub fn unverified_manifest(&self) -> Result<Option<ContentId>, Error> {
         Ok(envelope::read_unverified(self)?.manifest)
     }
