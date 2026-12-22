@@ -8,7 +8,7 @@ use hyper::Method;
 use tokio::time::Instant;
 use ws_protocol::http::{GRANT_HEADER, LeaseResult, ProviderDescription};
 use ws_protocol::limits::{MAX_ACKNOWLEDGEMENT_LEN, MAX_EXTENSION_LIST_LEN, MAX_PROTOCOL_VERSIONS};
-use ws_protocol::{ContentId, ObjectState};
+use ws_protocol::{ContentId, ObjectState, ProviderId};
 
 use crate::address::CheckedAddress;
 use crate::request::{Answer, FetchError, FetchRequest, Fetcher, after};
@@ -99,16 +99,7 @@ pub async fn check_node(
         deadline: after(NODE_CHECK_TIME),
     };
     let signing = |_| NodeCheckError::Hub("signing");
-
-    let request = node.request("/provider", MAX_DESCRIPTION);
-    let answer = node.send(request, None).await?;
-    let description = ProviderDescription::from_bytes(&answer.body);
-    let is_the_provider = answer.status == 200
-        && description
-            .is_ok_and(|it| it.provider() == trial.provider && it.versions().contains(&1));
-    if !is_the_provider {
-        return Err(NodeCheckError::WrongProvider);
-    }
+    node.confirm(trial.provider).await?;
 
     let object = ws_crypto::random_bytes::<OBJECT_LEN>()
         .map_err(|_| NodeCheckError::Hub("random_source"))?;
@@ -156,6 +147,27 @@ pub async fn check_node(
     Ok(())
 }
 
+/// Checks that the node at `address` still answers as `provider`, with one
+/// `GET /provider` within [`NODE_CHECK_TIME`]: the daily check of a
+/// connected node.
+///
+/// # Errors
+///
+/// The [`NodeCheckError`] of what failed. For a name that now leads to an
+/// address that is not global it holds [`FetchError::AddressNotGlobal`].
+pub async fn confirm_provider(
+    fetcher: &Fetcher,
+    address: &CheckedAddress,
+    provider: ProviderId,
+) -> Result<(), NodeCheckError> {
+    let node = Node {
+        fetcher,
+        address,
+        deadline: after(NODE_CHECK_TIME),
+    };
+    node.confirm(provider).await
+}
+
 fn content_type(value: &str) -> (String, String) {
     ("Content-Type".into(), value.into())
 }
@@ -178,6 +190,20 @@ impl<'a> Node<'a> {
             body: Bytes::new(),
             max_body,
             total_deadline: self.deadline,
+        }
+    }
+
+    /// Checks that the node describes itself as `provider`, version 1.
+    async fn confirm(&self, provider: ProviderId) -> Result<(), NodeCheckError> {
+        let request = self.request("/provider", MAX_DESCRIPTION);
+        let answer = self.send(request, None).await?;
+        let description = ProviderDescription::from_bytes(&answer.body);
+        let is_the_provider = answer.status == 200
+            && description.is_ok_and(|it| it.provider() == provider && it.versions().contains(&1));
+        if is_the_provider {
+            Ok(())
+        } else {
+            Err(NodeCheckError::WrongProvider)
         }
     }
 

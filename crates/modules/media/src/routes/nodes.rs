@@ -23,8 +23,12 @@ pub struct NodeView {
     /// Since when the node is connected, by the hub clock, in seconds since
     /// the Unix epoch. A new address of the same node does not change it.
     pub connected_at: u64,
-    /// When the node last answered a check of the hub.
+    /// When the node last answered a check of the hub. The hub checks once
+    /// a day, and more often after a failure.
     pub answered_at: u64,
+    /// Whether the node passed the hub's last check. A node that did not
+    /// stays connected.
+    pub answering: bool,
 }
 
 /// The caller's storage node.
@@ -42,6 +46,7 @@ fn view(node: ConnectedNode) -> NodeView {
         base_url: node.base_url,
         connected_at: node.connected_at.as_secs(),
         answered_at: node.answered_at.as_secs(),
+        answering: node.answering,
     }
 }
 

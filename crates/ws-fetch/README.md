@@ -8,7 +8,7 @@ The hub fetches from an address a stranger chose; this crate makes one request u
 
 `check_address` turns a base URL into a `CheckedAddress`. A `Fetcher`, built once with its `Slots`, takes a `FetchRequest` for it. `deadline_for_size` gives the total deadline for an expected size.
 
-`check_node` runs the hub's checks 3 and 4 of the decision through a `Fetcher`, for the account of a `Trial`: the description, an upload, a lease of one hour and a read back, all within `NODE_CHECK_TIME`. The object is random bytes, never the caller's. A failure is a `NodeCheckError`: show a person the message of its variant, never the `FetchError` inside, which tells whether a name leads into the hub's network. The caller counts attempts, and holds no transaction and no lock meanwhile.
+`check_node` runs the hub's checks 3 and 4 of the decision through a `Fetcher`, for the account of a `Trial`: the description, an upload, a lease of one hour and a read back, all within `NODE_CHECK_TIME`. The object is random bytes, never the caller's. A failure is a `NodeCheckError`: show a person the message of its variant, never the `FetchError` inside, which tells whether a name leads into the hub's network. The caller counts attempts, and holds no transaction and no lock meanwhile. `confirm_provider` runs check 3 alone, for the daily check of a connected node.
 
 `Trial` signs the grant and the lease of that check. `ws-conformance` uses it too, with an HTTP client of its own.
 

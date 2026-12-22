@@ -106,8 +106,8 @@
 //!   the account's row of `media.node_accounts`, and the last one then the
 //!   node's rows of `media.delist_feeds` and `media.nodes`, in this order.
 //!   Between the two it holds nothing. A disconnect and the erasure take
-//!   the account's row and nothing after it. The
-//!   removal of unused records takes 4 and then rows of `media.nodes`,
+//!   the account's row and nothing after it. The checks of the nodes and
+//!   the removal of unused records take 4 and then rows of `media.nodes`,
 //!   passing over those another transaction holds.
 //!
 //! Every transaction takes the locks it needs in that order and holds each

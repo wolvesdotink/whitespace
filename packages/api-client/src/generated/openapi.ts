@@ -4372,9 +4372,15 @@ export interface components {
         NodeView: {
             /**
              * Format: int64
-             * @description When the node last answered a check of the hub.
+             * @description When the node last answered a check of the hub. The hub checks once
+             *     a day, and more often after a failure.
              */
             answered_at: number;
+            /**
+             * @description Whether the node passed the hub's last check. A node that did not
+             *     stays connected.
+             */
+            answering: boolean;
             /** @description The node's address. */
             base_url: string;
             /**

@@ -15029,14 +15029,19 @@
           "provider_id",
           "base_url",
           "connected_at",
-          "answered_at"
+          "answered_at",
+          "answering"
         ],
         "properties": {
           "answered_at": {
             "type": "integer",
             "format": "int64",
-            "description": "When the node last answered a check of the hub.",
+            "description": "When the node last answered a check of the hub. The hub checks once\na day, and more often after a failure.",
             "minimum": 0
+          },
+          "answering": {
+            "type": "boolean",
+            "description": "Whether the node passed the hub's last check. A node that did not\nstays connected."
           },
           "base_url": {
             "type": "string",

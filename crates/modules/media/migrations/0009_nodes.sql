@@ -14,8 +14,15 @@ CREATE TABLE nodes (
     -- Of the last connection statement the hub accepted. Only a newer one
     -- changes the row.
     issued_at bigint NOT NULL CHECK (issued_at >= 0),
-    answered_at bigint NOT NULL CHECK (answered_at >= 0)
+    -- The name led to an address the hub does not fetch from. Until a
+    -- later check passes, nothing may send a viewer or an upload there.
+    suspended boolean NOT NULL DEFAULT false,
+    answered_at bigint NOT NULL CHECK (answered_at >= 0),
+    check_at bigint NOT NULL CHECK (check_at >= 0),
+    -- Failed checks since the node last answered.
+    failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0)
 );
+CREATE INDEX nodes_due ON nodes (check_at);
 
 -- What the hub keeps of an account that connected a node or tried to.
 CREATE TABLE node_accounts (

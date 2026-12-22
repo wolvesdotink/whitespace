@@ -1,6 +1,6 @@
 # 0005: Connecting a storage node to an account
 
-Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`), the node's HTTPS client and its reads of the hub's keys, the upload check (`check_node` in `crates/ws-fetch`), the delist list of each provider with its route, and the connection record with `/media/nodes` (`crates/modules/media/README.md`, "Storage nodes").
+Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`), the node's HTTPS client and its reads of the hub's keys, the upload check (`check_node` in `crates/ws-fetch`), the delist list of each provider with its route, and the connection record with `/media/nodes` and the daily check (`crates/modules/media/README.md`, "Storage nodes").
 
 ## Decision
 
@@ -161,7 +161,7 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 6. **The upload check as a library** over HTTPS and for a named account. Done: `check_node` in `crates/ws-fetch`. `ws-conformance` signs the same grant and lease and sends them over plain HTTP for a fixed account.
 7. **The delist feed per provider.** Done. A node gets its list when it connects.
 8. **The preview store.**
-9. **The connection record.** Built but for the daily check, and but for the egress of the fetcher (step 5): `POST`, `GET` and `DELETE /media/nodes`, deletion and export. The node's delist list opens in the transaction that writes the record, and every grant the hub signs, also for what it derives itself, is recorded there. A connected node gets no upload before step 11.
+9. **The connection record.** Done, but for the egress of the fetcher (step 5), which stays open: `POST`, `GET` and `DELETE /media/nodes`, the daily check, deletion and export. The node's delist list opens in the transaction that writes the record, and every grant the hub signs, also for what it derives itself, is recorded there. A connected node gets no upload before step 11. The record keeps `suspended`, which steps 10 and 11 must read.
 10. **The directory's read of connected nodes.** Needs 9.
 11. **Grants, location check, fetch, leases and renewals at half the term for the node**, behind one switch so that publishing never half works. Needs 2, 3, 5 and 7 to 10, and 16.
 12. **The app's connect screen.** Needs 9 and 16.

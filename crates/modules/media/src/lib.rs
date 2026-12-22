@@ -76,7 +76,8 @@
 //! # Storage nodes
 //!
 //! A person connects a node of their own with the code it printed, see
-//! [`Nodes`]. Uploads do not go to a node yet.
+//! [`Nodes`]. [`check_nodes`] asks every connected node once a day whether
+//! it still answers. Uploads do not go to a node yet.
 //!
 //! # Account deletion
 //!
@@ -179,7 +180,7 @@ pub use hosted::{
     MIN_LEASE_TERM_SECS, ProviderStorage, ScanSize, SettingsError, StorageFailure, StorageFuture,
 };
 pub use keys::{GrantKey, parse_grant_verifying_key};
-pub use nodes::{NodeAccess, NodeFuture, Nodes, drop_unused_nodes};
+pub use nodes::{NodeAccess, NodeFuture, Nodes, check_nodes};
 pub use records::{Delister, MediaRecords};
 pub use routes::{
     BODY_LIMIT_BYTES, ConnectBody, GrantBody, GrantView, LocationView, ManifestView, NO_STORE,
@@ -191,8 +192,8 @@ pub use store::{
     RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport, grant_lifetime,
 };
 
-/// How often the binary should call [`renew_leases`] and [`drop_unused_nodes`]:
-/// every ten minutes.
+/// How often the binary should call [`renew_leases`] and [`check_nodes`],
+/// each in a task of its own: every ten minutes.
 /// The renewal worker starts attempting renewal before the current lease
 /// ends, with scheduling margin for polling, backlog and failed attempts:
 /// a lease is due [`RENEW_MARGIN_SECS`] before half its term remains, and
@@ -296,7 +297,7 @@ impl Module for Media {
     }
 }
 
-/// Why [`renew_leases`] or [`drop_unused_nodes`] failed.
+/// Why [`renew_leases`] or [`check_nodes`] failed.
 #[derive(Debug)]
 pub struct RenewError(String);
 

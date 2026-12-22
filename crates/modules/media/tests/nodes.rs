@@ -1,5 +1,5 @@
 //! Connecting a person's own storage node, on a fake node: the routes of
-//! `/media/nodes`, deletion and export. `ws-fetch` tests
+//! `/media/nodes`, the daily check, deletion and export. `ws-fetch` tests
 //! what the check asks a node.
 
 mod common;
@@ -14,7 +14,9 @@ use tokio::sync::Notify;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_fetch::{CheckedAddress, FetchError, NodeCheckError, Step, Trial};
 use ws_media::{NodeAccess, NodeFuture, Nodes};
-use ws_protocol::{AccountId, ConnectionStatement, KeyId, UnixTime, encode_connect_code};
+use ws_protocol::{
+    AccountId, ConnectionStatement, KeyId, ProviderId, UnixTime, encode_connect_code,
+};
 
 use common::*;
 
@@ -48,6 +50,10 @@ impl FakeNode {
 
 impl NodeAccess for FakeNode {
     fn check<'a>(&'a self, _: &'a CheckedAddress, _: Trial<'a>) -> NodeFuture<'a> {
+        self.answer()
+    }
+
+    fn confirm<'a>(&'a self, _: &'a CheckedAddress, _: ProviderId) -> NodeFuture<'a> {
         self.answer()
     }
 }
@@ -143,8 +149,8 @@ impl World {
         self.site.run_outbox().await;
     }
 
-    async fn drop_unused(&self) {
-        ws_media::drop_unused_nodes(&self.site.state).await.unwrap();
+    async fn check_nodes(&self) {
+        ws_media::check_nodes(&self.site.state).await.unwrap();
     }
 
     async fn count(&self, rows: &'static str) -> i64 {
@@ -178,7 +184,7 @@ async fn a_person_connects_a_node_and_only_they_see_it(pool: PgPool) {
     let node = world.connected(account(1), &code).await;
     let expected = json!({
         "provider_id": id, "base_url": URL,
-        "connected_at": START, "answered_at": START,
+        "connected_at": START, "answered_at": START, "answering": true,
     });
     assert_eq!(node, expected);
     assert_eq!(world.own(account(1)).await, expected);
@@ -229,7 +235,7 @@ async fn an_old_code_moves_nothing_back(pool: PgPool) {
     world.disconnect().await;
     assert_eq!(world.own(account(1)).await, Value::Null);
     // Nothing needs the record but the codes that could come back.
-    world.drop_unused().await;
+    world.check_nodes().await;
     refused(&world.connect(account(1), &codes[1]).await, "expired");
 }
 
@@ -339,6 +345,43 @@ async fn a_connect_checks_again_before_it_writes(pool: PgPool) {
     assert_eq!(world.count(rows).await, 1);
 }
 
+#[sqlx::test(migrations = false)]
+async fn a_node_that_fails_its_daily_check_stays_connected(pool: PgPool) {
+    let world = World::start(pool).await;
+    let me = account(1);
+    let node = world.connected(me, &code(1, me, URL, START)).await;
+    world.asked();
+    let check_at = async |at: u64| {
+        world.site.set_clock(at).await;
+        world.check_nodes().await;
+        world.asked()
+    };
+    assert_eq!(check_at(START + DAY - 3600).await, 0);
+
+    let mut silent = node;
+    silent["answering"] = json!(false);
+    world.fails(Some(NodeCheckError::Unreachable(FetchError::Tls)));
+    let first = START + DAY;
+    assert_eq!(check_at(first).await, 1);
+    assert_eq!(world.own(me).await, silent);
+    // 10 minutes later, then 20.
+    assert_eq!(check_at(first + 599).await, 0);
+    let private = NodeCheckError::Unreachable(FetchError::AddressNotGlobal);
+    world.fails(Some(private));
+    assert_eq!(check_at(first + 600).await, 1);
+    assert_eq!(check_at(first + 1799).await, 0);
+    // The owner sees the same for a name that leads into the hub's network.
+    assert_eq!(world.own(me).await, silent);
+    let suspended = "SELECT count(*) FROM media.nodes WHERE suspended";
+    assert_eq!(world.count(suspended).await, 1);
+
+    world.fails(None);
+    assert_eq!(check_at(first + 1800).await, 1);
+    let back = world.own(me).await;
+    assert_eq!(back["answered_at"], first + 1800);
+    assert_eq!(world.count(suspended).await, 0);
+}
+
 /// The record of a node, with its address, goes when nothing needs it: no
 /// account, no live manifest and no code that could come back.
 #[sqlx::test(migrations = false)]
@@ -370,7 +413,7 @@ async fn a_deleted_account_leaves_no_record_of_its_node(pool: PgPool) {
     assert_eq!(world.site.export(account(1)).await, Vec::<Value>::new());
     let left = async |at: u64| {
         world.site.set_clock(at).await;
-        world.drop_unused().await;
+        world.check_nodes().await;
         world.count("SELECT count(*) FROM media.nodes").await
     };
     let window = START + 1 + 3900;

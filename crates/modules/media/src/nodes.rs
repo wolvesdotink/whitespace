@@ -1,4 +1,5 @@
-//! The storage nodes people connect: the steps of a connect. Decision 0005
+//! The storage nodes people connect: the steps of a connect, and the daily
+//! check of every connected node. Decision 0005
 //! (`docs/decisions/0005-connect-a-node.md`) gives the rules, the crate
 //! README what a person sees.
 
@@ -7,18 +8,23 @@ use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use tracing::info;
+use tokio::task::JoinSet;
+use tracing::{info, warn};
 use ws_core::AppState;
 use ws_crypto::VerifyingKey;
-use ws_fetch::{CheckedAddress, FetchError, Fetcher, NodeCheckError, Slots, Trial, check_node};
-use ws_protocol::{AccountId, KeyId};
+use ws_fetch::{
+    CheckedAddress, FetchError, Fetcher, NodeCheckError, Slots, Trial, check_address, check_node,
+    confirm_provider,
+};
+use ws_protocol::{AccountId, KeyId, ProviderId};
 
 use crate::RenewError;
 use crate::error::{Code, Failure};
 use crate::hosted::HostedMedia;
-use crate::store::nodes::{self as store, ConnectedNode, Start};
+use crate::store::nodes::{self as store, ConnectedNode, DueNode, Found, Start};
 
-/// How many requests to nodes run at once. None of these answers is larger
+/// How many requests to nodes run at once. The daily check uses at most 8
+/// of them, so connects always find some. None of these answers is larger
 /// than a lease batch's, so the memory is small.
 const FETCH_SLOTS: NonZeroU32 = NonZeroU32::new(32).unwrap();
 
@@ -30,13 +36,20 @@ pub type NodeFuture<'a> = Pin<Box<dyn Future<Output = Result<(), NodeCheckError>
 
 /// The way to a node, as the module uses it. [`Fetcher`] implements it.
 pub trait NodeAccess: Send + Sync + 'static {
-    /// [`ws_fetch::check_node`].
+    /// [`ws_fetch::check_node`], at connect time.
     fn check<'a>(&'a self, address: &'a CheckedAddress, trial: Trial<'a>) -> NodeFuture<'a>;
+
+    /// [`ws_fetch::confirm_provider`], once a day after that.
+    fn confirm<'a>(&'a self, address: &'a CheckedAddress, provider: ProviderId) -> NodeFuture<'a>;
 }
 
 impl NodeAccess for Fetcher {
     fn check<'a>(&'a self, address: &'a CheckedAddress, trial: Trial<'a>) -> NodeFuture<'a> {
         Box::pin(async move { check_node(self, address, &trial).await })
+    }
+
+    fn confirm<'a>(&'a self, address: &'a CheckedAddress, provider: ProviderId) -> NodeFuture<'a> {
+        Box::pin(confirm_provider(self, address, provider))
     }
 }
 
@@ -144,18 +157,65 @@ pub(crate) async fn connect(
     Err(failure)
 }
 
-/// Removes the records of nodes that nothing needs any more: no account
-/// uploads there, no live manifest names the node, and no connect code can
-/// come back. The binary calls this every
-/// [`RENEW_INTERVAL_SECS`](crate::RENEW_INTERVAL_SECS).
+/// Checks every connected node whose check is due, and removes the records
+/// of nodes nothing needs any more. A node that fails stays connected: its
+/// owner sees since when it has not answered. The binary calls this every
+/// [`RENEW_INTERVAL_SECS`](crate::RENEW_INTERVAL_SECS), in a task of its
+/// own, so that slow nodes never hold up a renewal. Several processes may
+/// call it at once.
 ///
 /// # Errors
 ///
 /// A [`RenewError`] if the app has no key directory or the database fails.
-pub async fn drop_unused_nodes(state: &AppState) -> Result<(), RenewError> {
-    let dropped =
-        async { store::drop_unused(state.pool(), crate::routes::directory(state)?).await };
-    dropped
+pub async fn check_nodes(state: &AppState) -> Result<(), RenewError> {
+    run_checks(state)
         .await
         .map_err(|failure| RenewError(format!("{failure:?}")))
+}
+
+async fn run_checks(state: &AppState) -> Result<(), Failure> {
+    let directory = crate::routes::directory(state)?;
+    store::drop_unused(state.pool(), directory).await?;
+    let Some(nodes) = state.extension::<Nodes>() else {
+        return Ok(());
+    };
+    loop {
+        let due = store::take_due(state.pool(), directory).await?;
+        if due.is_empty() {
+            return Ok(());
+        }
+        let mut checks = JoinSet::new();
+        for node in due {
+            let access = Arc::clone(&nodes.access);
+            checks.spawn(async move { (check(access.as_ref(), &node).await, node) });
+        }
+        while let Some(done) = checks.join_next().await {
+            let (found, node) = done.map_err(|_| Failure::Internal("a check of a node ended"))?;
+            if let Some(found) = found {
+                store::record_check(state.pool(), directory, &node, found).await?;
+            }
+        }
+    }
+}
+
+/// What a check of `node` finds, or `None` if the hub could not make it.
+async fn check(access: &dyn NodeAccess, node: &DueNode) -> Option<Found> {
+    let result = match check_address(&node.base_url) {
+        Ok(address) => access.confirm(&address, node.provider).await,
+        // A rule of the hub became stricter since the node connected.
+        Err(_) => Err(NodeCheckError::Unreachable(FetchError::AddressNotGlobal)),
+    };
+    let error = match result {
+        Ok(()) => return Some(Found::Answered),
+        Err(error) => error,
+    };
+    warn!(provider = ?node.provider, ?error, "media: a connected node did not pass its check");
+    match error {
+        NodeCheckError::Busy | NodeCheckError::Hub(_) => None,
+        NodeCheckError::Unreachable(FetchError::AddressNotGlobal) => Some(Found::Forbidden),
+        NodeCheckError::Unreachable(_)
+        | NodeCheckError::WrongProvider
+        | NodeCheckError::NotTrusted
+        | NodeCheckError::Failed(_) => Some(Found::Silent),
+    }
 }

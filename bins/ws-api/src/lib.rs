@@ -1029,7 +1029,8 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     };
     // In both configurations: with hosted storage off it still removes
     // expired grants.
-    let renewal = tokio::spawn(renew_leases(state));
+    let renewal = tokio::spawn(renew_leases(state.clone()));
+    let checks = tokio::spawn(check_nodes(state));
     let closing = tokio::spawn(close_cost_months(pool.clone()));
 
     let claim_lost = hosted
@@ -1046,6 +1047,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     .await;
 
     renewal.abort();
+    checks.abort();
     closing.abort();
     if let Some(hosted) = hosted {
         hosted.shut_down(POOL_CLOSE_TIMEOUT).await;
@@ -1060,8 +1062,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
 
 /// Renews the media module's leases every
 /// [`ws_media::RENEW_INTERVAL_SECS`], the first time at once, and removes
-/// expired grants and the records of storage nodes nothing needs any more,
-/// also while hosted storage is off. Runs until aborted. A renewal that the abort cuts off rolls back; at worst the
+/// expired grants, also while hosted storage is off. Runs until aborted. A renewal that the abort cuts off rolls back; at worst the
 /// provider accepted its lease, which keeps the objects no longer than
 /// the lease the hub would have recorded.
 async fn renew_leases(state: AppState) {
@@ -1074,8 +1075,19 @@ async fn renew_leases(state: AppState) {
             Ok(report) => info!(?report, "media leases renewed"),
             Err(error) => warn!(%error, "renewing media leases failed"),
         }
-        if let Err(error) = ws_media::drop_unused_nodes(&state).await {
-            warn!(%error, "removing unused storage nodes failed");
+    }
+}
+
+/// Checks the connected storage nodes that are due every
+/// [`ws_media::RENEW_INTERVAL_SECS`], the first time at once. Runs until
+/// aborted; a check that the abort cuts off comes again.
+async fn check_nodes(state: AppState) {
+    let mut interval = tokio::time::interval(Duration::from_secs(ws_media::RENEW_INTERVAL_SECS));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        if let Err(error) = ws_media::check_nodes(&state).await {
+            warn!(%error, "checking storage nodes failed");
         }
     }
 }

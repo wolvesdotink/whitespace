@@ -23,6 +23,14 @@ const CHANGE_INTERVAL_SECS: u64 = 3600;
 /// until then the statement, or an older one, could be sent again.
 const REPLAY_WINDOW_SECS: u64 = MAX_CONNECTION_AGE_SECS + SKEW;
 
+/// How many nodes the hub checks at once. A node that never answers holds
+/// its place for [`NODE_CHECK_TIME`], so 8 check over 30,000 such nodes a
+/// day.
+const CHECK_BATCH: i64 = 8;
+
+/// The part of a day over which the daily checks spread.
+const SPREAD_SECS: u64 = 3600;
+
 /// A node as its own account sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConnectedNode {
@@ -30,6 +38,9 @@ pub(crate) struct ConnectedNode {
     pub(crate) base_url: String,
     pub(crate) connected_at: UnixTime,
     pub(crate) answered_at: UnixTime,
+    /// Whether the last check passed. It does not say why one failed: that
+    /// would tell whether a name leads into the hub's network.
+    pub(crate) answering: bool,
 }
 
 /// A connect attempt that passed every check that asks nobody.
@@ -239,11 +250,11 @@ pub(crate) async fn finish_connect(
         .await?;
     let written = sqlx::query(
         "INSERT INTO media.nodes AS n
-             (provider_id, identity_key, base_url, issued_at, answered_at)
-         VALUES ($1, $2, $3, $4, $5)
+             (provider_id, identity_key, base_url, issued_at, answered_at, check_at)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (provider_id) DO UPDATE
-         SET base_url = excluded.base_url, issued_at = excluded.issued_at,
-             answered_at = excluded.answered_at
+         SET base_url = excluded.base_url, issued_at = excluded.issued_at, suspended = false,
+             answered_at = excluded.answered_at, check_at = excluded.check_at, failures = 0
          WHERE n.issued_at < excluded.issued_at",
     )
     .bind(provider)
@@ -251,6 +262,7 @@ pub(crate) async fn finish_connect(
     .bind(&attempt.base_url)
     .bind(db_time(attempt.issued_at)?)
     .bind(db_time(now)?)
+    .bind(db_time(next_check(&attempt.provider, now, 0))?)
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -320,21 +332,24 @@ pub(crate) async fn connected(
     conn: &mut PgConnection,
     account: &AccountId,
 ) -> Result<Option<ConnectedNode>, Failure> {
-    let row: Option<(Vec<u8>, String, i64, i64)> = sqlx::query_as(
-        "SELECT provider_id, base_url, connected_at, answered_at
+    let row: Option<(Vec<u8>, String, i64, i64, bool)> = sqlx::query_as(
+        "SELECT provider_id, base_url, connected_at, answered_at, failures = 0
          FROM media.node_accounts JOIN media.nodes USING (provider_id) WHERE account = $1",
     )
     .bind(&account.as_bytes()[..])
     .fetch_optional(&mut *conn)
     .await?;
-    row.map(|(provider, base_url, connected_at, answered_at)| {
-        Ok(ConnectedNode {
-            provider: text::provider_from_db(&provider)?,
-            base_url,
-            connected_at: time(connected_at)?,
-            answered_at: time(answered_at)?,
-        })
-    })
+    row.map(
+        |(provider, base_url, connected_at, answered_at, answering)| {
+            Ok(ConnectedNode {
+                provider: text::provider_from_db(&provider)?,
+                base_url,
+                connected_at: time(connected_at)?,
+                answered_at: time(answered_at)?,
+                answering,
+            })
+        },
+    )
     .transpose()
 }
 
@@ -396,4 +411,110 @@ pub(crate) async fn drop_unused(
     .await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// A node whose daily check is due.
+pub(crate) struct DueNode {
+    pub(crate) provider: ProviderId,
+    pub(crate) base_url: String,
+    issued_at: i64,
+    failures: i32,
+}
+
+/// Up to [`CHECK_BATCH`] nodes to check now, each taken off the schedule
+/// for [`RENEW_RETRY_MIN_SECS`], so that no other process checks it too and
+/// one whose check never ends comes back.
+pub(crate) async fn take_due(
+    pool: &PgPool,
+    directory: &dyn KeyDirectory,
+) -> Result<Vec<DueNode>, Failure> {
+    let mut tx = begin(pool).await?;
+    let now = directory.hub_clock(&mut tx).await?;
+    let rows: Vec<(Vec<u8>, String, i64, i32)> = sqlx::query_as(
+        "UPDATE media.nodes SET check_at = $2 WHERE provider_id IN (
+             SELECT provider_id FROM media.nodes WHERE check_at <= $1
+             ORDER BY check_at LIMIT $3 FOR UPDATE SKIP LOCKED)
+         RETURNING provider_id, base_url, issued_at, failures",
+    )
+    .bind(db_time(now)?)
+    .bind(db_time(now.saturating_add(RENEW_RETRY_MIN_SECS))?)
+    .bind(CHECK_BATCH)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    rows.into_iter()
+        .map(|(provider, base_url, issued_at, failures)| {
+            Ok(DueNode {
+                provider: text::provider_from_db(&provider)?,
+                base_url,
+                issued_at,
+                failures,
+            })
+        })
+        .collect()
+}
+
+/// What a check of a connected node found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Found {
+    /// The node answered as its provider.
+    Answered,
+    /// It did not.
+    Silent,
+    /// Its name leads to an address the hub does not fetch from.
+    Forbidden,
+}
+
+/// Records what the check of `node` found, unless a newer statement gave
+/// the node another record meanwhile.
+pub(crate) async fn record_check(
+    pool: &PgPool,
+    directory: &dyn KeyDirectory,
+    node: &DueNode,
+    found: Found,
+) -> Result<(), Failure> {
+    let answered = found == Found::Answered;
+    let failures = if answered {
+        0
+    } else {
+        node.failures.saturating_add(1)
+    };
+    let mut tx = begin(pool).await?;
+    let now = directory.hub_clock(&mut tx).await?;
+    sqlx::query(
+        "UPDATE media.nodes
+         SET check_at = $3, failures = $4,
+             answered_at = CASE WHEN $5 THEN $6 ELSE answered_at END,
+             suspended = $7 OR (suspended AND NOT $5)
+         WHERE provider_id = $1 AND issued_at = $2",
+    )
+    .bind(&node.provider.as_bytes()[..])
+    .bind(node.issued_at)
+    .bind(db_time(next_check(
+        &node.provider,
+        now,
+        failures.unsigned_abs(),
+    ))?)
+    .bind(failures)
+    .bind(answered)
+    .bind(db_time(now)?)
+    .bind(found == Found::Forbidden)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// When to check `provider` again after `failures` failed checks in a row:
+/// 10 minutes after the first, doubling up to the daily check. The daily
+/// one comes up to [`SPREAD_SECS`] early, by the provider id, so nodes that
+/// were due together, such as after the hub was down, drift apart.
+fn next_check(provider: &ProviderId, now: UnixTime, failures: u32) -> UnixTime {
+    let [high, low, ..] = provider.as_bytes();
+    let early = u64::from(u16::from_be_bytes([*high, *low])) % SPREAD_SECS;
+    let daily = DAY_SECS - early;
+    now.saturating_add(match failures {
+        0 => daily,
+        n => (RENEW_RETRY_MIN_SECS << (n - 1).min(16)).min(daily),
+    })
 }
