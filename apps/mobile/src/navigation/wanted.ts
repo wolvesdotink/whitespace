@@ -34,12 +34,18 @@ export function useWantedPage(status: "loading" | "none" | "other", signedIn: bo
   const pathname = usePathname();
   const params = useGlobalSearchParams();
   const wanted = useRef<WantedPage | null>(null);
+  // A visitor's page stays under the welcome screen until a step of
+  // onboarding closes its guard, so a sign-in in one step finds it there.
+  const inStack = useRef(false);
   const [group = ""] = segments;
   const comes =
     status === "loading"
       ? pathname !== "/" && !PASSED_BY.includes(group)
       : status === "none" && VISITOR_PAGES.includes(group);
-  if (comes) wanted.current = { name: segments.join("/"), params };
+  if (comes) {
+    wanted.current = { name: segments.join("/"), params };
+    inStack.current = status === "none";
+  } else if (status === "other" && !signedIn) inStack.current = false;
   // After the render that closed the welcome screen's guard and led to the
   // page. A guard leads to the tabs but not to one of them.
   useEffect(() => {
@@ -50,8 +56,11 @@ export function useWantedPage(status: "loading" | "none" | "other", signedIn: bo
   }, [signedIn, router]);
   const page = wanted.current;
   return {
-    /** What the closed guard leads to, or null for the tabs. */
-    onwards: signedIn && page !== null && !page.name.startsWith("(tabs)") ? page : null,
+    /** What the closed guard leads to, or null for what is left in the stack, else the tabs. */
+    onwards:
+      signedIn && !inStack.current && page !== null && !page.name.startsWith("(tabs)")
+        ? page
+        : null,
     needsAccount: page !== null && !VISITOR_PAGES.some((name) => page.name.startsWith(`${name}/`)),
   };
 }
