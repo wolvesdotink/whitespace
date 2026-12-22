@@ -5669,7 +5669,7 @@
           "moderation"
         ],
         "summary": "Decide a case. Requires `moderate`.",
-        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoved profile is shown to its owner alone, who shows another by saving\none with another handle. A removal of content its author or the account\ndeletion removed before, of a story that ended, or of a profile that says\nother words than the case is about still decides the case, and answers\n`withheld` false: nothing is withheld or delisted.\n\nA removal of illegal content with `suspend_until` also suspends the\ncontent's author until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, and one that suspends `account_suspend`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
+        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname or bio is shown to its owner alone, with the handle in place of the\nname, and with a removed handle the whole profile is, until its owner saves\nanother value. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\nA removal of illegal content with `suspend_until` also suspends the\ncontent's author until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, and one\nof a profile `handle_remove`, `display_name_remove` or `bio_remove` for each\nfield it withheld. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
         "operationId": "decide_case",
         "parameters": [
           {
@@ -6063,7 +6063,7 @@
           "moderation"
         ],
         "summary": "Complain about a decision.",
-        "description": "The author of content a decision withheld contests it by the `case_id`\nof its statement of reasons; a reporter contests the decision of their\nreport's case by the `report_id`. The hub takes a complaint at any\ntime after the decision. The answer is the complainant's confirmation.\nComplaining again about the same decision answers the first complaint\nand changes nothing. Staff who moderate read the complaint with the\ncase, nobody else learns of it, and a moderator decides it once; the\ncomplainant reads the outcome in `complaint`.",
+        "description": "The author of a decision's content contests it by the `case_id` of its\nstatement of reasons; a reporter contests the decision of their\nreport's case by the `report_id`. The hub takes a complaint at any\ntime after the decision. The answer is the complainant's confirmation.\nComplaining again about the same decision answers the first complaint\nand changes nothing. Staff who moderate read the complaint with the\ncase, nobody else learns of it, and a moderator decides it once; the\ncomplainant reads the outcome in `complaint`.",
         "operationId": "post_complaint",
         "requestBody": {
           "content": {
@@ -6651,7 +6651,7 @@
           "moderation"
         ],
         "summary": "The statements of reasons about the caller's own content.",
-        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe caller's profile, or that suspended the caller until\n`suspended_until`, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words it removed. A\nstatement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
+        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment or a story,\none from the caller's profile, or one that suspended the caller until\n`suspended_until`, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words the case is about,\nand which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
         "operationId": "list_statements",
         "parameters": [
           {
@@ -10305,7 +10305,7 @@
           "profiles"
         ],
         "summary": "Read your profile.",
-        "description": "The profile with what only its account sees: when it last changed,\nwhen the handle can change again, the handles held for the account, and\nthe case whose decision removed the profile, if one did.",
+        "description": "The profile with what only its account sees: when it last changed,\nwhen the handle can change again, the handles held for the account, and\nthe fields a moderation decision removed, each with its case.",
         "operationId": "get_own",
         "responses": {
           "200": {
@@ -10370,8 +10370,8 @@
         "tags": [
           "profiles"
         ],
-        "summary": "Create or replace your profile.",
-        "description": "The account is the one that signed the request, never one named in the\nbody or the path. The first call creates the profile and answers 201,\nlater calls replace it and answer 200. A call that changes nothing\nanswers 200 and records nothing.\n\nA handle other than the current one is a handle change. The old handle\nis then held for this account for 30 days: nobody else can take it, and\nthis account can take it back. After a change, the next one is possible\nafter 14 days. The first handle of an account is not a change.\n\nWhile a moderation decision removes the profile, only a profile with\nanother handle is accepted, however recent the last change is, and it is\nshown at once.",
+        "summary": "Create or change your profile.",
+        "description": "The account is the one that signed the request, never one named in the\nbody or the path. The first call creates the profile and answers 201,\nlater calls change the members they hold and answer 200. A call that\nchanges nothing answers 200 and records nothing.\n\nA handle other than the current one is a handle change. The old handle\nis then held for this account for 30 days: nobody else can take it, and\nthis account can take it back. After a change, the next one is possible\nafter 14 days. The first handle of an account is not a change.\n\nA value that a moderation decision removed is refused when a call holds\nit, also while the profile still has it, and any other is shown at once.\nLeave the member out to change another one. A removed handle can change\nhowever recent the last change is.",
         "operationId": "put_own",
         "requestBody": {
           "content": {
@@ -10385,7 +10385,7 @@
         },
         "responses": {
           "200": {
-            "description": "The profile was replaced.",
+            "description": "The profile was changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10413,7 +10413,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the body is not JSON with exactly the members of ProfileInput. Or the signature header does not parse.",
+            "description": "`malformed`: the body is not JSON with the members of ProfileInput alone, or a first profile lacks its handle or display name. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10433,7 +10433,7 @@
             }
           },
           "409": {
-            "description": "`handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. `handle_removed`: a moderation decision removed the caller's profile with this handle. The `pointer` member is `/handle`.",
+            "description": "`handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. `handle_removed`: a moderation decision removed the caller's profile with this handle. `value_removed`: a moderation decision removed this display name or bio from the caller's profile. The `pointer` member names the field: `/handle`, `/display_name` or `/bio`.",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -15515,7 +15515,8 @@
         "type": "object",
         "description": "The profile a case names: the words the case is about, beside what the\nprofile says now. A profile is not signed, so the hub vouches for both.",
         "required": [
-          "state"
+          "state",
+          "withheld_fields"
         ],
         "properties": {
           "account": {
@@ -15529,7 +15530,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/CaseProfileWords",
-                "description": "What the profile says now, null when gone."
+                "description": "What the profile says now, withheld fields included, null when gone."
               },
               {
                 "type": "null"
@@ -15540,7 +15541,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/CaseProfileWords",
-                "description": "The words the profile had when the case opened. The case is about\nthese, and a removal withholds the profile only while `now` holds the\nsame. Null once the hub deleted the account."
+                "description": "The words the profile had when the case opened. The case is about\nthese, and a removal withholds a field only while `now` says the same\nin it. Null once the hub deleted the account."
               },
               {
                 "type": "null"
@@ -15550,6 +15551,13 @@
           "state": {
             "$ref": "#/components/schemas/CaseProfileState",
             "description": "Whether the hub shows the profile now."
+          },
+          "withheld_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileField"
+            },
+            "description": "The fields of `now` that a removal withholds, so that only the owner\nreads them."
           }
         }
       },
@@ -16674,6 +16682,13 @@
             "type": "string",
             "description": "The moderator's explanation."
           },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileField"
+            },
+            "description": "For the removal of a profile only: the fields it names, in the order\n`handle`, `display_name`, `bio`. Absent for every other decision."
+          },
           "ground": {
             "oneOf": [
               {
@@ -16729,7 +16744,14 @@
           },
           "withheld": {
             "type": "boolean",
-            "description": "Whether the decision withheld the content: true for a removal of\ncontent the hub still held, false for no action, for a removal of\ncontent its author or the account deletion had removed before, for\none of a story that had ended, and for one of a profile that said\nother words by then. A removal that withheld nothing delisted\nnothing either."
+            "description": "Whether the decision withheld the content: true for a removal of\ncontent the hub still held, false for no action, for a removal of\ncontent its author or the account deletion had removed before, for\none of a story that had ended, and for one of a profile whose named\nfields all said other words by then. A removal that withheld nothing\ndelisted nothing either."
+          },
+          "withheld_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileField"
+            },
+            "description": "Those of `fields` it withheld: the ones the profile still had the\nwords of. Absent when it withheld none."
           }
         }
       },
@@ -18205,6 +18227,13 @@
             "type": "string",
             "description": "Why, in plain text, for the person who will read it: 1 to 2000\ncharacters, not only white space, no control characters but line\nfeed and tab."
           },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileField"
+            },
+            "description": "For the removal of a profile only, and then required: the fields at\nfault. The hub withholds each that still says what the case is about,\nand with the handle the whole profile. A profile without a bio has\nnone to name."
+          },
           "ground": {
             "oneOf": [
               {
@@ -18474,6 +18503,13 @@
           "explanation": {
             "type": "string",
             "description": "Why, in plain text, for the author, who reads it in the statement\nof reasons: 1 to 2000 characters, not only white space, no control\ncharacters but line feed and tab."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileField"
+            },
+            "description": "For a profile only, and then required: the fields at fault, as a\ncase's removal names them."
           },
           "ground": {
             "oneOf": [
@@ -19151,7 +19187,8 @@
           "display_name",
           "created_at",
           "updated_at",
-          "held_handles"
+          "held_handles",
+          "removed_fields"
         ],
         "properties": {
           "account": {
@@ -19195,12 +19232,12 @@
             "description": "When the handle can change again, in seconds since the Unix epoch,\nor null if it can change now.",
             "minimum": 0
           },
-          "removed_by_case": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The case whose decision removed this profile, 32 lowercase hex\ndigits, or null. While it is set, only this account reads the\nprofile. A profile saved with another handle is shown at once."
+          "removed_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RemovedFieldView"
+            },
+            "description": "The fields whose value a moderation decision removed, in the order\n`handle`, `display_name`, `bio`. Only this account reads such a value,\nand with a removed handle the whole profile. Another value saved in\nits place is shown at once."
           },
           "updated_at": {
             "type": "integer",
@@ -19606,20 +19643,25 @@
           "type": "about:blank"
         }
       },
+      "ProfileField": {
+        "type": "string",
+        "description": "A field of a profile: what an event says changed, and what a removal\ntakes away. The order is the one in which lists of fields name them.",
+        "enum": [
+          "handle",
+          "display_name",
+          "bio"
+        ]
+      },
       "ProfileInput": {
         "type": "object",
-        "description": "A profile, as the caller wants it to be.\n\n`PUT /profiles/me` replaces the whole profile, so a missing or null\n`bio` removes the bio. Members other than these three are refused.",
-        "required": [
-          "handle",
-          "display_name"
-        ],
+        "description": "A profile, as the caller wants it to be.\n\n`PUT /profiles/me` changes the members it holds and keeps the others as\nthey are. A first profile needs a handle and a display name. Members\nother than these three are refused.",
         "properties": {
           "bio": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The bio: at most 300 characters as a reader counts them, after\ntrimming spaces and line breaks, with at most 5 line breaks, and at\nmost 4,800 code points as sent, where a CR LF pair counts as one.\nCR LF and CR become LF. The characters follow the rules of\nthe display name, except that line breaks are allowed and no letter\nis needed. Empty, or spaces and line breaks alone, means no bio."
+            "description": "The bio: at most 300 characters as a reader counts them, after\ntrimming spaces and line breaks, with at most 5 line breaks, and at\nmost 4,800 code points as sent, where a CR LF pair counts as one.\nCR LF and CR become LF. The characters follow the rules of\nthe display name, except that line breaks are allowed and no letter\nis needed. Null, empty, or spaces and line breaks alone, means no\nbio."
           },
           "display_name": {
             "type": "string",
@@ -19664,7 +19706,7 @@
           },
           "display_name": {
             "type": "string",
-            "description": "The display name, in NFC. It may be in a right-to-left script and\nholds no bidirectional control characters. Isolate it when you\nshow it inside other text, for example with `<bdi>` in HTML or\nwith U+2068 before it and U+2069 after it in plain text."
+            "description": "The display name, in NFC, or the handle once a moderation decision\nremoved the display name. It may be in a right-to-left script and\nholds no bidirectional control characters. Isolate it when you\nshow it inside other text, for example with `<bdi>` in HTML or\nwith U+2068 before it and U+2069 after it in plain text."
           },
           "handle": {
             "type": "string",
@@ -20350,6 +20392,24 @@
           }
         }
       },
+      "RemovedFieldView": {
+        "type": "object",
+        "description": "A field of the caller's profile that a moderation decision removed.",
+        "required": [
+          "field",
+          "case_id"
+        ],
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "The case of the decision, 32 lowercase hex digits."
+          },
+          "field": {
+            "$ref": "#/components/schemas/ProfileField",
+            "description": "The field."
+          }
+        }
+      },
       "ReplacingRemoval": {
         "type": "object",
         "description": "The removal that holds in place of a reversed decision of no action.",
@@ -20738,6 +20798,9 @@
           "case_decide",
           "media_delist",
           "account_suspend",
+          "handle_remove",
+          "display_name_remove",
+          "bio_remove",
           "complaint_decide",
           "server_reboot",
           "costs_enter"
@@ -20781,7 +20844,7 @@
           },
           "content": {
             "$ref": "#/components/schemas/ContentRef",
-            "description": "The content the decision restricts."
+            "description": "The content the decision is about."
           },
           "decided_at": {
             "type": "integer",
@@ -20830,7 +20893,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/CaseProfileWords",
-                "description": "For a profile only: the words the decision removed, which the\nprofile may no longer have."
+                "description": "For a profile only: the words the case is about, which the profile\nmay no longer have."
               },
               {
                 "type": "null"
@@ -20871,6 +20934,13 @@
             ],
             "format": "int64",
             "description": "Until when the decision suspends the content's author, in seconds\nsince the Unix epoch. Absent for a decision that suspends nobody.\nOnce a complaint reversed the decision, the suspension is over."
+          },
+          "withheld_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileField"
+            },
+            "description": "For a profile only: the fields whose words the decision removed.\nAbsent when it removed none, because the profile said other words in\neach of them by then."
           }
         }
       },

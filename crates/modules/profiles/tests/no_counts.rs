@@ -22,8 +22,9 @@ use common::{COUNT_WORDS, assert_no_count_keys, is_count_name, json_keys, words}
 use serde_json::Value;
 use sqlx::PgPool;
 use ws_core::Module;
+use ws_core::ProfileField;
 use ws_profiles::Profiles;
-use ws_profiles::events::{ProfileCreated, ProfileDeleted, ProfileField, ProfileUpdated};
+use ws_profiles::events::{ProfileCreated, ProfileDeleted, ProfileUpdated};
 
 #[test]
 fn the_check_finds_count_names() {
@@ -154,7 +155,7 @@ fn no_event_member_is_named_like_a_count() {
         }),
         serde_json::to_value(ProfileUpdated {
             account: id.clone(),
-            handle: "new.fern".to_owned(),
+            handle: Some("new.fern".to_owned()),
             changed: all,
         }),
         serde_json::to_value(ProfileDeleted { account: id }),

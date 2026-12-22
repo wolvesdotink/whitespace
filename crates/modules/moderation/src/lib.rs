@@ -495,6 +495,11 @@ impl Module for Moderation {
                 include_str!("../migrations/0015_open_reports.sql"),
             ),
             Migration::new(
+                16,
+                "fields of removed profiles",
+                include_str!("../migrations/0016_profile_fields.sql"),
+            ),
+            Migration::new(
                 20,
                 "find reports with contact data",
                 include_str!("../migrations/0020_reports_with_contact.sql"),
