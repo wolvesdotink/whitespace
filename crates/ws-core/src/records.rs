@@ -16,6 +16,8 @@
 //! - [`FollowGraph`]: whom an account follows, from the social module.
 //! - [`AccountStanding`]: whether an account exists or was deleted, from
 //!   the identity module.
+//! - [`BlockCheck`]: whether a block stands between two accounts, from
+//!   the social module.
 //! - [`ManifestRecords`]: which media manifests the hub received, from
 //!   whom and when, and the display hints of their images, from the media
 //!   module.
@@ -234,6 +236,23 @@ pub trait AccountStanding: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         accounts: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<AccountId>>;
+}
+
+/// Whether a block stands between two accounts, for modules that must
+/// refuse an action when either side blocks the other, as the
+/// organisations module does before an invitation.
+///
+/// The social module implements it. The method runs on the caller's
+/// connection, inside the caller's transaction, and locks nothing.
+pub trait BlockCheck: Any + Send + Sync + 'static {
+    /// Whether a block stands between `a` and `b` in either direction:
+    /// `a` blocks `b`, or `b` blocks `a`, or both. Locks nothing.
+    fn blocked_between<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        a: &'a AccountId,
+        b: &'a AccountId,
+    ) -> LookupFuture<'a, bool>;
 }
 
 /// What the hub recorded when it accepted a media manifest (section 8 of

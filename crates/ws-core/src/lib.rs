@@ -159,7 +159,7 @@ pub use posts::PostDeleted;
 pub use problem::{PROBLEM_JSON, Problem};
 pub use record_signer::HubRecordSigner;
 pub use records::{
-    AccountCount, AccountStanding, AnsweredStanding, BUSY, CommentOf, CommentStanding,
+    AccountCount, AccountStanding, AnsweredStanding, BUSY, BlockCheck, CommentOf, CommentStanding,
     DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment, HubDirectory, ImageHints,
     KeyDirectory, KeyRecords, LookupError, LookupFuture, ManifestReceipt, ManifestRecords,
     ManifestUsers, MediaDelisting, ObjectHints, PublishedComments, PublishedPosts, RecordedDevice,

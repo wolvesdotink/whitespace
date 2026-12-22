@@ -838,6 +838,16 @@ async fn block_exists(
     .await?)
 }
 
+/// Whether a block stands between `a` and `b` in either direction.
+/// Locks nothing.
+pub(crate) async fn blocked_between(
+    conn: &mut PgConnection,
+    a: &AccountId,
+    b: &AccountId,
+) -> Result<bool, Failure> {
+    Ok(block_exists(conn, a, b).await? || block_exists(conn, b, a).await?)
+}
+
 /// `blocker` blocks `blocked`. The two differ: the route refuses a block
 /// of oneself before it calls this. In the same transaction, removes both
 /// follows (blocker of blocked and blocked of blocker) if they exist, with
