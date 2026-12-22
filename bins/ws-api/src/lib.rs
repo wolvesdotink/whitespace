@@ -398,6 +398,7 @@ pub fn state(
             ws_posts::PostsManifests,
             IdentityDirectory::new(),
         )))
+        .with_derivation_signer(media_key.clone())
         .with_record_signer(media_key)
 }
 

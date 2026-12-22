@@ -5,7 +5,13 @@
 
 import type { ApiClient, components } from "@whitespace/api-client";
 import { fromBase64, fromHex } from "./bytes.ts";
-import type { PostBlock, VerifiedPost, ViewerState, WhitespaceCrypto } from "./core.ts";
+import type {
+  PostBlock,
+  VerifiedPost,
+  VerifiedStory,
+  ViewerState,
+  WhitespaceCrypto,
+} from "./core.ts";
 import { CryptoError } from "./errors.ts";
 import { isSafeAddress, providerRequest } from "./publish.ts";
 
@@ -70,6 +76,21 @@ export function checkedHints(hints: DisplayHints | undefined): HubHints | null {
     blurhash: hints.blurhash,
     dominantColour: hints.dominant_colour,
     luminance: hints.luminance,
+  });
+}
+
+/** The image of `story` as a post's image block, or `null` for a text card. */
+export function storyImageOf({ content }: VerifiedStory): VerifiedImage | null {
+  if (content.kind !== "image") return null;
+  return Object.freeze({
+    block: 0,
+    original: content.imageOriginal,
+    size: content.imageSize,
+    mediaType: content.imageMediaType,
+    locations: content.imageLocations,
+    altText: content.altText,
+    aspectRatio: content.aspectRatio,
+    hub: null,
   });
 }
 

@@ -218,6 +218,11 @@ export function fakeHub(
       // No comment is withheld, unless a test queues one.
       case "GET /comments/withheld/{post_id}":
         return answer(404, problem(404, "comment_not_found").body);
+      // No report and no statement, in the shape from before those of stories.
+      case "GET /moderation/reports":
+        return answer(200, { reports: [], comment_reports: [], next_cursor: null });
+      case "GET /moderation/statements":
+        return answer(200, { statements: [], comment_statements: [], next_cursor: null });
       case "GET /profiles/by-account/{account}": {
         const profile = profiles.get(pathname.split("/")[3] ?? "");
         return profile === undefined

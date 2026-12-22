@@ -158,6 +158,9 @@ classes! {
     KeyPackagePublish = "key_package_publish",
     /// Fetching another account's MLS key packages.
     KeyPackageFetch = "key_package_fetch",
+    /// The payment provider's webhooks. They name no account, so only the
+    /// client budget applies.
+    PaymentWebhook = "payment_webhook",
 }
 
 impl LimitClass {
@@ -207,7 +210,8 @@ impl LimitClass {
             | LimitClass::KeyDirectory
             | LimitClass::CostRead
             | LimitClass::Staff
-            | LimitClass::ProfileSearch => false,
+            | LimitClass::ProfileSearch
+            | LimitClass::PaymentWebhook => false,
         }
     }
 }

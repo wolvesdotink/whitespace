@@ -27,7 +27,8 @@
 //! - [`HubDirectory`]: how a module gets the signed answers of the key
 //!   directory module for what it serves. [`HubRecordSigner`]: how the
 //!   posts and comments modules get their records signed with the hub
-//!   media key, which only the binary holds.
+//!   media key, which only the binary holds, and [`DerivationSigner`]:
+//!   how the media module gets its derivation records signed.
 //! - [`erase_account`] and [`AccountDeleted`]: account deletion through
 //!   the outbox. Every module removes its data about a deleted account in
 //!   a handler. [`PostDeleted`] tells the modules that keep records about
@@ -185,7 +186,7 @@ pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use page::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, page_query};
 pub use posts::PostDeleted;
 pub use problem::{PROBLEM_JSON, Problem};
-pub use record_signer::HubRecordSigner;
+pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{
     AccountCount, AccountStanding, AnsweredStanding, BUSY, BlockCheck, CommentOf, CommentStanding,
     DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment, HeldManifest, HeldStory,

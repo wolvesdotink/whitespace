@@ -29,6 +29,7 @@ import CostsScreen from "../app/platform-costs";
 import CommentsScreen from "../app/post-comments/[post]";
 import ProjectScreen from "../app/project/[project]";
 import ReportScreen from "../app/report/[post]";
+import ReportStoryScreen from "../app/report/story/[story]";
 import ReportsScreen from "../app/reports";
 import AccountPageScreen from "../app/u/[handle]";
 import WelcomeScreen from "../app/welcome";
@@ -52,6 +53,7 @@ export const ROUTES = {
   "post-comments/[post]": CommentsScreen,
   "hidden-comments/[post]": HiddenCommentsScreen,
   "report/[post]": ReportScreen,
+  "report/story/[story]": ReportStoryScreen,
   "account-stories/[account]": StoriesScreen,
   "your-organisations": OrganisationsScreen,
   "new-organisation": NewOrganisationScreen,
