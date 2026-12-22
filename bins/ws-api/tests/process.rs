@@ -949,6 +949,40 @@ async fn hosted_storage_starts_after_the_hub_keys_with_a_certified_grant_key(poo
     assert!(status.success(), "ws-api exited with {status}");
 }
 
+/// The running hub takes a reported video and ends its scan, here one whose
+/// original is gone, and still exits cleanly.
+#[sqlx::test(migrations = false)]
+async fn the_hub_scans_a_reported_video(pool: PgPool) {
+    migrate(&pool).await;
+    sqlx::query(
+        "INSERT INTO media.video_scans (content_id, media_type, parser, state, account)
+         VALUES ($1, 16, 'ws-video r1', 'waiting', $2)",
+    )
+    .bind(&ws_protocol::ContentId::of(b"gone").to_bytes()[..])
+    .bind(vec![1u8; 16])
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let keys = KeyFiles::valid().with_grant(&GRANT_SEED, HubKeyState::Active);
+    let dir = TempDir::new();
+    let mut server = Server::start_with(&database_url(&pool), keys, &hosted_env(&dir));
+    let deadline = Instant::now() + WAIT_LIMIT;
+    let code = loop {
+        let code: Option<String> = sqlx::query_scalar("SELECT code FROM media.video_scans")
+            .fetch_one(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        if code.is_some() || Instant::now() > deadline {
+            break code;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert_eq!(code.as_deref(), Some("objects_missing"));
+    server.terminate();
+    let status = server.wait_for_exit();
+    assert!(status.success(), "ws-api exited with {status}");
+}
+
 /// The certificates of `GET /directory/hub-keys` on `addr`, decoded.
 fn hub_key_certificates(addr: SocketAddr) -> Vec<Vec<u8>> {
     let mut stream = TcpStream::connect(addr).unwrap_or_else(|err| panic!("{err}"));
