@@ -950,6 +950,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await costsId.fill("test-2026-11-servers");
   await costsMonth.fill("2026-11");
   await costsAmount.fill("182.40");
+  await costsNote.fill("invoice R-4711");
   await page.getByRole("button", { name: en["costs.submit"] }).click();
   await page.getByRole("button", { name: en["costs.confirm"] }).click();
   await expectAnnounced(page, "announcement", en["costs.already"]);
