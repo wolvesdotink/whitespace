@@ -1393,7 +1393,6 @@ mod tests {
             DIRECTORY_KEY_SEED,
             GRANT_KEY_SEED,
             FRANKING_KEY,
-            RETIRED_FRANKING_KEYS,
         ] {
             let err = parse(&[("DATABASE_URL", URL), (var, root_seed.as_str())])
                 .err()
@@ -1488,10 +1487,8 @@ mod tests {
             read(current, retired).unwrap_or_else(|err| panic!("{err}"))
         };
         let (second, third) = ("e5".repeat(32), "c7".repeat(32));
-        let (first_hub, rotated) = (
-            hub(FRANKING, ""),
-            hub(&third, &format!("{second},{FRANKING}")),
-        );
+        let first_hub = hub(FRANKING, "");
+        let rotated = hub(&third, &format!("{second},{FRANKING}"));
         let fields = ws_protocol::TaggedFields {
             sender: ws_protocol::AccountId::from_bytes([1; 16]),
             sender_device: KeyId::from_bytes([2; 32]),
