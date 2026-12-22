@@ -212,7 +212,9 @@ A writer reads its comments that are not published, and those a moderator remove
 
 The client MUST hold its account's root key from its own store or the recovery phrase, not from the hub's statement. Then only a device key that root key certified counts, and the hub cannot show a person words as their own that no device of theirs signed.
 
-A comment of a key that was revoked since still verifies, if the hub received it before the revocation: it was the writer's own when it was sent, and the writer can rewrite, appeal or delete it from any device. The receipt time is the hub's word here, as in the record. A hub that lies about it can pass a comment of a stolen key off as older than the revocation, which section 4 already allows it.
+A comment of a key that was revoked since still verifies, if the hub received it before the revocation: it was the writer's own when it was sent, and the writer can rewrite, appeal or delete it from any device. The receipt time is unsigned here, unlike in the record, and nothing else says when the hub received the comment. Two things follow that the record rules out. A hub that lies about the time leaves no signed proof of it. And whoever holds a stolen, revoked device key of the account and can change the hub's answers on their way, without the hub media key, can make a comment they sign after the revocation verify. This protocol trusts no transport to prevent that.
+
+We accept both. Only the account's own clients read these answers, so such a comment shows to its owner alone, as one others do not see, and the owner can delete it. Section 9 still refuses it for every other reader.
 
 Rejected alternatives: serving the record with the comment, which section 7.3 rules out before publication; checking against the key of the reading device alone, which hides the writer's comments from their next device.
 
