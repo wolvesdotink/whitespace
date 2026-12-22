@@ -13,7 +13,7 @@ import { View } from "react-native";
 import { useText } from "../i18n";
 import { type Refusal, refusalOf } from "../staff/refusal";
 import type { ComplaintSummary } from "./complaint";
-import { when } from "./words";
+import { kindOf, when } from "./words";
 
 type List =
   | { readonly kind: "loading" }
@@ -113,8 +113,7 @@ export function OpenComplaints({ client }: { client: StaffClient }) {
                   label={t("complaint.from", {
                     party: complaint.party,
                     received: when(intl, complaint.received_at),
-                    // The list does not say what the case names.
-                    kind: "other",
+                    kind: kindOf(complaint.content) ?? "other",
                   })}
                 />
               </View>

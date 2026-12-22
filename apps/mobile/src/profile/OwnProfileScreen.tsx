@@ -183,6 +183,9 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
         {...(profile.bio !== null && profile.bio !== undefined && { description: profile.bio })}
         ownerOnly={
           <View style={{ gap: theme.space.xs }} testID="profile-own-numbers">
+            {(profile.removed_by_case ?? null) !== null && (
+              <Text>{intl.formatMessage({ id: "ownProfile.removed" })}</Text>
+            )}
             {numbers.kind === "ready" ? (
               <Text variant="label">
                 {intl.formatMessage(

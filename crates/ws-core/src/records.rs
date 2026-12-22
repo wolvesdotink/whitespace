@@ -35,6 +35,9 @@
 //!   names, checks whether a comment can be appealed, and publishes it on
 //!   a moderator's upheld appeal.
 //! - [`PublishedStories`]: the same for a story, from the stories module.
+//! - [`PublishedProfiles`]: the words of an account's profile, from the
+//!   profiles module, which also withholds a profile for a moderation
+//!   decision through it and lifts that again on a reversal.
 //! - [`StoryCases`]: which stories a moderation case still needs, from the
 //!   moderation module, so that the stories module keeps them past their
 //!   end.
@@ -856,6 +859,83 @@ pub trait PublishedStories: Any + Send + Sync + 'static {
         &'a self,
         conn: &'a mut PgConnection,
         story_id: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()>;
+}
+
+/// The words of a profile that a case can be about: everything a public
+/// read of the profile shows of what its owner wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileWords {
+    /// The handle, in lowercase.
+    pub handle: String,
+    /// The display name.
+    pub display_name: String,
+    /// The bio, if there is one.
+    pub bio: Option<String>,
+}
+
+/// The profile of an account as [`PublishedProfiles::held_profile`]
+/// answers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldProfile {
+    /// What the profile says now.
+    pub words: ProfileWords,
+    /// Whether a decision withholds it, so that only its owner reads it.
+    pub withheld: bool,
+}
+
+/// The profiles of accounts, for the moderation module, which keeps cases
+/// about them. A profile is not signed and its owner can change it at any
+/// time, so a case is about the words it had, not about the profile. As
+/// for [`PublishedPosts`], whether the account was deleted is a question
+/// for [`AccountStanding`].
+///
+/// The profiles module implements it. Every method runs on the caller's
+/// connection, inside the caller's transaction, at `READ COMMITTED`. The
+/// methods that lock come after [`AccountStanding::lock_standing`] of the
+/// account and before any lock of the caller's own schema.
+pub trait PublishedProfiles: Any + Send + Sync + 'static {
+    /// The words of the profile of `account`, or `None` when it has no
+    /// profile or a decision withholds it. Every change of the profile
+    /// waits until the caller's transaction ends.
+    fn lock_shown<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<ProfileWords>>;
+
+    /// The profile of `account` as it is now, for a moderator who reads the
+    /// case about it, or `None` when it has none. Locks nothing.
+    fn held_profile<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<HeldProfile>>;
+
+    /// Withholds the profile of `account` for the decision of the case
+    /// `case_id`, if it says exactly `words`: once the caller commits, no
+    /// public read shows it, and nobody, its owner included, can take its
+    /// handle. The owner shows a profile again by saving one with another
+    /// handle. Returns whether the profile is withheld, by this case or an
+    /// earlier one; false when the profile says something else or is gone.
+    fn withhold<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        words: &'a ProfileWords,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, bool>;
+
+    /// Lifts the withholding by the case `case_id`, once a moderator
+    /// reversed that case's decision: once the caller commits, the profile
+    /// is shown again, unless its owner saved another one or deleted it
+    /// meanwhile; then the handle is held for its owner, as after a change.
+    /// A second call changes nothing.
+    fn lift<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()>;
 }

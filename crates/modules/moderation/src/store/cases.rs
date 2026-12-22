@@ -1,11 +1,12 @@
-//! What staff read: the queue, a case, and the comment or the story a case
-//! names; and which stories the cases still need.
+//! What staff read: the queue, a case, and the comment, the story or the
+//! profile a case names; and which stories the cases still need.
 
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
-    AccountStanding, CommentStanding, HeldComment, HeldStory, LookupError, PublishedComments,
-    PublishedStories, StaffAction, StaffCaller, StaffLog, StaffLogEntry, StaffResource,
+    AccountStanding, CommentStanding, HeldComment, HeldProfile, HeldStory, LookupError,
+    ProfileWords, PublishedComments, PublishedProfiles, PublishedStories, StaffAction, StaffCaller,
+    StaffLog, StaffLogEntry, StaffResource,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -51,7 +52,8 @@ pub(crate) async fn queue(pool: &PgPool, after: Option<Position>) -> Result<Vec<
                 AND NOT EXISTS (SELECT FROM moderation.reports r
                                 WHERE r.case_id = c.case_id AND r.ground = 'illegal')
               ORDER BY c.seq LIMIT $3))
-         SELECT case_id, kind, author, content_id, post_id, started_by, opened_at,
+         SELECT case_id, kind, author, content_id, post_id, handle, display_name, bio,
+                started_by, opened_at,
                 (SELECT count(*) FROM moderation.reports r WHERE r.case_id = page.case_id) AS reports,
                 illegal, seq
          FROM page ORDER BY NOT illegal, seq LIMIT $3",
@@ -138,7 +140,8 @@ pub(crate) async fn read_case(
 ) -> Result<Option<Case>, Failure> {
     let mut tx = begin(pool).await?;
     let row = sqlx::query(
-        "SELECT kind, author, content_id, post_id, started_by, state, opened_at
+        "SELECT kind, author, content_id, post_id, handle, display_name, bio, started_by, state,
+                opened_at
          FROM moderation.cases WHERE case_id = $1",
     )
     .bind(&case_id[..])
@@ -165,13 +168,24 @@ pub(crate) async fn read_case(
         decision: decision_of(&mut tx, case_id).await?,
         complaints: complaints_of(&mut tx, case_id).await?,
     };
+    commit_read(tx, log, caller, case_id).await?;
+    Ok(Some(case))
+}
+
+/// Appends the entry `case_read` with `caller` to the staff log and commits
+/// it with the read.
+async fn commit_read(
+    mut tx: Transaction<'static, Postgres>,
+    log: &dyn StaffLog,
+    caller: StaffCaller,
+    case_id: [u8; 16],
+) -> Result<(), Failure> {
     let entry = StaffLogEntry {
         action: StaffAction::CaseRead,
         resource: StaffResource::Case(case_id),
     };
     log.append(&mut tx, caller, entry).await?;
-    tx.commit().await?;
-    Ok(Some(case))
+    Ok(tx.commit().await?)
 }
 
 /// The comment the case `case_id` names, with its writer, as the comments
@@ -193,7 +207,7 @@ pub(crate) async fn read_case_comment(
     let (content, started_by) = case_content(&mut tx, case_id).await?;
     let comment_id = match content.named {
         Named::Comment { comment_id, .. } => comment_id,
-        Named::Post(_) | Named::Story(_) => {
+        Named::Post(_) | Named::Story(_) | Named::Profile(_) => {
             return Err(Failure::refuse(
                 Code::CommentNotFound,
                 "The case names no comment.",
@@ -213,12 +227,7 @@ pub(crate) async fn read_case_comment(
             }),
         Some(_) | None => None,
     };
-    let entry = StaffLogEntry {
-        action: StaffAction::CaseRead,
-        resource: StaffResource::Case(case_id),
-    };
-    log.append(&mut tx, caller, entry).await?;
-    tx.commit().await?;
+    commit_read(tx, log, caller, case_id).await?;
     Ok((content.author, held))
 }
 
@@ -239,7 +248,7 @@ pub(crate) async fn read_case_story(
     let (content, _) = case_content(&mut tx, case_id).await?;
     let story_id = match content.named {
         Named::Story(story_id) => story_id,
-        Named::Post(_) | Named::Comment { .. } => {
+        Named::Post(_) | Named::Comment { .. } | Named::Profile(_) => {
             return Err(Failure::refuse(
                 Code::StoryNotFound,
                 "The case names no story.",
@@ -252,13 +261,57 @@ pub(crate) async fn read_case_story(
         }
         Some(_) | None => None,
     };
-    let entry = StaffLogEntry {
-        action: StaffAction::CaseRead,
-        resource: StaffResource::Case(case_id),
-    };
-    log.append(&mut tx, caller, entry).await?;
-    tx.commit().await?;
+    commit_read(tx, log, caller, case_id).await?;
     Ok((content.author, held))
+}
+
+/// What a moderator reads of the profile a case names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CaseProfile {
+    pub(crate) account: Option<AccountId>,
+    /// The words the case is about, `None` for a deleted account.
+    pub(crate) reported: Option<ProfileWords>,
+    /// The profile now, `None` when there is none.
+    pub(crate) now: Option<HeldProfile>,
+}
+
+/// The words the case `case_id` is about, and the profile as the profiles
+/// module holds it now. Both of a deleted account are gone, also before
+/// [`unlink`](super::unlink) ran. Writes the entry `case_read` as
+/// [`read_case_comment`] does. Refuses an unknown case with
+/// `case_not_found` and a case of other content with `profile_not_found`,
+/// and then writes nothing.
+pub(crate) async fn read_case_profile(
+    pool: &PgPool,
+    log: &dyn StaffLog,
+    profiles: &dyn PublishedProfiles,
+    standing: &dyn AccountStanding,
+    caller: StaffCaller,
+    case_id: [u8; 16],
+) -> Result<CaseProfile, Failure> {
+    let mut tx = begin(pool).await?;
+    let (content, _) = case_content(&mut tx, case_id).await?;
+    let words = match content.named {
+        Named::Profile(words) => words,
+        Named::Post(_) | Named::Comment { .. } | Named::Story(_) => {
+            return Err(Failure::refuse(
+                Code::ProfileNotFound,
+                "The case names no profile.",
+            ));
+        }
+    };
+    let (reported, now) = match content.author {
+        Some(account) if standing.deleted(&mut tx, &[account]).await?.is_empty() => {
+            (words, profiles.held_profile(&mut tx, &account).await?)
+        }
+        Some(_) | None => (None, None),
+    };
+    commit_read(tx, log, caller, case_id).await?;
+    Ok(CaseProfile {
+        account: content.author,
+        reported,
+        now,
+    })
 }
 
 /// How long a decided case still needs its story: article 20(1) of the

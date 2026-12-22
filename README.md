@@ -27,12 +27,12 @@ crates/       Rust library crates
   ws-core     Module trait, migrations and event outbox
   ws-app      Module list; passes on the process setup of ws-process under its old names
   ws-process  Process setup the binaries share: settings, logging, the database pool, shutdown signals
-  ws-ffi      Client core behind one interface for bindings: account keys, signed requests, posts, post verification
+  ws-ffi      Client core behind one interface for bindings: account keys, signed requests, posts, post verification, clean copies of video and sound
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      MLS with the pure post-quantum suite through OpenMLS: signer, leaf and commit checks, a group as the hub sees it
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
   ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints and previews
-  ws-video    Reads untrusted MP4 and QuickTime files for the hub, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
+  ws-video    Reads untrusted MP4 and QuickTime files for the hub and the client core, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
   ws-fetch    HTTPS between a hub and its storage nodes: the guarded fetcher for a node's address, the hub's check of a node, and a node's client for its hub
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
@@ -45,9 +45,9 @@ crates/       Rust library crates
     comments  Signed comments under posts: their review, the writer's own view and each post's published list
     staff     The people who run the platform: their staff keys, roles and permissions, and the check of staff requests
     stories   Text stories: publishing, an account's live stories until each ends, the followed accounts with one, deleting
-    moderation Reports of posts, comments and stories, the cases moderators work on and their decisions
+    moderation Reports of posts, comments, stories and profiles, the cases moderators work on and their decisions
     notifications Each account's list of what was done to it or decided about it
-    messaging MLS key packages, the commits of encrypted groups, the queue of each device
+    messaging MLS key packages, the commits and messages of encrypted groups, the queue of each device
     payments  The record of money: payments, an append-only ledger and the intents to transfer, setting up to receive money, the webhook of the payment provider, and the transfer worker
 api/          OpenAPI documents of the hub and of ws-ops, generated from the code
 docs/         Product and architecture plan
@@ -278,7 +278,7 @@ Both processes read their settings from environment variables:
 | `WS_API_REQUEST_TIMEOUT_SECS` | `30` | ws-api | Time limit per request. Slower ones get 503. Clients assume at most 30 seconds when they give up a request that got no answer (`HUB_REQUEST_TIMEOUT_SECS` in `packages/crypto/src/publish.ts`). A larger value lets such a request still land afterwards |
 | `WS_API_SHUTDOWN_TIMEOUT_SECS` | `20` | ws-api | Time in-flight requests get to finish on shutdown |
 | `WS_API_TRUSTED_PROXY_HOPS` | `0` | ws-api | How many proxies in front of the hub append the address they got the connection from to `X-Forwarded-For`, 0 to 16. With 0 the header is ignored and the rate limit counts by the peer address. See "Rate limits" below before you change it |
-| `WS_API_RATE_LIMIT_MAX_KEYS` | `100000` | ws-api | Most keys each of the two rate limit tables (clients, accounts) holds, 1000 to 10000000, split over up to 32 shards as "A full table" below says. A key is one class for one client address, IPv6 prefix or account |
+| `WS_API_RATE_LIMIT_MAX_KEYS` | `100000` | ws-api | Most keys each of the two rate limit tables (clients, accounts) holds, 1000 to 10000000, split over up to 32 shards as "A full table" below says. A key is one class for one client address, IPv6 prefix or account, or one encrypted group an account sends to |
 | `WS_API_RATE_LIMIT_<CLASS>` | see "Rate limits" | ws-api | The budgets of one rate limit class, with the class name in upper case, such as `WS_API_RATE_LIMIT_PROFILE_WRITE=client=6000/60,account=10/600`. Each budget is `<requests>/<seconds>`, requests 1 to 1000000 and seconds 1 to 86400, or `off`. A budget the value leaves out keeps its default, and a plain `off` turns both off. An `account=` budget for a class whose routes never spend one stops the start |
 | `WS_STAFF_FIRST_OWNER_KEY` | unset | ws-api | The staff key of the first owner: the encoded ML-DSA-65 verifying key in base64url without padding, as an account's device key is encoded. Public. At start the hub enrols it as an owner while it has no staff member, and changes nothing once any exists. On every start while its key is a staff key, also once revoked, it logs that key's staff id, which the owner signs with. See [the staff module](crates/modules/staff/README.md) |
 | `WS_REVIEWER_URL` | unset: comments wait | ws-worker | Base URL of the comment reviewer's model server, such as `http://127.0.0.1:8000`, without `/v1`. The worker asks it at `/v1/chat/completions`, the chat completions API that vLLM, llama.cpp's server and Ollama serve (see `crates/ws-reviewer-http`). Plain `http` only. The worker sends the comment text and the token unencrypted: keep the model server on the same host or a private network, or end TLS in a proxy on the worker's host. Without it, the worker hands no reviewer in and comments wait |
@@ -348,7 +348,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `cost_read` | `GET /costs/months` | 600/60 | | The cost page reads one page as it opens, and its answer may be cached for an hour, so 10 a second per address is plenty for a shared address. Each read sums the entries of at most 120 months in the database and reads one row per month, category, day and kind |
 | `comment_write` | `PUT` and `DELETE /comments/{comment_id}` | 6000/60 | 20/600 | Each comment sent verifies a signature, is signed by the hub media key and costs a call to the reviewer, the hub's main cost per comment. 20, then one every 30 seconds per account, covers a lively conversation and bounds what one account costs in reviews. A retried send of a comment the hub holds costs no review but spends the budget, and so does a refused one |
 | `comment_hide` | `PUT` and `DELETE /comments/{comment_id}/hidden`, `PUT` and `DELETE /comments/by-post/{post_id}/closed` | 6000/60 | 120/600 | A post's author hiding a comment, showing it again, or toggling the comments switch changes one row and costs no review. 120, then one every 5 seconds, lets an author clear a pile of comments under a post without spending the budget for writing comments |
-| `staff` | every `GET`, `POST`, `PUT` and `DELETE /staff/...`, `GET /moderation/cases`, `GET /moderation/cases/{case_id}`, `GET /moderation/cases/{case_id}/comment`, `POST /moderation/cases/{case_id}/decision`, `GET /moderation/complaints`, `POST /moderation/complaints/{complaint_id}/decision`, `POST /costs/entries` | 600/60 | | Staff requests, signed by staff keys. Staff are not accounts, so the budget is spent against the client address alone. A handful of staff make few requests, so 10 a second per address leaves room for an office behind one address and bounds the signature checks one address can cause |
+| `staff` | every `GET`, `POST`, `PUT` and `DELETE /staff/...`, `GET /moderation/cases`, `GET /moderation/cases/{case_id}`, `GET /moderation/cases/{case_id}/comment`, `GET /moderation/cases/{case_id}/story`, `GET /moderation/cases/{case_id}/profile`, `POST /moderation/cases/{case_id}/decision`, `GET /moderation/complaints`, `POST /moderation/complaints/{complaint_id}/decision`, `POST /costs/entries` | 600/60 | | Staff requests, signed by staff keys. Staff are not accounts, so the budget is spent against the client address alone. A handful of staff make few requests, so 10 a second per address leaves room for an office behind one address and bounds the signature checks one address can cause |
 | `report` | `POST /moderation/reports`, `POST /moderation/appeals`, `POST /moderation/complaints` | 6000/60 | 10/3600 | Each report, appeal or complaint is a row a moderator reads. A person reports a few posts a day at most; 10, then one every 6 minutes per account, leaves room for a bad day and stops one account from flooding the queue. A repeated report of the same post spends the budget too |
 | `organisation_write` | `POST /organisations`, `PUT /organisations/{id}/legal-notice`, `PUT /organisations/{id}/website` | 6000/60 | 10/600 | Creating an organisation inserts rows and locks the caller's standing, and its legal notice and website change rarely. 10, then one a minute, is enough for anyone and bounds the rows one account adds. A class of its own so creating organisations does not stop the person from editing their profile |
 | `website_check` | `POST /organisations/{id}/website/check` | 6000/60 | 10/600 | Each check makes the hub fetch a file from a website the caller named. 10, then one a minute, is enough to correct a file and bounds the requests one account sends to others through the hub. The organisations module also starts at most one check a minute for one organisation |
@@ -359,6 +359,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `payment_setup` | `POST /payments/onboarding`, `POST /payments/onboarding/link` | 6000/60 | 10/600 | Each request makes up to three calls to the payment provider, which limits the hub as a whole. 10, then one a minute, is enough to go to the provider's pages and come back a few times |
 | `group_create` | `POST /messaging/groups` | 6000/60 | 10/3600 | Creating an encrypted group. The hub parses the group and verifies each added device. 10 per hour per account is the protocol's limit (messaging section 13.1) |
 | `group_commit` | `POST /messaging/groups/{group}/commits`, `POST /messaging/groups/{group}/leave` | 6000/60 | 10/60 | Changing an encrypted group, or leaving it. Each commit makes every member process it, and the hub parses up to 1.5 MB. 10 a minute for all groups of an account together, where the protocol asks for 10 per group (messaging section 13.1) |
+| `message_send` | `POST /messaging/groups/{group}/messages` | 6000/60 | 300/60 | Sending a message to an encrypted group, which the hub puts into up to 99 queues. An account spends at most a fifth of its budget on one group: 60 a minute to a group and 300 to all of them are the protocol's limits (messaging section 13.1) |
 | `message_queue` | `GET /messaging/queue`, `GET /messaging/queue/{number}/tree`, `DELETE /messaging/queue/{number}` | 6000/60 | 240/60 | A device reading its queue, with the tree of a welcome in it, and acknowledging what it read. 120 fetches a minute, each with an acknowledgement, for all devices of an account together, where the protocol asks for 120 per device (messaging section 13.1) |
 | `payment_webhook` | `POST /payments/webhook` | 6000/60 | | What the payment provider tells the hub. It sends every event from a few addresses, a handful for each payment, and repeats one that was refused. An event with a wrong signature costs one hash |
 
@@ -388,7 +389,7 @@ So set it to the exact number of proxies, and make sure the hub is reachable onl
 - **A replayed enrolment spends nothing.** Device enrolment has no nonce check before it spends, so the route first reads whether the account has the device key and spends only when it does not. A replay of a recorded device then costs that read and the transaction of `add_device`, which refuses it as `replayed`; the client budget bounds that work. An enrolment of a recorded device with a fresh nonce is answered 200 and spends nothing either; only the holder of that device key can send one, and the client budget bounds the work. We rejected spending after the device is recorded, which would record a device the budget then refuses, and moving the nonce check of `add_device` before the spend, which needs the key's lock and the hub clock inside the transaction that records the device.
 - **The export checks its budget before it prepares and spends once it holds a slot.** An account over budget is refused for the price of its signature check, a device key read and a nonce record, and a table lookup, and a refusal for a busy hub, an export in progress or an unusable key costs nothing. Two requests of one account can both pass the check; the account lock lets only one of them run, and one that reaches the lock after the other spent the last of the budget is refused with 429 `rate_limited` after it took a slot and the locks. We rejected spending before preparation, which charged the account for every busy refusal, and spending only after the slot without the check, which let an account over budget take a pool connection, a slot and three locks with every refused request.
 - **A full table evicts the least indebted key and fails open.** That key loses at most the smallest debt in its shard. We rejected refusing new keys when the table is full, which would lock out every new client, and evicting at random, which would let an attacker who fills the table reset the budget of any key, their own included, by chance.
-- **Keys stay raw in memory, not hashed.** They never leave the process's memory, and a hash keyed with a secret in the same memory would not hide them from anyone who can read it, while costing a hash per request. We rejected hashing for that reason. Their `Debug` output prints only counts, so they cannot reach a log by a debug print.
+- **Accounts and client addresses stay raw in memory, not hashed.** They never leave the process's memory, and a hash keyed with a secret in the same memory would not hide them from anyone who can read it, while costing a hash per request. We rejected hashing for that reason. Their `Debug` output prints only counts, so they cannot reach a log by a debug print.
 - **The 429 does not say which budget refused.** The app does the same either way: it waits `Retry-After` seconds and signs the retry anew. We rejected naming the budget, which would tell a prober whether an address or an account ran out.
 - **The probes have no budget by default.** See the `health` row. We rejected a budget per address, which anyone who counts under the proxy's key or the shared key of requests without `X-Forwarded-For` could spend, and which takes the hub out of rotation when it refuses a probe.
 - **Readiness answers from a result at most one second old, one check at a time.** The check runs in a task of its own. Probes that arrive while it runs wait for it and share its result, and a probe that goes away does not cancel it, so a flood of probes costs at most one `SELECT 1` at a time, about one a second, and, during an outage, writes one log line per check. A failure is kept exactly as long as a success, so the hub returns to rotation within about a second of the database answering again. The cost is that a probe can report a state up to one second old, plus the time of the check. We rejected one `SELECT 1` per probe, which let one client flood the pool every route shares, and a longer age, which would keep a hub in rotation longer after its database fails.
@@ -482,7 +483,7 @@ The profiles module in `crates/modules/profiles` keeps the public face of an acc
 | Route | Signed | Does |
 |---|---|---|
 | `PUT /profiles/me` | yes | Creates or replaces the caller's profile |
-| `GET /profiles/me` | yes | Returns the caller's profile, with its held handles and when the handle can change again |
+| `GET /profiles/me` | yes | Returns the caller's profile, with its held handles, when the handle can change again and the case that removed it |
 | `DELETE /profiles/me` | yes | Deletes the caller's profile and holds its handle |
 | `GET /profiles/{handle}` | no | Returns a profile by handle, in any case |
 | `GET /profiles/by-account/{account}` | no | Returns a profile by account id |
@@ -604,18 +605,19 @@ The service `ws-ops` (`bins/ws-ops`) checks staff requests with the same verifie
 
 ## Moderation
 
-The moderation module in `crates/modules/moderation` holds reports and the cases they open, in the Postgres schema `moderation`. A signed-in person reports a published post, a comment anyone can see under one, or a live story, as illegal or against the guideline, by [moderation requests](docs/protocol/moderation.md); a report of illegal content is a notice of article 16 of the Digital Services Act. Each post, comment and story has at most one open case, which every report of it joins. A moderator's removal withholds it, and its author or writer reads the statement of reasons.
+The moderation module in `crates/modules/moderation` holds reports and the cases they open, in the Postgres schema `moderation`. A signed-in person reports a published post, a comment anyone can see under one, a live story or a profile, as illegal or against the guideline, by [moderation requests](docs/protocol/moderation.md); a report of illegal content is a notice of article 16 of the Digital Services Act. Each post, comment and story has at most one open case, which every report of it joins, and a profile one for each set of words it was reported with. A moderator's removal withholds it, and its author or writer reads the statement of reasons.
 
 | Route | Signed | Does |
 |---|---|---|
-| `POST /moderation/reports` | yes | Report a post, a comment or a live story. The answer is the reporter's confirmation; the same report again answers the first |
+| `POST /moderation/reports` | yes | Report a post, a comment, a live story or a profile. The answer is the reporter's confirmation; the same report again answers the first |
 | `POST /moderation/appeals` | yes | Appeal a held or rephrase comment. The appeal opens a case a moderator decides |
 | `GET /moderation/cases` | by a moderator | The open cases, those with an `illegal` report first, then oldest first, in pages |
 | `GET /moderation/cases/{case_id}` | by a moderator | One case with its reports, and an entry in the staff log |
 | `GET /moderation/cases/{case_id}/comment` | by a moderator | The comment a case names, in any state, or that it is gone, and an entry in the staff log |
 | `GET /moderation/cases/{case_id}/story` | by a moderator | The story a case names, also after its end, or that it is gone, and an entry in the staff log |
+| `GET /moderation/cases/{case_id}/profile` | by a moderator | The reported words of a profile beside what it says now, and an entry in the staff log |
 | `POST /moderation/cases/{case_id}/decision` | by a moderator | Decide a case: no action, or the content is no longer shown. The decision closes the case and writes an entry in the staff log |
-| `GET /moderation/statements` | yes | The statements of reasons of the removals of the caller's own posts, comments and stories, newest first, in pages |
+| `GET /moderation/statements` | yes | The statements of reasons of the removals of the caller's own posts, comments, stories and profile, newest first, in pages |
 | `GET /moderation/reports` | yes | The caller's own reports, each with the decision of its case, newest first, in pages |
 | `POST /moderation/complaints` | yes | Complain about a decision: its author by the case id of a statement, a reporter by their report id, at any time |
 | `GET /moderation/complaints` | by a moderator | The open complaints, oldest first, in pages |
@@ -681,7 +683,7 @@ A member sees the projects it belongs to. For anyone else, and for an id that do
 
 ## Messaging
 
-The messaging module in `crates/modules/messaging` keeps MLS key packages, the encrypted groups and a queue for each device, in the Postgres schema `messaging`. A device fetches a key package to add another account's device to a group. The hub takes one commit per epoch of a group and puts it into the queue of each member device. When a device is revoked or an account deleted, the other members of its groups get a notice, so that one of them removes it. It does not carry messages yet.
+The messaging module in `crates/modules/messaging` keeps MLS key packages, the encrypted groups and a queue for each device, in the Postgres schema `messaging`. A device fetches a key package to add another account's device to a group. The hub takes one commit per epoch of a group and puts it into the queue of each member device. When a device is revoked or an account deleted, the other members of its groups get a notice, so that one of them removes it. A member device sends an encrypted message, and the hub puts it into the queue of every other device in the group.
 
 | Route | Signed | Does |
 |---|---|---|
@@ -691,6 +693,7 @@ The messaging module in `crates/modules/messaging` keeps MLS key packages, the e
 | `DELETE /messaging/key-packages` | yes | The calling device deletes its key packages, all or by id |
 | `POST /messaging/groups` | yes | Creates a group from its epoch 0, its first commit and the welcome |
 | `POST /messaging/groups/{group}/commits` | yes | A member device changes the group, with a welcome for each device it adds |
+| `POST /messaging/groups/{group}/messages` | yes | A member device sends an encrypted message to the other devices of the group |
 | `POST /messaging/groups/{group}/leave` | yes | The caller's account leaves the group with all its devices; another member's next commit removes them |
 | `GET /messaging/queue` | yes | The oldest entries of the calling device's queue, and the groups in which it fell behind |
 | `GET /messaging/queue/{number}/tree` | yes | The ratchet tree with which the calling device joins the group of a welcome in its queue |

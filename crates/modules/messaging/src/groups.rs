@@ -50,7 +50,9 @@ impl ActiveKey {
     }
 }
 
-fn not_reachable(account: &AccountId) -> Failure {
+/// The refusal of whatever would reach an account behind a block, or an
+/// unknown one.
+pub fn not_reachable(account: &AccountId) -> Failure {
     let account = hex(account.as_bytes());
     Failure::refuse(
         Code::NotReachable,
@@ -169,7 +171,7 @@ async fn check(
 /// Begins the transaction of a request of `caller` that adds devices, with
 /// the accounts locked against a deletion and the device keys against a
 /// revocation.
-async fn begin(
+pub async fn begin(
     state: &AppState,
     caller: Caller,
     added: &[ws_mls::GroupDevice],
@@ -321,10 +323,11 @@ pub async fn leave(
         statement.execute(&mut *tx).await?;
     }
     if !drop_abandoned(&mut tx, &group).await? {
-        let to = queues::recipients(&mut tx, &group, &[device.as_bytes().to_vec()]).await?;
+        let kind = EntryKind::Leave;
+        let to = queues::recipients(&mut tx, &group, kind, &[device.as_bytes().to_vec()]).await?;
         let mut ids = Vec::with_capacity(proposals.len());
         for proposal in &proposals {
-            ids.push(queues::put(&mut tx, &group, EntryKind::Leave, proposal, None, &to).await?);
+            ids.push(queues::put(&mut tx, &group, kind, proposal, None, None, &to).await?);
         }
         queues::stamp(&mut tx, store::directory(state)?, &ids).await?;
     }
@@ -395,7 +398,7 @@ async fn deliver_commit(
     let caller = [(caller.key_id(), caller.account())];
     queues::lock_all(&mut tx, group, &[&added[..], &caller].concat()).await?;
     // A device that comes back starts from its welcome.
-    let to = queues::recipients(&mut tx, group, &added_keys).await?;
+    let to = queues::recipients(&mut tx, group, EntryKind::Commit, &added_keys).await?;
     sqlx::query("DELETE FROM messaging.members WHERE group_id = $1 AND device_key_id = ANY($2)")
         .bind(&group[..])
         .bind(&checked.gone)
@@ -407,10 +410,11 @@ async fn deliver_commit(
     let overtaken = [&checked.gone[..], &added_keys[..]].concat();
     queues::remove(&mut tx, &overtaken, i64::MAX, Some(&group[..])).await?;
     let commit = &checked.sent.commit;
-    let mut ids = vec![queues::put(&mut tx, group, EntryKind::Commit, commit, None, &to).await?];
+    let mut ids =
+        vec![queues::put(&mut tx, group, EntryKind::Commit, commit, None, None, &to).await?];
     if let Some(welcome) = &checked.sent.welcome {
         let (kind, tree) = (EntryKind::Welcome, checked.tree.as_deref());
-        ids.push(queues::put(&mut tx, group, kind, welcome, tree, &added_keys).await?);
+        ids.push(queues::put(&mut tx, group, kind, welcome, tree, None, &added_keys).await?);
     }
     queues::stamp(&mut tx, store::directory(state)?, &ids).await?;
     Ok(tx.commit().await?)
@@ -474,8 +478,8 @@ pub async fn end_delivery(
         };
         let ended = sqlx::query(end).bind(&group).bind(named).execute(&mut *tx);
         if ended.await?.rows_affected() > 0 && !drop_abandoned(&mut tx, &group).await? {
-            let to = queues::recipients(&mut tx, &group, &[]).await?;
-            let notice = queues::put(&mut tx, &group, kind, named, None, &to).await?;
+            let to = queues::recipients(&mut tx, &group, kind, &[]).await?;
+            let notice = queues::put(&mut tx, &group, kind, named, None, None, &to).await?;
             queues::stamp(&mut tx, store::directory(state)?, &[notice]).await?;
         }
         tx.commit().await?;

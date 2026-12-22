@@ -1,6 +1,6 @@
 # ws-messaging
 
-The messaging module: MLS key packages, the commits of each group and the queue of each device, in the Postgres schema `messaging`. It is build step 3 and a part of build step 5 of the messaging protocol (section 19 of `docs/protocol/messaging.md`). A device publishes key packages, and another account's device fetches them to start a conversation. It creates a group and changes it by commits. The hub checks each commit, takes one per epoch, and puts it and its welcome into the queues of the devices, which read and acknowledge them.
+The messaging module: MLS key packages, the commits and messages of each group and the queue of each device, in the Postgres schema `messaging`. It is build steps 3 and 5 of the messaging protocol (section 19 of `docs/protocol/messaging.md`). A device publishes key packages, and another account's device fetches them to start a conversation. It creates a group and changes it by commits. The hub checks each commit, takes one per epoch, and puts it and its welcome into the queues of the devices, which read and acknowledge them. A device sends encrypted messages, which go the same way.
 
 The module uses `ws-mls` to check key packages and to decide what a group takes. It depends on no other module crate and reads no other module's tables. It asks for the standing of an account through `AccountStanding` of ws-core, for a block through `BlockCheck`, and for device keys through `KeyDirectory`.
 
@@ -16,14 +16,17 @@ Every route is signed. Every answer carries `Cache-Control: no-store`.
 | `DELETE /messaging/key-packages` | Deletes the calling device's packages: the ids in the body, at most 100, or all of them without a body | 204, 400, 401, 410, 413, 429 |
 | `POST /messaging/groups` | Creates a group from its epoch 0, its first commit and the welcome, all or nothing | 201, 400, 401, 403, 409, 410, 413, 422, 429 |
 | `POST /messaging/groups/{group}/commits` | Takes a commit with its welcome as the step to the next epoch | 200, 400, 401, 403, 409, 410, 413, 422, 429 |
+| `POST /messaging/groups/{group}/messages` | Takes an application message of the current epoch for every other device in the group | 204, 400, 401, 403, 409, 410, 413, 429 |
 | `POST /messaging/groups/{group}/leave` | Takes the proposals by which the caller's account leaves, one for each of its leaves | 204, 400, 401, 403, 409, 410, 413, 422, 429 |
 | `GET /messaging/queue` | The oldest entries of the calling device's queue, at most 100 and about 2 MiB, and the groups in which it fell behind | 200, 400, 401, 410, 413, 429 |
 | `GET /messaging/queue/{number}/tree` | The ratchet tree for the welcome with this number in the calling device's queue | 200, 400, 401, 404, 410, 413, 429 |
 | `DELETE /messaging/queue/{number}` | Deletes the entries of the calling device's queue up to and including this number | 204, 400, 401, 410, 413, 429 |
 
-Publishing and deleting key packages have the rate limit class `key_package_publish`, the fetch has `key_package_fetch`, the count `account_read`, a new group `group_create`, a commit and a leave `group_commit`, and the three queue routes `message_queue`. No route names another device's queue: the device is the one that signed the request.
+Publishing and deleting key packages have the rate limit class `key_package_publish`, the fetch has `key_package_fetch`, the count `account_read`, a new group `group_create`, a commit and a leave `group_commit`, a message `message_send`, and the three queue routes `message_queue`. No route names another device's queue: the device is the one that signed the request.
 
 A creation or a commit whose answer was lost is sent again as it was. The hub answers `epoch_conflict`, and the device finds its own commit in its queue if the first one counted (section 8.2). A leave sent again answers `not_a_member` if the first one counted.
+
+A message whose answer was lost is encrypted again, so the hub cannot tell it from a new one. Each device gets both and drops the second by its message id (section 9.1). The repeat costs one more stored message, an entry in each queue and a request of the sender's budget.
 
 ## Problem codes
 
@@ -35,11 +38,12 @@ A creation or a commit whose answer was lost is sent again as it was. The hub an
 | `too_many_devices` | 409 | Ten other devices of the account hold packages |
 | `account_deleted` | 410 | The hub deleted the caller's account |
 | `invalid_key_package` | 422 | A package failed a check. The detail says which package and why, and `pointer` names the entry, such as `/key_packages/3`. Also when the device key was revoked while the request ran; then there is no `pointer` |
-| `not_reachable` | 403 | A block lies between two accounts that the commit would bring together, or the hub knows no such account. The detail names the account and not why |
+| `not_reachable` | 403 | A block lies between two accounts that the commit would bring together, or between the two of the direct chat that a message is for, or the hub knows no such account. The detail names the account and not why |
 | `welcome_not_found` | 404 | No welcome with this number waits in the queue: the device acknowledged it, or a later commit overtook it. The device reads its queue again |
 | `direct_chat_full` | 409 | The commit brings a third account into a group created with two |
+| `fell_behind` | 409 | The device sends a message to a group of which it missed entries, and among them may be the notice of a revoked device. Another member has to add it again |
 
-A route that takes MLS messages also answers with the codes of `ws_mls::HubError::code`: 400 for `malformed` and `over_limit`, 403 for `not_a_member`, also when there is no such group, 409 for `epoch_conflict`, `future_epoch` and `group_full`, and 422 for the rest.
+A route that takes MLS messages also answers with the codes of `ws_mls::HubError::code`: 400 for `malformed` and `over_limit`, 403 for `not_a_member`, also when there is no such group, 409 for `epoch_conflict`, `stale_epoch`, `future_epoch` and `group_full`, and 422 for the rest.
 
 ## Which packages count
 
@@ -76,23 +80,35 @@ A creation, a commit or a leave loads the stored group, parses it and checks wha
 6. Entries and messages, the messages in the order of their ids.
 7. The hub clock, for the time of the entries.
 
+A message takes the same steps with its caller alone. After step 3 it reads the epoch and the members, never the state, checks the message and looks for a block. Step 5 marks the devices whose queue is full. The check of a message parses a frame of at most 256 KiB, before a queue is locked.
+
 An acknowledgement takes step 1 for its own account, its own queue and then step 6. The expiry takes one device's queue per transaction, then steps 5 and 6.
 
 The handlers of a deletion and of a revocation run after it committed. They take one group per transaction, from step 3 on, and then each queue that ends as an acknowledgement does. They read no state of a group. The handler of a revocation takes step 1 first and stops for a deleted account, which the other handler takes care of.
 
 - **Two commits, two leaves, or one of each.** The second waits for the row of the group and finds another revision. A leave keeps the epoch, so the epoch alone would let a commit undo it.
-- **A commit and a block.** The check for blocks runs in the transaction of the commit and locks nothing. It either sees the block and refuses, or the commit came first, and a later block changes nothing for a member (section 7.2). The block reads nothing here, so no third outcome exists.
+- **A message and a commit or a leave.** The row of the group orders them. A message that comes second finds the next epoch, or that its account left or its device was removed. So a queue never holds a message after the commit that ended its epoch.
+- **Two messages.** The row of the group orders them too, so every queue has them in the same order. Rejected: a shared lock, with which a flood of messages can keep the commit that removes its sender waiting. Each waits with a connection to the database, so a process works on three messages at once and lets the others wait without one: a flood into one group leaves the rest of the hub its connections.
+- **A commit and a block.** The check for blocks runs in the transaction of the commit and locks nothing. It either sees the block and refuses, or the commit came first, and a later block changes nothing for a member (section 7.2). A message in a direct chat runs the same check. The block reads nothing here, so no third outcome exists.
 - **A commit and the deletion of an account in it, or the revocation of a device.** The deletion waits for step 1 and the revocation for step 2. After either, a commit that the account or the device sends, or that adds it, is refused. So when a handler runs, no commit can bring the account or the device back, and it finds every group that has it.
 - **A handler and a commit that removes the account.** The first to get the row of the group goes first. If that is the commit, the handler finds nobody to take off and sends no notice. Two members who both remove the account are two commits.
 - **A handler that runs twice, or both handlers.** The second finds the device taken off the group already. A notice goes out in the transaction that takes it off, and only then.
 
 ## What the tables tell
 
-Somebody who reads the database sees which device of which account is in which group, which two accounts share a direct chat, the epoch of a group, and for each queue what waits in it, for which group, how large it is and when the hub received it. A commit names its sender in clear. This is what section 3 of the protocol admits. No table says when a device fetched or acknowledged.
+Somebody who reads the database sees which device of which account is in which group, which two accounts share a direct chat, the epoch of a group, and for each queue what waits in it, for which group, how large it is and when the hub received it. A commit names its sender in clear, and the row of a message its account and device. This is what section 3 of the protocol admits. No table says when a device fetched or acknowledged.
 
 A welcome holds the tree of its epoch, at most 2 MiB and measured at 1.5 MB for 100 members, which names every account in the group.
 
 A message goes with the last entry that points to it: when every device acknowledged it, after 30 days, or, for a welcome, when a later commit overtakes it. What remains of a queue is how many entries it ever had, because its numbers must not start again.
+
+## A full queue
+
+A queue holds 10,000 entries or 100 MiB of their data (section 13.2). Every kind of entry counts. A message, a commit or a leave that does not fit is dropped for that device only, and the device falls behind in the group: the next read of its queue names the group. Entries of its other groups still go in while they fit. The answer to the sender is the same.
+
+Three things always get in, because nothing later would make up for them: a welcome, which is the way back into a group, a notice, without which the device would go on writing to somebody who still holds the keys, and the commit that removes the device, whose membership is gone and cannot carry the mark. What can pile up this way is one welcome for each group, one notice for each device or account that ends, and one commit for each removal, all bounded by the rate limits of the requests that cause them.
+
+One member can still fill the queue of an offline device on purpose (section 17, question 12).
 
 ## Who learns what
 
@@ -104,7 +120,7 @@ The hub stores that a package was consumed, not who fetched it.
 
 Revoking a device deletes nothing here. From then on its packages are not handed out or counted, and the account's next publish deletes them. A fetch that is running when the revocation commits can still hand one out. The handler of the revocation puts a notice into the queues of the other members of the device's groups, marks its membership and removes its queue.
 
-When an account is deleted, the handler of the deletion event removes its key packages, its memberships and its queues, takes it out of the two of a direct chat, and puts a notice into the queues of the other members. What still names the account then is the stored state of each group, until a member commits its removal, and what waits in other devices' queues: the notice, commits that add it or that it sent, and the trees of welcomes.
+When an account is deleted, the handler of the deletion event removes its key packages, its memberships and its queues, takes it out of the two of a direct chat, and puts a notice into the queues of the other members. What still names the account then is the stored state of each group, until a member commits its removal, and what waits in other devices' queues: the notice, messages it sent, commits that add it or that it sent, and the trees of welcomes.
 
 A group in which no device is left that can commit, because each is revoked or its account left, goes with its state. Entries of it that wait in the queue of a former member stay their 30 days. A device that fell behind still counts, so a group of such devices stays with every name in its state (section 17, question 11).
 
@@ -121,13 +137,16 @@ The `messaging` section of the account export lists each group that has a device
 - **A device that did not fetch a notice for 30 days fell behind in the group.** Rejected: dropping the notice in silence, which leaves the device sending to a revoked one.
 - **The stored group is a column of its row, kept out of line.** It is about 1.5 MB at 100 members, and Postgres reads such a column only for a statement that names it. Only the load of a commit does; the queue routes do not touch the table. Rejected: a table of its own, which is the same storage and one more join, and object storage, which cannot change in the transaction that takes the commit.
 - **A commit is checked without a lock and stored only if the group is still at the revision it was checked at.** The loser of two commits did its work for nothing. Rejected: parsing under the lock of the group, which makes each queue the commit touches wait for a check of tens of milliseconds.
+- **The size of a queue stands in its row.** Rejected: counting the entries, up to 10,000 for each of 100 devices with every message.
+- **One account sends 60 messages a minute to one group and 300 to all.** The hub's limiter keeps a second budget, a fifth of the account's, for the group in the path. Rejected: a column with the time of the last message, which would tell a reader of the database when each member last wrote.
+- **The hub keeps who sent a message, and makes no tag for reports yet.** The receiver needs the sender to check the message (section 9.2). The commitment and the epoch are inside the message, so with the sender the row holds all that the tag of step 6 covers, and a message that still waits then can get one. Rejected: a copy of the commitment.
 - **What several devices get is stored once, and each queue points to it.** Rejected: a copy for each device, which writes a commit of 1 MiB up to 100 times.
 - **The tree of an epoch is a column of the welcome that leads to it.** So it is there as long as a device can need it, and goes with the last such device. Rejected: a table of trees by group and epoch, with a rule of its own for when a tree goes.
 - **The tree travels in JSON as base64url, as every MLS message here.** At 100 leaves it is about 2 MB instead of 1.5, once for each group a device joins. Rejected: the bare bytes, which need a new kind of answer in the client.
 - **An acknowledgement covers every entry up to its number.** A device processes its queue in order, so it never has a gap to report. Rejected: a list of numbers, which leaves holes the hub has to keep.
 - **A device falls behind in one group, not as a whole.** The mark sits with its membership, stays until a commit adds the device again, and stops the entries of that group, which it could not decrypt. Rejected: a mark that the next fetch clears, which a lost answer would lose.
 - **A device that a commit removes and adds again gets the welcome alone.** Rejected: the commit as well, which it cannot process.
-- **The limits of 10 commits a minute and of the queue count by account.** Section 13.1 says per group and per device. The hub's limiter counts by account, and this is the stricter reading. Rejected: a second limiter keyed by account and group.
+- **The limits of 10 commits a minute and of the queue count by account.** Section 13.1 says per group and per device. The hub's limiter counts by account, and this is the stricter reading. Rejected: the budget for one group that messages have. A person rarely changes several groups in one minute.
 - **An epoch 0 may be as large as a key package.** Its group info and its tree hold one leaf each. Rejected: the 256 KiB of the other MLS messages, which no group of one needs.
 - **The publish limit is 100 requests an hour per account.** Section 13.1 of the protocol says per device. The hub's limiter counts by account, and one budget for at most ten devices is the stricter reading. Rejected: a second limiter keyed by device.
 - **Capabilities must equal those of `ws_mls::capabilities`.** Rejected: accepting a superset, which lets a package advertise extensions and proposals the rule exists to keep out.
@@ -140,7 +159,6 @@ The `messaging` section of the account export lists each group that has a device
 
 - The limit of 2 fetches per source account per target device per day (section 6.4). It needs a design that works across hub processes and does not record who asks for whom. Until then one account can fetch 50 times at once and then once every 72 seconds, and each fetch takes one regular package of every device of the target. It empties a device with 10 packages in 10 requests and one with 100 in about an hour. Every add after that uses the last-resort package, whose key does not change between uses, until the device publishes again.
 - The setting of who may start a conversation (section 7.2).
-- Application messages (sections 8.3 and 8.4). Until then a device that left still gets everything the group receives, until the commit that removes it.
+- The tag that makes a message reportable (section 12.2), which comes with step 6 and the franking key. No app sends messages before that. A message that a device fetched without a tag can never be reported, and its app would have to say: "This message was sent before messages could be reported."
 - A way to leave for an account whose only device in the group fell behind: its proposals name an epoch that has passed. It leaves after somebody added it again (section 7.7).
-- The limit of 10,000 entries or 100 MiB for one queue (section 13.2). Until then the rate limits and the 30 days bound it.
 - The exception to the block check for an account whose last device was removed after its revocation (section 7.7).
