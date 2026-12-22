@@ -24,10 +24,11 @@ use ws_protocol::{
     AccountId, Error, Extension, KeyId, ProviderId, StructureType, UnixTime,
     directory::{
         DirectoryState, HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring, KeyStanding,
-        ProviderEntry, RootKeyPins, RootKeyStatement, SignedHubKeyCertificate, SignedKeyStanding,
-        SignedProviderEntry, SignedRootKeyStatement, VerifiedKeyStanding, VerifiedRevocation,
+        ProviderEntry, RootKeyChain, RootKeyPins, RootKeyStatement, SignedHubKeyCertificate,
+        SignedKeyStanding, SignedProviderEntry, SignedRootKeyStatement, VerifiedKeyStanding,
+        VerifiedRevocation,
     },
-    identity::{SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut},
+    identity::{Audience, SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut},
     post::KeyStatus,
 };
 
@@ -119,6 +120,30 @@ fn base_pins() -> RootKeyPins {
     pins
 }
 
+/// The named root key changes of a file or of the generator.
+type Changes = [(String, Vec<u8>)];
+
+/// The envelopes of `changes` that the list `names` names, none without one.
+fn named_changes<'a>(changes: &'a Changes, names: &Value) -> Vec<&'a [u8]> {
+    let find = |name: &Value| changes.iter().find(|(n, _)| name == n).expect("a change");
+    let names = names.as_array().into_iter().flatten();
+    names.map(|name| find(name).1.as_slice()).collect()
+}
+
+/// The pin of `account` that a case describes with `pinned` and
+/// `pinned_changes`, or none.
+fn case_pins(changes: &Changes, account: AccountId, case: &Value) -> RootKeyPins {
+    let mut pins = RootKeyPins::new();
+    if let Some(name) = case["pinned"].as_str() {
+        let pinned = named_changes(changes, &case["pinned_changes"]);
+        let audience = Audience::of(&hub_root());
+        let key = dkey(name);
+        let chain = RootKeyChain::verify(&account, key.verifying_key(), &pinned, &audience, t(NOW));
+        pins.insert_chain(account, chain.unwrap()).unwrap();
+    }
+    pins
+}
+
 // Outcomes, shared by the generator and the check of the committed file.
 
 fn certificate_outcome(prior: &[Vec<u8>], envelope: &[u8], now: u64) -> Result<Value, Error> {
@@ -174,6 +199,11 @@ fn standing_json(v: &VerifiedKeyStanding) -> Value {
             json!("sign-out"),
             json!(ws_protocol::ContentId::of(env.as_bytes()).to_text()),
         ),
+        (Some((r, env)), Some(VerifiedRevocation::RootKeyChange(_))) => (
+            json!(r.as_secs()),
+            json!("root-key-change"),
+            json!(ws_protocol::ContentId::of(env.as_bytes()).to_text()),
+        ),
         _ => (Value::Null, Value::Null, Value::Null),
     };
     json!({
@@ -190,8 +220,18 @@ fn standing_json(v: &VerifiedKeyStanding) -> Value {
     })
 }
 
-fn standing_outcome(keyring: &HubKeyring, envelope: &[u8], now: u64) -> Result<Value, Error> {
-    let v = SignedKeyStanding::from_bytes(envelope)?.verify(keyring, &base_pins(), t(now))?;
+fn standing_outcome(
+    keyring: &HubKeyring,
+    changes: &Changes,
+    case: &Value,
+    envelope: &[u8],
+    now: u64,
+) -> Result<Value, Error> {
+    let pins = match case["pinned"].as_str() {
+        None => base_pins(),
+        Some(_) => case_pins(changes, account_named("account"), case),
+    };
+    let v = SignedKeyStanding::from_bytes(envelope)?.verify(keyring, &pins, t(now))?;
     Ok(
         json!({ "id": ws_protocol::ContentId::of(envelope).to_text(), "contents": standing_json(&v) }),
     )
@@ -200,17 +240,19 @@ fn standing_outcome(keyring: &HubKeyring, envelope: &[u8], now: u64) -> Result<V
 fn root_outcome(
     keyring: &HubKeyring,
     account: &str,
-    pinned: Option<&str>,
+    changes: &Changes,
+    case: &Value,
     envelope: &[u8],
     now: u64,
 ) -> Result<Value, Error> {
     let account = account_named(account);
-    let mut pins = RootKeyPins::new();
-    if let Some(name) = pinned {
-        pins.insert(account, dkey(name).verifying_key()).unwrap();
-    }
+    let mut pins = case_pins(changes, account, case);
+    let before = pins.chain(&account).cloned();
     let signed = SignedRootKeyStatement::from_bytes(envelope)?;
-    let v = pins.pin(&account, &signed, keyring, t(now))?;
+    let served = named_changes(changes, &case["changes"]);
+    let v = pins
+        .pin(&account, &signed, &served, keyring, t(now))
+        .inspect_err(|_| assert_eq!(pins.chain(&account), before.as_ref()))?;
     assert_eq!(pins.root_key(&account), Some(v.contents().root_key()));
     let c = v.contents();
     Ok(json!({
@@ -222,6 +264,7 @@ fn root_outcome(
             "answered_at": c.answered_at().as_secs(),
             "extensions": extensions_json(c.extensions()),
         },
+        "pinned_changes": pins.chain(&account).unwrap().changes().len(),
     }))
 }
 
@@ -652,6 +695,171 @@ fn sp_raw_certificate(len: u32, bytes: &[u8]) -> Vec<u8> {
     p.push(0);
     p.push(0);
     p
+}
+
+/// The root key changes of the cases: name, description and envelope.
+fn change_cases() -> Vec<(&'static str, &'static str, Vec<u8>)> {
+    // State 1 goes on, 2 ended.
+    let devices = [("device", 1), ("other-device", 2)];
+    let later = [("device", 2), ("new-device", 1)];
+    let one = |old, hub, signed| root_key_change([old, "second-root"], None, signed, hub, &devices);
+    let next = |old, new, previous: &[u8]| {
+        root_key_change(
+            [old, new],
+            Some(previous),
+            CHANGED + 1000,
+            "hub-root",
+            &later,
+        )
+    };
+    let first = one("root", "hub-root", CHANGED);
+    let again = one("root", "hub-root", CHANGED + 1);
+    #[rustfmt::skip]
+    let cases = vec![
+        ("second", "From second-root to third-root, after first. device ended, new-device goes on.",
+         next("second-root", "third-root", &first)),
+        ("second-after-again", "As second, after first-again.", next("second-root", "third-root", &again)),
+        ("second-of-other-root", "From other-root to third-root, after first.", next("other-root", "third-root", &first)),
+        ("back-to-root", "From second-root back to root, after first.", next("second-root", "root", &first)),
+        ("first", "From root to second-root. device goes on, other-device ended, new-device is not listed.", first),
+        ("first-again", "As first, signed a second later.", again),
+        ("first-of-other-root", "From other-root to second-root, made without the key root.", one("other-root", "hub-root", CHANGED)),
+        ("by-a-device-key", "One byte of payload, signed by device with ML-DSA-65.", envelope(StructureType::RootKeyChange, vec![1], "device")),
+        ("first-at-other-hub", "As first, for the hub with the root key other-hub-root.", one("root", "other-hub-root", CHANGED)),
+    ];
+    cases
+}
+
+/// The pin `key` with the changes named in `changes`, as inputs of a case.
+fn pinned_by(case: Case, key: &str, changes: &[&str]) -> Case {
+    case.input("pinned", json!(key))
+        .input("pinned_changes", json!(changes))
+}
+
+/// Key standing answers for an account whose root key changed: a device that
+/// a change keeps, ends or does not list, under a pin that is current,
+/// behind and new, which knows the current root key and no changes.
+fn standing_cases_after_changes() -> Vec<Case> {
+    use Error::*;
+    let changes = change_cases();
+    let change = |name: &str| &changes.iter().find(|c| c.0 == name).unwrap().2;
+    let certified = |device: &str, root: &str| {
+        envelope(DC, device_cert_payload(ACCOUNT, device, CERTIFIED_AT), root)
+    };
+    let revoked =
+        |device: &str, root: &str| envelope(DR, revocation_payload(ACCOUNT, device, R - 10), root);
+    let sign_out = envelope(SO, sign_out_payload(ACCOUNT, R - 10), "device");
+    let kept = &certified("device", "root");
+    let ended = &certified("other-device", "root");
+    let unlisted = &certified("new-device", "root");
+    let joined = &certified("new-device", "second-root");
+    let by_first = Some((CHANGED, change("first").as_slice()));
+    let behind = ("root", &[][..]);
+    let current = ("second-root", &["first"][..]);
+    let new = ("second-root", &[][..]);
+    let later = ("third-root", &["first", "second"][..]);
+    #[rustfmt::skip]
+    let cases = [
+        ("kept", "A device that the change keeps, certified by the replaced root key.", current, kept, None, None),
+        ("kept-pin-behind", "The same for a verifier that has not taken the change.", behind, kept, None, None),
+        ("kept-pin-new", "The same for a verifier that knows only the new root key.", new, kept, None, Some(WrongSigner)),
+        ("ended", "A device that the change ended, with the change as the revocation.", current, ended, by_first, None),
+        ("ended-pin-behind", "The same for a verifier that has not taken the change.", behind, ended, by_first, Some(WrongSigner)),
+        ("ended-pin-new", "The same for a verifier that knows only the new root key.", new, ended, by_first, Some(WrongSigner)),
+        ("not-listed", "A device that the change does not list.", current, unlisted, None, Some(WrongSigner)),
+        ("not-listed-pin-behind", "The same for a verifier that has not taken the change.", behind, unlisted, None, None),
+        ("not-listed-pin-new", "The same for a verifier that knows only the new root key.", new, unlisted, None, Some(WrongSigner)),
+        ("joined-after", "A device that the new root key certified.", current, joined, None, None),
+        ("joined-after-pin-behind", "The same for a verifier that has not taken the change.", behind, joined, None, Some(WrongSigner)),
+        ("ended-hidden", "A device that the change ended, in an answer without a revocation.", current, ended, None, Some(WrongSigner)),
+        ("ended-revoked-before", "A device that the change ended, revoked before by the replaced root key.",
+         current, ended, Some((R, &revoked("other-device", "root")[..])), None),
+        ("ended-by-other-bytes", "A device that the change ended, with another change of the same keys and devices as the revocation.",
+         current, ended, Some((CHANGED + 1, change("first-again"))), Some(WrongSigner)),
+        ("ended-signed-after-r", "The change that ended the device is signed 301 seconds after R.",
+         current, ended, Some((CHANGED - 301, change("first"))), Some(NotYetValid)),
+        ("kept-revoked-by-replaced-root", "A device that the change keeps, revoked by the replaced root key.",
+         current, kept, Some((R, &revoked("device", "root"))), Some(WrongSigner)),
+        ("kept-revoked-by-current-root", "A device that the change keeps, revoked by the new root key.",
+         current, kept, Some((R, &revoked("device", "second-root"))), None),
+        ("kept-signed-out", "A device that the change keeps, signed out.", current, kept, Some((R, &sign_out)), None),
+        ("kept-then-ended", "A device that the first change keeps and the second ended.",
+         later, kept, Some((CHANGED + 1000, change("second"))), None),
+        ("kept-then-ended-by-first", "The same with the first change as the revocation.", later, kept, by_first, Some(WrongSigner)),
+        ("ended-revoked-by-later-root", "The same with a revocation by the root key that took over when the device ended.",
+         later, kept, Some((R, &revoked("device", "third-root"))), Some(WrongSigner)),
+    ];
+    cases
+        .into_iter()
+        .map(
+            |(name, description, (key, chain), cert, revocation, intended)| {
+                let answer = ks(sp(ANSWERED, CERTIFIED_AT, cert, revocation));
+                pinned_by(case(name, description, answer, intended), key, chain)
+            },
+        )
+        .collect()
+}
+
+/// Root key statements with the root key changes served next to them: the
+/// statement's root key, the pin with its changes, and the served changes.
+fn chain_cases() -> Vec<Case> {
+    use Error::*;
+    let both = &["first", "second"][..];
+    #[rustfmt::skip]
+    let cases = [
+        ("chain-pin-behind", "The pinned key is the oldest of the chain.", "third-root", ("root", &[][..]), both, None),
+        ("chain-pin-in-the-middle", "The pinned key, without changes, is the second of three.", "third-root", ("second-root", &[]), both, None),
+        ("chain-pin-with-changes-behind", "The pinned chain has the first of the two changes.", "third-root", ("second-root", &["first"]), both, None),
+        ("chain-pin-current", "The pin has the statement's root key and no changes. It takes the served ones.", "third-root", ("third-root", &[]), both, None),
+        ("chain-pin-current-refuses", "The same with changes that do not lead to the pinned key. The pin stays without them.",
+         "third-root", ("third-root", &[]), &["first"], None),
+        ("chain-old-statement", "A statement and a change from before the last change the verifier took.", "second-root", ("third-root", both), &["first"], Some(Expired)),
+        ("chain-over-limit", "33 changes.", "second-root", ("root", &[]), &["first"; 33], Some(OverLimit)),
+        ("chain-wrong-algorithm", "A change with a broken payload under an ML-DSA-65 signature: the algorithm comes first.",
+         "second-root", ("root", &[]), &["by-a-device-key"], Some(UnsupportedAlgorithm)),
+        ("chain-other-hub", "A change for another hub.", "second-root", ("root", &[]), &["first-at-other-hub"], Some(WrongAudience)),
+        ("chain-without-its-start", "The first change served names one before it.", "third-root", ("second-root", &[]), &["second"], Some(BrokenChain)),
+        ("chain-wrong-previous", "The second change names another first change, of the same keys.", "third-root", ("root", &[]), &["first-again", "second"], Some(BrokenChain)),
+        ("chain-wrong-old-key", "The second change replaces another key than the first one led to.",
+         "third-root", ("root", &[]), &["first", "second-of-other-root"], Some(BrokenChain)),
+        ("chain-other-end", "The last change does not lead to the statement's root key.", "third-root", ("root", &[]), &["first"], Some(BrokenChain)),
+        ("chain-without-the-pinned-key", "A change that the pinned key did not sign.", "second-root", ("root", &[]), &["first-of-other-root"], Some(RootKeyChanged)),
+        ("chain-other-history", "The served chain has another first change than the pinned one, with the same keys.",
+         "third-root", ("second-root", &["first"]), &["first-again", "second-after-again"], Some(RootKeyChanged)),
+    ];
+    let statement = |root: &str| {
+        let payload = root_payload(ACCOUNT, &dkey_bytes(root), CHANGED, ANSWERED);
+        envelope(RK, payload, "hub-directory")
+    };
+    let first_contact = |name, description, root, changes: &[&str], intended| {
+        case(name, description, statement(root), intended)
+            .input("pinned", Value::Null)
+            .input("changes", json!(changes))
+    };
+    let mut out: Vec<Case> = cases
+        .into_iter()
+        .map(
+            |(name, description, root, (key, chain), changes, intended)| {
+                let case = case(name, description, statement(root), intended);
+                pinned_by(case, key, chain).input("changes", json!(changes))
+            },
+        )
+        .collect();
+    out.push(first_contact(
+        "chain-first-contact",
+        "Two changes and no pin. The verifier pins the whole chain.",
+        "third-root",
+        both,
+        None,
+    ));
+    out.push(first_contact(
+        "chain-key-twice",
+        "The second change leads back to the first key.",
+        "root",
+        &["first", "back-to-root"],
+        Some(BrokenChain),
+    ));
+    out
 }
 
 fn standing_cases() -> Vec<Case> {
@@ -1619,10 +1827,28 @@ fn generate() -> String {
         }));
     }
 
-    let standings = standing_cases();
+    let change_cases = change_cases();
+    let changes: Vec<(String, Vec<u8>)> = change_cases
+        .iter()
+        .map(|(name, _, envelope)| (name.to_string(), envelope.clone()))
+        .collect();
+    let change_json: Vec<Value> = change_cases
+        .iter()
+        .map(|(name, description, envelope)| {
+            json!({ "name": name, "description": description, "envelope": hex(envelope) })
+        })
+        .collect();
+    let copy_inputs = |c: &Case, v: &mut Value| {
+        for (k, input) in c.inputs.as_object().unwrap() {
+            v[k] = input.clone();
+        }
+    };
+
+    let mut standings = standing_cases();
+    standings.extend(standing_cases_after_changes());
     let mut standing_json = Vec::new();
     for c in &standings {
-        let result = standing_outcome(&keyring, &c.bytes(), c.now);
+        let result = standing_outcome(&keyring, &changes, &c.inputs, &c.bytes(), c.now);
         check(c.name, &result, c.intended);
         let mut v = json!({
             "name": c.name,
@@ -1634,24 +1860,25 @@ fn generate() -> String {
         if let Some(len) = c.pad_to {
             v["pad_with_zeros_to_len"] = json!(len);
         }
+        copy_inputs(c, &mut v);
         standing_json.push(v);
     }
 
     let mut root_json = Vec::new();
-    for c in root_cases() {
-        let pinned = c.inputs["pinned"].as_str();
+    for c in root_cases().into_iter().chain(chain_cases()) {
         let account = c.inputs["account"].as_str().unwrap_or("account");
-        let result = root_outcome(&keyring, account, pinned, &c.bytes(), c.now);
+        let result = root_outcome(&keyring, account, &changes, &c.inputs, &c.bytes(), c.now);
         check(c.name, &result, c.intended);
-        root_json.push(json!({
+        let mut v = json!({
             "name": c.name,
             "description": c.description,
             "envelope": hex(&c.envelope),
             "account": account,
-            "pinned": c.inputs["pinned"],
             "now": c.now,
             "expected": expected_json(&result),
-        }));
+        });
+        copy_inputs(&c, &mut v);
+        root_json.push(v);
     }
 
     let mut provider_json = Vec::new();
@@ -1761,6 +1988,7 @@ fn generate() -> String {
         "keyring": { "certificates": keyring_names(), "now": NOW },
         "pins": [{ "account": "account", "key": "root" }],
         "hub_key_lookups": lookup_json,
+        "root_key_changes": change_json,
         "key_standings": standing_json,
         "root_key_statements": root_json,
         "provider_entries": provider_json,
@@ -1860,9 +2088,16 @@ fn committed_vectors_pass() {
         note(&l["expected"]);
     }
 
+    let changes: Vec<(String, Vec<u8>)> = file["root_key_changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["name"].as_str().unwrap().to_string(), case_bytes(c)))
+        .collect();
     let standings = file["key_standings"].as_array().unwrap();
     for c in standings {
-        let result = standing_outcome(&keyring, &case_bytes(c), c["now"].as_u64().unwrap());
+        let now = c["now"].as_u64().unwrap();
+        let result = standing_outcome(&keyring, &changes, c, &case_bytes(c), now);
         assert_eq!(
             expected_json(&result),
             c["expected"],
@@ -1876,7 +2111,8 @@ fn committed_vectors_pass() {
         let result = root_outcome(
             &keyring,
             c["account"].as_str().unwrap(),
-            c["pinned"].as_str(),
+            &changes,
+            c,
             &case_bytes(c),
             c["now"].as_u64().unwrap(),
         );
@@ -1958,6 +2194,7 @@ fn committed_vectors_pass() {
         Error::WrongProvider,
         Error::RevocationMismatch,
         Error::RootKeyChanged,
+        Error::BrokenChain,
         Error::RoleConflict,
     ] {
         assert!(
