@@ -12,7 +12,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AppState, LimitClass, Problem, SignableRequest, SignedRequest, limited, signature_rejection,
+    AppState, LimitClass, Problem, SignableRequest, SignedRequest, limited, open_to_paused,
+    signature_rejection,
 };
 use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::identity::{
@@ -44,8 +45,14 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             LimitClass::AccountCreation,
             routes!(create_account),
         ))
-        .routes(limited(LimitClass::OwnKeys, routes!(account_keys)))
-        .routes(limited(LimitClass::OwnKeys, routes!(change_root_key)))
+        .routes(open_to_paused(limited(
+            LimitClass::OwnKeys,
+            routes!(account_keys),
+        )))
+        .routes(open_to_paused(limited(
+            LimitClass::OwnKeys,
+            routes!(change_root_key),
+        )))
         .routes(limited(LimitClass::DeviceKeys, routes!(add_certificate)))
         .routes(limited(LimitClass::OwnKeys, routes!(revoke)))
         .routes(limited(LimitClass::DeviceKeys, routes!(sign_out)))
@@ -216,6 +223,16 @@ pub struct RevocationReceipt {
     pub recorded_at: u64,
 }
 
+/// A revocation that waits, because the device that asked for it is new.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WaitingRevocation {
+    /// The key id of the paused device key, 64 lowercase hex digits.
+    pub key_id: String,
+    /// When the revocation is due, by the hub clock, in seconds since the Unix
+    /// epoch. From then on the key counts as revoked.
+    pub due_at: u64,
+}
+
 /// Which statement revoked a device key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -255,6 +272,10 @@ pub struct ListedDevice {
     /// R, when the hub recorded its revocation or sign-out, or null if it
     /// still acts.
     pub revoked_at: Option<u64>,
+    /// While a revocation of the key waits, when it is due. Until then the key
+    /// is paused, and from then on it no longer acts, also while `revoked_at`
+    /// is still null.
+    pub revocation_due_at: Option<u64>,
 }
 
 /// One page of the device keys of an account that no root key change ended.
@@ -741,6 +762,7 @@ async fn account_keys(
             recorded_at: key.recorded_at,
             new_until: key.new_until,
             revoked_at: key.revoked_at,
+            revocation_due_at: key.due_at,
         })
         .collect();
     let last = devices.last().filter(|_| more);
@@ -896,8 +918,11 @@ async fn enrol(
 /// the hub records it. From then on the hub refuses every request signed
 /// by the key, and never certifies the key again.
 ///
-/// Signed by another device key of the account, one that is not new (section
-/// 9.7).
+/// Signed by another device key of the account. If that one is new (section
+/// 9.7), the revocation waits until it no longer is. Until then the hub
+/// refuses every request of the revoked key with `device_paused`, except a
+/// root key change and the read of the account's keys, and only a root key
+/// change lifts that.
 ///
 /// If the key was revoked before, the first revocation stands and the hub
 /// answers 200 with its kind and R. The answer names nothing else: the
@@ -912,6 +937,12 @@ async fn enrol(
     responses(
         (status = 201, description = "The revocation was recorded.", body = RevocationReceipt),
         (status = 200, description = "The key was revoked before.", body = RevocationReceipt),
+        (
+            status = 202,
+            description = "The revocation waits, or one waited for this key before, and the key \
+                           is paused.",
+            body = WaitingRevocation,
+        ),
         (
             status = 400,
             description = "The account id, the body, the revocation or the signature header does \
@@ -936,7 +967,8 @@ async fn enrol(
                            out instead. `bad_signature`: it does not verify. `wrong_account`: \
                            the request acts for another account, or the revocation names another \
                            account or a key id that is not a device key of this one. \
-                           `device_too_new`: the device key that signed the request is new.",
+                           `device_too_new`: the device that asks is new, and the other one is \
+                           new too and signed in before it.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -959,7 +991,7 @@ async fn revoke(
     Extension(shared): Extension<Shared>,
     Path(account): Path<String>,
     signed: SignedRequest,
-) -> Result<(StatusCode, Json<RevocationReceipt>), Response> {
+) -> Result<Response, Response> {
     revoke_device(&state, &shared, &account, &signed)
         .await
         .map_err(refused)
@@ -970,7 +1002,7 @@ async fn revoke_device(
     shared: &Shared,
     account: &str,
     signed: &SignedRequest,
-) -> Result<(StatusCode, Json<RevocationReceipt>), Failure> {
+) -> Result<Response, Failure> {
     let account = own_account(account, signed)?;
     let root_key = root_key_of(state, &account).await?;
     let request: NewRevocation = json(signed.body())?;
@@ -993,7 +1025,18 @@ async fn revoke_device(
     };
     let (device, created) =
         store::record_revocation(state.pool(), &account, &key, &record, &shared.env).await?;
-    Ok((created_or_ok(created), Json(receipt(&device)?)))
+    Ok(match (&device.revocation, &device.waiting) {
+        (None, Some((_, due_at))) => {
+            let key_id = text::hex(key.as_bytes());
+            let due_at = *due_at;
+            (
+                StatusCode::ACCEPTED,
+                Json(WaitingRevocation { key_id, due_at }),
+            )
+                .into_response()
+        }
+        _ => (created_or_ok(created), Json(receipt(&device)?)).into_response(),
+    })
 }
 
 /// Sign a device out with its own key.

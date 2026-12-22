@@ -41,6 +41,9 @@ pub enum Code {
     /// `device_too_new`: the device key that signed the request is new, and
     /// what it asks for needs one that is not.
     DeviceTooNew,
+    /// `device_paused`: a revocation of the device key that signed the
+    /// request waits.
+    DevicePaused,
     /// `missing_signature`
     MissingSignature,
     /// `replayed`
@@ -76,7 +79,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -91,6 +94,7 @@ impl Code {
         Self::WrongAudience,
         Self::BrokenChain,
         Self::DeviceTooNew,
+        Self::DevicePaused,
         Self::MissingSignature,
         Self::Replayed,
         Self::KeyInUse,
@@ -122,6 +126,7 @@ impl Code {
             Self::WrongAudience => "wrong_audience",
             Self::BrokenChain => "broken_chain",
             Self::DeviceTooNew => "device_too_new",
+            Self::DevicePaused => "device_paused",
             Self::MissingSignature => "missing_signature",
             Self::Replayed => "replayed",
             Self::KeyInUse => "key_in_use",
@@ -207,7 +212,7 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             Code::WrongSigner | Code::BadSignature | Code::WrongAccount | Code::WrongAudience,
             Place::Content,
         )
-        | (Code::DeviceTooNew, _) => StatusCode::FORBIDDEN,
+        | (Code::DeviceTooNew | Code::DevicePaused, _) => StatusCode::FORBIDDEN,
         (Code::NotYetValid | Code::Expired, Place::Content) => StatusCode::UNPROCESSABLE_ENTITY,
         (
             Code::BrokenChain

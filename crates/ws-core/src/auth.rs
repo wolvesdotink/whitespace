@@ -68,7 +68,7 @@ use tracing::error;
 use ws_protocol::identity::{CanonicalQuery, SIGNATURE_HEADER};
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
-use crate::{AccountLimit, AppState, OpenToSuspended, Problem, RateLimited};
+use crate::{AccountLimit, AppState, OpenToPaused, OpenToSuspended, Problem, RateLimited};
 
 /// The authentication scheme named in the `WWW-Authenticate` header of a
 /// 401 response to a request that needed a signature.
@@ -171,6 +171,8 @@ pub struct UnverifiedRequest<'a> {
     pub body: &'a [u8],
     /// Whether the route takes the request from a suspended account too.
     pub open_to_suspended: bool,
+    /// Whether the route takes the request from a paused device key too.
+    pub open_to_paused: bool,
 }
 
 /// A future returned by [`RequestVerifier::verify`].
@@ -222,6 +224,7 @@ pub struct SignableRequest {
     /// limits accounts for it.
     account_limit: Option<AccountLimit>,
     open_to_suspended: bool,
+    open_to_paused: bool,
 }
 
 impl SignableRequest {
@@ -250,6 +253,7 @@ impl SignableRequest {
             headers: &self.headers,
             body: &self.body,
             open_to_suspended: self.open_to_suspended,
+            open_to_paused: self.open_to_paused,
         }
     }
 
@@ -316,6 +320,7 @@ impl<S: Send + Sync> FromRequest<S> for SignableRequest {
         let headers = request.headers().clone();
         let account_limit = request.extensions().get::<AccountLimit>().cloned();
         let open_to_suspended = request.extensions().get::<OpenToSuspended>().is_some();
+        let open_to_paused = request.extensions().get::<OpenToPaused>().is_some();
         // Reads the whole body under the server's body limit, and answers
         // 413 above it.
         let body = Bytes::from_request(request, state)
@@ -329,6 +334,7 @@ impl<S: Send + Sync> FromRequest<S> for SignableRequest {
             body,
             account_limit,
             open_to_suspended,
+            open_to_paused,
         })
     }
 }

@@ -621,6 +621,21 @@ impl Hub {
         self.send(request).await
     }
 
+    /// Adds two new devices, of which the first blocks the second. Returns
+    /// the second, which is paused, and the revocation that waits.
+    pub async fn add_paused_device(&self, account: &Account) -> (SigningKey, Vec<u8>) {
+        let mut devices = [(); 2].map(|()| device_key());
+        devices.sort_by_key(key_id);
+        for device in &devices {
+            self.add_device(account, device).await;
+        }
+        let [signer, paused] = devices;
+        let envelope = revocation(&account.root, account.id, key_id(&paused), self.now());
+        let request = self.revocation_request(account, &envelope, &signer);
+        self.send(request).await.assert_status(StatusCode::ACCEPTED);
+        (paused, envelope)
+    }
+
     /// A change of the account's root key to `new_root`, signed now, after
     /// the change `previous`.
     pub fn root_key_change(

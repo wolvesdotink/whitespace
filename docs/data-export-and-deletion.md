@@ -10,7 +10,7 @@ The hub signs a header with its directory key that names the account, the reques
 
 Inside, the file is JSON Lines: one JSON object per line. The first line names the format, the account, the hub and the time of the export. Then come the records, grouped by module, and a last line that counts them. A file without that last line, or whose count does not match, is incomplete. It holds:
 
-- Identity contains the account ID, its root public key, its signed device certificates, stored revocations, sign-outs and root key changes, the case id and the end of each suspension that no complaint ended, and the replay records the hub still holds.
+- Identity contains the account ID, its root public key, its signed device certificates, stored revocations, also one that waits with the time it is due, sign-outs and root key changes, the case id and the end of each suspension that no complaint ended, and the replay records the hub still holds.
 - **Profiles**: the profile (handle, display name, bio, when it was created and changed), when the handle last changed, the handles held for the account after it gave them up, and those a moderator's decision removed, each with its case id.
 - **Social**: the accounts the person follows and the accounts that follow them, newest first; the posts the person likes; and for each of the person's posts, the accounts that like it, newest like first. Deleted accounts are left out.
 - **Posts**: every post as the person signed it, with the hub's publication record and times, and the publication request the hub stored with it. A deleted post shows its id, its times and its request, without the content.
@@ -46,7 +46,7 @@ From the moment the hub accepts the deletion:
 
 A profile found by a public read may be stored by a cache only if the cache asks the hub again before each use (`Cache-Control: public, no-cache`). Answers cached before this rule, with a lifetime of 60 seconds, can be served until that lifetime ends. The posts and social reads are never cached (`no-store`).
 
-The deletion transaction removes the stored root public key and its changes, device keys and certificates, revocations, sign-outs, and remembered requests. It retains the account tombstone and unlinked device key IDs.
+The deletion transaction removes the stored root public key and its changes, device keys and certificates, revocations, also those that wait, sign-outs, and remembered requests. It retains the account tombstone and unlinked device key IDs.
 
 Then each other module removes its data in the background:
 

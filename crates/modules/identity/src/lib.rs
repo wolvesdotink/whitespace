@@ -14,7 +14,7 @@
 //! | `POST /identity/reservations` | nobody | There is no account yet, and a reservation binds nothing to anyone. |
 //! | `POST /identity/accounts` | the device key that the certificate in the body certifies, for the reserved account | The certificate proves the caller holds the root key, the signature that it holds the device key (section 10.8). |
 //! | `POST /identity/accounts/{account}/certificates` | the device key that the certificate in the body certifies, for this account | As above. The root key never signs requests. |
-//! | `POST /identity/accounts/{account}/revocations` | another device key of this account that is not new, the revocation in the body is signed by the root key | Somebody who only has the recovery phrase cannot end the owner's devices at once. |
+//! | `POST /identity/accounts/{account}/revocations` | another device key of this account, the revocation in the body is signed by the root key | A device that is new cannot end an older one at once. |
 //! | `POST /identity/accounts/{account}/sign-outs` | nobody, the sign-out in the body is signed by the device key | A request signature would come from the same key and add nothing. |
 //! | `GET /identity/accounts/{account}/keys` | a device key of this account | How many devices a person has, and when they signed in, is their own business. |
 //! | `POST /identity/accounts/{account}/root-key-changes` | a device key of this account that is not new, the change in the body is signed by the old and the new root key | Somebody who only has the recovery phrase cannot replace it at once. |
@@ -63,6 +63,7 @@
 //! | `missing_signature`, `replayed` | 401 | |
 //! | `wrong_signer`, `wrong_account`, `bad_signature` | 401 | 403 |
 //! | `wrong_audience`, `device_too_new` | | 403 |
+//! | `device_paused` | 403 | |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
 //! | `broken_chain`, `key_in_use`, `revoked`, `account_exists`, `account_busy`, `export_in_progress` | | 409 |
@@ -106,8 +107,8 @@
 //!
 //! The root key deletes the account (section 9.5 of the identity
 //! protocol). The hub records the deletion at once, in one transaction that
-//! removes the account's keys, root key changes, revocations and replay
-//! records, keeps the account id and the bare key ids, and publishes
+//! removes the account's keys, root key changes, revocations, also those that
+//! wait, and replay records, keeps the account id and the bare key ids, and publishes
 //! [`ws_core::AccountDeleted`] through [`ws_core::erase_account`]. Every
 //! other module that stores data about an account (profiles, social,
 //! posts, directory and media) removes it in its handler of that event,
@@ -168,9 +169,10 @@ mod verifier;
 extern crate self as ws_identity;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AccountExport, AppState, Migration, Module};
+use ws_core::{AccountExport, AppState, CancellationToken, Migration, Module, Task, TaskExit};
 
 use crate::env::Env;
 
@@ -183,6 +185,7 @@ pub use routes::{
     AccountCreated, AccountKeysView, DeletionView, DeviceView, ListedDevice, NewAccount,
     NewAccountDeletion, NewCertificate, NewRevocation, NewRootKeyChange, NewSignOut, Reservation,
     ReservationRequest, RevocationKindView, RevocationReceipt, RootKeyChangeReceipt,
+    WaitingRevocation,
 };
 pub use store::RESERVATION_LIFETIME_SECS;
 pub use text::parse_key_id;
@@ -238,6 +241,25 @@ impl Default for Identity {
     }
 }
 
+/// How often the worker writes down the waiting revocations that are due. They
+/// count without it.
+const DUE_INTERVAL: Duration = Duration::from_secs(60);
+
+async fn write_due_revocations(env: Env, state: AppState, shutdown: CancellationToken) -> TaskExit {
+    loop {
+        let round = async {
+            if let Err(failure) = store::write_due_revocations(state.pool(), &env).await {
+                tracing::warn!(?failure, "identity: writing down due revocations failed");
+            }
+            tokio::time::sleep(DUE_INTERVAL).await;
+        };
+        tokio::select! {
+            () = shutdown.cancelled() => return TaskExit::ShutDown,
+            () = round => {}
+        }
+    }
+}
+
 impl Module for Identity {
     fn name(&self) -> &'static str {
         "identity"
@@ -270,11 +292,24 @@ impl Module for Identity {
                 "device keys that a root key change leaves out",
                 include_str!("../migrations/0008_left_out_keys.sql"),
             ),
+            Migration::new(
+                10,
+                "revocations that wait",
+                include_str!("../migrations/0010_waiting_revocations.sql"),
+            ),
         ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
         routes::router(self.env.clone())
+    }
+
+    fn tasks(&self) -> Vec<Task> {
+        let env = self.env.clone();
+        vec![Task::new(
+            "write_due_revocations",
+            move |state, shutdown| write_due_revocations(env.clone(), state, shutdown),
+        )]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {

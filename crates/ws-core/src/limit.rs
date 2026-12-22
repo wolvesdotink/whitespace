@@ -38,6 +38,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Extension;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use utoipa::openapi::path::{Operation, PathItem};
@@ -326,6 +327,22 @@ impl LimitClass {
 /// request is closed to a suspended account.
 #[derive(Debug, Clone, Copy)]
 pub struct OpenToSuspended;
+
+/// [`open_to_paused`] puts it into the extensions of a request that a paused
+/// device key may sign. Without it the request is closed to one.
+#[derive(Debug, Clone, Copy)]
+pub struct OpenToPaused;
+
+/// Opens the routes of `routes` to a device key that a waiting revocation
+/// pauses (section 9.7 of the identity protocol). Every other signed route
+/// refuses it with 403 `device_paused`, whatever its class.
+pub fn open_to_paused<S>(routes: UtoipaMethodRouter<S>) -> UtoipaMethodRouter<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let (schemas, paths, router) = routes;
+    (schemas, paths, router.layer(Extension(OpenToPaused)))
+}
 
 impl fmt::Display for LimitClass {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

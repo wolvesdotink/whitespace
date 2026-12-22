@@ -34,7 +34,8 @@ use crate::store;
 ///    against the audience given here and the system time.
 /// 4. The atomic acceptance step of section 11: in one transaction, with
 ///    the key's lock held, check that the key still acts and record the
-///    nonce.
+///    nonce. A paused key is refused with 403 `device_paused`, unless the
+///    route is open to one ([`ws_core::open_to_paused`]).
 /// 5. Refuse a request of a suspended account with 403
 ///    `account_suspended` and the end as `until`, unless its route is
 ///    open to suspended accounts. The nonce is spent all the same.
@@ -113,7 +114,8 @@ impl IdentityVerifier {
         };
 
         let verified = self.verify_with_key(&signature, &device_key, &account, &request)?;
-        let suspended_until = store::accept_request(pool, &verified, &self.env).await?;
+        let suspended_until =
+            store::accept_request(pool, &verified, request.open_to_paused, &self.env).await?;
         let caller =
             Caller::new(verified.account(), verified.key_id()).with_suspension(suspended_until);
         if !request.open_to_suspended {

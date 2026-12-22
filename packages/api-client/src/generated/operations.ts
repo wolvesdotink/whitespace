@@ -222,7 +222,8 @@ export const operationTable = {
       "signed": true,
       "success": {
         "200": "json",
-        "201": "json"
+        "201": "json",
+        "202": "json"
       }
     }
   },

@@ -11,8 +11,8 @@ use crate::store::{self, Device};
 use crate::text;
 
 /// Writes what the hub records about the account's keys: the account with
-/// its root key, its suspensions, its root key changes, each device key with its certificate and
-/// revocation, and the replay records of its keys. The format is in the crate README.
+/// its root key, its suspensions, its root key changes, each device key with its certificate,
+/// its revocation and the one that waits, and the replay records of its keys. The format is in the crate README.
 pub(crate) struct IdentityExport;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -36,6 +36,10 @@ fn device_record(device: &Device) -> serde_json::Value {
             "envelope": r.envelope.as_deref().map(text::base64),
             "change": r.change_number,
             "recorded_at": r.recorded_at,
+        })),
+        "waiting_revocation": device.waiting.as_ref().map(|(envelope, due_at)| json!({
+            "envelope": text::base64(envelope),
+            "due_at": due_at,
         })),
     })
 }

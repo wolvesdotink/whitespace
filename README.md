@@ -486,7 +486,7 @@ The identity module in `crates/modules/identity` is the hub's half of [docs/prot
 | `POST /identity/reservations` | nobody | Hands out a new account id for a root key, open for 10 minutes |
 | `POST /identity/accounts` | the new device key, and the body holds a certificate for it signed by the root key | Creates the account with its first device key |
 | `POST /identity/accounts/{account}/certificates` | the new device key, and the body holds a certificate for it signed by the root key | Adds a device key |
-| `POST /identity/accounts/{account}/revocations` | another device key of the account that is not new, and the body holds a revocation signed by the root key | Revokes a device key |
+| `POST /identity/accounts/{account}/revocations` | another device key of the account, and the body holds a revocation signed by the root key | Revokes a device key. If the one that asks is new, pauses it until that one no longer is |
 | `POST /identity/accounts/{account}/sign-outs` | nobody, the body holds a sign-out signed by the device key | Revokes the signing device key |
 | `GET /identity/accounts/{account}/keys` | a device key of this account | Lists its device keys that no root key change ended, in pages: when each was recorded, until when it is new, and when it was revoked |
 | `POST /identity/accounts/{account}/root-key-changes` | a device key of the account that is not new, and the body holds a change signed by the old and the new root key | Replaces the root key and ends every device key that the change does not keep |
@@ -672,7 +672,7 @@ The notifications module in `crates/modules/notifications` keeps, for each accou
 | `PUT /notifications/push` | yes | Register where the hub wakes the device that signed |
 | `DELETE /notifications/push` | yes | Turn that off |
 
-A notification holds no content of its own, only what it points to. The hub keeps the newest 500 of an account, and keeps no record of what a person has read. When a device is added to an account, the hub wakes the account's other devices by a push that carries nothing, so its owner can notice a sign-in that was not theirs, and it wakes a revoked device a last time. `crates/modules/notifications/README.md` lists each decision and why.
+A notification holds no content of its own, only what it points to. The hub keeps the newest 500 of an account, and keeps no record of what a person has read. When a device is added to an account or paused, the hub wakes the account's other devices by a push that carries nothing, so its owner can notice a sign-in that was not theirs, and it wakes a revoked device a last time. `crates/modules/notifications/README.md` lists each decision and why.
 
 ## Organisations
 

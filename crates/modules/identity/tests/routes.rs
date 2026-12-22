@@ -146,6 +146,7 @@ async fn create_account_records_the_root_key_and_the_certificate(pool: PgPool) {
             "recorded_at": T0 + 5,
             "new_until": null,
             "revoked_at": null,
+            "revocation_due_at": null,
         }])
     );
 }
@@ -980,12 +981,6 @@ async fn revocation_refuses_what_section_9_1_refuses(pool: PgPool) {
             .await
             .assert_refused(status, code);
     }
-    // A new device asks, for one that is not new.
-    let older = revocation(&account.root, account.id, key_id(&account.device), T0);
-    let request = hub.revocation_request(&account, &older, &laptop);
-    hub.send(request)
-        .await
-        .assert_refused(FORBIDDEN, "device_too_new");
 
     // None of that revoked anything.
     hub.read_keys(&account, &laptop)

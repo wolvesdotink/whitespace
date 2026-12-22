@@ -735,8 +735,11 @@ export interface paths {
          *     the hub records it. From then on the hub refuses every request signed
          *     by the key, and never certifies the key again.
          *
-         *     Signed by another device key of the account, one that is not new (section
-         *     9.7).
+         *     Signed by another device key of the account. If that one is new (section
+         *     9.7), the revocation waits until it no longer is. Until then the hub
+         *     refuses every request of the revoked key with `device_paused`, except a
+         *     root key change and the read of the account's keys, and only a root key
+         *     change lifts that.
          *
          *     If the key was revoked before, the first revocation stands and the hub
          *     answers 200 with its kind and R. The answer names nothing else: the
@@ -4693,6 +4696,13 @@ export interface components {
             recorded_at: number;
             /**
              * Format: int64
+             * @description While a revocation of the key waits, when it is due. Until then the key
+             *     is paused, and from then on it no longer acts, also while `revoked_at`
+             *     is still null.
+             */
+            revocation_due_at?: number | null;
+            /**
+             * Format: int64
              * @description R, when the hub recorded its revocation or sign-out, or null if it
              *     still acts.
              */
@@ -6668,6 +6678,17 @@ export interface components {
          * @enum {string}
          */
         Visibility: "recipient" | "unnamed" | "public";
+        /** @description A revocation that waits, because the device that asked for it is new. */
+        WaitingRevocation: {
+            /**
+             * Format: int64
+             * @description When the revocation is due, by the hub clock, in seconds since the Unix
+             *     epoch. From then on the key counts as revoked.
+             */
+            due_at: number;
+            /** @description The key id of the paused device key, 64 lowercase hex digits. */
+            key_id: string;
+        };
         /** @description The code that proves a website, and where to put it. */
         WebsiteCode: {
             /** @description 32 lowercase hex digits. No secret. */
@@ -8771,6 +8792,15 @@ export interface operations {
                     "application/json": components["schemas"]["RevocationReceipt"];
                 };
             };
+            /** @description The revocation waits, or one waited for this key before, and the key is paused. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingRevocation"];
+                };
+            };
             /** @description The account id, the body, the revocation or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
             400: {
                 headers: {
@@ -8789,7 +8819,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `wrong_signer`: the revocation is not signed by the account's root key, or revokes the device key that signed the request, which signs out instead. `bad_signature`: it does not verify. `wrong_account`: the request acts for another account, or the revocation names another account or a key id that is not a device key of this one. `device_too_new`: the device key that signed the request is new. */
+            /** @description `wrong_signer`: the revocation is not signed by the account's root key, or revokes the device key that signed the request, which signs out instead. `bad_signature`: it does not verify. `wrong_account`: the request acts for another account, or the revocation names another account or a key id that is not a device key of this one. `device_too_new`: the device that asks is new, and the other one is new too and signed in before it. */
             403: {
                 headers: {
                     [name: string]: unknown;
