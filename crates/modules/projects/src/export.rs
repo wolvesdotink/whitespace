@@ -10,6 +10,7 @@ use ws_core::{
 use ws_protocol::AccountId;
 
 use crate::error::Failure;
+use crate::invitations;
 use crate::store;
 use crate::text;
 
@@ -21,24 +22,22 @@ fn export_error(failure: Failure) -> ExportError {
     }
 }
 
-/// Writes the account's memberships: the project's id, name and the
-/// role.
+/// Writes the account's memberships (the project's id, name and the role)
+/// and the open invitations it received.
 pub(crate) struct ProjectsExport;
 
 async fn write(
     conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
     account: &AccountId,
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
+    let page_size = usize::try_from(store::EXPORT_PAGE).unwrap_or(usize::MAX);
     let mut after: Option<[u8; 16]> = None;
     loop {
         let rows = store::export_page(conn, account, after)
             .await
             .map_err(export_error)?;
-        if rows.is_empty() {
-            return Ok(());
-        }
-        let last = rows.last().map(|r| r.project_id);
         for row in &rows {
             let data = json!({
                 "project": text::hex(&row.project_id),
@@ -47,11 +46,31 @@ async fn write(
             });
             sink.record("membership", &data).await?;
         }
-        let page_size = usize::try_from(store::EXPORT_PAGE).unwrap_or(usize::MAX);
+        if rows.len() < page_size {
+            break;
+        }
+        after = rows.last().map(|r| r.project_id);
+    }
+    let mut after: Option<[u8; 16]> = None;
+    loop {
+        let rows = invitations::export_page(conn, standing, account, after)
+            .await
+            .map_err(export_error)?;
+        for inv in &rows {
+            let data = json!({
+                "id": text::hex(&inv.id),
+                "project": text::hex(&inv.project),
+                "name": inv.project_name,
+                "role": store::role_name(inv.role),
+                "invited_by": inv.invited_by.map(|by| text::hex(&by)),
+                "invited_at": inv.created_at.unix_timestamp(),
+            });
+            sink.record("invitation", &data).await?;
+        }
         if rows.len() < page_size {
             return Ok(());
         }
-        after = last;
+        after = rows.last().map(|inv| inv.id);
     }
 }
 
@@ -63,11 +82,11 @@ impl AccountExport for ProjectsExport {
     fn export<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        _standing: &'a dyn AccountStanding,
+        standing: &'a dyn AccountStanding,
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a> {
-        Box::pin(write(conn, account, sink))
+        Box::pin(write(conn, standing, account, sink))
     }
 }
 
@@ -80,7 +99,8 @@ fn handler_error(failure: Failure) -> HandlerError {
     }
 }
 
-/// The handler of `identity.account_deleted`: [`store::erase`].
+/// The handler of `identity.account_deleted`: [`store::erase`], then
+/// [`invitations::erase`].
 pub(crate) fn erase_on_deletion() -> Subscription {
     Subscription::new(
         "erase_project_memberships",
@@ -90,6 +110,9 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                 .account_id()
                 .ok_or("the deletion event names no account")?;
             store::erase(state.pool(), &account)
+                .await
+                .map_err(handler_error)?;
+            invitations::erase(state.pool(), &account)
                 .await
                 .map_err(handler_error)
         },
