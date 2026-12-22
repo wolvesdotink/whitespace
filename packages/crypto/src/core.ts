@@ -44,6 +44,7 @@ export type Module = Calls<
     typeof wasm,
     | "contentId"
     | "contentIdText"
+    | "sha256Text"
     | "postIdText"
     | "hubAudience"
     | "checkPostDraft"
