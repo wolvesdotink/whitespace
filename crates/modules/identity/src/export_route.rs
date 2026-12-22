@@ -232,23 +232,12 @@ pub(crate) async fn export(
     };
 
     // Pool acquisition, the locks and the clock reading count against the
-    // deadline. A timeout drops the connection, which closes it. The
-    // server's own timers can also end preparation first, and their
-    // errors mean the same.
-    let prepared = tokio::time::timeout_at(
-        deadline,
-        prepare(&state, Some(signer), &account, &shared.env, deadline),
-    )
-    .await
-    .unwrap_or_else(|_| Err(busy()))
-    .map_err(|failure| match failure {
-        Failure::Database(err) if store::is_export_timeout(&err) => busy(),
-        other => other,
-    })?;
+    // deadline. A timeout drops the connection, which closes it.
+    let preparing = prepare(&state, Some(signer), &account, &shared.env, deadline);
     let Prepared {
         mut conn,
         exported_at,
-    } = prepared;
+    } = in_time(deadline, preparing).await?;
     // The directory key and its certificates must be usable at the time
     // the header carries, by the hub clock, however long the hub has run.
     // The export transaction holds the configuration row from before the
@@ -284,21 +273,7 @@ pub(crate) async fn export(
     // The header is signed: the export lets go of the configuration row,
     // so a start that activates does not wait for the rest of the export.
     // A failure here drops the connection, which ends the transaction.
-    match tokio::time::timeout_at(deadline, store::release_export_fence(&mut conn)).await {
-        Ok(Ok(())) => {}
-        Ok(Err(Failure::Database(err))) if store::is_export_timeout(&err) => {
-            drop(conn);
-            return Err(busy().into());
-        }
-        Ok(Err(failure)) => {
-            drop(conn);
-            return Err(failure.into());
-        }
-        Err(_) => {
-            drop(conn);
-            return Err(busy().into());
-        }
-    }
+    in_time(deadline, store::release_export_fence(&mut conn)).await?;
 
     let prepared = Prepared { conn, exported_at };
     let audience = verifier.audience();
@@ -362,8 +337,9 @@ pub async fn export_unsealed(
 ) -> Result<Receiver<ExportChunk>, Problem> {
     let env = Env::new(Arc::new(SystemClock));
     let deadline = Instant::now() + env.export.deadline;
-    let mut prepared = prepare(&state, None, &account, &env, deadline).await?;
-    store::release_export_fence(&mut prepared.conn).await?;
+    let preparing = prepare(&state, None, &account, &env, deadline);
+    let mut prepared = in_time(deadline, preparing).await?;
+    in_time(deadline, store::release_export_fence(&mut prepared.conn)).await?;
     Ok(write(state, &env, audience, account, prepared, deadline))
 }
 
@@ -382,6 +358,20 @@ fn busy() -> Failure {
         "The hub runs as many exports as it allows, could not lock the account in time, or \
          could not prepare the export before its deadline. Retry later.",
     )
+}
+
+/// `work`, or `export_busy` once `deadline` passed. The server's own timers
+/// can end `work` first, and their errors mean the same.
+async fn in_time<T>(
+    deadline: Instant,
+    work: impl Future<Output = Result<T, Failure>>,
+) -> Result<T, Failure> {
+    let done = tokio::time::timeout_at(deadline, work).await;
+    done.unwrap_or_else(|_| Err(busy()))
+        .map_err(|failure| match failure {
+            Failure::Database(err) if store::is_export_timeout(&err) => busy(),
+            other => other,
+        })
 }
 
 /// The export's connection, taken from the pool for the whole export.
