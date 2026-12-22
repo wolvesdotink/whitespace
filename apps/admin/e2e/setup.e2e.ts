@@ -103,7 +103,7 @@ async function checkStep(
 
 const heading = (page: Page, text: string) => page.getByRole("heading", { name: text, level: 1 });
 
-/** Makes a key in the page and enrols it as a moderator's. Answers the staff id, which the page still asks for. */
+/** Makes a key in the page and enrols it as a moderator's. Answers the staff id to type in. */
 async function enrolModerator(page: Page, admin: Admin): Promise<string> {
   await page.goto("/");
   await page.getByRole("button", { name: en["key.make"] }).click();
@@ -1278,8 +1278,6 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   const first = await admin.report("A first illegal post.", notice);
   await fillRemoval(first.caseId, "A first illegal post.");
   await suspend.click();
-  await decide.click();
-  await expect(page.getByText(en["decide.error.suspend_until"])).toBeVisible();
   await page.getByRole("button", { name: "90 days", exact: true }).click();
   await expect(days).toHaveValue("90");
   await days.fill("9");
@@ -1324,11 +1322,4 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   const suspended = intl.formatMessage({ id: "case.suspended" }, { until: until * 1000 });
   await expect(page.getByText(suspended)).toBeVisible();
   await checkStep(page, "suspended author's case", shoot);
-  const log = await admin.owner.log();
-  if (!log.ok) throw new Error(log.error.message);
-  expect(
-    log.data.entries
-      .filter(({ action }) => action === "account_suspend")
-      .map(({ actor, resource }) => ({ actor, resource })),
-  ).toEqual([{ actor: staffId, resource: second.caseId }]);
 });

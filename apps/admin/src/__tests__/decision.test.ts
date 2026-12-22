@@ -109,30 +109,15 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
     { ok: true, body: { ...illegal, delist_media: true, explanation: why } },
   ],
   [
-    "a removal against the law that suspends the author",
+    "a comment's removal against the law that suspends its writer",
     draft({ ...illegal, suspend: true, days: "9" }),
-    {
-      ok: true,
-      body: {
-        ...illegal,
-        delist_media: false,
-        suspend_until: NOW + 9 * DAY,
-        explanation: why,
-      },
-    },
+    { ok: true, body: { ...illegal, suspend_until: NOW + 9 * DAY, explanation: why } },
+    aComment,
   ],
   [
     "a suspension chosen without its days",
     draft({ ...illegal, suspend: true }),
     { ok: false, fields: ["suspend_until"] },
-  ],
-  [
-    "a removal against the guideline, with a suspension left over",
-    draft({ outcome: "removed", ground: "guideline", rule: "spam", suspend: true, days: "9" }),
-    {
-      ok: true,
-      body: { outcome: "removed", ground: "guideline", rule: "spam", explanation: why },
-    },
   ],
   [
     "a comment's removal against the law, which holds no delisting",
@@ -159,8 +144,15 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
     aStory("live", "text"),
   ],
   [
-    "a removal against the guideline",
-    draft({ outcome: "removed", ground: "guideline", law: "x", rule: "spam", delist: true }),
+    "a removal against the guideline, with whatever one against the law takes left over",
+    draft({
+      ...illegal,
+      ground: "guideline",
+      rule: "spam",
+      delist: true,
+      suspend: true,
+      days: "9",
+    }),
     {
       ok: true,
       body: { outcome: "removed", ground: "guideline", rule: "spam", explanation: why },
