@@ -12,7 +12,8 @@ locals {
   }
 
   # One entry per server, keyed "hub-1", "hub-2", ... Shrinking a pool
-  # removes its highest numbers first. Pool servers hold no data.
+  # removes its highest numbers first. Pool servers hold no data on their own
+  # disks: the files of hosted storage lie on a volume attached to hub-1.
   pool_servers = merge([
     for role, pool in local.pools : {
       for i in range(pool.size) : "${role}-${i + 1}" => merge(pool, { role = role })
@@ -102,4 +103,60 @@ resource "hcloud_volume" "database" {
 resource "hcloud_volume_attachment" "database" {
   volume_id = hcloud_volume.database.id
   server_id = hcloud_server.database.id
+}
+
+# The files of hosted storage, which exactly one hub runs: hub-1, the last
+# server a shrinking pool keeps. Guarded like the database's volume.
+resource "hcloud_volume" "storage" {
+  name              = "${var.name_prefix}-storage-data"
+  size              = var.storage_volume_size_gb
+  location          = var.hub.location
+  delete_protection = true
+
+  labels = {
+    service = var.name_prefix
+    role    = "hub"
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "hcloud_volume_attachment" "storage" {
+  volume_id = hcloud_volume.storage.id
+  server_id = hcloud_server.pool["hub-1"].id
+}
+
+# The backups, encrypted before they arrive. The daily snapshots are the
+# answer to a taken-over server that deletes them: its keys reach the files,
+# not the snapshots.
+resource "hcloud_storage_box" "backup" {
+  name              = "${var.name_prefix}-backup"
+  storage_box_type  = var.backup.type
+  location          = var.backup.location
+  password          = var.backup_password
+  ssh_keys          = var.backup.ssh_public_keys
+  delete_protection = true
+
+  labels = {
+    service = var.name_prefix
+    role    = "backup"
+  }
+
+  access_settings = {
+    ssh_enabled = true
+  }
+
+  snapshot_plan = {
+    max_snapshots = 7
+    hour          = 5
+    minute        = 0
+  }
+
+  lifecycle {
+    prevent_destroy = true
+    # A changed key would replace the box and lose every backup.
+    ignore_changes = [ssh_keys]
+  }
 }

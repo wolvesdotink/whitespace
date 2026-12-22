@@ -23,9 +23,10 @@ fn export_error(failure: Failure) -> ExportError {
     match failure {
         Failure::Database(err) => ExportError::Database(err),
         Failure::Internal(what) => ExportError::Internal(what),
-        Failure::Refused { .. } | Failure::HubKeyUnusable(_) | Failure::Busy => {
-            ExportError::Internal("a read of the export failed otherwise")
-        }
+        Failure::SignInRequired
+        | Failure::Refused { .. }
+        | Failure::HubKeyUnusable(_)
+        | Failure::Busy => ExportError::Internal("a read of the export failed otherwise"),
     }
 }
 

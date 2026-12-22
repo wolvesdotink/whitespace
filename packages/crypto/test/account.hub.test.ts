@@ -2,6 +2,7 @@
 // routes, its registry and its signature verifier. Every key, body and
 // signature comes from this package and the typed client.
 
+import { join } from "node:path";
 import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
   type CreateAccountResult,
@@ -18,6 +19,7 @@ import {
   readAccountRecord,
   resumeAccount,
   type SecretStore,
+  type Session,
   signInWithPhrase,
   systemClock,
   toHex,
@@ -328,34 +330,64 @@ test("the hub verifies signatures over percent-encoded queries, empty and JSON b
   expect(!f.ok && f.error.kind === "problem" && f.error.is("bad_signature")).toBe(true);
 });
 
-/** An account with a profile, and what a person needs to sign in to it. */
-async function accountWithHandle(handle: string) {
+test("a hub with terms takes the text it answered with, also when the first answer is lost", async () => {
+  const texts = join(__dirname, "../../../apps/mobile/e2e/support/legal-texts");
+  const { url: baseUrl, rootKey: hubRootKey } = await startHub({
+    env: { WS_API_LEGAL_TEXTS_DIR: texts },
+  });
+  const shown = await createApiClient({ baseUrl }).get("/legal/{document}/{language}", {
+    path: { document: "terms", language: "de" },
+  });
+  if (!shown.ok) throw new Error(shown.error.message);
+  const create = (text: typeof shown.data, store: SecretStore, send?: FetchFunction) =>
+    createAccount(crypto, {
+      ...settings(store, send),
+      baseUrl,
+      hubRootKey,
+      terms: { text, minimumAge: 16 },
+    });
+
+  const other = { ...shown.data, applies_from: "2027-01-02" };
+  const refused = await create(other, new MemorySecretStore());
+  if (refused.ok || refused.error.kind !== "problem") throw new Error("not refused");
+  expect(refused.error.is("terms_not_current")).toBe(true);
+
+  const store = new MemorySecretStore();
+  const lost = await create(shown.data, store, async (url, init) => {
+    const response = await fetch(url, init);
+    if (new URL(String(url)).pathname !== "/identity/accounts") return response;
+    expect(response.status).toBe(201);
+    throw new TypeError("connection reset");
+  });
+  expect(lost).toMatchObject({ ok: false, step: "account", outcome: "unknown" });
+  const again = await resumeAccount(crypto, { ...settings(store), baseUrl, hubRootKey });
+  expect(again?.ok).toBe(true);
+});
+
+/** An account without a profile: the phrase alone has to find it. */
+async function accountWithPhrase() {
   const store = new MemorySecretStore();
   const created = await newAccount(store);
   if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
   const rootKey = await loadRootKey(crypto, store);
   if (rootKey === null) throw new Error("no root key");
-  const profile = await created.client.put("/profiles/me", {
-    body: { handle, display_name: "Someone" },
-  });
-  if (!profile.ok) throw new Error(profile.error.message);
-  return { created, handle, rootKey, phrase: rootKey.phrase() };
+  return { created, rootKey, phrase: rootKey.phrase() };
 }
 
-async function deviceKeyIds(created: Extract<CreateAccountResult, { ok: true }>) {
-  const keys = await created.client.get("/identity/accounts/{account}/keys", {
-    path: { account: created.session.accountText },
+async function deviceKeyIds(session: Session) {
+  const keys = await connect(session.signer()).get("/identity/accounts/{account}/keys", {
+    path: { account: session.accountText },
   });
   if (!keys.ok) throw new Error(keys.error.message);
   return keys.data.devices.map((device) => device.key_id).sort();
 }
 
 /** A transport that keeps what it sent: the method and address, then the body. */
-function recording(sent: string[]): FetchFunction {
+function recording(sent: string[], hub: FetchFunction = fetch): FetchFunction {
   return (url, init) => {
     const body = init.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
     sent.push(`${init.method} ${url} ${body}`);
-    return fetch(url, init);
+    return hub(url, init);
   };
 }
 
@@ -377,12 +409,11 @@ function losingEnrolment(reachesHub: boolean, answer?: () => Response): FetchFun
 }
 
 test("a second device signs in with the phrase, keeps no root key, and signs in again", async () => {
-  const { created: first, handle, rootKey, phrase } = await accountWithHandle("phrase.second");
+  const { created: first, rootKey, phrase } = await accountWithPhrase();
   const store = new MemorySecretStore();
   const sent: string[] = [];
   const second = await signInWithPhrase(crypto, {
     ...settings(store, recording(sent)),
-    handle: handle.toUpperCase(),
     phrase,
   });
   if (!second.ok) throw new Error(second.step);
@@ -393,11 +424,9 @@ test("a second device signs in with the phrase, keeps no root key, and signs in 
   // Both devices sign, each with its own key.
   const session = await loadSession(crypto, store, running().rootKey);
   if (session === null) throw new Error("no session");
-  const own = await connect(session.signer()).get("/profiles/me");
-  expect(own.ok && own.data.handle).toBe(handle);
-  expect(await deviceKeyIds(first)).toEqual(
-    [first.session.deviceKeyId, session.deviceKeyId].map(toHex).sort(),
-  );
+  const both = [first.session.deviceKeyId, session.deviceKeyId].map(toHex).sort();
+  expect(await deviceKeyIds(first.session)).toEqual(both);
+  expect(await deviceKeyIds(session)).toEqual(both);
 
   // The seed is not in the record, and neither it nor the phrase was in any request.
   const seed = rootKey.exportForDeviceStorage().subarray(6);
@@ -410,26 +439,24 @@ test("a second device signs in with the phrase, keeps no root key, and signs in 
 
   // Signed out, the device holds nothing that stands in the way.
   expect(await markSignedOut(store, signedIn)).toBe("removed");
-  const again = await signInWithPhrase(crypto, { ...settings(store), handle, phrase });
+  const again = await signInWithPhrase(crypto, { ...settings(store), phrase });
   expect(again.ok && again.record.account).toBe(first.record.account);
 });
 
 test.each([
-  ["never reached the hub", "phrase.unsent", losingEnrolment(false)],
-  ["lost its answer", "phrase.lost", losingEnrolment(true)],
+  ["never reached the hub", losingEnrolment(false)],
+  ["lost its answer", losingEnrolment(true)],
   [
     "was answered for another device",
-    "phrase.mixed",
     losingEnrolment(true, () =>
       Response.json({ key_id: "00".repeat(32), certificate: "", recorded_at: 1 }, { status: 201 }),
     ),
   ],
-])("a sign-in whose enrolment %s ends as one new device", async (_, name, transport) => {
-  const { created: first, handle, phrase } = await accountWithHandle(name);
+])("a sign-in whose enrolment %s ends as one new device", async (_, transport) => {
+  const { created: first, phrase } = await accountWithPhrase();
   const store = new MemorySecretStore();
   const cut = await signInWithPhrase(crypto, {
     ...settings(store, transport),
-    handle,
     phrase,
   });
   expect(cut).toMatchObject({ ok: false, step: "account", outcome: "unknown" });
@@ -442,46 +469,55 @@ test.each([
   const resumed = await resumeAccount(crypto, settings(store));
   if (resumed === null || !resumed.ok) throw new Error("not resumed");
   expect(resumed.record).toMatchObject({ state: "acknowledged" });
-  expect(await deviceKeyIds(first)).toEqual(
+  expect(await deviceKeyIds(first.session)).toEqual(
     [first.session.deviceKeyId, resumed.session.deviceKeyId].map(toHex).sort(),
   );
 });
 
 test("a sign-in that cannot be right enrols nothing and stores nothing", async () => {
-  const { created: first, handle, phrase } = await accountWithHandle("phrase.refused");
+  const { created: first, phrase } = await accountWithPhrase();
+  const { created: stranger } = await accountWithPhrase();
   const other = crypto.generateRootKey();
-  const right = { handle, phrase, hubRootKey: running().rootKey };
+  const right = { phrase, hubRootKey: running().rootKey, hub: fetch };
+  const lying: FetchFunction = (url, init) =>
+    String(url).endsWith("/account-lookups")
+      ? Promise.resolve(Response.json({ account: stranger.record.account }))
+      : fetch(url, init);
   const cases = [
     [
       { ...right, phrase: `${phrase} abandon` },
       { step: "phrase", fault: { kind: "wrong_count" } },
     ],
-    [{ ...right, handle: "phrase.nobody" }, { step: "no_account" }],
-    [{ ...right, phrase: other.phrase() }, { step: "other_root_key" }],
+    [{ ...right, phrase: other.phrase() }, { step: "no_account" }],
+    // A hub that names another account cannot make the device enrol there.
+    [
+      { ...right, hub: lying },
+      { step: "unverified", code: "root_key_changed" },
+    ],
     [
       { ...right, hubRootKey: other.verifyingKey },
       { step: "unverified", code: "wrong_signer" },
     ],
   ] as const;
-  for (const [given, expected] of cases) {
+  for (const [{ hub, ...given }, expected] of cases) {
     const store = new MemorySecretStore();
     const sent: string[] = [];
     const result = await signInWithPhrase(crypto, {
-      ...settings(store, recording(sent)),
+      ...settings(store, recording(sent, hub)),
       ...given,
     });
     expect(result).toEqual({ ok: false, ...expected });
-    expect(sent.filter((request) => !request.startsWith("GET "))).toEqual([]);
+    expect(sent.filter((request) => request.includes("/certificates"))).toEqual([]);
     expect(sent.length > 0).toBe(expected.step !== "phrase");
     expect(await readAccountRecord(store)).toBeNull();
   }
-  expect(await deviceKeyIds(first)).toHaveLength(1);
+  expect(await deviceKeyIds(first.session)).toHaveLength(1);
 });
 
 test("a sign-in to an account deleted in the meantime says so and leaves no record", async () => {
-  const { created: first, handle, rootKey, phrase } = await accountWithHandle("phrase.deleted");
+  const { created: first, rootKey, phrase } = await accountWithPhrase();
   const store = new MemorySecretStore();
-  const options = { ...settings(store, losingEnrolment(false)), handle, phrase };
+  const options = { ...settings(store, losingEnrolment(false)), phrase };
   expect(await signInWithPhrase(crypto, options)).toMatchObject({ outcome: "unknown" });
 
   const { account, accountText } = first.session;
@@ -509,6 +545,6 @@ test("a sign-in to an account deleted in the meantime says so and leaves no reco
   expect(await resumeAccount(crypto, settings(busy))).toMatchObject({ step: "deleted" });
   expect(raced).toBe(true);
   expect(await readAccountRecord(store)).toBeNull();
-  // From then on the hub shows the handle as one that nobody has.
+  // From then on the hub answers as for words that nobody has.
   expect(await signInWithPhrase(crypto, options)).toEqual({ ok: false, step: "no_account" });
 });

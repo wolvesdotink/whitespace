@@ -5,9 +5,9 @@
 
 import { type components, createApiClient, type FetchFunction } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
-import { Platform } from "react-native";
 import type { Outcome } from "../session/controller";
 import { problemOf } from "../session/problems";
+import { pastCache } from "../session/transport";
 
 type Wire = components["schemas"]["CostMonths"];
 
@@ -194,21 +194,6 @@ export function costReader(baseUrl: string, fetch: FetchFunction): CostReader {
     if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
     return readCostPage(answer.data, before);
   };
-}
-
-/**
- * A request that the cache on the way to the hub must not answer from its
- * copy. A browser revalidates with `cache: "no-cache"` and sends
- * `Cache-Control: max-age=0` by itself, which needs no preflight. React
- * Native's fetch turns that option into a `_=<time>` query parameter, which
- * the hub refuses, so iOS and Android send `Cache-Control: no-cache`, which
- * their HTTP caches honour, and no `cache` option.
- */
-function pastCache(init: RequestInit): RequestInit {
-  if (Platform.OS === "web") return { ...init, cache: "no-cache" };
-  const headers = new Headers(init.headers);
-  headers.set("Cache-Control", "no-cache");
-  return { ...init, headers };
 }
 
 /**

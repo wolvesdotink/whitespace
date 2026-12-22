@@ -19,7 +19,7 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use ws_core::{AppState, ExportHeaderSigner, ModuleRegistry};
 use ws_crypto::{DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
-use ws_identity::{Identity, IdentityDirectory, IdentityVerifier, ManualClock};
+use ws_identity::{CurrentTerms, Identity, IdentityDirectory, IdentityVerifier, ManualClock};
 use ws_protocol::directory::{HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring};
 use ws_protocol::identity::{
     AccountDeletion, Audience, DeviceCertificate, DeviceRevocation, ExpectedExport, ExportHeader,
@@ -239,6 +239,7 @@ impl Account {
 #[derive(Clone)]
 pub struct Hub {
     pub router: Router,
+    state: AppState,
     pub pool: PgPool,
     pub clock: Arc<ManualClock>,
     pub audience: Audience,
@@ -298,13 +299,29 @@ impl Hub {
             .with_export_signer(signer);
         let (router, _) = registry.router().split_for_parts();
         Self {
-            router: router.with_state(state),
+            router: router.with_state(state.clone()),
+            state,
             pool,
             clock,
             audience,
             hub_root,
             slot,
             configuration_active,
+        }
+    }
+
+    /// This hub after a restart with the terms `texts`, none for none.
+    pub fn publishing(&self, texts: &[&str]) -> Self {
+        let texts = texts.iter().map(|text| (*text).to_owned());
+        let state = self.state.clone().with_extension(CurrentTerms::new(texts));
+        let mut registry = ModuleRegistry::new();
+        registry
+            .register(Identity::with_clock(self.clock.clone()))
+            .unwrap_or_else(|err| panic!("{err}"));
+        let (router, _) = registry.router().split_for_parts();
+        Self {
+            router: router.with_state(state),
+            ..self.clone()
         }
     }
 
