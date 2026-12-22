@@ -202,6 +202,8 @@ async fn deletion_of_the_blocker_erases_its_blocks(pool: PgPool) {
         .assert_status(StatusCode::CREATED);
 
     TestStanding::delete(&site.pool, quill).await;
+    // The deleted blocker's own read is refused before the handler ran.
+    assert_eq!(site.is_blocked(quill, moss).await.status, StatusCode::GONE);
     site.run_outbox().await;
 
     assert_eq!(site.block_rows_naming(quill).await, 0);
@@ -218,6 +220,8 @@ async fn deletion_of_the_blocked_erases_the_block(pool: PgPool) {
         .assert_status(StatusCode::CREATED);
 
     TestStanding::delete(&site.pool, moss).await;
+    // A deleted account reads as not blocked before the handler ran.
+    assert_eq!(site.is_blocked(quill, moss).await.body["blocked"], false);
     site.run_outbox().await;
 
     assert_eq!(site.block_rows_naming(moss).await, 0);
