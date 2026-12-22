@@ -5,7 +5,8 @@ CREATE SCHEMA IF NOT EXISTS messaging;
 
 -- Each row is one MLS key package a device published for others to fetch.
 -- The id is the first 16 bytes of the BLAKE3 hash of the serialized
--- key package, so publishing the same bytes twice is a no-op.
+-- key package, so publishing the same bytes twice is a no-op. A consumed row
+-- keeps its id until it expires, and its key_package is empty.
 CREATE TABLE messaging.key_packages (
     id          BYTEA NOT NULL,
     account     BYTEA NOT NULL,

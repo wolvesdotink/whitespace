@@ -19,7 +19,7 @@ async fn a_fetch_hands_out_each_regular_package_once(pool: PgPool) {
     let site = Site::start(pool).await;
     let (phone, laptop) = (site.device(account(1)), site.device(account(1)));
     let friend = site.device(account(2));
-    let (a, b, c) = (phone.package(), phone.package(), laptop.package());
+    let (a, b, c) = (phone.package(), laptop.package(), laptop.package());
     let first = site.publish(&phone, &[(&a, false)]).await;
     site.publish(&laptop, &[(&c, false)]).await;
 
@@ -27,12 +27,22 @@ async fn a_fetch_hands_out_each_regular_package_once(pool: PgPool) {
     let handed_out: BTreeSet<&str> = reply.packages().into_iter().collect();
     assert_eq!(handed_out, BTreeSet::from([&*a, &*c]));
 
-    // A repeat of the publish does not bring a used package back.
+    // A repeat of the publish does not bring a used package back, also
+    // after the other device published.
+    site.publish(&laptop, &[(&b, false)]).await;
     let again = site.publish(&phone, &[(&a, false)]).await;
     assert_eq!(again, first);
-    assert!(site.fetch(&friend, account(1)).await.packages().is_empty());
-    site.publish(&phone, &[(&b, false)]).await;
     assert_eq!(site.fetch(&friend, account(1)).await.packages(), [&b]);
+    let used = "SELECT sum(length(key_package)) FROM messaging.key_packages";
+    assert_eq!(site.number(used).await, 0);
+
+    // Two fetches at once share no package.
+    let (d, e) = (phone.package(), phone.package());
+    site.publish(&phone, &[(&d, false), (&e, false)]).await;
+    let fetch = || site.fetch(&friend, account(1));
+    let (x, y) = tokio::join!(fetch(), fetch());
+    let handed_out: BTreeSet<&str> = [x.packages(), y.packages()].concat().into_iter().collect();
+    assert_eq!(handed_out, BTreeSet::from([&*d, &*e]));
 }
 
 #[sqlx::test(migrations = false)]

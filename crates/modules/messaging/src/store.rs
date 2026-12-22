@@ -128,8 +128,9 @@ pub struct Entry {
 /// last-resort.
 ///
 /// An id the hub holds keeps its row as it is, used and expired ones too,
-/// and counts against no limit. The other rows of the account that are not
-/// usable go.
+/// and counts against no limit. The other rows of the account go once they
+/// expired or their device is gone. A used one stays until then, so that a
+/// late repeat of its batch does not bring it back.
 pub async fn publish(
     state: &AppState,
     account: AccountId,
@@ -156,11 +157,10 @@ pub async fn publish(
     let device = &device.as_bytes()[..];
     let ids: Vec<&[u8]> = checked.iter().map(|(id, _)| &id[..]).collect();
     let active = active_devices(&mut tx, directory, &record.account).await?;
-    sqlx::query(concat!(
-        "DELETE FROM messaging.key_packages WHERE account = $1 AND id <> ALL($4) AND NOT (",
-        usable!(),
-        ")"
-    ))
+    sqlx::query(
+        "DELETE FROM messaging.key_packages WHERE account = $1 AND id <> ALL($4) \
+         AND (expires_at <= $2 OR device_key_id <> ALL($3))",
+    )
     .bind(account)
     .bind(now)
     .bind(&active)
@@ -214,7 +214,7 @@ pub async fn publish(
     for (id, entry, expires_at) in fresh {
         if entry.last_resort {
             sqlx::query(
-                "UPDATE messaging.key_packages SET consumed = TRUE \
+                "UPDATE messaging.key_packages SET consumed = TRUE, key_package = '' \
                  WHERE device_key_id = $1 AND last_resort AND NOT consumed",
             )
             .bind(device)
@@ -301,15 +301,16 @@ pub async fn fetch(
     }
     let mut packages: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(concat!(
         "WITH next AS MATERIALIZED (
-             SELECT p.id FROM unnest($3::bytea[]) AS d (device) CROSS JOIN LATERAL (
-                 SELECT id FROM messaging.key_packages
+             SELECT p.* FROM unnest($3::bytea[]) AS d (device) CROSS JOIN LATERAL (
+                 SELECT id, key_package FROM messaging.key_packages
                  WHERE device_key_id = d.device AND NOT last_resort AND ",
         usable!(),
         "    ORDER BY published_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
              ) p
          )
-         UPDATE messaging.key_packages k SET consumed = TRUE FROM next WHERE k.id = next.id
-         RETURNING k.device_key_id, k.key_package"
+         UPDATE messaging.key_packages k SET consumed = TRUE, key_package = ''
+         FROM next WHERE k.id = next.id
+         RETURNING k.device_key_id, next.key_package"
     ))
     .bind(&target.as_bytes()[..])
     .bind(now)

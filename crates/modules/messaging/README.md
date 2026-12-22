@@ -69,7 +69,7 @@ The account export leaves key packages out: they are public keys for others to f
 - **Capabilities must equal those of `ws_mls::capabilities`.** Rejected: accepting a superset, which lets a package advertise extensions and proposals the rule exists to keep out.
 - **One answer for every kind of "nothing there".** Rejected: 404 for a missing account, which tells the caller whether an account exists.
 - **A publish cleans up, not a fetch.** Rejected: deleting in the fetch, which makes a stranger's request wait for the owner's rows.
-- **Used rows go at the next publish.** A batch repeated right away brings no used package back, but one repeated after another publish is stored as new. Rejected: keeping the ids of used packages until they expire, which keeps a trace of use for a case only a client that reorders its requests reaches.
+- **The id of a used package stays until the package expires, without its bytes.** A device whose publish got no answer repeats it, and another device of the account may have published in between. The hub then still knows which packages it handed out. Rejected: deleting used rows at the next publish, which hands such a package out twice; the second person who used it could not start a conversation with it.
 - **The id is the first 16 bytes of the BLAKE3 hash of the package.** The same bytes have the same id, so a repeat finds its row. Rejected: a random id, which needs a second key to find a repeat.
 
 ## Not here yet
