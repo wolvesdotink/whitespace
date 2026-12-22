@@ -126,7 +126,8 @@ classes! {
     PostRead = "post_read",
     /// The following feed.
     Feed = "feed",
-    /// Key directory reads.
+    /// Key directory reads, and a storage provider's reads of its delist
+    /// list.
     KeyDirectory = "key_directory",
     /// Upload grants of hosted storage.
     MediaGrant = "media_grant",

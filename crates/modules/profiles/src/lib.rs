@@ -31,7 +31,7 @@
 //! |---|---|
 //! | `malformed`, `query_too_short`, `invalid_sort`, `invalid_cursor`, `invalid_limit` | 400 |
 //! | `too_short`, `too_long`, `invalid_characters`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long`, `handle_reserved` | 422 |
-//! | `handle_taken`, `handle_held`, `handle_change_too_soon` | 409 |
+//! | `handle_taken`, `handle_held`, `handle_change_too_soon`, `handle_removed` | 409 |
 //! | `profile_not_found` | 404 |
 //! | `account_deleted` | 410 |
 //!
@@ -51,7 +51,8 @@
 //! profile's current handle: a new one, one of its held handles, or any
 //! handle after it deleted its profile. After a change the next one is
 //! possible after 14 days ([`HANDLE_CHANGE_INTERVAL_SECS`]). So one account
-//! has at most four handles at a time, in use and held together. The first
+//! has at most four handles at a time, in use and held together, apart from
+//! those a moderation decision removed. The first
 //! handle an account takes is not a change, so a typo in it can be fixed at
 //! once.
 //!
@@ -63,6 +64,16 @@
 //! show. The refusals of `PUT /profiles/me` do tell a signed caller that a
 //! handle is taken, held or reserved. That cannot be avoided: the caller
 //! needs to know why it cannot have the handle.
+//!
+//! # Removal by a moderator
+//!
+//! The moderation module withholds a profile through [`ProfileRecords`].
+//! The case id in the row of the profile's handle is the one record of it.
+//! While the profile uses that handle, no public read shows it, search
+//! included, and its owner reads it with `removed_by_case`. Nobody can take
+//! the handle, its owner included, who shows a profile again by saving one
+//! with another handle. A reversal shows the profile again, or, when it
+//! uses another handle by then, holds the old one for its owner for 30 days.
 //!
 //! # Caching
 //!
@@ -126,7 +137,7 @@
 //! [`ws_core::AccountDeleted`] removes the profile and the account's row,
 //! and keeps each of its handles as a hold for no account until the hold
 //! ends: at most 30 days. The module's section of the account export holds
-//! the profile, the last handle change and the held handles.
+//! the profile, the last handle change, the held and the removed handles.
 //!
 //! # Tests
 //!
@@ -173,7 +184,7 @@ pub use routes::{
     BODY_LIMIT_BYTES, HeldHandleView, NO_STORE, OwnProfileView, PROFILE_CACHE, PUBLIC_CACHE,
     ProfileInput, ProfileView, SearchPage,
 };
-pub use store::{HANDLE_CHANGE_INTERVAL_SECS, HOLD_SECS};
+pub use store::{HANDLE_CHANGE_INTERVAL_SECS, HOLD_SECS, ProfileRecords};
 
 /// The profiles module.
 pub struct Profiles {
@@ -229,6 +240,11 @@ impl Module for Profiles {
                 3,
                 "indexes for profile search",
                 include_str!("../migrations/0003_search.sql"),
+            ),
+            Migration::new(
+                4,
+                "handles a decision removed",
+                include_str!("../migrations/0004_removed.sql"),
             ),
         ]
     }

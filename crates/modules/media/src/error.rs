@@ -80,6 +80,9 @@ pub enum Code {
     /// `manifest_not_found`: the hub serves no manifest with this id, or,
     /// for a deletion, has none of the caller with this id.
     ManifestNotFound,
+    /// `not_found`: the hub keeps no delist list for this provider, or the
+    /// list has no entry with this sequence number.
+    NotFound,
     /// `manifest_in_use`: a post the hub published and the account has not
     /// deleted names the manifest, so the hub keeps it. The caller deletes
     /// the post first.
@@ -129,7 +132,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -151,6 +154,7 @@ impl Code {
         Self::StorageFull,
         Self::ManifestDeleted,
         Self::ManifestNotFound,
+        Self::NotFound,
         Self::ManifestInUse,
         Self::HostedStorageOff,
         Self::Unavailable,
@@ -221,6 +225,7 @@ impl Code {
             Self::StorageFull => "storage_full",
             Self::ManifestDeleted => "manifest_deleted",
             Self::ManifestNotFound => "manifest_not_found",
+            Self::NotFound => "not_found",
             Self::ManifestInUse => "manifest_in_use",
             Self::HostedStorageOff => "hosted_storage_off",
             Self::Unavailable => "unavailable",
@@ -248,7 +253,7 @@ impl Code {
     /// entries or that the scan refuses. Objects the provider does not hold, a full account and a
     /// deleted manifest id are 409: the hub's records rule them out until
     /// something changes. Too many uploads at once is 429, an unknown
-    /// manifest 404, a hub without hosted storage or a provider that is not
+    /// manifest or delist list 404, a hub without hosted storage or a provider that is not
     /// ready 503, and a deleted account 410.
     pub const fn status(self) -> StatusCode {
         match self {
@@ -282,7 +287,7 @@ impl Code {
             | Self::ManifestDeleted
             | Self::ManifestInUse => StatusCode::CONFLICT,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
-            Self::ManifestNotFound => StatusCode::NOT_FOUND,
+            Self::ManifestNotFound | Self::NotFound => StatusCode::NOT_FOUND,
             Self::HostedStorageOff | Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::AccountDeleted => StatusCode::GONE,
         }

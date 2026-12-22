@@ -1,12 +1,16 @@
 # ws-fetch
 
-HTTPS between a hub and its storage nodes: the guarded fetcher for a node's address, and `HubClient`, a node's client for its hub.
+HTTPS between a hub and its storage nodes: the guarded fetcher for a node's address, the check of a node before the hub connects it, and `HubClient`, a node's client for its hub.
 
 The hub fetches from an address a stranger chose; this crate makes one request under the rules of [decision 0005](../../docs/decisions/0005-connect-a-node.md), "Fetcher rules for the hub", and gives the caller the status, the media type and a body no longer than the caller allowed, or a refusal. Nothing calls it yet: the media module will, to fetch objects from a connected node and to deliver leases.
 
 ## Use
 
 `check_address` turns a base URL into a `CheckedAddress`. A `Fetcher`, built once with its `Slots`, takes a `FetchRequest` for it. `deadline_for_size` gives the total deadline for an expected size.
+
+`check_node` runs the hub's checks 3 and 4 of the decision through a `Fetcher`, for the account of a `Trial`: the description, an upload, a lease of one hour and a read back, all within `NODE_CHECK_TIME`. The object is random bytes, never the caller's. A failure is a `NodeCheckError`: show a person the message of its variant, never the `FetchError` inside, which tells whether a name leads into the hub's network. The caller counts attempts, and holds no transaction and no lock meanwhile. Nothing calls it yet: `POST /media/nodes` will.
+
+`Trial` signs the grant and the lease of that check. `ws-conformance` uses it too, with an HTTP client of its own.
 
 `HubClient` is for the other direction. A node's operator names the hub, so none of the address rules below apply: it takes `https` with any host and port, and plain `http` only to a loopback address. It sends `GET` alone and shares the fetcher's TLS, answer and time rules (3, 5 and 6). Its base must never come from a request.
 
@@ -29,8 +33,10 @@ The hub fetches from an address a stranger chose; this crate makes one request u
 | One connection per request | A pool: it adds state whose timing a stranger can observe |
 | The address and path syntax of `ws-protocol` | A second copy here: two copies of a security rule drift |
 | `HubClient` as a type of its own, which takes no `CheckedAddress` | A switch on `Fetcher` that turns the address rules off: one wrong caller would send the hub to a stranger's address unchecked. An HTTPS client in `ws-storage-http`: a second copy of the TLS and answer rules |
+| `check_node` and `ws-conformance` share what they sign and how they read a lease answer (`Trial`), not the requests | A trait for the transport, which the suite would fill with plain HTTP: it opens the hub's check to a client without the address rules |
+| `check_node` sends nothing but `GET /provider` before the answer names the provider | All steps at once, which is faster, but posts a grant and a body to a host that never agreed |
 | No way to allow loopback in the fetcher: tests replace the network inside the crate | A feature or a flag for tests: features unify across the workspace, so a release could carry it |
 
 ## Not verified
 
-No test runs TLS to a global address: neither CI nor a development machine has such a node. The fetcher's tests run the composition over a fake network and the request over an in-memory stream. `HubClient`, which shares the handshake, is tested over TLS on loopback.
+No test runs TLS to a global address: neither CI nor a development machine has such a node. The fetcher's tests run the composition over a fake network and the request over an in-memory stream; those of `check_node` run both over TLS in memory, to a node that is not `ws-node`. `HubClient`, which shares the handshake, is tested over TLS on loopback.

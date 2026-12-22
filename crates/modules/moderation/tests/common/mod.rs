@@ -36,10 +36,11 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
-    AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldStory, LookupFuture,
-    MediaDelisting, ModuleRegistry, Problem, PublishedComments, PublishedPosts, PublishedStories,
-    RequestVerifier, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
-    StaffRequestVerifier, StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
+    AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldProfile, HeldStory,
+    LookupFuture, MediaDelisting, ModuleRegistry, Problem, ProfileWords, PublishedComments,
+    PublishedPosts, PublishedProfiles, PublishedStories, RequestVerifier, StaffCaller, StaffId,
+    StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Standing,
+    UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -386,6 +387,47 @@ impl PublishedStories for NoStories {
     }
 }
 
+/// Holds no profile: `bins/ws-api/tests/profile_reports.rs` runs the cases
+/// of profiles against the real module.
+pub struct NoProfiles;
+
+impl PublishedProfiles for NoProfiles {
+    fn lock_shown<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+    ) -> LookupFuture<'a, Option<ProfileWords>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn held_profile<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+    ) -> LookupFuture<'a, Option<HeldProfile>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn withhold<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+        _: &'a ProfileWords,
+        _: [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn lift<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+        _: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 /// Records each post whose media a decision lists, on the decision's
 /// connection.
 pub struct Delisting;
@@ -544,6 +586,7 @@ impl Site {
             .with_published_posts(Posts)
             .with_published_comments(Comments)
             .with_published_stories(NoStories)
+            .with_published_profiles(NoProfiles)
             .with_media_delisting(Delisting)
             .with_account_standing(Standings)
             .with_key_directory(KeyDir);
