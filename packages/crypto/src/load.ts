@@ -14,8 +14,9 @@ async function instantiate(): Promise<WhitespaceCrypto> {
     throw new Error("this platform has no WebAssembly");
   }
   // The module is embedded in this package, so loading fetches nothing.
-  await glue.default({ module_or_path: fromBase64(wasmBase64) });
-  return wrapModule(glue);
+  const compiled = await WebAssembly.compile(fromBase64(wasmBase64));
+  await glue.default({ module_or_path: compiled });
+  return wrapModule(glue, compiled);
 }
 
 /**
