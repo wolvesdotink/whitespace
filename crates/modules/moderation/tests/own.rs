@@ -546,18 +546,19 @@ async fn a_deletion_takes_the_author_off_their_cases_which_staff_still_decide(po
     let decision = |outcome: &str| json!({"outcome": outcome, "explanation": "Seen."});
     assert_eq!(
         [
-            decide(post_case, delisting()).await,
-            decide(comment_case, removal()).await,
+            // Its post still stands, so the missing writer alone refuses it.
             decide(appeal_case, decision("appeal_upheld")).await,
             decide(appeal_case, decision("appeal_rejected")).await,
+            decide(post_case, delisting()).await,
+            decide(comment_case, removal()).await,
             send_complaint_decision(&site, &complaint, "staff second", &reversal_removing())
                 .await
                 .0,
         ],
         [
-            StatusCode::CREATED,
-            StatusCode::CREATED,
             StatusCode::CONFLICT,
+            StatusCode::CREATED,
+            StatusCode::CREATED,
             StatusCode::CREATED,
             StatusCode::CREATED,
         ]
