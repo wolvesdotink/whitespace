@@ -8,8 +8,8 @@
 //! # Lock order
 //!
 //! 1. Account standings (shared, through `AccountStanding::lock_standing`).
-//! 2. Organisation rows: `FOR UPDATE` in invite and erasure, `FOR SHARE`
-//!    in accept.
+//! 2. Organisation rows: `FOR UPDATE` in invite, set-role, remove, leave
+//!    and erasure, `FOR SHARE` in accept.
 //! 3. Invitation rows: `FOR UPDATE` in accept, through the unique
 //!    constraint in invite, through delete in decline and withdraw.
 //!
@@ -166,12 +166,63 @@ async fn require_membership(
     org_id: &[u8; 16],
     caller: &AccountId,
 ) -> Result<i16, Failure> {
-    membership_role(conn, org_id, caller).await?.ok_or_else(|| {
-        Failure::refuse(
-            Code::NotFound,
-            "No organisation with this id exists, or the caller is not a member.",
-        )
-    })
+    membership_role(conn, org_id, caller)
+        .await?
+        .ok_or_else(not_found_member)
+}
+
+fn not_found_member() -> Failure {
+    Failure::refuse(
+        Code::NotFound,
+        "No organisation with this id exists, or the caller is not a member.",
+    )
+}
+
+/// Locks the organisation `FOR UPDATE` and returns the caller's role,
+/// or `None` when the organisation does not exist or the caller is not
+/// a member.
+async fn lock_org_role(
+    conn: &mut PgConnection,
+    org_id: &[u8; 16],
+    caller: &AccountId,
+) -> Result<Option<i16>, Failure> {
+    let exists: Option<()> =
+        sqlx::query_as("SELECT FROM organisations.organisations WHERE id = $1 FOR UPDATE")
+            .bind(&org_id[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+    if exists.is_none() {
+        return Ok(None);
+    }
+    membership_role(conn, org_id, caller).await
+}
+
+/// The caller's role in `org_id`, read without a lock, so that a request
+/// by someone who is not a member never waits on the organisation's
+/// lock. A deleted caller gets 410, member or not.
+async fn unlocked_role(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    org_id: &[u8; 16],
+) -> Result<Option<i16>, Failure> {
+    let mut check = begin_read(pool).await?;
+    refuse_deleted_caller(&mut check, standing, caller).await?;
+    membership_role(&mut check, org_id, caller).await
+}
+
+/// Whether the organisation has a single owner. The caller must hold
+/// the organisation's `FOR UPDATE` lock.
+async fn is_last_owner(conn: &mut PgConnection, org_id: &[u8; 16]) -> Result<bool, Failure> {
+    let owners: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM organisations.members
+         WHERE organisation = $1 AND role = $2",
+    )
+    .bind(&org_id[..])
+    .bind(ROLE_OWNER)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(owners <= 1)
 }
 
 /// Checks that the caller is an admin or owner. Returns the role.
@@ -248,6 +299,8 @@ pub(crate) enum Created {
         description: String,
         /// Unix timestamp of the creation.
         created_at: i64,
+        /// The caller's current role.
+        role: i16,
     },
 }
 
@@ -301,12 +354,18 @@ pub(crate) async fn create(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some((existing_id, existing_name, existing_description, created_at)) = existing {
+        let org_bytes = text::org_from_db(&existing_id)?;
+        let role = membership_role(&mut tx, &org_bytes, caller).await?;
         tx.rollback().await?;
+        let Some(role) = role else {
+            return Err(not_found_member());
+        };
         return Ok(Created::Existing {
-            id: text::org_from_db(&existing_id)?,
+            id: org_bytes,
             name: existing_name,
             description: existing_description,
             created_at: created_at.unix_timestamp(),
+            role,
         });
     }
 
@@ -1220,6 +1279,252 @@ pub(crate) async fn list_org_invitations(
         None
     };
     Ok(OrgInvitationPage { items, next })
+}
+
+// --- Role changes, removal and leaving ---
+
+/// The result of [`set_role`].
+#[derive(Debug, Clone)]
+pub(crate) struct RoleResult {
+    pub(crate) account: [u8; 16],
+    pub(crate) role: i16,
+    pub(crate) joined_at: i64,
+}
+
+/// Sets `target`'s role in `org_id` to `new_role`.
+///
+/// An admin or owner sets a member's role, or any member steps down
+/// from their own. A member may lower their own role, and an owner
+/// only when another owner remains. Setting the same role returns the
+/// membership unchanged.
+///
+/// A non-member's request returns 404 without taking the organisation's
+/// exclusive lock. Lock order: the caller's standing, then the
+/// organisation `FOR UPDATE`.
+pub(crate) async fn set_role(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    org_id: &[u8; 16],
+    target: &AccountId,
+    new_role: i16,
+) -> Result<RoleResult, Failure> {
+    if unlocked_role(pool, standing, caller, org_id)
+        .await?
+        .is_none()
+    {
+        return Err(not_found_member());
+    }
+
+    let mut tx = begin_and_lock_caller(pool, standing, caller).await?;
+    let caller_role = lock_org_role(&mut tx, org_id, caller)
+        .await?
+        .ok_or_else(not_found_member)?;
+    // Before the target is read, so that a member below admin gets the
+    // same answer for a member and for an account that is none.
+    if caller != target && caller_role < ROLE_ADMIN {
+        tx.rollback().await?;
+        return Err(Failure::refuse(
+            Code::Forbidden,
+            "Only an admin or an owner may change a role.",
+        ));
+    }
+
+    let target_row: Option<(i16, time::OffsetDateTime)> = sqlx::query_as(
+        "SELECT role, joined_at FROM organisations.members
+         WHERE organisation = $1 AND account = $2",
+    )
+    .bind(&org_id[..])
+    .bind(id(target))
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((current_role, joined_at)) = target_row else {
+        tx.rollback().await?;
+        return Err(Failure::refuse(
+            Code::NotFound,
+            "The account is not a member of this organisation.",
+        ));
+    };
+
+    if caller == target {
+        if new_role > current_role {
+            tx.rollback().await?;
+            return Err(Failure::refuse(
+                Code::Forbidden,
+                "A member may only lower their own role.",
+            ));
+        }
+    } else {
+        if current_role >= ROLE_OWNER && caller_role < ROLE_OWNER {
+            tx.rollback().await?;
+            return Err(Failure::refuse(
+                Code::Forbidden,
+                "Only an owner may change an owner's role.",
+            ));
+        }
+        if new_role > caller_role {
+            tx.rollback().await?;
+            return Err(Failure::refuse(
+                Code::InvalidRole,
+                "Only an owner may set the role to owner.",
+            ));
+        }
+    }
+
+    if new_role == current_role {
+        tx.rollback().await?;
+        return Ok(RoleResult {
+            account: *target.as_bytes(),
+            role: current_role,
+            joined_at: joined_at.unix_timestamp(),
+        });
+    }
+
+    if current_role >= ROLE_OWNER && new_role < ROLE_OWNER && is_last_owner(&mut tx, org_id).await?
+    {
+        tx.rollback().await?;
+        return Err(Failure::refuse(
+            Code::LastOwner,
+            "Make another member owner first.",
+        ));
+    }
+
+    sqlx::query(
+        "UPDATE organisations.members SET role = $3
+         WHERE organisation = $1 AND account = $2",
+    )
+    .bind(&org_id[..])
+    .bind(id(target))
+    .bind(new_role)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(RoleResult {
+        account: *target.as_bytes(),
+        role: new_role,
+        joined_at: joined_at.unix_timestamp(),
+    })
+}
+
+/// An admin or owner removes a member.
+///
+/// A non-member caller gets 204 without taking the organisation's
+/// exclusive lock. A member below admin gets 403. Only an owner
+/// removes an owner. Lock order: the caller's standing, then the
+/// organisation `FOR UPDATE`.
+pub(crate) async fn remove_member(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    org_id: &[u8; 16],
+    target: &AccountId,
+) -> Result<(), Failure> {
+    if unlocked_role(pool, standing, caller, org_id)
+        .await?
+        .is_none()
+    {
+        return Ok(());
+    }
+
+    let mut tx = begin_and_lock_caller(pool, standing, caller).await?;
+    let Some(caller_role) = lock_org_role(&mut tx, org_id, caller).await? else {
+        tx.commit().await?;
+        return Ok(());
+    };
+
+    if caller_role < ROLE_ADMIN {
+        tx.rollback().await?;
+        return Err(Failure::refuse(
+            Code::Forbidden,
+            "Only an admin or an owner may remove a member.",
+        ));
+    }
+
+    let target_role: Option<i16> = sqlx::query_scalar(
+        "SELECT role FROM organisations.members
+         WHERE organisation = $1 AND account = $2",
+    )
+    .bind(&org_id[..])
+    .bind(id(target))
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(target_role) = target_role else {
+        tx.commit().await?;
+        return Ok(());
+    };
+
+    if target_role > caller_role {
+        tx.rollback().await?;
+        return Err(Failure::refuse(
+            Code::Forbidden,
+            "Only an owner may remove an owner.",
+        ));
+    }
+
+    if target_role >= ROLE_OWNER && is_last_owner(&mut tx, org_id).await? {
+        tx.rollback().await?;
+        return Err(Failure::refuse(
+            Code::LastOwner,
+            "Make another member owner first.",
+        ));
+    }
+
+    sqlx::query(
+        "DELETE FROM organisations.members
+         WHERE organisation = $1 AND account = $2",
+    )
+    .bind(&org_id[..])
+    .bind(id(target))
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// A member ends their own membership.
+///
+/// A non-member gets 204 without taking the organisation's exclusive
+/// lock. The last owner cannot leave. Lock order: the caller's
+/// standing, then the organisation `FOR UPDATE`.
+pub(crate) async fn leave_organisation(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    org_id: &[u8; 16],
+) -> Result<(), Failure> {
+    if unlocked_role(pool, standing, caller, org_id)
+        .await?
+        .is_none()
+    {
+        return Ok(());
+    }
+
+    let mut tx = begin_and_lock_caller(pool, standing, caller).await?;
+    let Some(caller_role) = lock_org_role(&mut tx, org_id, caller).await? else {
+        tx.commit().await?;
+        return Ok(());
+    };
+
+    if caller_role >= ROLE_OWNER && is_last_owner(&mut tx, org_id).await? {
+        tx.rollback().await?;
+        return Err(Failure::refuse(
+            Code::LastOwner,
+            "Make another member owner first.",
+        ));
+    }
+
+    sqlx::query(
+        "DELETE FROM organisations.members
+         WHERE organisation = $1 AND account = $2",
+    )
+    .bind(&org_id[..])
+    .bind(id(caller))
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 // --- Erasure ---

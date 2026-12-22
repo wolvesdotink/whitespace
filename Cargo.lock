@@ -4464,6 +4464,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-fetch"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rustls",
+ "rustls-native-certs",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "ws-protocol",
+]
+
+[[package]]
 name = "ws-ffi"
 version = "0.1.0"
 dependencies = [

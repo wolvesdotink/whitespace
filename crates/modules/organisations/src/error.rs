@@ -53,11 +53,14 @@ pub enum Code {
     /// `invalid_role`: the role in the body is not one the caller may
     /// give.
     InvalidRole,
+    /// `last_owner`: the operation would leave the organisation without
+    /// an owner.
+    LastOwner,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Malformed,
         Self::InvalidCursor,
         Self::InvalidLimit,
@@ -76,6 +79,7 @@ impl Code {
         Self::InvitationLimitReached,
         Self::InvitationNotFound,
         Self::InvalidRole,
+        Self::LastOwner,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -99,6 +103,7 @@ impl Code {
             Self::InvitationLimitReached => "invitation_limit_reached",
             Self::InvitationNotFound => "invitation_not_found",
             Self::InvalidRole => "invalid_role",
+            Self::LastOwner => "last_owner",
         }
     }
 
@@ -119,7 +124,7 @@ impl Code {
             Self::AccountDeleted => StatusCode::GONE,
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::CannotInviteAccount | Self::InvalidRole => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::AlreadyAMember => StatusCode::CONFLICT,
+            Self::AlreadyAMember | Self::LastOwner => StatusCode::CONFLICT,
         }
     }
 }

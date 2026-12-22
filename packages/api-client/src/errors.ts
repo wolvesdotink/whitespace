@@ -702,6 +702,7 @@ export const organisationProblemCodes = [
   "invitation_limit_reached",
   "invitation_not_found",
   "invalid_role",
+  "last_owner",
 ] as const;
 
 /** A `code` of the organisations module, for `/organisations/...`. */
