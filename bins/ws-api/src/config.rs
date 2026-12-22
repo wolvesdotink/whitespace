@@ -963,6 +963,16 @@ pub fn grant_verifying_key(vars: &Vars<'_>) -> Result<String, ConfigError> {
 
 const AUDIENCE: &str = "WS_API_AUDIENCE";
 
+/// The hub's audience, which an account export names. It reads
+/// `WS_HUB_ROOT_KEY_FILE` and `WS_API_AUDIENCE` and no other setting.
+///
+/// # Errors
+///
+/// As [`Config::from_vars`] for the two.
+pub fn hub_audience(vars: &Vars<'_>) -> Result<Audience, ConfigError> {
+    audience(vars, &root_key(vars)?)
+}
+
 /// Reads `WS_API_AUDIENCE`, which may only confirm the key id of
 /// `root_key`: a hub that named another audience would refuse every signed
 /// request, or accept requests meant for another service.
