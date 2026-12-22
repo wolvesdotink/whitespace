@@ -6,38 +6,110 @@ use crate::{AudioInfo, ColourDesc, H264Profile, Rotation, VideoDesc, VideoInput}
 const MAX_NON_ALLOWLIST: usize = 64;
 const MAX_TOP_BOXES: usize = 256;
 
-// -- byte helpers ----------------------------------------------------------
+// -- cursor over a byte slice ------------------------------------------------
 
-fn u16_be(b: &[u8]) -> Option<u16> {
-    Some(u16::from_be_bytes(*b.first_chunk::<2>()?))
-}
-
-fn u32_be(b: &[u8]) -> Option<u32> {
-    Some(u32::from_be_bytes(*b.first_chunk::<4>()?))
-}
-
-fn u64_be(b: &[u8]) -> Option<u64> {
-    Some(u64::from_be_bytes(*b.first_chunk::<8>()?))
-}
-
-fn i32_be(b: &[u8]) -> Option<i32> {
-    Some(i32::from_be_bytes(*b.first_chunk::<4>()?))
-}
-
-fn four_cc(b: &[u8]) -> Option<[u8; 4]> {
-    Some(*b.first_chunk::<4>()?)
-}
-
-// -- box iteration ---------------------------------------------------------
-
-struct BoxIter<'a> {
+/// Checked reader over `&[u8]`. Every read returns `Refusal::Truncated` on
+/// underflow so the caller never indexes.
+struct Cursor<'a> {
     data: &'a [u8],
-    offset: usize,
+    pos: usize,
 }
+
+impl<'a> Cursor<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self { data, pos: 0 }
+    }
+
+    fn remaining(&self) -> usize {
+        self.data.len().saturating_sub(self.pos)
+    }
+
+    fn advance(&mut self, n: usize) -> Result<(), Refusal> {
+        self.pos = self
+            .pos
+            .checked_add(n)
+            .filter(|&p| p <= self.data.len())
+            .ok_or(Refusal::Truncated)?;
+        Ok(())
+    }
+
+    fn read_u8(&mut self) -> Result<u8, Refusal> {
+        let b = self.data.get(self.pos).copied().ok_or(Refusal::Truncated)?;
+        self.pos = self.pos.checked_add(1).ok_or(Refusal::Truncated)?;
+        Ok(b)
+    }
+
+    fn read_u16(&mut self) -> Result<u16, Refusal> {
+        let s = self
+            .data
+            .get(self.pos..)
+            .and_then(|d| d.first_chunk::<2>())
+            .ok_or(Refusal::Truncated)?;
+        self.pos = self.pos.checked_add(2).ok_or(Refusal::Truncated)?;
+        Ok(u16::from_be_bytes(*s))
+    }
+
+    fn read_u32(&mut self) -> Result<u32, Refusal> {
+        let s = self
+            .data
+            .get(self.pos..)
+            .and_then(|d| d.first_chunk::<4>())
+            .ok_or(Refusal::Truncated)?;
+        self.pos = self.pos.checked_add(4).ok_or(Refusal::Truncated)?;
+        Ok(u32::from_be_bytes(*s))
+    }
+
+    fn read_i32(&mut self) -> Result<i32, Refusal> {
+        let s = self
+            .data
+            .get(self.pos..)
+            .and_then(|d| d.first_chunk::<4>())
+            .ok_or(Refusal::Truncated)?;
+        self.pos = self.pos.checked_add(4).ok_or(Refusal::Truncated)?;
+        Ok(i32::from_be_bytes(*s))
+    }
+
+    fn read_u64(&mut self) -> Result<u64, Refusal> {
+        let s = self
+            .data
+            .get(self.pos..)
+            .and_then(|d| d.first_chunk::<8>())
+            .ok_or(Refusal::Truncated)?;
+        self.pos = self.pos.checked_add(8).ok_or(Refusal::Truncated)?;
+        Ok(u64::from_be_bytes(*s))
+    }
+
+    fn read_i64(&mut self) -> Result<i64, Refusal> {
+        let s = self
+            .data
+            .get(self.pos..)
+            .and_then(|d| d.first_chunk::<8>())
+            .ok_or(Refusal::Truncated)?;
+        self.pos = self.pos.checked_add(8).ok_or(Refusal::Truncated)?;
+        Ok(i64::from_be_bytes(*s))
+    }
+
+    fn read_4cc(&mut self) -> Result<[u8; 4], Refusal> {
+        let s = self
+            .data
+            .get(self.pos..)
+            .and_then(|d| d.first_chunk::<4>())
+            .ok_or(Refusal::Truncated)?;
+        self.pos = self.pos.checked_add(4).ok_or(Refusal::Truncated)?;
+        Ok(*s)
+    }
+}
+
+// -- box iteration -----------------------------------------------------------
 
 struct BoxEntry<'a> {
     box_type: [u8; 4],
     body: &'a [u8],
+}
+
+struct BoxIter<'a> {
+    data: &'a [u8],
+    offset: usize,
 }
 
 impl<'a> BoxIter<'a> {
@@ -57,16 +129,23 @@ impl<'a> Iterator for BoxIter<'a> {
         if rest.len() < 8 {
             return Some(Err(Refusal::Truncated));
         }
-        let size_field = u32_be(rest).unwrap_or(0);
-        let box_type = four_cc(rest.get(4..8)?)?;
+        let mut c = Cursor::new(rest);
+        let size_field = match c.read_u32() {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+        };
+        let box_type = match c.read_4cc() {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+        };
 
         let (box_size, header_len): (usize, usize) = if size_field == 1 {
             if rest.len() < 16 {
                 return Some(Err(Refusal::Truncated));
             }
-            let ext = match u64_be(rest.get(8..16)?) {
-                Some(v) => v,
-                None => return Some(Err(Refusal::Truncated)),
+            let ext = match c.read_u64() {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
             };
             let s = match usize::try_from(ext) {
                 Ok(s) if s >= 16 => s,
@@ -94,8 +173,14 @@ impl<'a> Iterator for BoxIter<'a> {
                 "a box size that exceeds its parent",
             )));
         }
-        let body = rest.get(header_len..box_size)?;
-        self.offset = self.offset.checked_add(box_size)?;
+        let body = match rest.get(header_len..box_size) {
+            Some(b) => b,
+            None => return Some(Err(Refusal::Truncated)),
+        };
+        self.offset = match self.offset.checked_add(box_size) {
+            Some(o) => o,
+            None => return Some(Err(Refusal::Truncated)),
+        };
         Some(Ok(BoxEntry { box_type, body }))
     }
 }
@@ -104,26 +189,43 @@ fn iter_boxes(data: &[u8]) -> BoxIter<'_> {
     BoxIter::new(data)
 }
 
-fn full_box_header(body: &[u8]) -> Option<(u8, &[u8])> {
-    let version = *body.first()?;
-    Some((version, body.get(4..)?))
-}
-
-// -- top-level scan --------------------------------------------------------
-
 fn note(list: &mut Vec<[u8; 4]>, t: [u8; 4]) {
     if list.len() < MAX_NON_ALLOWLIST && !list.contains(&t) {
         list.push(t);
     }
 }
 
+/// Note a box type as non-allowlist if it is not in the given list.
+fn note_unless(list: &mut Vec<[u8; 4]>, t: [u8; 4], allowlist: &[[u8; 4]]) {
+    if !allowlist.contains(&t) {
+        note(list, t);
+    }
+}
+
+/// Read a full box header (version + 3 flags bytes) and return
+/// (version, rest of body). Refuses version above 1.
+fn full_box_version(body: &[u8]) -> Result<(u8, &[u8]), Refusal> {
+    if body.len() < 4 {
+        return Err(Refusal::Truncated);
+    }
+    let version = body.first().copied().ok_or(Refusal::Truncated)?;
+    if version > 1 {
+        return Err(Refusal::Malformed("box version above 1"));
+    }
+    Ok((version, body.get(4..).ok_or(Refusal::Truncated)?))
+}
+
+// -- top-level scan ----------------------------------------------------------
+
 pub(crate) fn parse_file(input: &(impl VideoInput + ?Sized)) -> Result<VideoDesc, Refusal> {
     let file_len = input.len();
     let mut offset: u64 = 0;
     let mut moov_data: Option<Vec<u8>> = None;
-    let mut has_mdat = false;
+    let mut mdat_offset: Option<u64> = None;
+    let mut mdat_end: Option<u64> = None;
+    let mut has_ftyp = false;
     let mut non_allowlist: Vec<[u8; 4]> = Vec::new();
-    let mut box_count = 0usize;
+    let mut box_count: usize = 0;
 
     while offset < file_len {
         if box_count >= MAX_TOP_BOXES {
@@ -133,12 +235,24 @@ pub(crate) fn parse_file(input: &(impl VideoInput + ?Sized)) -> Result<VideoDesc
             .checked_add(1)
             .ok_or(Refusal::Malformed("overflow"))?;
 
+        // S8: check remaining bytes before reading
+        let hdr_end = offset.checked_add(8).ok_or(Refusal::Truncated)?;
+        if hdr_end > file_len {
+            return Err(Refusal::Truncated);
+        }
         let mut hdr = [0u8; 8];
         read_at(input, offset, &mut hdr)?;
-        let size_field = u32::from_be_bytes(hdr[0..4].try_into().unwrap_or([0; 4]));
-        let box_type: [u8; 4] = hdr[4..8].try_into().unwrap_or([0; 4]);
+        let size_field = u32::from_be_bytes(*hdr.first_chunk::<4>().ok_or(Refusal::Truncated)?);
+        let box_type: [u8; 4] = *hdr
+            .get(4..8)
+            .and_then(|s| <&[u8; 4]>::try_from(s).ok())
+            .ok_or(Refusal::Truncated)?;
 
         let (box_size, header_len): (u64, u64) = if size_field == 1 {
+            let ext_end = offset.checked_add(16).ok_or(Refusal::Truncated)?;
+            if ext_end > file_len {
+                return Err(Refusal::Truncated);
+            }
             let mut ext = [0u8; 8];
             read_at(
                 input,
@@ -166,13 +280,21 @@ pub(crate) fn parse_file(input: &(impl VideoInput + ?Sized)) -> Result<VideoDesc
         if end > file_len {
             return Err(Refusal::Truncated);
         }
-        let body_len = box_size
-            .checked_sub(header_len)
-            .ok_or(Refusal::Malformed("box header overflows size"))?;
 
         match &box_type {
-            b"ftyp" => { /* accepted, not checked in step (a) */ }
+            b"ftyp" => {
+                if has_ftyp {
+                    return Err(Refusal::Malformed("more than one ftyp box"));
+                }
+                has_ftyp = true;
+            }
             b"moov" => {
+                if moov_data.is_some() {
+                    return Err(Refusal::Malformed("more than one moov box"));
+                }
+                let body_len = box_size
+                    .checked_sub(header_len)
+                    .ok_or(Refusal::Malformed("box header overflows size"))?;
                 if body_len > crate::MAX_MOOV_BYTES as u64 {
                     return Err(Refusal::OverLimit(Limit::MoovSize));
                 }
@@ -190,7 +312,11 @@ pub(crate) fn parse_file(input: &(impl VideoInput + ?Sized)) -> Result<VideoDesc
                 moov_data = Some(buf);
             }
             b"mdat" => {
-                has_mdat = true;
+                if mdat_offset.is_some() {
+                    return Err(Refusal::Malformed("more than one mdat box"));
+                }
+                mdat_offset = Some(offset.checked_add(header_len).ok_or(Refusal::Truncated)?);
+                mdat_end = Some(end);
             }
             b"moof" => return Err(Refusal::Fragmented),
             _ => {
@@ -200,11 +326,14 @@ pub(crate) fn parse_file(input: &(impl VideoInput + ?Sized)) -> Result<VideoDesc
         offset = end;
     }
 
-    let moov = moov_data.ok_or(Refusal::Malformed("no moov box"))?;
-    if !has_mdat {
-        return Err(Refusal::Malformed("no mdat box"));
+    if !has_ftyp {
+        return Err(Refusal::Malformed("no ftyp box"));
     }
-    parse_moov(&moov, file_len, non_allowlist)
+    let moov = moov_data.ok_or(Refusal::Malformed("no moov box"))?;
+    let mdat_start = mdat_offset.ok_or(Refusal::Malformed("no mdat box"))?;
+    let mdat_stop = mdat_end.ok_or(Refusal::Malformed("no mdat box"))?;
+
+    parse_moov(&moov, file_len, mdat_start, mdat_stop, non_allowlist)
 }
 
 fn read_at(input: &(impl VideoInput + ?Sized), offset: u64, buf: &mut [u8]) -> Result<(), Refusal> {
@@ -213,85 +342,81 @@ fn read_at(input: &(impl VideoInput + ?Sized), offset: u64, buf: &mut [u8]) -> R
         .map_err(|e| Refusal::Io(e.to_string()))
 }
 
-// -- moov ------------------------------------------------------------------
+// -- moov (S4: allowlist at every level) -------------------------------------
+
+static MOOV_ALLOWLIST: &[[u8; 4]] = &[*b"mvhd", *b"trak"];
 
 fn parse_moov(
     moov: &[u8],
     file_len: u64,
+    mdat_start: u64,
+    mdat_end: u64,
     mut non_allowlist: Vec<[u8; 4]>,
 ) -> Result<VideoDesc, Refusal> {
-    // Check for mvex before parsing tracks (fragmented indicator)
-    for entry in iter_boxes(moov) {
-        let e = entry?;
-        if e.box_type == *b"mvex" {
-            return Err(Refusal::Fragmented);
-        }
-    }
-
-    let mut mvhd: Option<(u32, u64)> = None; // (timescale, duration)
-    let mut video: Option<VideoTrack> = None;
-    let mut audio: Option<AudioTrack> = None;
-    let mut extra_video = false;
-    let mut extra_audio = false;
+    let mut mvhd_data: Option<(u32, u64)> = None;
+    let mut tracks: Vec<Track> = Vec::new();
 
     for entry in iter_boxes(moov) {
         let e = entry?;
         match &e.box_type {
-            b"mvhd" => {
-                mvhd = Some(parse_mvhd(e.body)?);
+            b"mvhd" => mvhd_data = Some(parse_mvhd(e.body)?),
+            b"trak" => tracks.push(parse_trak(
+                e.body,
+                &mut non_allowlist,
+                file_len,
+                mdat_start,
+                mdat_end,
+            )?),
+            b"mvex" => return Err(Refusal::Fragmented),
+            _ => note_unless(&mut non_allowlist, e.box_type, MOOV_ALLOWLIST),
+        }
+    }
+
+    let (movie_timescale, _movie_duration) = mvhd_data.ok_or(Refusal::Malformed("no mvhd box"))?;
+
+    let mut video: Option<VideoTrack> = None;
+    let mut audio: Option<AudioTrack> = None;
+    let mut extra_video = 0u32;
+    let mut extra_audio = 0u32;
+    let mut disallowed_tracks = 0u32;
+
+    for t in tracks {
+        match t {
+            Track::Video(v) => {
+                if video.is_some() {
+                    extra_video = extra_video.saturating_add(1);
+                } else {
+                    video = Some(v);
+                }
             }
-            b"trak" => match parse_trak(e.body, &mut non_allowlist, file_len)? {
-                Track::Video(v) => {
-                    if video.is_some() {
-                        extra_video = true;
-                    } else {
-                        video = Some(v);
-                    }
+            Track::Audio(a) => {
+                if audio.is_some() {
+                    extra_audio = extra_audio.saturating_add(1);
+                } else {
+                    audio = Some(a);
                 }
-                Track::Audio(a) => {
-                    if audio.is_some() {
-                        extra_audio = true;
-                    } else {
-                        audio = Some(a);
-                    }
-                }
-                Track::Other(handler) => {
-                    note(&mut non_allowlist, handler);
-                }
-            },
-            b"mvex" => { /* checked above */ }
-            b"udta" | b"meta" | b"uuid" => {
-                note(&mut non_allowlist, e.box_type);
             }
-            _ => {
-                if !matches!(&e.box_type, b"free" | b"skip") {
-                    note(&mut non_allowlist, e.box_type);
-                }
+            Track::Other(handler) => {
+                disallowed_tracks = disallowed_tracks.saturating_add(1);
+                note(&mut non_allowlist, handler);
             }
         }
     }
 
-    let (movie_timescale, _movie_duration) = mvhd.ok_or(Refusal::Malformed("no mvhd box"))?;
     let v = video.ok_or(Refusal::NoVideoTrack)?;
-
-    if extra_video {
-        note(&mut non_allowlist, *b"vide");
-    }
-    if extra_audio {
-        note(&mut non_allowlist, *b"soun");
-    }
-
     let (display_width, display_height) = displayed_dims(v.coded_width, v.coded_height, v.rotation);
 
-    let total_sample_bytes = v.total_sample_bytes;
-    let duration_secs_num = v.duration_ticks;
-    let duration_secs_den = u64::from(v.timescale);
-    let average_bitrate_bps = if duration_secs_num > 0 && duration_secs_den > 0 {
-        total_sample_bytes
+    // S3: bitrate = file_len * 8 / video track duration, in u128
+    let average_bitrate_bps = if v.duration_ticks > 0 && v.timescale > 0 {
+        let bits_128 = u128::from(file_len)
             .checked_mul(8)
-            .and_then(|bits| bits.checked_mul(duration_secs_den))
-            .map(|n| n.checked_div(duration_secs_num).unwrap_or(0))
-            .unwrap_or(0)
+            .ok_or(Refusal::Malformed("bitrate overflow"))?;
+        let bps_128 = bits_128
+            .checked_mul(u128::from(v.timescale))
+            .ok_or(Refusal::Malformed("bitrate overflow"))?
+            .checked_div(u128::from(v.duration_ticks))
+            .unwrap_or(0);
+        u64::try_from(bps_128).unwrap_or(u64::MAX)
     } else {
         0
     };
@@ -317,6 +442,9 @@ fn parse_moov(
         colour: v.colour,
         non_allowlist_boxes: non_allowlist,
         movie_timescale,
+        extra_video_tracks: extra_video,
+        extra_audio_tracks: extra_audio,
+        disallowed_tracks,
     })
 }
 
@@ -327,34 +455,17 @@ fn displayed_dims(w: u32, h: u32, rot: Rotation) -> (u32, u32) {
     }
 }
 
-// -- mvhd ------------------------------------------------------------------
+// -- mvhd --------------------------------------------------------------------
 
 fn parse_mvhd(body: &[u8]) -> Result<(u32, u64), Refusal> {
-    let (version, data) = full_box_header(body).ok_or(Refusal::Malformed("mvhd too short"))?;
+    let (version, data) = full_box_version(body)?;
+    let mut c = Cursor::new(data);
     let (timescale, duration) = if version == 0 {
-        let ts = u32_be(
-            data.get(8..12)
-                .ok_or(Refusal::Malformed("mvhd too short"))?,
-        )
-        .ok_or(Refusal::Malformed("mvhd too short"))?;
-        let dur = u32_be(
-            data.get(12..16)
-                .ok_or(Refusal::Malformed("mvhd too short"))?,
-        )
-        .ok_or(Refusal::Malformed("mvhd too short"))?;
-        (ts, u64::from(dur))
+        c.advance(8)?;
+        (c.read_u32()?, u64::from(c.read_u32()?))
     } else {
-        let ts = u32_be(
-            data.get(16..20)
-                .ok_or(Refusal::Malformed("mvhd too short"))?,
-        )
-        .ok_or(Refusal::Malformed("mvhd too short"))?;
-        let dur = u64_be(
-            data.get(20..28)
-                .ok_or(Refusal::Malformed("mvhd too short"))?,
-        )
-        .ok_or(Refusal::Malformed("mvhd too short"))?;
-        (ts, dur)
+        c.advance(16)?;
+        (c.read_u32()?, c.read_u64()?)
     };
     if timescale == 0 {
         return Err(Refusal::Malformed("mvhd timescale is zero"));
@@ -362,7 +473,7 @@ fn parse_mvhd(body: &[u8]) -> Result<(u32, u64), Refusal> {
     Ok((timescale, duration))
 }
 
-// -- trak ------------------------------------------------------------------
+// -- trak --------------------------------------------------------------------
 
 enum Track {
     Video(VideoTrack),
@@ -380,7 +491,6 @@ struct VideoTrack {
     level: u8,
     sample_count: u32,
     sync_sample_count: u32,
-    total_sample_bytes: u64,
     largest_sync_gap_bytes: u64,
     colour: Option<ColourDesc>,
 }
@@ -390,59 +500,52 @@ struct AudioTrack {
     channels: u8,
 }
 
+static TRAK_ALLOWLIST: &[[u8; 4]] = &[*b"tkhd", *b"mdia", *b"edts"];
+
 fn parse_trak(
     data: &[u8],
     non_allowlist: &mut Vec<[u8; 4]>,
     file_len: u64,
+    mdat_start: u64,
+    mdat_end: u64,
 ) -> Result<Track, Refusal> {
     let mut tkhd_data: Option<&[u8]> = None;
     let mut mdia_data: Option<&[u8]> = None;
-    let mut elst_data: Option<&[u8]> = None;
+    let mut edts_data: Option<&[u8]> = None;
 
     for entry in iter_boxes(data) {
         let e = entry?;
         match &e.box_type {
-            b"tkhd" => {
-                tkhd_data = Some(e.body);
-            }
-            b"mdia" => {
-                mdia_data = Some(e.body);
-            }
-            b"edts" => {
-                for sub in iter_boxes(e.body) {
-                    let s = sub?;
-                    if s.box_type == *b"elst" {
-                        elst_data = Some(s.body);
-                    }
-                }
-            }
-            b"udta" | b"meta" | b"uuid" => {
-                note(non_allowlist, e.box_type);
-            }
-            _ => {}
+            b"tkhd" => tkhd_data = Some(e.body),
+            b"mdia" => mdia_data = Some(e.body),
+            b"edts" => edts_data = Some(e.body),
+            _ => note_unless(non_allowlist, e.box_type, TRAK_ALLOWLIST),
         }
     }
 
-    let _tkhd = tkhd_data.ok_or(Refusal::Malformed("track without tkhd"))?;
+    let tkhd = tkhd_data.ok_or(Refusal::Malformed("track without tkhd"))?;
     let mdia = mdia_data.ok_or(Refusal::Malformed("track without mdia"))?;
 
-    let (rotation, _tkhd_w, _tkhd_h) = parse_tkhd(_tkhd)?;
+    let rotation = parse_tkhd(tkhd)?;
     let handler = parse_mdia_handler(mdia)?;
 
     if handler != *b"vide" && handler != *b"soun" {
         return Ok(Track::Other(handler));
     }
 
-    // validate edit list if present
-    if let Some(elst) = elst_data {
-        validate_edit_list(elst)?;
+    if let Some(edts) = edts_data {
+        parse_edts(edts, non_allowlist)?;
     }
 
-    let (mdhd_ts, mdhd_dur) = parse_mdhd(mdia)?;
-    let stbl = find_stbl(mdia)?;
+    let (mdhd_ts, mdhd_dur) = parse_mdhd(mdia, non_allowlist)?;
+    let stbl = find_stbl(mdia, non_allowlist)?;
 
     if handler == *b"vide" {
-        let vt = parse_video_stbl(stbl, non_allowlist, file_len)?;
+        let vt = parse_video_stbl(stbl, non_allowlist, file_len, mdat_start, mdat_end)?;
+        let stts_count = read_stts_sample_count(stbl)?;
+        if stts_count != vt.sample_count {
+            return Err(Refusal::Malformed("stts sample count does not match stsz"));
+        }
         Ok(Track::Video(VideoTrack {
             coded_width: vt.coded_width,
             coded_height: vt.coded_height,
@@ -453,12 +556,11 @@ fn parse_trak(
             level: vt.level,
             sample_count: vt.sample_count,
             sync_sample_count: vt.sync_sample_count,
-            total_sample_bytes: vt.total_sample_bytes,
             largest_sync_gap_bytes: vt.largest_sync_gap_bytes,
             colour: vt.colour,
         }))
     } else {
-        let at = parse_audio_stbl(stbl)?;
+        let at = parse_audio_stbl(stbl, non_allowlist)?;
         Ok(Track::Audio(AudioTrack {
             sample_rate: at.sample_rate,
             channels: at.channels,
@@ -466,68 +568,40 @@ fn parse_trak(
     }
 }
 
-// -- tkhd / matrix ---------------------------------------------------------
+// -- tkhd / matrix (S9: check u, v, w) --------------------------------------
 
-fn parse_tkhd(body: &[u8]) -> Result<(Rotation, u32, u32), Refusal> {
-    let (version, data) = full_box_header(body).ok_or(Refusal::Malformed("tkhd too short"))?;
-    let matrix_offset = if version == 0 { 36 } else { 48 };
-    let mat = data
+fn parse_tkhd(body: &[u8]) -> Result<Rotation, Refusal> {
+    let (version, data) = full_box_version(body)?;
+    let matrix_offset: usize = if version == 0 { 36 } else { 48 };
+    let mat_data = data
         .get(matrix_offset..)
         .ok_or(Refusal::Malformed("tkhd too short"))?;
-    if mat.len() < 36 {
+    if mat_data.len() < 36 {
         return Err(Refusal::Malformed("tkhd too short for matrix"));
     }
-    let rotation = matrix_to_rotation(mat)?;
-
-    // width and height (16.16 fixed-point) follow the 36-byte matrix
-    let wh_offset = matrix_offset
-        .checked_add(36)
-        .ok_or(Refusal::Malformed("tkhd overflow"))?;
-    let wh = data
-        .get(wh_offset..)
-        .ok_or(Refusal::Malformed("tkhd too short for dimensions"))?;
-    let w = u32_be(wh.get(0..4).ok_or(Refusal::Malformed("tkhd too short"))?)
-        .ok_or(Refusal::Malformed("tkhd too short"))?
-        >> 16;
-    let h = u32_be(wh.get(4..8).ok_or(Refusal::Malformed("tkhd too short"))?)
-        .ok_or(Refusal::Malformed("tkhd too short"))?
-        >> 16;
-    Ok((rotation, w, h))
+    matrix_to_rotation(mat_data)
 }
 
-/// The matrix is 9 values: a, b, u, c, d, v, tx, ty, w as 16.16 / 2.30
-/// fixed-point. The four right-angle rotations:
-///   0:   1  0  0  1  (a=1,b=0,c=0,d=1)
-///  90:   0  1 -1  0  (a=0,b=1,c=-1,d=0)
-/// 180:  -1  0  0 -1
-/// 270:   0 -1  1  0
 fn matrix_to_rotation(mat: &[u8]) -> Result<Rotation, Refusal> {
-    let a = i32_be(
-        mat.get(0..4)
-            .ok_or(Refusal::Malformed("matrix too short"))?,
-    )
-    .ok_or(Refusal::Malformed("matrix too short"))?;
-    let b = i32_be(
-        mat.get(4..8)
-            .ok_or(Refusal::Malformed("matrix too short"))?,
-    )
-    .ok_or(Refusal::Malformed("matrix too short"))?;
-    let c = i32_be(
-        mat.get(12..16)
-            .ok_or(Refusal::Malformed("matrix too short"))?,
-    )
-    .ok_or(Refusal::Malformed("matrix too short"))?;
-    let d = i32_be(
-        mat.get(16..20)
-            .ok_or(Refusal::Malformed("matrix too short"))?,
-    )
-    .ok_or(Refusal::Malformed("matrix too short"))?;
+    let mut c = Cursor::new(mat);
+    let a = c.read_i32()?;
+    let b = c.read_i32()?;
+    let u = c.read_i32()?;
+    let cc = c.read_i32()?;
+    let d = c.read_i32()?;
+    let v = c.read_i32()?;
+    let _tx = c.read_i32()?;
+    let _ty = c.read_i32()?;
+    let w = c.read_u32()?;
 
-    // 16.16 fixed-point: 1 = 0x0001_0000, -1 = 0xFFFF_0000 (as i32: -65536)
+    if u != 0 || v != 0 || w != 0x4000_0000 {
+        return Err(Refusal::UnsupportedRotation);
+    }
+
     const ONE: i32 = 0x0001_0000;
     const NEG: i32 = -0x0001_0000;
 
-    match (a, b, c, d) {
+    match (a, b, cc, d) {
         (ONE, 0, 0, ONE) => Ok(Rotation::None),
         (0, ONE, NEG, 0) => Ok(Rotation::Cw90),
         (NEG, 0, 0, NEG) => Ok(Rotation::Cw180),
@@ -536,40 +610,31 @@ fn matrix_to_rotation(mat: &[u8]) -> Result<Rotation, Refusal> {
     }
 }
 
-// -- mdhd ------------------------------------------------------------------
+// -- mdia --------------------------------------------------------------------
 
-fn parse_mdhd(mdia: &[u8]) -> Result<(u32, u64), Refusal> {
+static MDIA_ALLOWLIST: &[[u8; 4]] = &[*b"mdhd", *b"hdlr", *b"minf"];
+static MINF_ALLOWLIST: &[[u8; 4]] = &[*b"vmhd", *b"smhd", *b"dinf", *b"stbl"];
+static DINF_ALLOWLIST: &[[u8; 4]] = &[*b"dref"];
+
+fn parse_mdhd(mdia: &[u8], non_allowlist: &mut Vec<[u8; 4]>) -> Result<(u32, u64), Refusal> {
     for entry in iter_boxes(mdia) {
         let e = entry?;
         if e.box_type == *b"mdhd" {
-            let (version, data) =
-                full_box_header(e.body).ok_or(Refusal::Malformed("mdhd too short"))?;
-            return if version == 0 {
-                let ts = u32_be(
-                    data.get(8..12)
-                        .ok_or(Refusal::Malformed("mdhd too short"))?,
-                )
-                .ok_or(Refusal::Malformed("mdhd too short"))?;
-                let dur = u32_be(
-                    data.get(12..16)
-                        .ok_or(Refusal::Malformed("mdhd too short"))?,
-                )
-                .ok_or(Refusal::Malformed("mdhd too short"))?;
-                Ok((ts, u64::from(dur)))
+            let (version, data) = full_box_version(e.body)?;
+            let mut c = Cursor::new(data);
+            let (ts, dur) = if version == 0 {
+                c.advance(8)?;
+                (c.read_u32()?, u64::from(c.read_u32()?))
             } else {
-                let ts = u32_be(
-                    data.get(16..20)
-                        .ok_or(Refusal::Malformed("mdhd too short"))?,
-                )
-                .ok_or(Refusal::Malformed("mdhd too short"))?;
-                let dur = u64_be(
-                    data.get(20..28)
-                        .ok_or(Refusal::Malformed("mdhd too short"))?,
-                )
-                .ok_or(Refusal::Malformed("mdhd too short"))?;
-                Ok((ts, dur))
+                c.advance(16)?;
+                (c.read_u32()?, c.read_u64()?)
             };
+            if ts == 0 {
+                return Err(Refusal::Malformed("mdhd timescale is zero"));
+            }
+            return Ok((ts, dur));
         }
+        note_unless(non_allowlist, e.box_type, MDIA_ALLOWLIST);
     }
     Err(Refusal::Malformed("track without mdhd"))
 }
@@ -578,15 +643,16 @@ fn parse_mdia_handler(mdia: &[u8]) -> Result<[u8; 4], Refusal> {
     for entry in iter_boxes(mdia) {
         let e = entry?;
         if e.box_type == *b"hdlr" {
-            let (_, data) = full_box_header(e.body).ok_or(Refusal::Malformed("hdlr too short"))?;
-            return four_cc(data.get(4..8).ok_or(Refusal::Malformed("hdlr too short"))?)
-                .ok_or(Refusal::Malformed("hdlr too short"));
+            let (_, data) = full_box_version(e.body)?;
+            let mut c = Cursor::new(data);
+            c.advance(4)?;
+            return c.read_4cc();
         }
     }
     Err(Refusal::Malformed("track without hdlr"))
 }
 
-fn find_stbl(mdia: &[u8]) -> Result<&[u8], Refusal> {
+fn find_stbl<'a>(mdia: &'a [u8], non_allowlist: &mut Vec<[u8; 4]>) -> Result<&'a [u8], Refusal> {
     for entry in iter_boxes(mdia) {
         let e = entry?;
         if e.box_type == *b"minf" {
@@ -594,20 +660,68 @@ fn find_stbl(mdia: &[u8]) -> Result<&[u8], Refusal> {
                 let s = sub?;
                 if s.box_type == *b"stbl" {
                     return Ok(s.body);
+                } else if s.box_type == *b"dinf" {
+                    // Validate dinf/dref: self-contained only
+                    validate_dinf(s.body, non_allowlist)?;
+                } else {
+                    note_unless(non_allowlist, s.box_type, MINF_ALLOWLIST);
                 }
             }
+        } else {
+            note_unless(non_allowlist, e.box_type, MDIA_ALLOWLIST);
         }
     }
     Err(Refusal::Malformed("track without stbl"))
 }
 
-// -- edit list -------------------------------------------------------------
+fn validate_dinf(data: &[u8], non_allowlist: &mut Vec<[u8; 4]>) -> Result<(), Refusal> {
+    for entry in iter_boxes(data) {
+        let e = entry?;
+        if e.box_type == *b"dref" {
+            let (_, dref_data) = full_box_version(e.body)?;
+            let mut c = Cursor::new(dref_data);
+            let count = c.read_u32()?;
+            if count != 1 {
+                return Err(Refusal::Malformed("dref must have exactly one entry"));
+            }
+            // The one entry must be self-contained (flags & 1 == 1)
+            let entry_data = dref_data.get(4..).ok_or(Refusal::Truncated)?;
+            for de in iter_boxes(entry_data) {
+                let d = de?;
+                if d.body.len() >= 4 {
+                    let flags_byte = d.body.get(3).copied().ok_or(Refusal::Truncated)?;
+                    if flags_byte & 1 != 1 {
+                        return Err(Refusal::Malformed("dref entry is not self-contained"));
+                    }
+                }
+            }
+        } else {
+            note_unless(non_allowlist, e.box_type, DINF_ALLOWLIST);
+        }
+    }
+    Ok(())
+}
+
+// -- edts / elst (S9: media rate, version check) -----------------------------
+
+static EDTS_ALLOWLIST: &[[u8; 4]] = &[*b"elst"];
+
+fn parse_edts(data: &[u8], non_allowlist: &mut Vec<[u8; 4]>) -> Result<(), Refusal> {
+    for entry in iter_boxes(data) {
+        let e = entry?;
+        if e.box_type == *b"elst" {
+            validate_edit_list(e.body)?;
+        } else {
+            note_unless(non_allowlist, e.box_type, EDTS_ALLOWLIST);
+        }
+    }
+    Ok(())
+}
 
 fn validate_edit_list(body: &[u8]) -> Result<(), Refusal> {
-    let (version, data) = full_box_header(body).ok_or(Refusal::Malformed("elst too short"))?;
-    let count = u32_be(data.get(0..4).ok_or(Refusal::Malformed("elst too short"))?)
-        .ok_or(Refusal::Malformed("elst too short"))?;
-    let entry_size: usize = if version == 0 { 12 } else { 20 };
+    let (version, data) = full_box_version(body)?;
+    let mut c = Cursor::new(data);
+    let count = c.read_u32()?;
 
     if count == 0 {
         return Ok(());
@@ -616,79 +730,65 @@ fn validate_edit_list(body: &[u8]) -> Result<(), Refusal> {
         return Err(Refusal::UnsupportedEditList);
     }
 
-    let entries = data.get(4..).ok_or(Refusal::Malformed("elst too short"))?;
-    let needed = (count as usize)
-        .checked_mul(entry_size)
+    let entry_size: usize = if version == 0 { 12 } else { 20 };
+    let entries = data.get(4..).ok_or(Refusal::Truncated)?;
+    let needed = entry_size
+        .checked_mul(count as usize)
         .ok_or(Refusal::Malformed("elst overflow"))?;
     if entries.len() < needed {
         return Err(Refusal::Malformed("elst too short for its entries"));
     }
 
     if count == 1 {
-        let media_time = if version == 0 {
-            i64::from(
-                i32_be(entries.get(4..8).ok_or(Refusal::Malformed("elst entry"))?)
-                    .ok_or(Refusal::Malformed("elst entry"))?,
-            )
-        } else {
-            i64::from_be_bytes(
-                *entries
-                    .get(8..16)
-                    .ok_or(Refusal::Malformed("elst entry"))?
-                    .first_chunk::<8>()
-                    .ok_or(Refusal::Malformed("elst entry"))?,
-            )
-        };
-        if media_time < 0 {
+        let (_, media_time, rate_int, rate_frac) = read_elst_entry(entries, version)?;
+        if media_time < 0 || rate_int != 1 || rate_frac != 0 {
             return Err(Refusal::UnsupportedEditList);
         }
         return Ok(());
     }
 
-    // count == 2: first must be empty (media_time == -1), second must have media_time >= 0
-    let first_media_time = if version == 0 {
-        i64::from(
-            i32_be(entries.get(4..8).ok_or(Refusal::Malformed("elst entry"))?)
-                .ok_or(Refusal::Malformed("elst entry"))?,
-        )
-    } else {
-        i64::from_be_bytes(
-            *entries
-                .get(8..16)
-                .ok_or(Refusal::Malformed("elst entry"))?
-                .first_chunk::<8>()
-                .ok_or(Refusal::Malformed("elst entry"))?,
-        )
-    };
-    if first_media_time != -1 {
+    // count == 2: first must be empty (media_time == -1), second media_time >= 0
+    let (_, first_mt, _, _) = read_elst_entry(entries, version)?;
+    if first_mt != -1 {
         return Err(Refusal::UnsupportedEditList);
     }
 
-    let second_offset = entry_size;
     let second = entries
-        .get(second_offset..)
-        .ok_or(Refusal::Malformed("elst entry"))?;
-    let second_media_time = if version == 0 {
-        i64::from(
-            i32_be(second.get(4..8).ok_or(Refusal::Malformed("elst entry"))?)
-                .ok_or(Refusal::Malformed("elst entry"))?,
-        )
-    } else {
-        i64::from_be_bytes(
-            *second
-                .get(8..16)
-                .ok_or(Refusal::Malformed("elst entry"))?
-                .first_chunk::<8>()
-                .ok_or(Refusal::Malformed("elst entry"))?,
-        )
-    };
-    if second_media_time < 0 {
+        .get(entry_size..)
+        .ok_or(Refusal::Malformed("elst too short"))?;
+    let (_, second_mt, rate_int, rate_frac) = read_elst_entry(second, version)?;
+    if second_mt < 0 || rate_int != 1 || rate_frac != 0 {
         return Err(Refusal::UnsupportedEditList);
     }
     Ok(())
 }
 
-// -- video stbl ------------------------------------------------------------
+/// Read one edit list entry. Returns (segment_duration, media_time, rate_int, rate_frac).
+fn read_elst_entry(data: &[u8], version: u8) -> Result<(u64, i64, u16, u16), Refusal> {
+    let mut c = Cursor::new(data);
+    if version == 0 {
+        let seg_dur = u64::from(c.read_u32()?);
+        let media_time = i64::from(c.read_i32()?);
+        let rate_raw = c.read_u32()?;
+        let rate_int =
+            u16::try_from(rate_raw >> 16).map_err(|_| Refusal::Malformed("elst rate overflow"))?;
+        let rate_frac = u16::try_from(rate_raw & 0xFFFF)
+            .map_err(|_| Refusal::Malformed("elst rate overflow"))?;
+        Ok((seg_dur, media_time, rate_int, rate_frac))
+    } else {
+        let seg_dur = c.read_u64()?;
+        let media_time = c.read_i64()?;
+        let rate_int = c.read_u16()?;
+        let rate_frac = c.read_u16()?;
+        Ok((seg_dur, media_time, rate_int, rate_frac))
+    }
+}
+
+// -- video stbl (S4: allowlist at every level) --------------------------------
+
+static VIDEO_STBL_ALLOWLIST: &[[u8; 4]] = &[
+    *b"stsd", *b"stts", *b"ctts", *b"stss", *b"stsc", *b"stsz", *b"stco", *b"co64",
+];
 
 struct VideoStblInfo {
     coded_width: u32,
@@ -698,65 +798,60 @@ struct VideoStblInfo {
     colour: Option<ColourDesc>,
     sample_count: u32,
     sync_sample_count: u32,
-    total_sample_bytes: u64,
     largest_sync_gap_bytes: u64,
 }
 
 fn parse_video_stbl(
     stbl: &[u8],
     non_allowlist: &mut Vec<[u8; 4]>,
-    file_len: u64,
+    _file_len: u64,
+    mdat_start: u64,
+    mdat_end: u64,
 ) -> Result<VideoStblInfo, Refusal> {
     let mut stsd_body: Option<&[u8]> = None;
     let mut stsz_body: Option<&[u8]> = None;
     let mut stss_body: Option<&[u8]> = None;
     let mut stco_body: Option<&[u8]> = None;
     let mut co64_body: Option<&[u8]> = None;
+    let mut stsc_body: Option<&[u8]> = None;
 
     for entry in iter_boxes(stbl) {
         let e = entry?;
         match &e.box_type {
-            b"stsd" => {
-                stsd_body = Some(e.body);
-            }
-            b"stsz" => {
-                stsz_body = Some(e.body);
-            }
-            b"stss" => {
-                stss_body = Some(e.body);
-            }
-            b"stco" => {
-                stco_body = Some(e.body);
-            }
-            b"co64" => {
-                co64_body = Some(e.body);
-            }
-            b"stts" | b"ctts" | b"stsc" => {}
-            _ => {
-                note(non_allowlist, e.box_type);
-            }
+            b"stsd" => stsd_body = Some(e.body),
+            b"stsz" => stsz_body = Some(e.body),
+            b"stss" => stss_body = Some(e.body),
+            b"stco" => stco_body = Some(e.body),
+            b"co64" => co64_body = Some(e.body),
+            b"stsc" => stsc_body = Some(e.body),
+            _ => note_unless(non_allowlist, e.box_type, VIDEO_STBL_ALLOWLIST),
         }
     }
 
     let stsd = stsd_body.ok_or(Refusal::Malformed("no stsd in video track"))?;
-    let (coded_width, coded_height, profile, level, colour) = parse_video_stsd(stsd)?;
+    let (coded_width, coded_height, profile, level, colour) =
+        parse_video_stsd(stsd, non_allowlist)?;
 
     let stsz = stsz_body.ok_or(Refusal::Malformed("no stsz in video track"))?;
-    let (sample_count, total_sample_bytes, sample_sizes) = read_stsz(stsz)?;
+    let (sample_count, sample_sizes) = read_stsz(stsz)?;
 
-    let (sync_sample_count, largest_sync_gap_bytes) = if let Some(stss) = stss_body {
-        compute_sync_gap(stss, &sample_sizes)?
+    let chunk_offsets = if let Some(co) = stco_body {
+        read_stco(co)?
+    } else if let Some(co) = co64_body {
+        read_co64(co)?
     } else {
-        // no stss: every sample is a sync sample
-        (sample_count, 0)
+        return Err(Refusal::Malformed("no stco or co64 in video track"));
     };
 
-    // validate chunk offsets
-    if let Some(co) = stco_body {
-        validate_chunk_offsets_32(co, file_len)?;
-    } else if let Some(co) = co64_body {
-        validate_chunk_offsets_64(co, file_len)?;
-    }
+    let stsc = stsc_body.ok_or(Refusal::Malformed("no stsc in video track"))?;
+
+    validate_samples_in_mdat(&sample_sizes, &chunk_offsets, stsc, mdat_start, mdat_end)?;
+
+    let (sync_sample_count, largest_sync_gap_bytes) = if let Some(stss) = stss_body {
+        compute_sync_gap(stss, &sample_sizes, sample_count)?
+    } else {
+        (sample_count, 0)
+    };
 
     Ok(VideoStblInfo {
         coded_width,
@@ -766,63 +861,59 @@ fn parse_video_stbl(
         colour,
         sample_count,
         sync_sample_count,
-        total_sample_bytes,
         largest_sync_gap_bytes,
     })
 }
 
 fn parse_video_stsd(
     body: &[u8],
+    non_allowlist: &mut Vec<[u8; 4]>,
 ) -> Result<(u32, u32, H264Profile, u8, Option<ColourDesc>), Refusal> {
-    let (_, data) = full_box_header(body).ok_or(Refusal::Malformed("stsd too short"))?;
-    let _count = u32_be(data.get(0..4).ok_or(Refusal::Malformed("stsd too short"))?)
-        .ok_or(Refusal::Malformed("stsd too short"))?;
-    let entries = data.get(4..).ok_or(Refusal::Malformed("stsd too short"))?;
-
-    // read first sample entry header (size + type)
+    let (_, data) = full_box_version(body)?;
+    let mut c = Cursor::new(data);
+    let count = c.read_u32()?;
+    if count != 1 {
+        return Err(Refusal::Malformed("stsd must have exactly one entry"));
+    }
+    let entries = data.get(4..).ok_or(Refusal::Truncated)?;
     if entries.len() < 8 {
         return Err(Refusal::Malformed("stsd entry too short"));
     }
-    let entry_size = u32_be(entries.get(0..4).ok_or(Refusal::Malformed("stsd entry"))?)
-        .ok_or(Refusal::Malformed("stsd entry"))? as usize;
-    let entry_type = four_cc(entries.get(4..8).ok_or(Refusal::Malformed("stsd entry"))?)
-        .ok_or(Refusal::Malformed("stsd entry"))?;
+    let mut ec = Cursor::new(entries);
+    let entry_size = ec.read_u32()? as usize;
+    let entry_type = ec.read_4cc()?;
 
     if entry_type != *b"avc1" {
-        if entry_type == *b"avc3" {
-            return Err(Refusal::UnsupportedCodec);
-        }
         return Err(Refusal::UnsupportedCodec);
     }
 
     let entry_body = entries
         .get(8..entry_size)
         .ok_or(Refusal::Malformed("avc1 entry too short"))?;
-    parse_avc1(entry_body)
+    parse_avc1(entry_body, non_allowlist)
 }
 
-fn parse_avc1(body: &[u8]) -> Result<(u32, u32, H264Profile, u8, Option<ColourDesc>), Refusal> {
-    // avc1 sample entry: 6 reserved + 2 data_ref_index (SampleEntry, 8)
-    // + 2 pre_defined + 2 reserved + 12 pre_defined + 2 width + 2 height
-    // + 4 horiz_res + 4 vert_res + 4 reserved + 2 frame_count
-    // + 32 compressorname + 2 depth + 2 pre_defined = 78 bytes, then child boxes
+static AVC1_ALLOWLIST: &[[u8; 4]] = &[*b"avcC", *b"colr", *b"pasp"];
+
+fn parse_avc1(
+    body: &[u8],
+    non_allowlist: &mut Vec<[u8; 4]>,
+) -> Result<(u32, u32, H264Profile, u8, Option<ColourDesc>), Refusal> {
     if body.len() < 78 {
         return Err(Refusal::Malformed("avc1 too short"));
     }
-    let coded_width = u32::from(
-        u16_be(
-            body.get(24..26)
-                .ok_or(Refusal::Malformed("avc1 too short"))?,
-        )
-        .ok_or(Refusal::Malformed("avc1 too short"))?,
-    );
-    let coded_height = u32::from(
-        u16_be(
-            body.get(26..28)
-                .ok_or(Refusal::Malformed("avc1 too short"))?,
-        )
-        .ok_or(Refusal::Malformed("avc1 too short"))?,
-    );
+    let coded_width = u32::from(u16::from_be_bytes(
+        *body
+            .get(24..26)
+            .and_then(|s| <&[u8; 2]>::try_from(s).ok())
+            .ok_or(Refusal::Malformed("avc1 too short"))?,
+    ));
+    let coded_height = u32::from(u16::from_be_bytes(
+        *body
+            .get(26..28)
+            .and_then(|s| <&[u8; 2]>::try_from(s).ok())
+            .ok_or(Refusal::Malformed("avc1 too short"))?,
+    ));
 
     let children = body
         .get(78..)
@@ -833,14 +924,10 @@ fn parse_avc1(body: &[u8]) -> Result<(u32, u32, H264Profile, u8, Option<ColourDe
     for entry in iter_boxes(children) {
         let e = entry?;
         match &e.box_type {
-            b"avcC" => {
-                avcc = Some(e.body);
-            }
-            b"colr" => {
-                colour = parse_colr(e.body)?;
-            }
-            b"pasp" => { /* noted but not used for dimensions in step (a) */ }
-            _ => {}
+            b"avcC" => avcc = Some(e.body),
+            b"colr" => colour = parse_colr(e.body)?,
+            b"pasp" => {}
+            _ => note_unless(non_allowlist, e.box_type, AVC1_ALLOWLIST),
         }
     }
 
@@ -850,33 +937,23 @@ fn parse_avc1(body: &[u8]) -> Result<(u32, u32, H264Profile, u8, Option<ColourDe
     Ok((coded_width, coded_height, profile, level, colour))
 }
 
-// -- avcC / SPS ------------------------------------------------------------
+// -- avcC / SPS (S5: validate every SPS, check NAL type, profile match) ------
 
 fn parse_avcc(data: &[u8]) -> Result<(H264Profile, u8), Refusal> {
     if data.len() < 7 {
         return Err(Refusal::Malformed("avcC too short"));
     }
-    let _config_version = data
-        .first()
-        .copied()
-        .ok_or(Refusal::Malformed("avcC too short"))?;
-    let profile_idc = data
-        .get(1)
-        .copied()
-        .ok_or(Refusal::Malformed("avcC too short"))?;
-    let _compat = data
-        .get(2)
-        .copied()
-        .ok_or(Refusal::Malformed("avcC too short"))?;
-    let level_idc = data
-        .get(3)
-        .copied()
-        .ok_or(Refusal::Malformed("avcC too short"))?;
-    let num_sps = data
-        .get(5)
-        .copied()
-        .ok_or(Refusal::Malformed("avcC too short"))?
-        & 0x1F;
+    let mut c = Cursor::new(data);
+    let _config_version = c.read_u8()?;
+    let profile_idc = c.read_u8()?;
+    let _compat = c.read_u8()?;
+    let level_idc = c.read_u8()?;
+    let _length_size = c.read_u8()?;
+    let num_sps = c.read_u8()? & 0x1F;
+
+    if num_sps == 0 {
+        return Err(Refusal::Malformed("avcC has no SPS"));
+    }
 
     let profile = match profile_idc {
         66 => H264Profile::Baseline,
@@ -889,41 +966,78 @@ fn parse_avcc(data: &[u8]) -> Result<(H264Profile, u8), Refusal> {
         }
     };
 
-    // For High profile, parse the first SPS to check chroma and bit depth
-    if profile == H264Profile::High && num_sps > 0 {
-        let sps_start = 6usize;
-        let sps_len = u16_be(
-            data.get(
-                sps_start
-                    ..sps_start
-                        .checked_add(2)
-                        .ok_or(Refusal::Malformed("avcC overflow"))?,
-            )
-            .ok_or(Refusal::Malformed("avcC too short for SPS"))?,
-        )
-        .ok_or(Refusal::Malformed("avcC too short for SPS"))? as usize;
-        let sps_end = sps_start
+    let mut sps_offset: usize = 6;
+    for _ in 0..num_sps {
+        let sps_len_data = data
+            .get(sps_offset..sps_offset.checked_add(2).ok_or(Refusal::Truncated)?)
+            .ok_or(Refusal::Malformed("avcC too short for SPS"))?;
+        let sps_len = u16::from_be_bytes(
+            *<&[u8; 2]>::try_from(sps_len_data)
+                .map_err(|_| Refusal::Malformed("avcC SPS length"))?,
+        ) as usize;
+        let sps_start = sps_offset
             .checked_add(2)
-            .and_then(|s| s.checked_add(sps_len))
+            .ok_or(Refusal::Malformed("avcC overflow"))?;
+        let sps_end = sps_start
+            .checked_add(sps_len)
             .ok_or(Refusal::Malformed("avcC SPS overflow"))?;
         let sps_nal = data
-            .get(
-                sps_start
-                    .checked_add(2)
-                    .ok_or(Refusal::Malformed("avcC overflow"))?..sps_end,
-            )
+            .get(sps_start..sps_end)
             .ok_or(Refusal::Malformed("avcC too short for SPS data"))?;
-        verify_sps_high(sps_nal)?;
+        verify_sps(sps_nal, profile_idc, profile)?;
+        sps_offset = sps_end;
     }
 
     Ok((profile, level_idc))
 }
 
-/// Strip emulation prevention bytes (0x00 0x00 0x03 -> 0x00 0x00) from a NAL.
-fn remove_emulation_prevention(nal: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(nal.len());
-    let mut i = 0usize;
-    while i < nal.len() {
+fn verify_sps(nal: &[u8], avcc_profile: u8, profile: H264Profile) -> Result<(), Refusal> {
+    if nal.is_empty() {
+        return Err(Refusal::Malformed("SPS is empty"));
+    }
+    let nal_type = nal.first().copied().ok_or(Refusal::Truncated)? & 0x1F;
+    if nal_type != 7 {
+        return Err(Refusal::Malformed("SPS NAL type is not 7"));
+    }
+    let rbsp = remove_emulation_prevention(nal.get(1..).ok_or(Refusal::Truncated)?, 32);
+    let mut reader = BitReader::new(&rbsp);
+    let sps_profile = reader.read_bits(8)?;
+    if sps_profile != u32::from(avcc_profile) {
+        return Err(Refusal::UnsupportedProfile(
+            "SPS profile does not match avcC",
+        ));
+    }
+    let _constraint = reader.read_bits(8)?;
+    let _level = reader.read_bits(8)?;
+    let _seq_id = reader.read_ue()?;
+
+    if profile == H264Profile::High {
+        let chroma = reader.read_ue()?;
+        if chroma != 1 {
+            return Err(Refusal::UnsupportedProfile("chroma is not 4:2:0"));
+        }
+        let luma_depth = reader
+            .read_ue()?
+            .checked_add(8)
+            .ok_or(Refusal::Malformed("SPS bit depth overflow"))?;
+        if luma_depth != 8 {
+            return Err(Refusal::UnsupportedProfile("bit depth is not 8"));
+        }
+        let chroma_depth = reader
+            .read_ue()?
+            .checked_add(8)
+            .ok_or(Refusal::Malformed("SPS bit depth overflow"))?;
+        if chroma_depth != 8 {
+            return Err(Refusal::UnsupportedProfile("chroma bit depth is not 8"));
+        }
+    }
+    Ok(())
+}
+
+fn remove_emulation_prevention(nal: &[u8], max_out: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(max_out.min(nal.len()));
+    let mut i: usize = 0;
+    while i < nal.len() && out.len() < max_out {
         if i.checked_add(2).is_some_and(|end| end < nal.len())
             && nal.get(i).copied() == Some(0)
             && nal.get(i.checked_add(1).unwrap_or(0)).copied() == Some(0)
@@ -940,43 +1054,6 @@ fn remove_emulation_prevention(nal: &[u8]) -> Vec<u8> {
         }
     }
     out
-}
-
-/// For High profile, verify 8-bit 4:2:0 from the SPS.
-fn verify_sps_high(nal: &[u8]) -> Result<(), Refusal> {
-    // Skip the NAL header byte
-    let rbsp_data = if !nal.is_empty() {
-        remove_emulation_prevention(nal.get(1..).unwrap_or(&[]))
-    } else {
-        return Err(Refusal::Malformed("SPS is empty"));
-    };
-
-    let mut reader = BitReader::new(&rbsp_data);
-    let _profile_idc = reader.read_bits(8)?;
-    let _constraint_flags = reader.read_bits(8)?;
-    let _level_idc = reader.read_bits(8)?;
-    let _seq_parameter_set_id = reader.read_ue()?;
-
-    // High profile: chroma_format_idc and bit depth follow
-    let chroma_format_idc = reader.read_ue()?;
-    if chroma_format_idc != 1 {
-        return Err(Refusal::UnsupportedProfile("chroma is not 4:2:0"));
-    }
-    let bit_depth_luma = reader
-        .read_ue()?
-        .checked_add(8)
-        .ok_or(Refusal::Malformed("SPS bit depth overflow"))?;
-    if bit_depth_luma != 8 {
-        return Err(Refusal::UnsupportedProfile("bit depth is not 8"));
-    }
-    let bit_depth_chroma = reader
-        .read_ue()?
-        .checked_add(8)
-        .ok_or(Refusal::Malformed("SPS bit depth overflow"))?;
-    if bit_depth_chroma != 8 {
-        return Err(Refusal::UnsupportedProfile("chroma bit depth is not 8"));
-    }
-    Ok(())
 }
 
 struct BitReader<'a> {
@@ -1003,7 +1080,7 @@ impl<'a> BitReader<'a> {
                 .ok_or(Refusal::Malformed("SPS ended prematurely"))?;
             let shift = 7u8
                 .checked_sub(self.bit_pos)
-                .ok_or(Refusal::Malformed("SPS bit position overflow"))?;
+                .ok_or(Refusal::Malformed("SPS bit overflow"))?;
             let bit = (byte >> shift) & 1;
             value = value
                 .checked_shl(1)
@@ -1025,56 +1102,45 @@ impl<'a> BitReader<'a> {
     }
 
     fn read_ue(&mut self) -> Result<u32, Refusal> {
-        let mut leading_zeros: u32 = 0;
+        let mut lz: u32 = 0;
         loop {
-            let bit = self.read_bits(1)?;
-            if bit == 1 {
+            if self.read_bits(1)? == 1 {
                 break;
             }
-            leading_zeros = leading_zeros
+            lz = lz
                 .checked_add(1)
                 .ok_or(Refusal::Malformed("SPS exp-golomb too long"))?;
-            if leading_zeros > 31 {
+            if lz > 31 {
                 return Err(Refusal::Malformed("SPS exp-golomb too long"));
             }
         }
-        if leading_zeros == 0 {
+        if lz == 0 {
             return Ok(0);
         }
-        let lz_u8 = u8::try_from(leading_zeros)
-            .map_err(|_| Refusal::Malformed("SPS exp-golomb too long"))?;
+        let lz_u8 = u8::try_from(lz).map_err(|_| Refusal::Malformed("SPS exp-golomb too long"))?;
         let suffix = self.read_bits(lz_u8)?;
-        1u32.checked_shl(leading_zeros)
-            .and_then(|base| base.checked_sub(1))
-            .and_then(|base| base.checked_add(suffix))
+        1u32.checked_shl(lz)
+            .and_then(|b| b.checked_sub(1))
+            .and_then(|b| b.checked_add(suffix))
             .ok_or(Refusal::Malformed("SPS exp-golomb overflow"))
     }
 }
 
-// -- colr ------------------------------------------------------------------
+// -- colr --------------------------------------------------------------------
 
 fn parse_colr(data: &[u8]) -> Result<Option<ColourDesc>, Refusal> {
     if data.len() < 4 {
-        return Ok(None);
+        return Err(Refusal::Malformed("colr too short"));
     }
-    let colour_type = four_cc(data.get(0..4).ok_or(Refusal::Malformed("colr too short"))?)
-        .ok_or(Refusal::Malformed("colr too short"))?;
+    let mut c = Cursor::new(data);
+    let colour_type = c.read_4cc()?;
     match &colour_type {
         b"nclx" | b"nclc" => {
-            if data.len() < 10 {
-                return Ok(None);
-            }
-            let primaries = u16_be(data.get(4..6).ok_or(Refusal::Malformed("colr too short"))?)
-                .ok_or(Refusal::Malformed("colr too short"))?;
-            let transfer = u16_be(data.get(6..8).ok_or(Refusal::Malformed("colr too short"))?)
-                .ok_or(Refusal::Malformed("colr too short"))?;
-            let matrix = u16_be(
-                data.get(8..10)
-                    .ok_or(Refusal::Malformed("colr too short"))?,
-            )
-            .ok_or(Refusal::Malformed("colr too short"))?;
-            let full_range = if colour_type == *b"nclx" && data.len() > 10 {
-                data.get(10).copied().unwrap_or(0) & 0x80 != 0
+            let primaries = c.read_u16()?;
+            let transfer = c.read_u16()?;
+            let matrix = c.read_u16()?;
+            let full_range = if colour_type == *b"nclx" && c.remaining() > 0 {
+                c.read_u8()? & 0x80 != 0
             } else {
                 false
             };
@@ -1086,124 +1152,149 @@ fn parse_colr(data: &[u8]) -> Result<Option<ColourDesc>, Refusal> {
             }))
         }
         b"rICC" | b"prof" => Err(Refusal::Malformed("colr with ICC profile is not accepted")),
-        _ => Ok(None),
+        _ => Err(Refusal::Malformed("colr type is not nclx or nclc")),
     }
 }
 
-// -- audio stbl ------------------------------------------------------------
+// -- audio stbl (S4, S5, S16) ------------------------------------------------
+
+static AUDIO_STBL_ALLOWLIST: &[[u8; 4]] = &[
+    *b"stsd", *b"stts", *b"stsc", *b"stsz", *b"stco", *b"co64", *b"ctts",
+];
 
 struct AudioStblInfo {
     sample_rate: u32,
     channels: u8,
 }
 
-fn parse_audio_stbl(stbl: &[u8]) -> Result<AudioStblInfo, Refusal> {
+fn parse_audio_stbl(
+    stbl: &[u8],
+    non_allowlist: &mut Vec<[u8; 4]>,
+) -> Result<AudioStblInfo, Refusal> {
     for entry in iter_boxes(stbl) {
         let e = entry?;
         if e.box_type == *b"stsd" {
-            return parse_audio_stsd(e.body);
+            return parse_audio_stsd(e.body, non_allowlist);
         }
+        note_unless(non_allowlist, e.box_type, AUDIO_STBL_ALLOWLIST);
     }
     Err(Refusal::Malformed("no stsd in audio track"))
 }
 
-fn parse_audio_stsd(body: &[u8]) -> Result<AudioStblInfo, Refusal> {
-    let (_, data) = full_box_header(body).ok_or(Refusal::Malformed("stsd too short"))?;
-    let entries = data.get(4..).ok_or(Refusal::Malformed("stsd too short"))?;
+static MP4A_ALLOWLIST: &[[u8; 4]] = &[*b"esds", *b"wave"];
+static WAVE_ALLOWLIST: &[[u8; 4]] = &[*b"esds"];
+
+fn parse_audio_stsd(
+    body: &[u8],
+    non_allowlist: &mut Vec<[u8; 4]>,
+) -> Result<AudioStblInfo, Refusal> {
+    let (_, data) = full_box_version(body)?;
+    let mut c = Cursor::new(data);
+    let count = c.read_u32()?;
+    if count != 1 {
+        return Err(Refusal::Malformed("audio stsd must have exactly one entry"));
+    }
+    let entries = data.get(4..).ok_or(Refusal::Truncated)?;
     if entries.len() < 8 {
         return Err(Refusal::Malformed("audio stsd entry too short"));
     }
-    let entry_size = u32_be(entries.get(0..4).ok_or(Refusal::Malformed("stsd entry"))?)
-        .ok_or(Refusal::Malformed("stsd entry"))? as usize;
-    let entry_type = four_cc(entries.get(4..8).ok_or(Refusal::Malformed("stsd entry"))?)
-        .ok_or(Refusal::Malformed("stsd entry"))?;
+    let mut ec = Cursor::new(entries);
+    let entry_size = ec.read_u32()? as usize;
+    let entry_type = ec.read_4cc()?;
 
     if entry_type != *b"mp4a" {
         return Err(Refusal::UnsupportedAudio("not mp4a"));
     }
 
-    // mp4a AudioSampleEntry: 6 reserved + 2 data_ref_index (SampleEntry, 8)
-    // + version(2) + revision(2) + vendor(4) + channelcount(2) + samplesize(2)
-    // + compression_id(2) + packet_size(2) + samplerate(4) = 28 bytes.
-    // QuickTime version 1 adds 16 bytes (4 fields of 4 bytes each).
     let entry_body = entries
         .get(8..entry_size)
         .ok_or(Refusal::Malformed("mp4a too short"))?;
     if entry_body.len() < 28 {
         return Err(Refusal::Malformed("mp4a too short"));
     }
-    let version = u16_be(
-        entry_body
+    let version = u16::from_be_bytes(
+        *entry_body
             .get(8..10)
+            .and_then(|s| <&[u8; 2]>::try_from(s).ok())
             .ok_or(Refusal::Malformed("mp4a too short"))?,
-    )
-    .ok_or(Refusal::Malformed("mp4a too short"))?;
-    let channels = u16_be(
-        entry_body
+    );
+
+    if version >= 2 {
+        return Err(Refusal::UnsupportedAudio("mp4a version 2 is not accepted"));
+    }
+
+    let channels = u16::from_be_bytes(
+        *entry_body
             .get(16..18)
+            .and_then(|s| <&[u8; 2]>::try_from(s).ok())
             .ok_or(Refusal::Malformed("mp4a too short"))?,
-    )
-    .ok_or(Refusal::Malformed("mp4a too short"))?;
-    let sample_rate_fp = u32_be(
-        entry_body
+    );
+    let sample_rate_fp = u32::from_be_bytes(
+        *entry_body
             .get(24..28)
+            .and_then(|s| <&[u8; 4]>::try_from(s).ok())
             .ok_or(Refusal::Malformed("mp4a too short"))?,
-    )
-    .ok_or(Refusal::Malformed("mp4a too short"))?;
+    );
     let sample_rate = sample_rate_fp >> 16;
 
-    // QuickTime v1 has 16 extra bytes before child boxes
     let child_offset: usize = if version >= 1 { 44 } else { 28 };
     let children = entry_body.get(child_offset..).unwrap_or(&[]);
 
-    // The esds may be a direct child or inside a QuickTime wave box
-    if let Some(esds) = find_esds_in_children(children)? {
-        verify_esds(esds)?;
-        let ch =
-            u8::try_from(channels).map_err(|_| Refusal::Malformed("channel count too large"))?;
-        return Ok(AudioStblInfo {
-            sample_rate,
-            channels: ch,
-        });
-    }
-    Err(Refusal::Malformed("mp4a without esds"))
-}
-
-/// Find the esds box, either as a direct child or inside a QuickTime wave box.
-fn find_esds_in_children(children: &[u8]) -> Result<Option<&[u8]>, Refusal> {
-    for child in iter_boxes(children) {
-        let c = child?;
-        if c.box_type == *b"esds" {
-            return Ok(Some(c.body));
-        }
-        if c.box_type == *b"wave" {
-            for sub in iter_boxes(c.body) {
+    // Find esds: direct child or inside QuickTime wave box
+    let mut esds: Option<&[u8]> = None;
+    for entry in iter_boxes(children) {
+        let e = entry?;
+        if e.box_type == *b"esds" {
+            esds = Some(e.body);
+        } else if e.box_type == *b"wave" {
+            for sub in iter_boxes(e.body) {
                 let s = sub?;
                 if s.box_type == *b"esds" {
-                    return Ok(Some(s.body));
+                    esds = Some(s.body);
+                } else {
+                    note_unless(non_allowlist, s.box_type, WAVE_ALLOWLIST);
                 }
             }
+        } else {
+            note_unless(non_allowlist, e.box_type, MP4A_ALLOWLIST);
         }
     }
-    Ok(None)
+
+    let esds_data = esds.ok_or(Refusal::Malformed("mp4a without esds"))?;
+    verify_esds(esds_data)?;
+    let ch = u8::try_from(channels).map_err(|_| Refusal::Malformed("channel count too large"))?;
+    Ok(AudioStblInfo {
+        sample_rate,
+        channels: ch,
+    })
 }
 
-// -- esds ------------------------------------------------------------------
+// -- esds (S5: flags, two descriptors only, SBR/PS check) --------------------
 
 fn verify_esds(body: &[u8]) -> Result<(), Refusal> {
-    let (_, data) = full_box_header(body).ok_or(Refusal::Malformed("esds too short"))?;
-    // read ES_Descriptor (tag 3)
-    let (tag, inner) = read_descriptor(data)?;
+    let (_, data) = full_box_version(body)?;
+    let (tag, inner, after_es) = read_descriptor(data)?;
     if tag != 3 {
         return Err(Refusal::Malformed("esds does not start with ES_Descriptor"));
     }
-    // skip ES_ID (2) + stream priority (1) = 3 bytes
+    if inner.len() < 3 {
+        return Err(Refusal::Malformed("ES_Descriptor too short"));
+    }
+    let flags = inner
+        .get(2)
+        .copied()
+        .ok_or(Refusal::Malformed("ES_Descriptor too short"))?;
+    if flags & 0xE0 != 0 {
+        return Err(Refusal::UnsupportedAudio(
+            "ES_Descriptor has stream dependence, URL or OCR flag",
+        ));
+    }
+
     let rest = inner
         .get(3..)
         .ok_or(Refusal::Malformed("ES_Descriptor too short"))?;
 
-    // DecoderConfigDescriptor (tag 4)
-    let (tag, dec_config) = read_descriptor(rest)?;
+    let (tag, dec_config, after_dec) = read_descriptor(rest)?;
     if tag != 4 {
         return Err(Refusal::Malformed("no DecoderConfigDescriptor"));
     }
@@ -1220,35 +1311,93 @@ fn verify_esds(body: &[u8]) -> Result<(), Refusal> {
         ));
     }
 
-    // DecoderSpecificInfo (tag 5)
     let dec_rest = dec_config.get(13..).unwrap_or(&[]);
-    let (tag, spec_info) = read_descriptor(dec_rest)?;
+    let (tag, spec_info, _) = read_descriptor(dec_rest)?;
     if tag != 5 {
         return Err(Refusal::Malformed("no DecoderSpecificInfo"));
     }
     if spec_info.is_empty() {
         return Err(Refusal::Malformed("AudioSpecificConfig is empty"));
     }
+    verify_audio_specific_config(spec_info)?;
 
-    // AudioSpecificConfig: audioObjectType (5 bits), samplingFrequencyIndex (4 bits)
-    let first = spec_info
-        .first()
-        .copied()
-        .ok_or(Refusal::Malformed("AudioSpecificConfig too short"))?;
-    let audio_object_type = (first >> 3) & 0x1F;
-    if audio_object_type != 2 {
-        return Err(Refusal::UnsupportedAudio("audio object type is not AAC-LC"));
+    let (sl_tag, _, after_sl) = read_descriptor(after_dec)?;
+    if sl_tag != 6 {
+        return Err(Refusal::Malformed(
+            "expected SLConfigDescriptor after DecoderConfigDescriptor",
+        ));
+    }
+    if !after_sl.is_empty() {
+        return Err(Refusal::Malformed("trailing data after SLConfigDescriptor"));
+    }
+    if !after_es.is_empty() {
+        return Err(Refusal::Malformed("trailing data after ES_Descriptor"));
     }
     Ok(())
 }
 
-fn read_descriptor(data: &[u8]) -> Result<(u8, &[u8]), Refusal> {
+fn verify_audio_specific_config(data: &[u8]) -> Result<(), Refusal> {
+    let first = data
+        .first()
+        .copied()
+        .ok_or(Refusal::Malformed("AudioSpecificConfig too short"))?;
+    let aot = (first >> 3) & 0x1F;
+    if aot != 2 {
+        return Err(Refusal::UnsupportedAudio("audio object type is not AAC-LC"));
+    }
+    // Check for explicit SBR/PS extension (0x2B7 sync word after GASpecificConfig)
+    if data.len() >= 3 {
+        let mut r = BitReader::new(data);
+        let _aot = r.read_bits(5)?;
+        let freq_idx = r.read_bits(4)?;
+        if freq_idx == 0xF {
+            let _ = r.read_bits(24); // explicit frequency, may fail on short data
+            return Ok(());
+        }
+        let _chan = r.read_bits(4)?;
+        let _frame = r.read_bits(1)?;
+        let depends = r.read_bits(1)?;
+        if depends == 1 {
+            let _ = r.read_bits(14);
+            return Ok(());
+        }
+        let _ext = r.read_bits(1)?;
+        let sync = r.read_bits(11).unwrap_or(0);
+        let ext_aot = if sync == 0x2B7 {
+            r.read_bits(5).unwrap_or(0)
+        } else {
+            0
+        };
+        if sync == 0x2B7 && ext_aot == 5 {
+            // SBR: refuse only when sbrPresentFlag == 1 (SBR active).
+            // sbrPresentFlag == 0 is standard in AAC-LC output from
+            // ffmpeg and phone encoders; it signals capability, not use.
+            if r.read_bits(1).ok() == Some(1) {
+                return Err(Refusal::UnsupportedAudio(
+                    "explicit SBR extension with SBR active",
+                ));
+            }
+            if r.read_bits(11).ok() == Some(0x2B7) && r.read_bits(5).is_ok_and(|ps| ps == 22) {
+                return Err(Refusal::UnsupportedAudio(
+                    "explicit PS extension in AudioSpecificConfig",
+                ));
+            }
+        } else if sync == 0x2B7 && ext_aot == 22 {
+            return Err(Refusal::UnsupportedAudio(
+                "explicit PS extension in AudioSpecificConfig",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn read_descriptor(data: &[u8]) -> Result<(u8, &[u8], &[u8]), Refusal> {
     let tag = data
         .first()
         .copied()
         .ok_or(Refusal::Malformed("descriptor tag missing"))?;
     let mut size: u32 = 0;
-    let mut i = 1usize;
+    let mut i: usize = 1;
     for _ in 0..4 {
         let b = data
             .get(i)
@@ -1271,215 +1420,284 @@ fn read_descriptor(data: &[u8]) -> Result<(u8, &[u8]), Refusal> {
     let inner = data
         .get(i..end)
         .ok_or(Refusal::Malformed("descriptor data too short"))?;
-    Ok((tag, inner))
+    let after = data.get(end..).unwrap_or(&[]);
+    Ok((tag, inner, after))
 }
 
-// -- sample tables ---------------------------------------------------------
+// -- sample tables (S1: uniform variant, S2: sync gap, S3: validation) -------
 
-fn read_stsz(body: &[u8]) -> Result<(u32, u64, Vec<u32>), Refusal> {
-    let (_, data) = full_box_header(body).ok_or(Refusal::Malformed("stsz too short"))?;
-    let uniform_size = u32_be(data.get(0..4).ok_or(Refusal::Malformed("stsz too short"))?)
-        .ok_or(Refusal::Malformed("stsz too short"))?;
-    let count = u32_be(data.get(4..8).ok_or(Refusal::Malformed("stsz too short"))?)
-        .ok_or(Refusal::Malformed("stsz too short"))?;
+/// Uniform or per-sample sizes.
+enum SampleSizes {
+    /// All samples have the same size.
+    Uniform { size: u32, count: u32 },
+    /// Each sample has its own size.
+    PerSample(Vec<u32>),
+}
 
-    if uniform_size > 0 {
-        let total = u64::from(uniform_size)
-            .checked_mul(u64::from(count))
-            .ok_or(Refusal::Malformed("stsz total overflow"))?;
-        let sizes: Vec<u32> = (0..count).map(|_| uniform_size).collect();
-        return Ok((count, total, sizes));
+impl SampleSizes {
+    fn count(&self) -> u32 {
+        match self {
+            Self::Uniform { count, .. } => *count,
+            // The Vec was allocated from a u32 count, so it fits.
+            Self::PerSample(v) => u32::try_from(v.len()).unwrap_or(u32::MAX),
+        }
     }
 
-    let entries = data.get(8..).ok_or(Refusal::Malformed("stsz too short"))?;
+    fn get(&self, index: u32) -> Option<u32> {
+        match self {
+            Self::Uniform { size, count } => {
+                if index < *count {
+                    Some(*size)
+                } else {
+                    None
+                }
+            }
+            Self::PerSample(v) => v.get(index as usize).copied(),
+        }
+    }
+}
+
+fn read_stsz(body: &[u8]) -> Result<(u32, SampleSizes), Refusal> {
+    let (_, data) = full_box_version(body)?;
+    let mut c = Cursor::new(data);
+    let uniform = c.read_u32()?;
+    let count = c.read_u32()?;
+
+    if uniform > 0 {
+        return Ok((
+            count,
+            SampleSizes::Uniform {
+                size: uniform,
+                count,
+            },
+        ));
+    }
+
+    let entries_data = data.get(8..).ok_or(Refusal::Truncated)?;
     let needed = (count as usize)
         .checked_mul(4)
         .ok_or(Refusal::Malformed("stsz overflow"))?;
-    if entries.len() < needed {
+    if entries_data.len() < needed {
         return Err(Refusal::Malformed("stsz shorter than its count"));
     }
-
     let mut sizes = Vec::new();
     sizes
         .try_reserve_exact(count as usize)
         .map_err(|_| Refusal::OverLimit(Limit::MoovSize))?;
-    let mut total: u64 = 0;
-    for i in 0..count as usize {
-        let off = i
-            .checked_mul(4)
-            .ok_or(Refusal::Malformed("stsz overflow"))?;
-        let s = u32_be(
-            entries
-                .get(
-                    off..off
-                        .checked_add(4)
-                        .ok_or(Refusal::Malformed("stsz overflow"))?,
-                )
-                .ok_or(Refusal::Malformed("stsz entry missing"))?,
-        )
-        .ok_or(Refusal::Malformed("stsz entry missing"))?;
-        sizes.push(s);
-        total = total
-            .checked_add(u64::from(s))
-            .ok_or(Refusal::Malformed("stsz total overflow"))?;
+    let mut ec = Cursor::new(entries_data);
+    for _ in 0..count {
+        sizes.push(ec.read_u32()?);
     }
-    Ok((count, total, sizes))
+    Ok((count, SampleSizes::PerSample(sizes)))
 }
 
-fn compute_sync_gap(stss_body: &[u8], sample_sizes: &[u32]) -> Result<(u32, u64), Refusal> {
-    let (_, data) = full_box_header(stss_body).ok_or(Refusal::Malformed("stss too short"))?;
-    let count = u32_be(data.get(0..4).ok_or(Refusal::Malformed("stss too short"))?)
-        .ok_or(Refusal::Malformed("stss too short"))?;
-    let entries = data.get(4..).ok_or(Refusal::Malformed("stss too short"))?;
-    let needed = (count as usize)
-        .checked_mul(4)
-        .ok_or(Refusal::Malformed("stss overflow"))?;
-    if entries.len() < needed {
-        return Err(Refusal::Malformed("stss shorter than its count"));
+fn read_stco(body: &[u8]) -> Result<Vec<u64>, Refusal> {
+    let (_, data) = full_box_version(body)?;
+    let mut c = Cursor::new(data);
+    let count = c.read_u32()?;
+    let mut offsets = Vec::new();
+    offsets
+        .try_reserve_exact(count as usize)
+        .map_err(|_| Refusal::OverLimit(Limit::MoovSize))?;
+    for _ in 0..count {
+        offsets.push(u64::from(c.read_u32()?));
     }
+    Ok(offsets)
+}
+
+fn read_co64(body: &[u8]) -> Result<Vec<u64>, Refusal> {
+    let (_, data) = full_box_version(body)?;
+    let mut c = Cursor::new(data);
+    let count = c.read_u32()?;
+    let mut offsets = Vec::new();
+    offsets
+        .try_reserve_exact(count as usize)
+        .map_err(|_| Refusal::OverLimit(Limit::MoovSize))?;
+    for _ in 0..count {
+        offsets.push(c.read_u64()?);
+    }
+    Ok(offsets)
+}
+
+fn read_stts_sample_count(stbl: &[u8]) -> Result<u32, Refusal> {
+    for entry in iter_boxes(stbl) {
+        let e = entry?;
+        if e.box_type == *b"stts" {
+            let (_, data) = full_box_version(e.body)?;
+            let mut c = Cursor::new(data);
+            let entry_count = c.read_u32()?;
+            let mut total: u32 = 0;
+            for _ in 0..entry_count {
+                let sample_count = c.read_u32()?;
+                let _delta = c.read_u32()?;
+                total = total
+                    .checked_add(sample_count)
+                    .ok_or(Refusal::Malformed("stts sample count overflow"))?;
+            }
+            return Ok(total);
+        }
+    }
+    Err(Refusal::Malformed("no stts in track"))
+}
+
+fn compute_sync_gap(
+    stss_body: &[u8],
+    sample_sizes: &SampleSizes,
+    sample_count: u32,
+) -> Result<(u32, u64), Refusal> {
+    let (_, data) = full_box_version(stss_body)?;
+    let mut c = Cursor::new(data);
+    let count = c.read_u32()?;
 
     if count == 0 {
-        return Ok((0, 0));
+        return Err(Refusal::Malformed("stss has no entries"));
     }
 
+    let mut prev: u32 = 0;
     let mut max_gap: u64 = 0;
-    let mut prev_sample: u32 = 0;
+    let mut running_bytes: u64 = 0;
+    let mut running_sample: u32 = 1;
 
-    for i in 0..count as usize {
-        let off = i
-            .checked_mul(4)
-            .ok_or(Refusal::Malformed("stss overflow"))?;
-        let sample_num = u32_be(
-            entries
+    for _ in 0..count {
+        let sample_num = c.read_u32()?;
+        if sample_num == 0 || sample_num > sample_count {
+            return Err(Refusal::Malformed("stss entry out of range"));
+        }
+        if sample_num <= prev {
+            return Err(Refusal::Malformed("stss entries not strictly increasing"));
+        }
+        if prev == 0 && sample_num != 1 {
+            return Err(Refusal::Malformed("stss does not start at sample 1"));
+        }
+
+        while running_sample < sample_num {
+            let sz = sample_sizes
                 .get(
-                    off..off
-                        .checked_add(4)
-                        .ok_or(Refusal::Malformed("stss overflow"))?,
+                    running_sample
+                        .checked_sub(1)
+                        .ok_or(Refusal::Malformed("stss underflow"))?,
                 )
-                .ok_or(Refusal::Malformed("stss entry missing"))?,
-        )
-        .ok_or(Refusal::Malformed("stss entry missing"))?;
-
-        if sample_num == 0 {
-            return Err(Refusal::Malformed("stss sample number is zero"));
+                .ok_or(Refusal::Malformed("stss references sample beyond stsz"))?;
+            running_bytes = running_bytes
+                .checked_add(u64::from(sz))
+                .ok_or(Refusal::Malformed("sync gap overflow"))?;
+            running_sample = running_sample
+                .checked_add(1)
+                .ok_or(Refusal::Malformed("stss overflow"))?;
         }
 
-        if prev_sample > 0 {
-            // gap in bytes from prev_sample to sample_num (exclusive)
-            let mut gap: u64 = 0;
-            // sample numbers are 1-based; iterate samples [prev_sample, sample_num)
-            let start_idx = prev_sample
-                .checked_sub(1)
-                .ok_or(Refusal::Malformed("stss underflow"))? as usize;
-            let end_idx = sample_num
-                .checked_sub(1)
-                .ok_or(Refusal::Malformed("stss underflow"))? as usize;
-            for idx in start_idx..end_idx {
-                let s = sample_sizes
-                    .get(idx)
-                    .copied()
-                    .ok_or(Refusal::Malformed("stss references sample beyond stsz"))?;
-                gap = gap
-                    .checked_add(u64::from(s))
-                    .ok_or(Refusal::Malformed("sync gap overflow"))?;
-            }
-            if gap > max_gap {
-                max_gap = gap;
-            }
+        if prev > 0 && running_bytes > max_gap {
+            max_gap = running_bytes;
         }
-        prev_sample = sample_num;
+
+        let sz = sample_sizes
+            .get(
+                sample_num
+                    .checked_sub(1)
+                    .ok_or(Refusal::Malformed("stss underflow"))?,
+            )
+            .ok_or(Refusal::Malformed("stss references sample beyond stsz"))?;
+        running_bytes = u64::from(sz);
+        running_sample = sample_num
+            .checked_add(1)
+            .ok_or(Refusal::Malformed("stss overflow"))?;
+        prev = sample_num;
     }
 
-    // gap from last sync sample to end
-    if prev_sample > 0 {
-        let start_idx = prev_sample
-            .checked_sub(1)
-            .ok_or(Refusal::Malformed("stss underflow"))? as usize;
-        let mut gap: u64 = 0;
-        for idx in start_idx..sample_sizes.len() {
-            let s = sample_sizes
-                .get(idx)
-                .copied()
-                .ok_or(Refusal::Malformed("stss overflow"))?;
-            gap = gap
-                .checked_add(u64::from(s))
-                .ok_or(Refusal::Malformed("sync gap overflow"))?;
-        }
-        if gap > max_gap {
-            max_gap = gap;
-        }
+    // Gap from last sync sample to end
+    while running_sample <= sample_count {
+        let sz = sample_sizes
+            .get(
+                running_sample
+                    .checked_sub(1)
+                    .ok_or(Refusal::Malformed("stss underflow"))?,
+            )
+            .ok_or(Refusal::Malformed("stss references sample beyond stsz"))?;
+        running_bytes = running_bytes
+            .checked_add(u64::from(sz))
+            .ok_or(Refusal::Malformed("sync gap overflow"))?;
+        running_sample = running_sample
+            .checked_add(1)
+            .ok_or(Refusal::Malformed("stss overflow"))?;
+    }
+    if running_bytes > max_gap {
+        max_gap = running_bytes;
     }
 
     Ok((count, max_gap))
 }
 
-// -- chunk offset validation -----------------------------------------------
+fn validate_samples_in_mdat(
+    sample_sizes: &SampleSizes,
+    chunk_offsets: &[u64],
+    stsc_body: &[u8],
+    mdat_start: u64,
+    mdat_end: u64,
+) -> Result<(), Refusal> {
+    let (_, data) = full_box_version(stsc_body)?;
+    let mut c = Cursor::new(data);
+    let entry_count = c.read_u32()?;
 
-fn validate_chunk_offsets_32(body: &[u8], file_len: u64) -> Result<(), Refusal> {
-    let (_, data) = full_box_header(body).ok_or(Refusal::Malformed("stco too short"))?;
-    let count = u32_be(data.get(0..4).ok_or(Refusal::Malformed("stco too short"))?)
-        .ok_or(Refusal::Malformed("stco too short"))?;
-    let entries = data.get(4..).ok_or(Refusal::Malformed("stco too short"))?;
-    let needed = (count as usize)
-        .checked_mul(4)
-        .ok_or(Refusal::Malformed("stco overflow"))?;
-    if entries.len() < needed {
-        return Err(Refusal::Malformed("stco shorter than its count"));
+    let mut stsc_entries: Vec<(u32, u32)> = Vec::new();
+    stsc_entries
+        .try_reserve_exact(entry_count as usize)
+        .map_err(|_| Refusal::OverLimit(Limit::MoovSize))?;
+    for _ in 0..entry_count {
+        let first_chunk = c.read_u32()?;
+        let samples_per_chunk = c.read_u32()?;
+        let _desc = c.read_u32()?;
+        stsc_entries.push((first_chunk, samples_per_chunk));
     }
-    for i in 0..count as usize {
-        let off = i
-            .checked_mul(4)
-            .ok_or(Refusal::Malformed("stco overflow"))?;
-        let chunk_off = u64::from(
-            u32_be(
-                entries
-                    .get(
-                        off..off
-                            .checked_add(4)
-                            .ok_or(Refusal::Malformed("stco overflow"))?,
-                    )
-                    .ok_or(Refusal::Malformed("stco entry missing"))?,
-            )
-            .ok_or(Refusal::Malformed("stco entry missing"))?,
-        );
-        if chunk_off > file_len {
-            return Err(Refusal::Malformed(
-                "a chunk offset past the end of the file",
-            ));
+
+    let total_chunks = chunk_offsets.len();
+    let mut sample_idx: u32 = 0;
+    let sample_count = sample_sizes.count();
+
+    for chunk_idx in 0..total_chunks {
+        let chunk_num = u32::try_from(chunk_idx)
+            .map_err(|_| Refusal::Malformed("too many chunks"))?
+            .checked_add(1)
+            .ok_or(Refusal::Malformed("chunk overflow"))?;
+
+        let mut spc: u32 = 0;
+        for (i, &(first, samples)) in stsc_entries.iter().enumerate() {
+            if chunk_num >= first {
+                let next = stsc_entries.get(
+                    i.checked_add(1)
+                        .ok_or(Refusal::Malformed("stsc overflow"))?,
+                );
+                if next.is_none() || chunk_num < next.map(|e| e.0).unwrap_or(0) {
+                    spc = samples;
+                    break;
+                }
+            }
         }
-    }
-    Ok(())
-}
+        if spc == 0 {
+            continue;
+        }
 
-fn validate_chunk_offsets_64(body: &[u8], file_len: u64) -> Result<(), Refusal> {
-    let (_, data) = full_box_header(body).ok_or(Refusal::Malformed("co64 too short"))?;
-    let count = u32_be(data.get(0..4).ok_or(Refusal::Malformed("co64 too short"))?)
-        .ok_or(Refusal::Malformed("co64 too short"))?;
-    let entries = data.get(4..).ok_or(Refusal::Malformed("co64 too short"))?;
-    let needed = (count as usize)
-        .checked_mul(8)
-        .ok_or(Refusal::Malformed("co64 overflow"))?;
-    if entries.len() < needed {
-        return Err(Refusal::Malformed("co64 shorter than its count"));
-    }
-    for i in 0..count as usize {
-        let off = i
-            .checked_mul(8)
-            .ok_or(Refusal::Malformed("co64 overflow"))?;
-        let chunk_off = u64_be(
-            entries
-                .get(
-                    off..off
-                        .checked_add(8)
-                        .ok_or(Refusal::Malformed("co64 overflow"))?,
-                )
-                .ok_or(Refusal::Malformed("co64 entry missing"))?,
-        )
-        .ok_or(Refusal::Malformed("co64 entry missing"))?;
-        if chunk_off > file_len {
-            return Err(Refusal::Malformed(
-                "a chunk offset past the end of the file",
-            ));
+        let mut offset = chunk_offsets
+            .get(chunk_idx)
+            .copied()
+            .ok_or(Refusal::Malformed("chunk offset missing"))?;
+
+        for _ in 0..spc {
+            if sample_idx >= sample_count {
+                return Err(Refusal::Malformed("stsc implies more samples than stsz"));
+            }
+            let sz = sample_sizes
+                .get(sample_idx)
+                .ok_or(Refusal::Malformed("sample index out of range"))?;
+            let end = offset
+                .checked_add(u64::from(sz))
+                .ok_or(Refusal::Malformed("sample range overflow"))?;
+            if offset < mdat_start || end > mdat_end {
+                return Err(Refusal::Malformed("a sample byte range lies outside mdat"));
+            }
+            offset = end;
+            sample_idx = sample_idx
+                .checked_add(1)
+                .ok_or(Refusal::Malformed("sample overflow"))?;
         }
     }
     Ok(())

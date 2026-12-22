@@ -20,8 +20,8 @@
 //! The parser reads through [`VideoInput`], a trait with "read these bytes
 //! at this offset" and the file's length. The media data (`mdat`) is never
 //! read; only the `ftyp` box and the `moov` box (bounded by
-//! [`MAX_MOOV_BYTES`]) are read into memory. A byte-slice implementation
-//! is provided for tests.
+//! [`MAX_MOOV_BYTES`]) are read into memory. Implementations for `[u8]`
+//! and `Vec<u8>` are provided.
 //!
 //! # Bound on bytes read
 //!
@@ -103,19 +103,8 @@ pub trait VideoInput {
     }
 }
 
-impl VideoInput for Vec<u8> {
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), std::io::Error> {
-        let s: &[u8] = self.as_slice();
-        (&s).read_at(offset, buf)
-    }
-
-    fn len(&self) -> u64 {
-        let s: &[u8] = self.as_slice();
-        <[u8]>::len(s) as u64
-    }
-}
-
-impl VideoInput for &[u8] {
+// S13: implement for [u8] so callers can write describe(&bytes[..n])
+impl VideoInput for [u8] {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), std::io::Error> {
         let start = usize::try_from(offset).map_err(|_| {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, "offset overflow")
@@ -130,6 +119,16 @@ impl VideoInput for &[u8] {
             *d = *s;
         }
         Ok(())
+    }
+
+    fn len(&self) -> u64 {
+        <[u8]>::len(self) as u64
+    }
+}
+
+impl VideoInput for Vec<u8> {
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), std::io::Error> {
+        self.as_slice().read_at(offset, buf)
     }
 
     fn len(&self) -> u64 {
@@ -153,7 +152,7 @@ pub enum Rotation {
 /// H.264 profile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum H264Profile {
-    /// Constrained Baseline (profile_idc 66).
+    /// Baseline (profile_idc 66).
     Baseline,
     /// Main (profile_idc 77).
     Main,
@@ -215,8 +214,8 @@ pub struct VideoDesc {
     /// Number of sync (key) samples in the video track. Equals
     /// `sample_count` when no `stss` box is present.
     pub sync_sample_count: u32,
-    /// Average bitrate in bits per second, computed from the video
-    /// track's sample sizes and duration.
+    /// Average bitrate in bits per second, computed from the whole
+    /// file's length and the video track's duration.
     pub average_bitrate_bps: u64,
     /// The largest gap between consecutive sync samples, in bytes.
     /// Zero when every sample is a sync sample.
@@ -226,16 +225,12 @@ pub struct VideoDesc {
     /// Four-character types of boxes or tracks outside the allowlist,
     /// at most 64, without duplicates.
     pub non_allowlist_boxes: Vec<[u8; 4]>,
-}
-
-impl VideoDesc {
-    /// Duration in seconds as a rational (ticks / timescale).
-    pub fn duration_secs_f64(&self) -> f64 {
-        if self.timescale == 0 {
-            return 0.0;
-        }
-        self.duration_ticks as f64 / f64::from(self.timescale)
-    }
+    /// Number of extra video tracks beyond the first.
+    pub extra_video_tracks: u32,
+    /// Number of extra audio tracks beyond the first.
+    pub extra_audio_tracks: u32,
+    /// Number of tracks that are not video or audio.
+    pub disallowed_tracks: u32,
 }
 
 /// Read the box tree and return a description that includes any box types
@@ -265,24 +260,34 @@ pub fn inspect(
 
     let desc = parse::parse_file(input)?;
 
+    // S6: return the documented refusal codes for track issues
+    if desc.extra_video_tracks > 0 {
+        return Err(Refusal::MultipleVideoTracks);
+    }
+    if desc.extra_audio_tracks > 0 {
+        return Err(Refusal::MultipleAudioTracks);
+    }
+    if desc.disallowed_tracks > 0 {
+        return Err(Refusal::DisallowedTrack);
+    }
+
     if !desc.non_allowlist_boxes.is_empty() {
         return Err(Refusal::NonAllowlistBoxes);
     }
 
-    // dimension check: max(w,h) <= 1920 and min(w,h) <= 1080
     let long = desc.display_width.max(desc.display_height);
     let short = desc.display_width.min(desc.display_height);
     if long > MAX_DIMENSION || short > MAX_SHORT_SIDE {
         return Err(Refusal::OverLimit(Limit::Dimensions));
     }
 
-    // duration
+    // S3: duration compared without division, in u128
     if desc.timescale > 0 {
-        let duration_secs = desc
-            .duration_ticks
-            .checked_div(u64::from(desc.timescale))
-            .unwrap_or(0);
-        if duration_secs > u64::from(max_duration_secs) {
+        let ticks_128 = u128::from(desc.duration_ticks);
+        let limit_128 = u128::from(max_duration_secs)
+            .checked_mul(u128::from(desc.timescale))
+            .ok_or(Refusal::Malformed("duration limit overflow"))?;
+        if ticks_128 > limit_128 {
             return Err(Refusal::OverLimit(Limit::Duration));
         }
     }
@@ -316,5 +321,14 @@ mod tests {
         let data = vec![0u8; 4];
         let mut buf = [0u8; 8];
         assert!(data.read_at(0, &mut buf).is_err());
+    }
+
+    #[test]
+    fn slice_input_works() {
+        let data = [0u8; 16];
+        let mut buf = [0u8; 4];
+        data.read_at(4, &mut buf).unwrap();
+        assert_eq!(buf, [0, 0, 0, 0]);
+        assert_eq!(VideoInput::len(&data[..]), 16);
     }
 }
