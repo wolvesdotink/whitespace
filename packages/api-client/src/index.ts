@@ -52,6 +52,7 @@ export {
   staffProblemCodes,
   storyProblemCodes,
 } from "./errors.ts";
+export { ReadingPasses } from "./passes.ts";
 export {
   type SealedExport,
   SealedExportFramer,

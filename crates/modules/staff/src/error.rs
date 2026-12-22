@@ -3,7 +3,7 @@
 
 use axum::http::StatusCode;
 use tracing::error;
-use ws_core::{Problem, loggable_database_error};
+use ws_core::{LookupError, Problem, loggable_database_error};
 
 /// A machine-readable error code, the `code` member of a problem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -86,6 +86,18 @@ pub(crate) enum Failure {
 impl From<sqlx::Error> for Failure {
     fn from(error: sqlx::Error) -> Self {
         Self::Database(error)
+    }
+}
+
+impl From<LookupError> for Failure {
+    fn from(error: LookupError) -> Self {
+        match error {
+            LookupError::Database(err) => Self::Database(err),
+            LookupError::Internal(what) => Self::Internal(what),
+            LookupError::HubKeyUnusable(_) | LookupError::Busy => {
+                Self::Internal("a lookup of another module failed")
+            }
+        }
     }
 }
 
