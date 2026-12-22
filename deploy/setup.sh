@@ -123,7 +123,8 @@ EOF
   # The private address exists only once the network is up.
   printf '[Unit]\nAfter=network-online.target\nWants=network-online.target\nRequiresMountsFor=/srv/whitespace\n' \
     >/etc/systemd/system/postgresql@.service.d/whitespace.conf
-  install -m 644 "$here"/files/whitespace-database-backup.* /etc/systemd/system/
+  install -m 755 "$here/cases.sh" /opt/whitespace/
+  install -m 644 "$here"/files/whitespace-{database-backup,cases}.* /etc/systemd/system/
   systemctl daemon-reload
   if [ -n "${RESTORE:-}" ]; then
     # Only the empty one pg_createcluster made just now.
@@ -140,7 +141,7 @@ EOF
     # The first backup, so the server never runs without one.
     systemctl start whitespace-database-backup.service
   fi
-  systemctl enable -q --now whitespace-database-backup.timer
+  systemctl enable -q --now whitespace-{database-backup,cases}.timer
 fi
 
 # --- The release and its services -------------------------------------------
