@@ -35,8 +35,6 @@
   "problem.unknownAccount": "Whitespace answered that it does not have this account.",
   "problem.storage": "This browser's storage did not work. Close other tabs of this site and check that the site may store data, then try again.",
   "problem.unexpected": "Something went wrong. Try again.",
-  "unavailable.nativeTitle": "Accounts are not in this build yet",
-  "unavailable.nativeBody": "This version for iPhone and Android cannot create an account yet. Accounts need the app's own cryptography, which comes in a later build. The web version can create one.",
   "unavailable.wasmTitle": "This browser cannot hold an account",
   "unavailable.wasmBody": "Your account keys need WebAssembly, which this browser does not run. Try a current version of another browser.",
   "unavailable.coreTitle": "The app did not load completely",

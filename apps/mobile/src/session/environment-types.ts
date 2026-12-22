@@ -1,6 +1,6 @@
 // What the session layer needs from the platform. The web build passes the
-// WebAssembly client core; a native binding will pass its own module with
-// the same interface, and nothing above this layer changes.
+// WebAssembly client core and the phone builds the native one, behind the
+// same interface.
 
 import type { FetchFunction } from "@whitespace/api-client";
 import type * as Core from "@whitespace/crypto";
@@ -57,8 +57,6 @@ export type CryptoCore = Pick<
 
 /** Why this build cannot hold an account. */
 export type Unavailable =
-  /** iOS and Android: the native binding of the client core does not exist yet. */
-  | "native_binding"
   /** The engine has no WebAssembly at all. */
   | "no_webassembly"
   /**

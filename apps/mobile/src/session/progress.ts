@@ -2,6 +2,8 @@
 // sign-out ended on this device alone. It holds no secret and nothing about
 // what the person viewed: only the account id and one step or one reason.
 
+import type { KeyValue } from "../stories/opened";
+
 export type OnboardingStep = "recovery" | "profile" | "done";
 
 /**
@@ -82,13 +84,14 @@ export function memoryProgress(): ProgressStore {
 }
 
 /**
- * Keeps the step in the browser's local storage. If the storage cannot be
+ * Keeps the step in the browser's local storage, or the store of the phone
+ * builds with the same methods. If the storage cannot be
  * read or written, onboarding still works for this page and starts from the
  * account's own state after a reload. A reason that could not be written
  * is lost on a reload, and the signed-out screen falls back to its ordinary
  * text, which is written to stay true for a deleted account.
  */
-export function localStorageProgress(storage: Storage): ProgressStore {
+export function localStorageProgress(storage: KeyValue): ProgressStore {
   const fallback = memoryProgress();
   // After a refused write the storage still holds the entry before it, so
   // the memory copy is the newer one for the rest of the page.

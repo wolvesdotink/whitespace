@@ -11,3 +11,8 @@ expo-env.d.ts
 
 # What the browser suite writes: builds, screenshots, traces and its report.
 /e2e/output/
+
+# What scripts/build-native.sh builds.
+/modules/vault/ios/ws_native.xcframework/
+/modules/vault/android/src/main/jniLibs/
+/modules/vault/android/build/
