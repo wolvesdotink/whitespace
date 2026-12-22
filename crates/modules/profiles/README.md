@@ -109,7 +109,7 @@ A write for an account that was deleted answers 410 `account_deleted`. Every rea
 | Public view | Account, handle, display name, bio, `created_at` | Also `updated_at`: it would show anyone when a person last edited their profile |
 | Search minimum query length | 2 characters. A single character matches too many profiles for a useful answer. CJK and other scripts whose words are one character need 2, so a one-character name cannot find itself; this is a known limit | 1: one ASCII letter matches most profiles. 3: excludes two-letter names and handles common in some scripts |
 | The search trait | Deferred to the second implementation. This step is one SQL query in the store, and a trait around one implementation adds a type, a constructor and a test without a second user | Adding `SearchIndex` now: the plan names it, but "Smallest change" says to add an abstraction with its second implementation, not before |
-| Search rate limit class | `profile_search` (600/60, a fifth of `handle_lookup`), because a search runs three statements and a common word sorts every match | Sharing `handle_lookup`: search would use up the budget of sign-in's handle lookup and would allow fifty searches a second |
+| Search rate limit class | `profile_search` (600/60, a fifth of `handle_lookup`), because a search runs three statements and a common word sorts every match | Sharing `handle_lookup`: search would use up the budget for opening profiles and would allow fifty searches a second |
 | Search unsigned | The route is unsigned, like the two public lookups. The hub does not learn who searched. No search history, no popular searches | Signed: a search needs no account, and signing it would let the hub link a person to their queries |
 
 ## Concurrency

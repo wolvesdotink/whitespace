@@ -262,9 +262,9 @@ impl Module for Identity {
                 include_str!("../migrations/0003_suspensions.sql"),
             ),
             Migration::new(
-                11,
+                4,
                 "one account per root key",
-                include_str!("../migrations/0011_one_account_per_root_key.sql"),
+                include_str!("../migrations/0004_one_account_per_root_key.sql"),
             ),
         ]
     }

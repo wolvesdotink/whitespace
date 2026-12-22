@@ -568,10 +568,10 @@ describe("the profile step", () => {
     hub.queue("GET /profiles/me", problem(401, "wrong_signer"));
     await fireEvent.press(await button(en["recovery.finish"]));
     expect(await screen.findByText(en["problem.deviceNotAccepted"])).toBeOnTheScreen();
-    expect(screen.getByRole("heading", { name: en["profileSetup.title"] })).toBeOnTheScreen();
+    expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
     expect(screen.queryByLabelText(en["profileForm.handle"])).toBeNull();
     await fireEvent.press(await button(en["account.signOut"]));
-    expect(await heading(en["account.title"])).toBeOnTheScreen();
+    expect(await screen.findByText(en["account.dataTitle"])).toBeOnTheScreen();
   });
 
   it("shows the screen at once and no form to save while the read is slow", async () => {
@@ -586,7 +586,7 @@ describe("the profile step", () => {
     await fireEvent.press(await button(en["recovery.finish"]));
     // The frame, the step's heading and the line show before the hub answers.
     expect(await screen.findByText(en["profileSetup.checking"])).toBeOnTheScreen();
-    expect(screen.getByRole("heading", { name: en["profileSetup.title"] })).toBeOnTheScreen();
+    expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
     expect(screen.getByTestId("profile-setup")).toBeOnTheScreen();
     expect(screen.queryByLabelText(en["profileForm.handle"])).toBeNull();
     expect(screen.queryByRole("button", { name: en["profileSetup.save"] })).toBeNull();
