@@ -417,6 +417,8 @@ export function Timeline({
         aria-label={label}
         style={{ flex: 1, backgroundColor: theme.colors.frame }}
         contentInsetAdjustmentBehavior="never"
+        // By default the first tap on a button only closes the keyboard.
+        keyboardShouldPersistTaps="handled"
         data={items}
         keyExtractor={(item) => item.id}
         extraData={open}
