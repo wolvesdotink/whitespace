@@ -1,0 +1,56 @@
+import { useMemo } from "react";
+import { useIntl } from "react-intl";
+import { CommentsLink } from "../comments/CommentsLink";
+import { useLinkTo } from "../navigation/useLinkTo";
+import { LikeControl, useShownPosts } from "../page/LikeControl";
+import { postItem } from "../page/lists";
+import type { TimelineItem } from "../page/Timeline";
+import { bylineOf } from "../people/PeopleList";
+import { pageHref } from "../people/routes";
+import { ReportLink } from "../report/ReportLink";
+import type { AccountApi } from "../session/controller";
+import { type FeedEntry, storesFor } from "../state/accountStores";
+
+/**
+ * The posts of a list that mixes authors, as the timeline shows them: each
+ * with its author, its comments and, on another account's post, the like
+ * and the report. Only a verified post can be liked: its id is the post the
+ * person reads.
+ */
+export function useEntryItems(
+  api: AccountApi,
+  entries: readonly FeedEntry[],
+): readonly TimelineItem[] {
+  const intl = useIntl();
+  const linkTo = useLinkTo();
+  const { likes } = storesFor(api);
+  const likeable = useMemo(
+    () =>
+      entries
+        .filter(({ post }) => post.kind === "text" && post.author !== api.account)
+        .map((entry) => entry.id),
+    [entries, api],
+  );
+  useShownPosts(likes, likeable);
+  return useMemo(
+    () =>
+      entries.map(({ id, post, byline: author }) => {
+        if (post.kind !== "text") return postItem(post, intl);
+        // An author without a profile has the stand-in name here, not the lists' "no profile".
+        const named = author.kind === "none" ? ({ kind: "unknown" } as const) : author;
+        const byline = bylineOf(named, intl, (handle) => linkTo(pageHref(handle, post.author)));
+        const own = post.author === api.account;
+        return postItem(post, intl, {
+          byline,
+          menu: (
+            <>
+              {!own && <LikeControl store={likes} postId={id} />}
+              <CommentsLink postId={id} author={post.author} />
+              {!own && <ReportLink postId={id} author={byline.name} />}
+            </>
+          ),
+        });
+      }),
+    [entries, intl, linkTo, likes, api],
+  );
+}
