@@ -12,8 +12,6 @@ const WORDS: DecisionsWords = {
   note: "devices.limits",
   loading: "devices.loading",
   empty: "devices.empty",
-  more: "devices.more",
-  loadingMore: "devices.loadingMore",
 };
 
 /** The account's devices: this one, the others that act for it, and those that ended. */
