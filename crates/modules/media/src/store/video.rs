@@ -32,8 +32,9 @@ pub(crate) struct Job {
     pub(crate) attempt: i32,
 }
 
-/// Takes the job that waits longest of the accounts that have none under
-/// way, so one account's files never hold more than one slot.
+/// Takes the job that waits longest of the accounts that have none under way
+/// and none that pauses after a failed try, so one account's files never hold
+/// more than one slot.
 pub(crate) async fn claim(pool: &PgPool) -> Result<Option<Job>, Failure> {
     let mut tx = begin(pool).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
@@ -53,7 +54,7 @@ pub(crate) async fn claim(pool: &PgPool) -> Result<Option<Job>, Failure> {
          SET attempts = attempts + 1, free_at = now() + make_interval(secs => $2)
          WHERE state = 'waiting' AND (content_id, media_type, parser) = (
              SELECT w.content_id, w.media_type, w.parser FROM media.video_scans w
-             WHERE w.state = 'waiting' AND w.parser = $1 AND w.free_at <= now()
+             WHERE w.state = 'waiting' AND w.parser = $1
                AND NOT EXISTS (SELECT 1 FROM media.video_scans busy
                                WHERE busy.state = 'waiting' AND busy.account = w.account
                                  AND busy.free_at > now())
