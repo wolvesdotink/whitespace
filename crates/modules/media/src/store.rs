@@ -89,12 +89,12 @@
 //!   `moderation.post_removed` and each renewal pass take the same rows in
 //!   the same order in a transaction that takes nothing else, then mark
 //!   each told in a statement of its own. Storing a derived object writes
-//!   its one row of `media.derived_objects` last. A registration, a derivation, a
-//!   deletion, a renewal and the erasure write `media.manifest_objects`,
-//!   which the listing reads without waiting, and never touch
-//!   `media.delisted`; a grant and every manifest read read it without a
-//!   lock. So two decisions that list a
-//!   shared object take it in one order: the second waits for the first
+//!   its one row of `media.derived_objects` last. A registration, a
+//!   derivation, a deletion, a renewal and the erasure write
+//!   `media.manifest_objects`, which the listing reads without waiting, and
+//!   never touch `media.delisted`; a grant and every manifest read read it
+//!   without a lock. So two decisions that list a shared object take it in
+//!   one order: the second waits for the first
 //!   to end, then finds the entry and goes on.
 //!
 //! Every transaction takes the locks it needs in that order and holds each
