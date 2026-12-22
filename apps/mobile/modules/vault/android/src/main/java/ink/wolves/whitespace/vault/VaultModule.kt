@@ -4,6 +4,8 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
+import android.system.Os
+import android.system.OsConstants
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -47,9 +49,9 @@ class VaultModule : Module() {
     }
 
   private fun unlock() {
-    // Without the key that wrapped it, nothing in the folder opens again. Not
-    // `containsAlias`, which also says no when the Keystore fails.
-    if (store.getKey(alias("device"), null) == null || !wrapped("device").exists()) {
+    // Without the wrapped key, nothing in the folder opens again. A missing
+    // Keystore entry does not count: see `read`.
+    if (!wrapped("device").exists()) {
       forget("device")
       forget("root")
       folder.deleteRecursively()
@@ -71,28 +73,41 @@ class VaultModule : Module() {
 
   private fun wrapped(name: String) = File(folder, ".key-$name")
 
+  /** The file first, and for good: a file whose Keystore key is gone would fail each start. */
   private fun forget(name: String) {
+    if (wrapped(name).exists()) {
+      if (!wrapped(name).delete()) throw IOException("the $name key was not removed")
+      val open = Os.open(folder.path, OsConstants.O_RDONLY, 0)
+      try {
+        Os.fsync(open)
+      } finally {
+        Os.close(open)
+      }
+    }
     store.deleteEntry(alias(name))
-    wrapped(name).delete()
   }
 
+  /**
+   * `null` only if no wrapped key is there. Before Android 12 the Keystore
+   * names no key also when its service fails, so a file without a key is an
+   * error: the key can answer the next time.
+   */
   private fun read(name: String): ByteArray? {
-    val key = store.getKey(alias(name), null) as SecretKey? ?: return null
     if (!wrapped(name).exists()) return null
+    val key = store.getKey(alias(name), null) as SecretKey?
+      ?: throw IOException("the Keystore gave no $name key")
     val bytes = wrapped(name).readBytes()
     val cipher = Cipher.getInstance(AES_GCM)
     cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, NONCE))
     return cipher.doFinal(bytes, NONCE, bytes.size - NONCE)
   }
 
-  /** Only for a key that `read` did not find: what is left of an old one opens nothing. */
+  /**
+   * Only where no wrapped key is: the Keystore's new key would lock an old
+   * one in for good if the write below failed.
+   */
   private fun make(name: String): ByteArray {
     folder.mkdirs()
-    // Before the Keystore's new key: if the write below fails, an old file
-    // beside it would not open, and each later start would fail on it.
-    if (wrapped(name).exists() && !wrapped(name).delete()) {
-      throw IOException("the old $name key was not removed")
-    }
     val key = ByteArray(32).also { SecureRandom().nextBytes(it) }
     val cipher = Cipher.getInstance(AES_GCM)
     cipher.init(Cipher.ENCRYPT_MODE, wrappingKey(name))
