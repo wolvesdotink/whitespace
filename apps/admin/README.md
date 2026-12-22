@@ -202,6 +202,8 @@ EXPO_PUBLIC_HUB_URL=https://hub.example.org EXPO_PUBLIC_HUB_ROOT_KEY=<root key, 
 pnpm serve
 ```
 
+Two more settings are optional, for the page "Free software": `EXPO_PUBLIC_VERSION`, the commit or release of the build, and `EXPO_PUBLIC_SOURCE_URL`, where its source is, by default the repository of Whitespace. Set the second if you changed Whitespace.
+
 `export:web` runs `expo export` and then `scripts/policy.js`, which writes the hub's origin into the policy, and the operations service's after it when `EXPO_PUBLIC_OPS_URL` is set. That setting is optional and is an origin alone: the app and the script refuse a path, a query or a fragment in it. Without it the policy is the same as before the service existed, byte for byte. A hub or a service over `http:` is accepted only on `localhost`, `127.0.0.1` or `[::1]`. The service must allow the app's origin (`WS_OPS_ADMIN_ORIGIN`). The app has no `expo start` script: the development server would serve the page with the placeholder unfilled, which a browser reads as no allowed connection.
 
 The test hub takes a first owner from `WS_STAFF_FIRST_OWNER_KEY`; `packages/crypto/test/staff.hub.test.ts` shows how an owner's key enrols another.

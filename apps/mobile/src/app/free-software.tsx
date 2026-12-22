@@ -16,7 +16,11 @@ export default function FreeSoftwareScreen() {
       <Text variant="title" level={1}>
         {intl.formatMessage({ id: "freeSoftware.title" })}
       </Text>
-      <FreeSoftware say={(word) => intl.formatMessage({ id: `freeSoftware.${word}` })} />
+      <FreeSoftware
+        source={process.env.EXPO_PUBLIC_SOURCE_URL}
+        version={process.env.EXPO_PUBLIC_VERSION}
+        say={(word, values) => intl.formatMessage({ id: `freeSoftware.${word}` }, values)}
+      />
     </ActionScreen>
   );
 }

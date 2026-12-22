@@ -51,6 +51,13 @@ test("a stranger reads the licences, which load only with their page", async ({ 
   await page.getByRole("link", { name: text("freeSoftware.title") }).click();
   await page.getByRole("button", { name: `${text("freeSoftware.text")}: Whitespace` }).click();
   await expect(page.getByText("Version 3, 19 November 2007")).toBeVisible();
+  await expect(
+    page.getByText(text("freeSoftware.version", { version: "of this test" })),
+  ).toBeVisible();
+  const names = await page
+    .getByRole("button", { name: text("freeSoftware.text") })
+    .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
+  expect(new Set(names).size).toBe(names.length);
   expect(loads).toHaveLength(1);
   await expectNoHorizontalOverflow(page, "free software");
   await expectAccessible(page, "free software");

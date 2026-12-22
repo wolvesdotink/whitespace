@@ -28,25 +28,23 @@ function Shell() {
   const t = useText();
   const { step, announcement } = useDevice();
   const open = usePathname() === "/free-software";
+  const signedIn = step.kind === "signed_in";
   const href = open ? "/" : "/free-software";
   return (
     <>
       <Screen>
-        {step.kind === "signed_in" ? (
-          <SignedIn me={step.me} />
-        ) : open ? (
-          <Slot />
-        ) : (
-          <Steps step={step} />
+        {signedIn ? <SignedIn me={step.me} /> : open ? <Slot /> : <Steps step={step} />}
+        {/* The navigation of a signed-in member leads on from that page. */}
+        {!(signedIn && open) && (
+          <View style={{ alignItems: "flex-start" }}>
+            <PillButton
+              role="link"
+              href={href}
+              onPress={() => router.navigate(href)}
+              label={t(open ? "free_software.back" : "free_software.title")}
+            />
+          </View>
         )}
-        <View style={{ alignItems: "flex-start" }}>
-          <PillButton
-            role="link"
-            href={href}
-            onPress={() => router.navigate(href)}
-            label={t(open ? "home.title" : "free_software.title")}
-          />
-        </View>
       </Screen>
       <View
         testID="announcement"

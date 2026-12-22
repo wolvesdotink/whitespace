@@ -35,6 +35,8 @@
   "nav.label": "Sections",
   "free_software.title": "Free software",
   "free_software.own": "Whitespace is free software under the GNU Affero General Public License, version 3 (AGPL-3.0). You may use, study, share and change it.",
+  "free_software.version": "This build is version {version}.",
+  "free_software.back": "Back",
   "free_software.source": "Source code",
   "free_software.others": "Whitespace contains the work of others. Each licence text stands under the packages it covers.",
   "free_software.text": "Licence text",

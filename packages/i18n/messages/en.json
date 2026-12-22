@@ -553,6 +553,7 @@
   "legal.onlyIn": "This server publishes this text only in {language, select, de {German} other {English}}.",
   "freeSoftware.title": "Free software",
   "freeSoftware.own": "Whitespace is free software under the GNU Affero General Public License, version 3 (AGPL-3.0). You may use, study, share and change it.",
+  "freeSoftware.version": "This build is version {version}.",
   "freeSoftware.source": "Source code",
   "freeSoftware.others": "Whitespace contains the work of others. Each licence text stands under the packages it covers.",
   "freeSoftware.text": "Licence text",

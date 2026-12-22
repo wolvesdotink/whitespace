@@ -8,7 +8,11 @@ export default function FreeSoftwareScreen() {
   return (
     <>
       <Heading>{t("free_software.title")}</Heading>
-      <FreeSoftware say={(word) => t(`free_software.${word}`)} />
+      <FreeSoftware
+        source={process.env.EXPO_PUBLIC_SOURCE_URL}
+        version={process.env.EXPO_PUBLIC_VERSION}
+        say={(word, values) => t(`free_software.${word}`, values)}
+      />
     </>
   );
 }
