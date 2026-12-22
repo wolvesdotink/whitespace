@@ -19,6 +19,7 @@ import {
 } from "@whitespace/crypto";
 import type { ImageRead, PostImage } from "../images/read";
 import { storedSeen } from "../notifications/seen";
+import { subjectOf } from "../reports/reports";
 import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
   type AccountApi,
@@ -164,13 +165,13 @@ export type World = {
   stories: Map<string, Story[]>;
   /** The time `storyTime` answers, in seconds; the test moves it. */
   time: number;
-  /** The statements of reasons about the own account's posts and comments, newest first. */
+  /** The statements of reasons about the own account's posts, comments and stories, newest first. */
   statements: Statement[];
   /** The own posts a decision withheld, by post id; one missing here reads as gone. */
   withheld: Map<string, WithheldPost>;
   /** The own comments a decision withheld, by comment id; one missing here reads as gone. */
   withheldComments: Map<string, WithheldComment>;
-  /** The own account's reports of posts and of comments with their decisions, newest first. */
+  /** The own account's reports of posts, comments and stories with their decisions, newest first. */
   reports: OwnReport[];
   /** The own account's notifications, newest first. */
   notifications: Notification[];
@@ -408,14 +409,15 @@ export function memoryApi(
       requests.push("GET /moderation/reports");
       const answer = queued<ReportsPage>("readReports");
       if (answer !== undefined) return answer;
-      // As the hub: one page of both, then split by what was reported.
+      // As the hub: one page of all, then split by what was reported.
       const { items, nextCursor } = page(state.reports, cursor);
-      const ofComment = (report: OwnReport) => (report.comment_id ?? null) !== null;
+      const of = (kind: string) => items.filter((report) => subjectOf(report).kind === kind);
       return {
         ok: true,
         value: {
-          reports: items.filter((report) => !ofComment(report)),
-          commentReports: items.filter(ofComment),
+          reports: of("post"),
+          commentReports: of("comment"),
+          storyReports: of("story"),
           nextCursor,
         },
       };

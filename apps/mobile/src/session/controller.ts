@@ -149,13 +149,17 @@ export type StatementsPage = {
  * protocol section 7), as the hub sent it. As with `Statement`, a newer
  * hub's value arrives as it is, and `reportText` checks it.
  */
-export type OwnReport = components["schemas"]["OwnReport"];
+export type OwnReport =
+  | components["schemas"]["OwnReport"]
+  | components["schemas"]["OwnStoryReport"];
 
 export type ReportsPage = {
   /** The reports of posts, newest first. */
   readonly reports: readonly OwnReport[];
   /** The reports of comments on the same page, newest first, each with `comment_id`. */
   readonly commentReports: readonly OwnReport[];
+  /** The reports of stories on the same page, newest first, each with `story_id`. */
+  readonly storyReports: readonly OwnReport[];
   readonly nextCursor: string | null;
 };
 
@@ -1809,7 +1813,8 @@ export class SessionController {
           value: {
             statements,
             commentStatements: comment_statements,
-            storyStatements: story_statements,
+            // A hub from before reports of stories sends no such list.
+            storyStatements: story_statements ?? [],
             nextCursor: next_cursor ?? null,
           },
         };
@@ -1819,10 +1824,16 @@ export class SessionController {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const { reports, comment_reports, next_cursor } = answer.data;
+        const { reports, comment_reports, story_reports, next_cursor } = answer.data;
         return {
           ok: true,
-          value: { reports, commentReports: comment_reports, nextCursor: next_cursor ?? null },
+          value: {
+            reports,
+            commentReports: comment_reports,
+            // As for the statements about stories.
+            storyReports: story_reports ?? [],
+            nextCursor: next_cursor ?? null,
+          },
         };
       },
       readNotifications: async ({ cursor, newerThan }) => {
