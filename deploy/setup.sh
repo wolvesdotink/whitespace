@@ -31,27 +31,32 @@ chmod 711 /etc/whitespace
 # --- Packages: Ubuntu's, and two projects' own repositories -----------------
 apt-get update -q
 packages=(nftables unattended-upgrades curl jq openssl ca-certificates)
+# Each repository once: a renewed certificate or the way back must not wait
+# for somebody's server.
 if has database; then
-  apt-get install -qy postgresql-common
-  mkdir -p /etc/postgresql-common/createcluster.d
-  echo "create_main_cluster = false" >/etc/postgresql-common/createcluster.d/whitespace.conf
-  /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+  if [ ! -f /etc/apt/sources.list.d/pgdg.sources ]; then
+    apt-get install -qy postgresql-common
+    mkdir -p /etc/postgresql-common/createcluster.d
+    echo "create_main_cluster = false" >/etc/postgresql-common/createcluster.d/whitespace.conf
+    /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+  fi
   packages+=(postgresql-19 pgbackrest)
 fi
 if has hub; then
-  # Once: an update or the way back must not wait for somebody's key server.
   if [ ! -f /etc/apt/keyrings/caddy.gpg ]; then
     apt-get install -qy curl gpg
     curl --proto '=https' -sSfL https://dl.cloudsmith.io/public/caddy/stable/gpg.key -o /tmp/caddy.asc
     echo "783dfee04b19e851a928cd87b34710213ebbe7628f98d9f34595ab83be578c00  /tmp/caddy.asc" | sha256sum --check --quiet
     gpg --dearmor --yes -o /etc/apt/keyrings/caddy.gpg /tmp/caddy.asc
+    rm /tmp/caddy.asc
   fi
   echo "deb [signed-by=/etc/apt/keyrings/caddy.gpg] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main" \
     >/etc/apt/sources.list.d/caddy.list
   apt-get update -q
   packages+=(caddy restic openssh-client)
 fi
-apt-get install -qy "${packages[@]}"
+# What is there stays as it is: unattended-upgrades updates it.
+apt-get install -qy --no-upgrade "${packages[@]}"
 cat >/etc/apt/apt.conf.d/52whitespace <<'EOF'
 Unattended-Upgrade::Origins-Pattern { "site=apt.postgresql.org"; "site=dl.cloudsmith.io"; };
 EOF
@@ -78,27 +83,17 @@ EOF
 systemctl enable -q nftables
 nft -f /etc/nftables.conf
 
-# --- The volume -------------------------------------------------------------
-mount_volume() {
-  mkdir -p /srv/whitespace
-  [ -n "$1" ] || return 0
-  # Only a volume without a file system gets one.
-  blkid "$1" >/dev/null || mkfs.ext4 -q "$1"
-  grep -q ' /srv/whitespace ' /etc/fstab || echo "$1 /srv/whitespace ext4 defaults,nofail 0 2" >>/etc/fstab
-  systemctl daemon-reload
-  mountpoint -q /srv/whitespace || mount /srv/whitespace
-}
-
 install -D -m 755 "$here/check.sh" /opt/whitespace/check.sh
 install -m 644 "$here"/files/whitespace-check.* /etc/systemd/system/
 
 # --- Database ---------------------------------------------------------------
 if has database; then
-  mount_volume "$DATABASE_VOLUME"
+  [ -z "$DATABASE_VOLUME" ] || "$here/volume.sh" "$DATABASE_VOLUME"
   install -d -m 750 -o root -g postgres /etc/pgbackrest
   install -m 640 -o root -g postgres /etc/whitespace/{pgbackrest.conf,backup.known_hosts,backup.key.pub} /etc/pgbackrest/
   install -m 400 -o postgres /etc/whitespace/backup.key /etc/pgbackrest/
   ln -sfn /etc/pgbackrest/pgbackrest.conf /etc/pgbackrest.conf
+  [ -e /srv/whitespace/postgres ] || new=1
   [ -d /etc/postgresql/19/main ] || pg_createcluster 19 main --locale C.UTF-8 -d /srv/whitespace/postgres
   cat >/etc/postgresql/19/main/conf.d/whitespace.conf <<EOF
 listen_addresses = '$DATABASE_IP'
@@ -118,6 +113,8 @@ EOF
   install -m 644 "$here"/files/whitespace-database-backup.* /etc/systemd/system/
   systemctl daemon-reload
   if [ -n "${RESTORE:-}" ]; then
+    # Only the empty one pg_createcluster made just now.
+    [ -z "${new:-}" ] || rm -r /srv/whitespace/postgres
     "$here/restore.sh" database
   else
     systemctl restart postgresql@19-main
@@ -147,7 +144,7 @@ if [ ${#services[@]} -gt 0 ]; then
   done
 fi
 if has hub; then
-  mount_volume "$HUB_VOLUME"
+  [ -z "$HUB_VOLUME" ] || "$here/volume.sh" "$HUB_VOLUME"
   install -D -m 644 "$here/files/caddy.conf" /etc/systemd/system/caddy.service.d/whitespace.conf
   install -m 644 "$here/files/Caddyfile" /etc/caddy/
   install -m 644 "$here"/files/whitespace-files-backup.* /etc/systemd/system/
