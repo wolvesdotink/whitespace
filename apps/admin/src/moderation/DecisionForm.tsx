@@ -16,6 +16,7 @@ import {
   FIELD_ERRORS,
   type Field,
   GROUNDS,
+  outcomeHintOf,
   questionOf,
   RULES,
   sentOf,
@@ -73,7 +74,7 @@ export function DecisionForm({
     sending.ask(checked.body);
   };
 
-  const outcomes = caseOutcomesFor(startedBy);
+  const outcomes = caseOutcomesFor(startedBy, kind);
   const locked = sending.stage.kind !== "editing";
   const errorOf = (field: Field) =>
     errors.includes(field) ? t(FIELD_ERRORS[field], { kind }) : undefined;
@@ -96,6 +97,7 @@ export function DecisionForm({
             options={outcomes.map((value) => ({
               value,
               label: t(`decide.outcome_${value}`, { kind }),
+              hint: outcomeHintOf(value),
             }))}
             chosen={outcome}
             onChoose={(value) => change({ outcome: value }, "outcome")}

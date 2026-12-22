@@ -6,7 +6,7 @@
 import type { ApiError, ApiFailure } from "@whitespace/api-client";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { Notice, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
-import { type ComponentRef, type RefObject, useEffect, useRef, useState } from "react";
+import { type ComponentRef, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { type Pressable, View } from "react-native";
 import { useText } from "../i18n";
 import type { Sent } from "./decision";
@@ -81,8 +81,10 @@ export function useSending<B, F, D>(
         return setStage({ kind: "editing", refusal: null });
       case "refused":
         // A retry after a lost answer keeps the body: the first try may stand.
+        // A refusal that proves the case is still open (`certain`) returns to
+        // editing even on a retry, so the moderator can choose another outcome.
         return setStage(
-          asked
+          asked || sent.certain === true
             ? { kind: "editing", refusal: sent.refusal }
             : { kind: "lost", body, refusal: sent.refusal },
         );
@@ -197,7 +199,11 @@ export function Choice<T extends string>({
   name = (text) => text,
 }: {
   label: string;
-  options: readonly { readonly value: T; readonly label: string }[];
+  options: readonly {
+    readonly value: T;
+    readonly label: string;
+    readonly hint?: AdminMessageId | null;
+  }[];
   chosen: T | null;
   onChoose: (value: T) => void;
   error: string | undefined;
@@ -205,7 +211,9 @@ export function Choice<T extends string>({
   /** The name screen readers hear for the group and each option. */
   name?: (text: string) => string;
 }) {
+  const t = useText();
   const theme = useTheme();
+  const id = useId();
   return (
     <View role="group" aria-label={name(label)} style={{ gap: theme.space.xs }}>
       <Text variant="label">{label}</Text>
@@ -222,6 +230,19 @@ export function Choice<T extends string>({
           />
         ))}
       </View>
+      {options.map(
+        (option) =>
+          option.hint != null && (
+            <Text
+              key={option.value}
+              variant="caption"
+              tone="muted"
+              nativeID={`${id}-${option.value}`}
+            >
+              {t(option.hint)}
+            </Text>
+          ),
+      )}
       {error !== undefined && (
         <Text variant="caption" role="alert">
           {error}

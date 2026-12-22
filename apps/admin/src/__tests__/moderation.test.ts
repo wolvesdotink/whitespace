@@ -9,6 +9,7 @@ import {
   type CommentShown,
   type ContentRef,
   caseRow,
+  commentShown,
   type Decision,
   plain,
   postNotice,
@@ -156,22 +157,22 @@ test.each<[string, CommentShown | null, string | null]>([
   [
     "published, already published",
     textShown("published"),
-    "The comment is already published: the appeal needs no decision.",
+    "The comment is already published. Reject the appeal to close the case.",
   ],
   [
     "hidden by the post's author",
     textShown("hidden"),
-    "The post's author hid the comment after it was published: the appeal can no longer publish it.",
+    "The post's author hid the comment after it was published: the appeal can no longer publish it. Reject the appeal to close the case.",
   ],
   [
     "withheld by a removal",
     textShown("withheld"),
-    "A removal withheld the comment: the appeal can no longer publish it.",
+    "A removal withheld the comment: the appeal can no longer publish it. Reject the appeal to close the case.",
   ],
   [
-    "gone",
-    textShown("gone"),
-    "The comment was deleted, replaced, or its post or account went: the appeal can no longer publish it.",
+    "gone, as commentShown returns it",
+    commentShown({ ok: true, state: "gone", comment: null, reason: null }),
+    "The comment was deleted, replaced, or its post or account went: the appeal can no longer publish it. Reject the appeal to close the case.",
   ],
   ["the read still running", null, null],
 ])("the appeal comment notice for %s", (_, shown, expected) => {

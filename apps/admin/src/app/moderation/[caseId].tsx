@@ -32,6 +32,7 @@ import {
   reversalOf,
 } from "../../moderation/complaint";
 import { DecisionForm } from "../../moderation/DecisionForm";
+import { caseOutcomesFor } from "../../moderation/decision";
 import { delistedOf, openImage } from "../../moderation/images";
 import {
   type ImageFrames,
@@ -271,9 +272,11 @@ function CaseBody({
   const decided = kind === "post" ? post : null;
   return (
     <>
-      {isAppeal && <Text>{t("case.about_appeal", { author })}</Text>}
+      {isAppeal && kind === "comment" && <Text>{t("case.about_appeal", { author })}</Text>}
       {!isAppeal && kind === "comment" && <Text>{t("case.about_comment", { author })}</Text>}
-      {kind === null && <Notice text={t("case.about_unknown")} />}
+      {(kind === null || caseOutcomesFor(startedBy, kind === null ? null : kind).length === 0) && (
+        <Notice text={t("case.about_unknown")} />
+      )}
       <Text>
         {t(closed(view) ? "case.closed" : "case.open", { opened: when(intl, view.opened_at) })}
       </Text>
@@ -329,7 +332,9 @@ function CaseBody({
         </Text>
       )}
       {complaints(kind, decided, frames.seen)}
-      {kind !== null && form?.(kind, decided, frames.seen, comment.shown)}
+      {kind !== null &&
+        caseOutcomesFor(startedBy, kind).length > 0 &&
+        form?.(kind, decided, frames.seen, comment.shown)}
     </>
   );
 }
@@ -343,7 +348,7 @@ function closed(view: CaseView): boolean {
 /** A closed-set value in words, or the value itself, shown as text, for one this version does not know. */
 function word(
   t: ReturnType<typeof useText>,
-  prefix: "category" | "ground" | "outcome",
+  prefix: "category" | "ground" | "outcome" | "reason",
   value: string,
 ): string {
   const id = wordFor(prefix, value);
@@ -685,9 +690,9 @@ function ReportedComment({
   const intl = useIntl();
   const { author } = view.content;
   const { shown } = comment;
-  const reasonId =
-    shown?.kind === "text" && shown.reason !== null ? wordFor("reason", shown.reason) : null;
-  const cannotPublish = appeal ? appealCommentNotice(shown) : null;
+  const reasonText =
+    shown?.kind === "text" && shown.reason !== null ? word(t, "reason", shown.reason) : null;
+  const cannotPublish = appeal && !closed(view) ? appealCommentNotice(shown) : null;
   return (
     <>
       <Text variant="title" level={2}>
@@ -704,13 +709,10 @@ function ReportedComment({
                 {t("case.comment_published", { published: when(intl, shown.comment.publishedAt) })}
               </Text>
             )}
-            {appeal && reasonId !== null && (
-              <Text>{t("case.appeal_reason", { verdict: shown.state, reason: t(reasonId) })}</Text>
+            {appeal && reasonText !== null && (
+              <Text>{t("case.appeal_reason", { verdict: shown.state, reason: reasonText })}</Text>
             )}
             <Text>{t(...commentSentence(shown))}</Text>
-            {cannotPublish !== null && (
-              <Notice text={t(cannotPublish, appealCommentNoticeValues(shown))} />
-            )}
           </>
         )}
         {shown !== null && shown.kind !== "text" && (
@@ -720,6 +722,9 @@ function ReportedComment({
               action: { label: t("moderation.retry"), onPress: comment.retry },
             })}
           />
+        )}
+        {cannotPublish !== null && (
+          <Notice text={t(cannotPublish, appealCommentNoticeValues(shown))} />
         )}
       </Panel>
     </>

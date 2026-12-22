@@ -100,14 +100,23 @@ export function explanationFits(text: string): boolean {
   return fits(text, EXPLANATION_MAX) && !CONTROL_BUT_LINES.test(text);
 }
 
-/** The outcomes the form offers for a case that `startedBy` started. */
-export function caseOutcomesFor(startedBy: string): readonly Outcome[] {
-  return startedBy === "appeal" ? APPEAL_OUTCOMES : REPORT_OUTCOMES;
+/** The outcomes the form offers for a case that `startedBy` started, or none for an unknown kind. */
+export function caseOutcomesFor(startedBy: string, kind: string | null = null): readonly Outcome[] {
+  if (startedBy === "appeal") return kind === "comment" ? APPEAL_OUTCOMES : [];
+  if (startedBy === "report") return REPORT_OUTCOMES;
+  return [];
 }
 
 /** Whether `outcome` is an appeal outcome, which takes only an explanation. */
 function isAppealOutcome(outcome: string): boolean {
   return outcome === "appeal_upheld" || outcome === "appeal_rejected";
+}
+
+/** The hint that says what an appeal outcome does, as a message id, or `null` for a report outcome. */
+export function outcomeHintOf(outcome: Outcome): AdminMessageId | null {
+  if (outcome === "appeal_upheld") return "decide.outcome_appeal_upheld_hint";
+  if (outcome === "appeal_rejected") return "decide.outcome_appeal_rejected_hint";
+  return null;
 }
 
 /**
@@ -196,8 +205,8 @@ export type Sent<F> =
   | { readonly kind: "first" }
   /** `invalid_decision` with a pointer the form has a field for. */
   | { readonly kind: "field"; readonly field: F }
-  /** Refused, with the sentence the form shows. */
-  | { readonly kind: "refused"; readonly refusal: AdminMessageId };
+  /** Refused, with the sentence the form shows. `certain` means the first try did not stand, so a retry returns to editing. */
+  | { readonly kind: "refused"; readonly refusal: AdminMessageId; readonly certain?: true };
 
 /**
  * The meaning of `error` for a decision, given what `own` makes of the
@@ -241,7 +250,8 @@ export function fieldAt(pointer: string | null, prefix = ""): Field | null {
 export function sentOf(error: ApiError): Sent<Field> {
   return sentWith(error, (problem) => {
     if (problem.is("case_closed")) return { kind: "first" };
-    if (problem.is("cannot_publish")) return { kind: "refused", refusal: "decide.cannot_publish" };
+    if (problem.is("cannot_publish"))
+      return { kind: "refused", refusal: "decide.cannot_publish", certain: true };
     if (!problem.is("invalid_decision")) return null;
     const field = fieldAt(problem.read().pointer);
     return field === null ? null : { kind: "field", field };

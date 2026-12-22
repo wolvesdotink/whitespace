@@ -167,13 +167,13 @@ test.each<[string, NewDecision, string, Kind?]>([
   [
     "appeal upheld",
     { outcome: "appeal_upheld", explanation: why },
-    "Decide: the reviewer was wrong. The comment is published now, and the writer is told.",
+    "Decide: the reviewer was wrong. The comment is published for everyone now. The writer reads the decision and your explanation among their decisions.",
     "comment",
   ],
   [
     "appeal rejected",
     { outcome: "appeal_rejected", explanation: why },
-    "Decide: the reviewer's verdict stands. The comment stays as it is, and the writer is told.",
+    "Decide: the reviewer's verdict stands. The writer reads the decision and your explanation among their decisions.",
     "comment",
   ],
   ["no action", { outcome: "no_action", explanation: why }, "Decide: no action. The post stays."],
@@ -231,9 +231,9 @@ test.each<[string, ApiError, Sent<Field>]>([
   ["own timeout, a 503 problem without a code", problem(503, null), { kind: "lost" }],
   ["case_closed", problem(409, "case_closed"), { kind: "first" }],
   [
-    "cannot_publish",
+    "cannot_publish, which proves the case is still open",
     problem(409, "cannot_publish"),
-    { kind: "refused", refusal: "decide.cannot_publish" },
+    { kind: "refused", refusal: "decide.cannot_publish", certain: true },
   ],
   ...(["explanation", "ground", "law", "rule", "delist_media"] as const).map(
     (field): [string, ApiError, Sent<Field>] => [
@@ -339,13 +339,13 @@ test.each<[string, CaseCommentRead, string, string | null]>([
   [
     "held by the reviewer",
     { ok: true, state: "held", comment: verified, reason: "personal_attack" },
-    "The reviewer held this comment: it was not published.",
+    "When this page read it, the reviewer held this comment: it was not published.",
     null,
   ],
   [
     "sent back by the reviewer",
     { ok: true, state: "rephrase", comment: verified, reason: "mockery" },
-    "The reviewer sent this comment back: the writer may send a rephrasing in its place.",
+    "When this page read it, the reviewer sent this comment back: the writer may send a rephrasing in its place.",
     null,
   ],
   [
@@ -371,12 +371,15 @@ test.each<[string, CaseCommentRead, string, string | null]>([
   expect([t(...commentSentence(shown)), commentUnseenOf(t, shown)]).toEqual([page, form]);
 });
 
-test.each<[string, string, readonly string[]]>([
-  ["a report case", "report", ["no_action", "removed"]],
-  ["an appeal case", "appeal", ["appeal_upheld", "appeal_rejected"]],
-  ["an unknown started_by", "future", ["no_action", "removed"]],
-])("the outcomes offered for %s", (_, startedBy, expected) => {
-  expect(caseOutcomesFor(startedBy)).toEqual(expected);
+test.each<[string, string, string | null, readonly string[]]>([
+  ["a report case", "report", "post", ["no_action", "removed"]],
+  ["a report case of a comment", "report", "comment", ["no_action", "removed"]],
+  ["an appeal case of a comment", "appeal", "comment", ["appeal_upheld", "appeal_rejected"]],
+  ["an appeal case of a non-comment kind", "appeal", "post", []],
+  ["an unknown started_by", "future", "post", []],
+  ["an unknown started_by with no kind", "future", null, []],
+])("the outcomes offered for %s", (_, startedBy, kind, expected) => {
+  expect(caseOutcomesFor(startedBy, kind)).toEqual(expected);
 });
 
 const delists = draft({ ...illegal, delist: true });

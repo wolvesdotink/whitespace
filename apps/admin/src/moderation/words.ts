@@ -40,6 +40,12 @@ export function caseRow(intl: IntlShape, summary: CaseSummary): string {
       { opened: when(intl, summary.opened_at) },
     );
   }
+  if (startedBy !== "report") {
+    return intl.formatMessage(
+      { id: "moderation.row_unknown" },
+      { opened: when(intl, summary.opened_at) },
+    );
+  }
   const id = summary.illegal ? "moderation.row_illegal" : "moderation.row";
   return intl.formatMessage(
     { id },
@@ -136,10 +142,13 @@ export function commentSentence(
 /**
  * Whether the comment of an appeal case is in a state where the appeal
  * can no longer publish it, as one sentence, or `null` when it can
- * (`held` or `rephrase`) or while the read runs.
+ * (`held` or `rephrase`) or while the read runs. `gone` is a kind of
+ * its own in `CommentShown`, not a state under `text`.
  */
 export function appealCommentNotice(shown: CommentShown | null): AdminMessageId | null {
-  if (shown === null || shown.kind !== "text") return null;
+  if (shown === null) return null;
+  if (shown.kind === "gone") return "case.appeal_comment_notice";
+  if (shown.kind !== "text") return null;
   const { state } = shown;
   if (state === "held" || state === "rephrase") return null;
   return "case.appeal_comment_notice";
@@ -147,7 +156,9 @@ export function appealCommentNotice(shown: CommentShown | null): AdminMessageId 
 
 /** The values for `case.appeal_comment_notice`, or empty. */
 export function appealCommentNoticeValues(shown: CommentShown | null): Record<string, string> {
-  if (shown === null || shown.kind !== "text") return {};
+  if (shown === null) return {};
+  if (shown.kind === "gone") return { state: "gone" };
+  if (shown.kind !== "text") return {};
   return { state: shown.state };
 }
 

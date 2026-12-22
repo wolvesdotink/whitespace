@@ -198,7 +198,7 @@ export class StaffClient {
     if (!answer.ok) return { ok: false, error: answer.error };
     const { state, comment, record, published_at: publishedAt, reason } = answer.data;
     const reasonCode = reason ?? null;
-    if (state === "gone" || comment == null || record == null || publishedAt == null) {
+    if (state === "gone" || comment == null || record == null) {
       return { ok: true, state, comment: null, reason: reasonCode };
     }
     const checked = await verifyComments({
@@ -206,7 +206,7 @@ export class StaffClient {
       viewer: options.viewer,
       postId: options.postId,
       directory: answer.data.directory,
-      entries: [{ comment_id: options.commentId, comment, record, published_at: publishedAt }],
+      entries: [{ comment_id: options.commentId, comment, record, published_at: publishedAt ?? 0 }],
       ...withSignal(signal),
     });
     if (!checked.ok) return checked;
