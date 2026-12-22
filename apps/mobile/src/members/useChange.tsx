@@ -41,18 +41,14 @@ export const HANDLE_REFUSALS: readonly OrganisationRefusal[] = [
   "cannot_invite_account",
   "already_a_member",
 ];
-export const ENTITY_REFUSALS: readonly OrganisationRefusal[] = ["invalid_legal_entity"];
-export const ADDRESS_REFUSALS: readonly OrganisationRefusal[] = ["invalid_legal_address"];
-export const CONTACT_REFUSALS: readonly OrganisationRefusal[] = ["invalid_legal_contact"];
-export const WEBSITE_REFUSALS: readonly OrganisationRefusal[] = ["invalid_website"];
-const FIELD_REFUSALS = [
+const FIELD_REFUSALS: readonly OrganisationRefusal[] = [
   ...NAME_REFUSALS,
   ...DESCRIPTION_REFUSALS,
   ...HANDLE_REFUSALS,
-  ...ENTITY_REFUSALS,
-  ...ADDRESS_REFUSALS,
-  ...CONTACT_REFUSALS,
-  ...WEBSITE_REFUSALS,
+  "invalid_legal_entity",
+  "invalid_legal_address",
+  "invalid_legal_contact",
+  "invalid_website",
 ];
 
 const concerns = (failed: Failed | null, codes: readonly OrganisationRefusal[]) => {

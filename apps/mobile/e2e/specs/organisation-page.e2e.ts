@@ -122,13 +122,13 @@ test("an owner sets the notice, names the website and has it checked, and a stra
   const read = page.waitForResponse((response) => response.url().endsWith(`/organisations/${id}`));
   await openApp(page, `/organisation/${id}`);
   const stored: Record<string, unknown> = await (await read).json();
-  const verified = { ...stored, verified: true, verified_at: VERIFIED_AT };
-  const { role: _role, created_at: _created, ...publicPage } = verified;
+  const { role, created_at, ...open } = stored;
+  const publicPage = { ...open, verified: true, verified_at: VERIFIED_AT };
   const verify = (on: BrowserContext, json: object) =>
     on.route(new RegExp(`/organisations/${id}(/website/check)?$`), (route) =>
       route.fulfill({ json }),
     );
-  await verify(context, verified);
+  await verify(context, { ...publicPage, role, created_at });
   await verify(stranger.page.context(), publicPage);
   await page.unroute(`**/organisations/${id}/website/check`);
   await button(text("organisation.check")).click();
@@ -148,8 +148,8 @@ test("an owner sets the notice, names the website and has it checked, and a stra
   // The press opens the website beside the app, which stays.
   await stranger.page.context().route(`${SITE}/**`, (route) => route.fulfill({ body: "North" }));
   const opened = stranger.page.context().waitForEvent("page");
-  const open = text("organisationPage.openWebsite", { website: isolated(SITE) });
-  await stranger.page.getByRole("link", { name: open, exact: true }).click();
+  const link = text("organisationPage.openWebsite", { website: isolated(SITE) });
+  await stranger.page.getByRole("link", { name: link, exact: true }).click();
   expect((await opened).url()).toBe(`${SITE}/`);
   await expect(stranger.page.getByTestId("website-mark")).toBeVisible();
 });

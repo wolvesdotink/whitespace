@@ -259,7 +259,9 @@ describe("making the page public", () => {
 
   it("leads an owner from the notice over the code to the check, and says what is missing", async () => {
     const memory = hubWith("owner");
-    const shared = jest.spyOn(Share, "share").mockResolvedValue({ action: Share.sharedAction });
+    const shared = jest
+      .spyOn(Share, "share")
+      .mockResolvedValue({ action: Share.sharedAction, activityType: undefined });
     await openOrganisation(memory);
     missing().getByText(en["organisation.missingNotice"]);
     missing().getByText(en["organisation.missingWebsite"]);
@@ -336,7 +338,7 @@ describe("the public page", () => {
     });
 
   it("shows a member what others see, and opens the website only when it is pressed", async () => {
-    const opened = jest.spyOn(Linking, "openURL").mockResolvedValue(true);
+    const opened = jest.spyOn(Linking, "openURL").mockResolvedValue();
     await open(hubWith("owner", "member", { legalNotice: NOTICE, website: SITE, verifiedAt: 1 }));
     for (const line of Object.values(NOTICE)) await screen.findByText(line);
     screen.getByText(en["organisationPage.verified"]);

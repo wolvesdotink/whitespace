@@ -1,22 +1,15 @@
 import { Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { type FocusTarget, focus } from "../components/focus";
 import { Section } from "../members/Section";
-import {
-  ADDRESS_REFUSALS,
-  type Change,
-  CONTACT_REFUSALS,
-  ENTITY_REFUSALS,
-  useRefusedField,
-  WEBSITE_REFUSALS,
-} from "../members/useChange";
+import { type Change, useRefusedField } from "../members/useChange";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { useConfirmation } from "../onboarding/Confirm";
 import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
-import type { Organisation, WebsiteCode } from "./api";
+import type { LegalNotice, Organisation, WebsiteCode } from "./api";
 import { CopyButton } from "./CopyButton";
 import { organisationPageHref } from "./routes";
 import { NoticeText } from "./WebsiteMark";
@@ -80,33 +73,34 @@ function NoticePanel({ api, page, change, edit }: PartProps) {
   // The form takes the place of its button, as a question does.
   const { confirming: editing, ask, cancel, trigger } = useConfirmation();
   const { legalNotice, verifiedAt } = page;
+  const save = (notice: LegalNotice) =>
+    change.run(
+      () => api.organisations.setLegalNotice(page.id, notice),
+      (saved) => {
+        edit(() => saved);
+        cancel();
+        storesFor(api).announcer.say("organisation.noticeSaved");
+      },
+    );
   return (
     <Panel gap="lg" testID="legal-notice">
       <Text variant="title" level={3}>
         {intl.formatMessage({ id: "organisation.notice" })}
       </Text>
       {editing ? (
-        <NoticeForm
-          page={page}
-          change={change}
-          warning={intl.formatMessage({
-            id: verifiedAt === null ? "organisation.noticeWillShow" : "organisation.noticeShows",
-          })}
-          save={(notice) =>
-            void change.run(
-              () => api.organisations.setLegalNotice(page.id, notice),
-              (saved) => {
-                edit(() => saved);
-                cancel();
-                storesFor(api).announcer.say("organisation.noticeSaved");
-              },
-            )
-          }
-          cancel={() => {
-            change.clear();
-            cancel();
-          }}
-        />
+        <>
+          <Text testID="notice-warning">
+            {intl.formatMessage({
+              id: verifiedAt === null ? "organisation.noticeWillShow" : "organisation.noticeShows",
+            })}
+          </Text>
+          <NoticeForm
+            notice={legalNotice ?? { entity: "", address: "", contact: "" }}
+            change={change}
+            save={(notice) => void save(notice)}
+            cancel={cancel}
+          />
+        </>
       ) : (
         <>
           {legalNotice === null ? (
@@ -129,97 +123,72 @@ function NoticePanel({ api, page, change, edit }: PartProps) {
 }
 
 function NoticeForm({
-  page: { legalNotice },
+  notice,
   change,
-  warning,
   save,
   cancel,
 }: {
-  page: Organisation;
+  notice: LegalNotice;
   change: Change;
-  /** Who will read the notice, before it is saved. */
-  warning: string;
-  save: (notice: NonNullable<Organisation["legalNotice"]>) => void;
+  save: (notice: LegalNotice) => void;
   cancel: () => void;
 }) {
   const intl = useIntl();
-  const [entity, setEntity] = useState(legalNotice?.entity ?? "");
-  const [address, setAddress] = useState(legalNotice?.address ?? "");
-  const [contact, setContact] = useState(legalNotice?.contact ?? "");
-  const entityField = useRefusedField(change, ENTITY_REFUSALS);
-  const { ref } = entityField;
-  useEffect(() => focus(ref.current), [ref]);
-  const disabled = change.busy;
+  const [typed, setTyped] = useState(notice);
+  const entity = useRefusedField(change, ["invalid_legal_entity"]);
+  const address = useRefusedField(change, ["invalid_legal_address"]);
+  const contact = useRefusedField(change, ["invalid_legal_contact"]);
+  useEffect(() => focus(entity.ref.current), [entity.ref]);
+  const field = (part: keyof LegalNotice) => ({
+    testID: `notice-${part}`,
+    label: intl.formatMessage({ id: `organisation.notice.${part}` }),
+    hint: intl.formatMessage({ id: `organisation.noticeHint.${part}` }),
+    value: typed[part],
+    onChangeText: (text: string) => setTyped((now) => ({ ...now, [part]: text })),
+    disabled: change.busy,
+  });
   return (
     <>
-      <Text testID="notice-warning">{warning}</Text>
-      <TextField
-        {...entityField}
-        testID="notice-entity"
-        label={intl.formatMessage({ id: "organisation.noticeEntity" })}
-        hint={intl.formatMessage({ id: "organisation.noticeEntityHint" })}
-        value={entity}
-        onChangeText={setEntity}
-        disabled={disabled}
-      />
-      <TextField
-        {...useRefusedField(change, ADDRESS_REFUSALS)}
-        testID="notice-address"
-        label={intl.formatMessage({ id: "organisation.noticeAddress" })}
-        hint={intl.formatMessage({ id: "organisation.noticeAddressHint" })}
-        value={address}
-        onChangeText={setAddress}
-        multiline
-        disabled={disabled}
-      />
-      <TextField
-        {...useRefusedField(change, CONTACT_REFUSALS)}
-        testID="notice-contact"
-        label={intl.formatMessage({ id: "organisation.noticeContact" })}
-        hint={intl.formatMessage({ id: "organisation.noticeContactHint" })}
-        value={contact}
-        onChangeText={setContact}
-        multiline
-        disabled={disabled}
-      />
+      <TextField {...entity} {...field("entity")} />
+      <TextField {...address} {...field("address")} multiline />
+      <TextField {...contact} {...field("contact")} multiline />
       <FormButtons
         label={intl.formatMessage({ id: "organisation.saveNotice" })}
-        send={() => save({ entity, address, contact })}
+        send={() => save(typed)}
+        change={change}
         cancel={cancel}
-        busy={disabled}
       />
     </>
   );
 }
 
+/** The end of a form. Closing it also forgets why its last change failed. */
 function FormButtons({
   label,
   send,
+  change,
   cancel,
-  busy,
 }: {
   label: string;
   send: () => void;
+  change: Change;
   cancel: () => void;
-  busy: boolean;
 }) {
   const intl = useIntl();
+  const theme = useTheme();
+  const close = () => {
+    change.clear();
+    cancel();
+  };
   return (
-    <Row>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
       <PillButton
         label={intl.formatMessage({ id: "common.cancel" })}
-        onPress={cancel}
-        disabled={busy}
+        onPress={close}
+        disabled={change.busy}
       />
-      <PillButton label={label} onPress={send} disabled={busy} />
-    </Row>
-  );
-}
-
-function Row({ children }: { children: ReactNode }) {
-  const theme = useTheme();
-  return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>{children}</View>
+      <PillButton label={label} onPress={send} disabled={change.busy} />
+    </View>
   );
 }
 
@@ -308,10 +277,7 @@ function WebsitePanel({
           verified={verifiedAt !== null}
           change={change}
           send={(wanted) => void name(wanted)}
-          cancel={() => {
-            change.clear();
-            cancel();
-          }}
+          cancel={cancel}
         />
       ) : (
         <PillButton
@@ -387,7 +353,7 @@ function WebsiteForm({
 }) {
   const intl = useIntl();
   const [typed, setTyped] = useState("");
-  const { ref, ...field } = useRefusedField(change, WEBSITE_REFUSALS);
+  const { ref, ...field } = useRefusedField(change, ["invalid_website"]);
   useEffect(() => focus(ref.current), [ref]);
   return (
     <>
@@ -410,8 +376,8 @@ function WebsiteForm({
       <FormButtons
         label={intl.formatMessage({ id: "organisation.nameWebsite" })}
         send={() => send(typed)}
+        change={change}
         cancel={cancel}
-        busy={change.busy}
       />
     </>
   );
