@@ -103,6 +103,13 @@
 //!   grant, the storing of a derived object and a registration insert into
 //!   `media.provider_objects` as their last statement, in the order of the
 //!   content ids: there one can wait for another that names the same object.
+//! - The first and the last transaction of a connect take 2, then 4, then
+//!   the account's row of `media.node_accounts`, and the last one then the
+//!   node's rows of `media.delist_feeds` and `media.nodes`, in this order.
+//!   Between the two it holds nothing. A disconnect and the erasure take
+//!   the account's row and nothing after it. The checks of the nodes and
+//!   the removal of unused records take 4 and then rows of `media.nodes`,
+//!   passing over those another transaction holds.
 //!
 //! Every transaction takes the locks it needs in that order and holds each
 //! until it commits. So a transaction waits only for a lock later in the
@@ -348,6 +355,7 @@
 //! stops renewing them; it learns nothing else of the deletion.
 
 mod derivation;
+pub(crate) mod nodes;
 mod video;
 
 use std::sync::Arc;
@@ -2571,8 +2579,10 @@ async fn renew_one(
 ///    It revokes those grants, ends every hold of the account and removes
 ///    the account from the provider's rows. With no provider state in the
 ///    database it does nothing.
-/// 3. The account's scans of videos that have no verdict, and its grant
-///    rows. A scan under way stores nothing more: the standing refuses it.
+/// 3. The account's scans of videos that have no verdict, its grant rows,
+///    and its row of `media.node_accounts`. A scan under way stores nothing
+///    more: the standing refuses it. The record of a node the account was
+///    connected to names no account and goes by [`nodes::drop_unused`].
 ///
 /// Every step removes what is left, so a retry after a failure, or a
 /// second delivery, finishes the rest and changes nothing more. The grant
@@ -2636,6 +2646,7 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
     for sql in [
         "DELETE FROM media.video_scans WHERE account = $1",
         "DELETE FROM media.grants WHERE account = $1",
+        "DELETE FROM media.node_accounts WHERE account = $1",
     ] {
         sqlx::query(sql).bind(id).execute(pool).await?;
     }

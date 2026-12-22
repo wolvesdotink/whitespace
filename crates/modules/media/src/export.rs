@@ -1,6 +1,6 @@
-//! The media section of the account export: every manifest the hub
-//! accepted for the account, by manifest id. The format is in the crate
-//! README.
+//! The media section of the account export: the account's storage node, and
+//! every manifest the hub accepted for the account, by manifest id. The
+//! format is in the crate README.
 
 use serde_json::json;
 use sqlx::PgConnection;
@@ -8,7 +8,7 @@ use ws_core::{AccountExport, AccountStanding, BlockCheck, ExportError, ExportFut
 use ws_protocol::AccountId;
 
 use crate::error::Failure;
-use crate::store::{self, ExportRow};
+use crate::store::{self, ExportRow, nodes};
 use crate::text;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -41,11 +41,32 @@ fn record(row: &ExportRow) -> (&'static str, serde_json::Value) {
     }
 }
 
+/// The record of an account that connected a node or tried to.
+async fn node(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<serde_json::Value>, Failure> {
+    let Some((connected_at, attempts, since)) = nodes::attempts(conn, account).await? else {
+        return Ok(None);
+    };
+    let node = nodes::connected(conn, account).await?;
+    Ok(Some(json!({
+        "provider_id": node.as_ref().map(|node| text::hex(node.provider.as_bytes())),
+        "base_url": node.as_ref().map(|node| &node.base_url),
+        "last_connected_at": connected_at,
+        "attempts": attempts,
+        "attempts_since": since,
+    })))
+}
+
 async fn write(
     conn: &mut PgConnection,
     account: &AccountId,
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
+    if let Some(data) = node(conn, account).await.map_err(export_error)? {
+        sink.record("node", &data).await?;
+    }
     let mut after = None;
     loop {
         let page = store::export_page(conn, account, after.as_ref())
@@ -65,7 +86,7 @@ async fn write(
     Ok(())
 }
 
-/// Writes every manifest of the account, by manifest id.
+/// Writes the account's node, then its manifests by manifest id.
 pub(crate) struct MediaExport;
 
 impl AccountExport for MediaExport {

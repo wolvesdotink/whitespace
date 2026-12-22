@@ -402,7 +402,7 @@ Checks after parsing. The verifier knows the expected account, the expected hub 
 4. Issued at more than 3,600 seconds before the verifier's time: `expired`.
 5. Issued at not strictly after the last accepted issued at for this provider id: `expired`.
 
-Steps 3 and 4 together give the acceptance window `[now - 3600, now + 300]`. Step 5 refuses a replay after a disconnect and an older statement that would roll an address back.
+Steps 3 and 4 together give the acceptance window `[now - 3600, now + 300]`. Step 5 refuses a replay after a disconnect and an older statement that would roll an address back. The hub answers one repeat with success in its place: the statement by which the account is connected at that moment, with the same issued at and base URL, so that a client whose answer was lost can send it again.
 
 **The connect code.** A signed connection statement with the identity verifying key appended, in a form a person can paste. The layout is the envelope bytes followed by the 1953-byte ML-DSA-65 verifying key. The key is always 1953 bytes, so the split is unambiguous from the end. The text form is base64url without padding (RFC 4648 section 5). A decoder bounds the raw text first, then strips ASCII space, tab, carriage return and line feed, then decodes. With a 24-byte URL the code is 5388 bytes (7184 characters). It does not fit a QR code (at most 2953 bytes), so the code is pasted, not scanned.
 

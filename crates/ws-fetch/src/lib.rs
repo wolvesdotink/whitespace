@@ -13,8 +13,9 @@
 //!
 //! The organisations module checks a website with the fetcher.
 //! [`check_node`] runs the hub's check of a node through it at connect
-//! time. No route calls that yet. The media module will also fetch objects
-//! from a connected node and deliver leases with the fetcher.
+//! time, and [`confirm_provider`] the daily one after. The media module
+//! calls both. It will also fetch objects from a connected node and deliver
+//! leases with the fetcher.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -48,7 +49,7 @@ mod trial;
 
 pub use address::{AddressError, CheckedAddress, check_address};
 pub use hub::HubClient;
-pub use node_check::{NODE_CHECK_TIME, NodeCheckError, Step, check_node};
+pub use node_check::{NODE_CHECK_TIME, NodeCheckError, Step, check_node, confirm_provider};
 pub use request::{Answer, FetchError, FetchRequest, Fetcher, deadline_for_size};
 pub use slots::Slots;
 pub use trial::{Trial, lease_result};

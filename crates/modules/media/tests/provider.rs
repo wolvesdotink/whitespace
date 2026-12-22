@@ -2154,6 +2154,10 @@ async fn delisting_an_original_reaches_what_was_derived_from_it(pool: PgPool) {
         world.derivation(&other).await["delisted"],
         json!([ContentId::of(&theirs).to_text()])
     );
+    // The list holds the original and all four.
+    let granted = "SELECT count(*) FROM media.provider_objects";
+    let granted = sqlx::query_scalar::<_, i64>(granted).fetch_one(&world.pool);
+    assert_eq!(granted.await.unwrap_or_else(|e| panic!("{e}")), 5);
 }
 
 /// The clean copy of a fixture of `ws-video`, which is what the app uploads.
