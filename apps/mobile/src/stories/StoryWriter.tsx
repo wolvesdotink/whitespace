@@ -1,37 +1,45 @@
+import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { IconButton, Notice, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
 import { useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentRef, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
-import { View } from "react-native";
+import { type TextInput, View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { refusalText, WaitingStatus } from "../compose/ComposeScreen";
 import { LanguageChoice } from "../compose/LanguageChoice";
-import { deviceLanguages, roomOf } from "../compose/rules";
+import { altRoomOf, deviceLanguages, roomOf } from "../compose/rules";
 import { storiesHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
+import type { PreparedPhoto } from "../photos/prepare";
 import { type AccountApi, constructText } from "../session/controller";
 import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
+import { ImageStore } from "../state/images";
+import { holdsSigned } from "../state/storyDraft";
 import { type DeviceFlag, storyPublishedHere } from "./publishedHere";
 import { StoryFrame } from "./StoryFrame";
 
 /**
- * Writes a text story and publishes it. The text, the language and the
- * signed story kept for "Try again" live in the account's story draft
+ * Writes a story, a text or a photo, and publishes it. The story and what
+ * "Try again" needs live in the account's story draft
  * (`storesFor(api).storyDraft`), so leaving the writer keeps them and
  * coming back shows them; a reload drops them. The preview is the frame
  * the viewer shows, on the frame below the panel, as the viewer shows it.
+ * "Add a photo" shows where the platform can pick one: the photo then takes
+ * the text's place, with a field for its description, until "Remove photo"
+ * brings the text back.
  * Before the first story this device publishes, the screen says above
  * "Publish story" what expiry cannot promise; afterwards one line says it
- * short, with a way to read it again. One press signs once and sends;
- * while the hub's answer is out the button says so and is off, also after
- * leaving and coming back. After a lost answer the screen says above "Try
- * again" that the story may already be published, and after a change of
- * the text or the language that the next press may make a second story.
- * After the hub took the story from a press on this screen, the own
- * stories open in the viewer, in place of this screen.
+ * short, with a way to read it again. While a request is out the button
+ * says so and is off, also after leaving and coming back; while a photo
+ * story waits for its next run, the screen says why and until when. After a
+ * lost answer the screen says above "Try again" that the story may already
+ * be published, and after a change of the story that the next press may
+ * make a second one. After the hub took the story from a press on this
+ * screen, the own stories open in the viewer, in place of this screen.
  */
 export function StoryWriter({
   api,
@@ -59,14 +67,26 @@ export function StoryWriter({
   const [before] = useState(() => published.get());
   const [reading, setReading] = useState(false);
   const button = useRef<FocusTarget>(null);
-  const failed = draft.problem !== null;
-  // Focus moves when a send fails on this screen, not when the writer
-  // opens on a problem kept from before.
+  const { status } = draft;
+  const failed = status.kind === "waiting" || (status.kind === "open" && status.problem !== null);
+  // Focus moves when a send fails or waits on this screen, not when the
+  // writer opens on a problem kept from before.
   const failedBefore = useRef(failed);
   useEffect(() => {
     if (failed && !failedBefore.current) refocus(button.current);
     failedBefore.current = failed;
   }, [failed]);
+  // The photo and "Add a photo" take each other's place: focus that was on
+  // the control that left goes on to the one that came.
+  const add = useRef<FocusTarget>(null);
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const kindBefore = useRef(draft.kind);
+  useEffect(() => {
+    if (draft.kind !== kindBefore.current) {
+      refocus(draft.kind === "photo" ? field.current : add.current);
+    }
+    kindBefore.current = draft.kind;
+  }, [draft.kind]);
 
   const offered = useMemo(
     () => deviceLanguages(locales.map((locale) => locale.languageTag)),
@@ -74,9 +94,11 @@ export function StoryWriter({
   );
   // Until the person chooses, the story carries the device's first language.
   const language = draft.language === undefined ? (offered[0] ?? null) : draft.language;
-  const text = draft.text;
-  const room = roomOf(text);
-  const kept = draft.kept;
+  const sending = status.kind === "sending";
+  const making = draft.kind === "text" && draft.pick === "making";
+  const room = draft.kind === "text" ? roomOf(draft.text) : altRoomOf(draft.altText);
+  const kept = holdsSigned(draft);
+  const kit = api.photos;
 
   const publish = async () => {
     if (await storyDraft.publish(language, published)) {
@@ -84,19 +106,34 @@ export function StoryWriter({
     }
   };
 
-  const problem = draft.problem;
+  const pick = async () => {
+    // The button stays on while a copy is made: one that turns off loses focus on the web.
+    if (making) return;
+    const [file] = (await kit?.pick(false)) ?? [];
+    if (file !== undefined) await storyDraft.addPhoto(file);
+  };
+
+  const problem = status.kind === "open" ? status.problem : null;
   const textProblem = problem?.kind === "story_text" ? problem : null;
   const otherProblem = problem !== null && problem.kind !== "story_text" ? problem : null;
   const error =
     textProblem !== null
       ? intl.formatMessage(messageOf(textProblem))
       : room.kind === "over"
-        ? intl.formatMessage({ id: "storyWriter.over" }, { over: room.over })
+        ? intl.formatMessage(
+            { id: draft.kind === "text" ? "storyWriter.over" : "compose.alt.over" },
+            { over: room.over },
+          )
         : undefined;
   const hint =
-    room.kind === "left"
-      ? intl.formatMessage({ id: "compose.left" }, { left: room.left })
-      : undefined;
+    draft.kind === "photo"
+      ? intl.formatMessage({ id: "compose.alt.hint" })
+      : room.kind === "left"
+        ? intl.formatMessage({ id: "compose.left" }, { left: room.left })
+        : undefined;
+  const position = intl.formatMessage({ id: "compose.photo.position" }, { place: 1, photos: 1 });
+  const photo = draft.kind === "photo" ? draft.photo : null;
+  const preview = useMemo(() => (photo === null ? null : previewOf(photo)), [photo]);
   const expiry = (
     <View style={{ gap: theme.space.xs }} testID="story-expiry">
       {(["screenshot", "provider", "meaning"] as const).map((part) => (
@@ -131,12 +168,15 @@ export function StoryWriter({
           ) : (
             expiry
           )}
+          {status.kind === "waiting" && (
+            <WaitingStatus reason={status.reason} dueAt={status.dueAt} />
+          )}
           {otherProblem !== null && <ProblemNotice problem={otherProblem} testID="story-problem" />}
           {draft.unanswered && (
             <Notice
               testID="story-unanswered"
               text={intl.formatMessage({
-                id: kept !== null ? "storyWriter.mayBePublished" : "storyWriter.secondStory",
+                id: kept ? "storyWriter.mayBePublished" : "storyWriter.secondStory",
               })}
             />
           )}
@@ -145,14 +185,19 @@ export function StoryWriter({
               ref={button}
               variant="primary"
               label={intl.formatMessage({
-                id: draft.sending
+                id: sending
                   ? "storyWriter.publishing"
-                  : kept !== null
-                    ? "common.tryAgain"
-                    : "storyWriter.publish",
+                  : status.kind === "waiting" && status.dueAt !== null
+                    ? "compose.tryNow"
+                    : kept || status.kind === "waiting"
+                      ? "common.tryAgain"
+                      : "storyWriter.publish",
               })}
               disabled={
-                draft.sending || (kept === null && (room.kind === "empty" || room.kind === "over"))
+                sending ||
+                making ||
+                (!kept &&
+                  (room.kind === "over" || (draft.kind === "text" && room.kind === "empty")))
               }
               onPress={() => void publish()}
             />
@@ -166,27 +211,67 @@ export function StoryWriter({
           {intl.formatMessage({ id: "storyWriter.title" })}
         </Text>
         <TextField
-          testID="story-text"
-          label={intl.formatMessage({ id: "storyWriter.label" })}
-          value={text}
-          onChangeText={(next) => storyDraft.setText(next)}
+          key={draft.kind}
+          ref={field}
+          testID={`story-${draft.kind}`}
+          label={
+            draft.kind === "text"
+              ? intl.formatMessage({ id: "storyWriter.label" })
+              : intl.formatMessage({ id: "compose.alt.label" }, { position })
+          }
+          value={draft.kind === "text" ? draft.text : draft.altText}
+          onChangeText={(next) =>
+            draft.kind === "text" ? storyDraft.setText(next) : storyDraft.setAltText(next)
+          }
           multiline
-          disabled={draft.sending}
+          disabled={sending}
           {...(hint !== undefined && { hint })}
           {...(error !== undefined && { error })}
         />
         <LanguageChoice
           language={language}
           offered={offered}
-          editable={!draft.sending}
+          editable={!sending}
           why={intl.formatMessage({ id: "storyWriter.languageWhy" })}
           onChoose={(choice) => storyDraft.setLanguage(choice)}
         />
+        {(photo !== null || kit !== undefined) && (
+          <View style={{ gap: theme.space.sm }}>
+            <View style={{ flexDirection: "row" }}>
+              <PillButton
+                key={draft.kind}
+                ref={photo === null ? add : null}
+                label={intl.formatMessage({
+                  id: photo === null ? "storyWriter.addPhoto" : "storyWriter.removePhoto",
+                })}
+                disabled={sending}
+                onPress={() => (photo === null ? void pick() : storyDraft.removePhoto())}
+              />
+            </View>
+            {(making || (draft.kind === "photo" && draft.altText.trim() === "")) && (
+              <Text variant="caption" tone="muted">
+                {making
+                  ? intl.formatMessage({ id: "compose.photo.making" })
+                  : intl.formatMessage({ id: "compose.altMissing" }, { photos: 1 })}
+              </Text>
+            )}
+            {draft.kind === "text" && draft.pick !== null && draft.pick !== "making" && (
+              <Notice testID="story-refused" size="caption" text={refusalText(intl, draft.pick)} />
+            )}
+          </View>
+        )}
       </Panel>
       <View style={{ height: PREVIEW_HEIGHT }}>
         <StoryFrame
-          store={images}
-          content={{ kind: "text", text: constructText(text) }}
+          store={preview?.store ?? images}
+          content={
+            preview === null || draft.kind === "text"
+              ? { kind: "text", text: constructText(draft.text) }
+              : {
+                  kind: "image",
+                  image: { ...preview.image, altText: constructText(draft.altText) },
+                }
+          }
           caption={intl.formatMessage({ id: "storyWriter.previewCaption" })}
           label={intl.formatMessage({ id: "storyWriter.preview" })}
           testID="story-preview"
@@ -194,6 +279,27 @@ export function StoryWriter({
       </View>
     </ActionScreen>
   );
+}
+
+/**
+ * What `StoryFrame` needs to draw a photo of the draft: an image store of
+ * its own that answers with the copy on this device. The story draft owns
+ * the copy's address and frees it.
+ */
+function previewOf({ contentId, size, mediaType, aspect, uri, width, height }: PreparedPhoto) {
+  const drawn = { uri, width, height, bytes: size, release: () => undefined };
+  return {
+    store: new ImageStore(async () => ({ kind: "shown", image: drawn, hintsFit: false })),
+    image: {
+      original: contentId,
+      size,
+      mediaType,
+      locations: [],
+      ratio: ratioOf(aspect),
+      hints: null,
+      addresses: async () => [],
+    },
+  };
 }
 
 /**
