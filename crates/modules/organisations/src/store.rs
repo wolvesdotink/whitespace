@@ -749,16 +749,19 @@ pub(crate) async fn my_invitations(
     let fetch_usize = usize::try_from(fetch).unwrap_or(usize::MAX);
     let batch_full = rows.len() >= fetch_usize;
     let mut items = Vec::with_capacity(limit_usize);
+    // The last row this request looked at. The next page starts after it,
+    // so a row is never skipped: the loop stops at the first row it does
+    // not look at.
     let mut last_seen: Option<(time::OffsetDateTime, [u8; 16])> = None;
-    let mut last_item: Option<(time::OffsetDateTime, [u8; 16])> = None;
+    let mut more = false;
 
     for (inv_id_bytes, org_id_bytes, org_name, role, invited_by_bytes, created_at) in rows {
+        if items.len() >= limit_usize {
+            more = true;
+            break;
+        }
         let inv_id = text::org_from_db(&inv_id_bytes)?;
         last_seen = Some((created_at, inv_id));
-
-        if items.len() >= limit_usize {
-            continue;
-        }
 
         if let Some(ref by_bytes) = invited_by_bytes
             && let Ok(inviter_id) = text::org_from_db(by_bytes)
@@ -772,7 +775,6 @@ pub(crate) async fn my_invitations(
                 continue;
             }
         }
-        last_item = Some((created_at, inv_id));
         items.push(InvitationView {
             id: inv_id,
             org_id: text::org_from_db(&org_id_bytes)?,
@@ -807,10 +809,11 @@ pub(crate) async fn my_invitations(
     }
     tx.commit().await?;
 
-    let next = if batch_full {
+    // A cursor when a row of the batch was not looked at, or when the
+    // batch was full and later rows may exist. A page may then be short or
+    // empty and still have a next one.
+    let next = if more || batch_full {
         last_seen.map(|(ts, inv_id)| encode_cursor(CURSOR_MY_INV, ts, &inv_id))
-    } else if items.len() >= limit_usize {
-        last_item.map(|(ts, inv_id)| encode_cursor(CURSOR_MY_INV, ts, &inv_id))
     } else {
         None
     };
@@ -821,9 +824,10 @@ pub(crate) async fn my_invitations(
 /// Accept an invitation: the caller becomes a member with the offered
 /// role.
 ///
-/// Lock order (finding 2): lock the organisation `FOR SHARE` (by the
-/// org_id from the path), then delete the invitation
-/// `WHERE id AND organisation AND account RETURNING role`.
+/// Lock order: the caller's standing, the organisation `FOR SHARE` (by
+/// the org_id from the path), then the invitation `FOR UPDATE`. The
+/// block check runs on the locked row, and the delete must remove
+/// exactly one row.
 ///
 /// Convergence (finding 4): when the invitation is gone and the caller
 /// is a member of the organisation, the accept answers 200 with the

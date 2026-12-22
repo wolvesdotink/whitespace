@@ -128,6 +128,13 @@ async fn invite_check_order(pool: sqlx::PgPool) {
         .await;
     reply.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "invalid_role");
 
+    // The role is checked before the target: an admin asking for `owner`
+    // learns nothing about an account that does not exist.
+    let reply = site
+        .invite(account(2), &org_id, &hex(no_one.as_bytes()), "owner")
+        .await;
+    reply.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "invalid_role");
+
     // The owner, who may invite owner, gets the neutral refusal.
     let reply = site
         .invite(account(1), &org_id, &hex(blocked.as_bytes()), "owner")
@@ -624,6 +631,10 @@ async fn remove_invitation_leaks_nothing(pool: sqlx::PgPool) {
             .bind(&account(1).as_bytes()[..]).execute(&site.pool).await.unwrap();
         }
         let r = site.remove_invitation(account(seed), org, inv).await;
+        // A stranger's 204 removes nothing.
+        if seed == 50 && inv == inv_id.as_str() {
+            assert_eq!(site.invitation_count().await, 1);
+        }
         assert_eq!(
             r.status.as_u16(),
             code,
@@ -684,7 +695,9 @@ async fn pagination_does_not_lose_subsecond_rows(pool: sqlx::PgPool) {
 
     let reader = account(40);
     TestStanding::add(&site.pool, reader).await;
-    for i in 0u8..3 {
+    // Five rows: more than one batch of a page of one, so a cursor that
+    // jumped past rows it did not look at would lose some.
+    for i in 0u8..5 {
         let oid = create_org(&site, 60u8.saturating_add(i)).await;
         let oib = common::hex_to_bytes(&oid);
         let mut id = [0u8; 16];
@@ -707,7 +720,7 @@ async fn pagination_does_not_lose_subsecond_rows(pool: sqlx::PgPool) {
         .unwrap();
     }
     let n = follow_pages(&site, "", reader, "my_inv").await;
-    assert_eq!(n, 3, "my_invitations lost rows");
+    assert_eq!(n, 5, "my_invitations lost rows");
 }
 
 /// Follows cursors with limit=1 and counts items in a list.
