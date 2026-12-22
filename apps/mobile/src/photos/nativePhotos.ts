@@ -26,11 +26,12 @@ export function clearImages(): void {
 
 let files = 0;
 
-function cacheFile(bytes: Uint8Array): File {
+async function cacheFile(bytes: Uint8Array): Promise<File> {
   files += 1;
   const file = new File(Paths.cache, FOLDER, `${files}`);
   file.create({ intermediates: true, overwrite: true });
-  file.write(bytes);
+  // A decoder that starts before the bytes are in the file finds no image.
+  await file.write(bytes);
   return file;
 }
 
@@ -100,7 +101,7 @@ function decode(file: File, stated: { width: number; height: number }, pixels: n
 export const nativePhotoEncoder: PhotoEncoder = async (source, mediaType, crop) => {
   const stated = headerSize(source, mediaType);
   if (stated === null) return null;
-  const input = cacheFile(source);
+  const input = await cacheFile(source);
   const bitmaps: ImageRef[] = [];
   try {
     const decoded = await decode(input, stated, DECODE_PIXELS);
@@ -152,7 +153,7 @@ function inMemory(bytes: Uint8Array): FileBytes {
 export const nativeDecoder: ImageDecoder = async (bytes, mediaType) => {
   const stated = headerSize(bytes, mediaType);
   if (stated === null) return null;
-  const file = cacheFile(bytes);
+  const file = await cacheFile(bytes);
   try {
     const small = await decode(file, stated, 64 * 64);
     const turned = small.width > small.height !== stated.width > stated.height;
