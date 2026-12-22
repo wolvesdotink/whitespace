@@ -243,8 +243,8 @@ export type ProfileWords = components["schemas"]["CaseProfileWords"];
 
 /**
  * What the page shows of the reported profile, from the hub's staff read
- * of it: the words the case is about, which are never the ones the profile
- * says now, or why it shows none.
+ * of it: the words the case is about, never replaced by what the profile says
+ * now, or why it shows none.
  */
 export type ProfileShown =
   | {
