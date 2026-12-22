@@ -598,14 +598,6 @@ pub struct HeldComment {
     pub reason: Option<String>,
 }
 
-/// A comment the writer can appeal: in `held` or `rephrase` state, with
-/// the post it stands under.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AppealableComment {
-    /// The post the comment stands under.
-    pub post_id: ContentId,
-}
-
 /// The comments the hub published, for modules that keep records about a
 /// comment, such as the reports of the moderation module: whether a
 /// comment id names a comment in the state `published`, who wrote it and
@@ -684,8 +676,8 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()>;
 
-    /// Whether `comment_id` is a comment of `account` in a state the writer
-    /// can appeal: `held` or `rephrase`. Locks the comment's row until the
+    /// The post of `comment_id`, if it is a comment of `account` in a state
+    /// the writer can appeal: `held` or `rephrase`. Locks the comment's row until the
     /// caller's transaction ends, so a deletion or a replacement waits for
     /// it. `None` for every other case: another account's comment, one the
     /// hub never received, one that waits, is published, unreviewable,
@@ -696,7 +688,7 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
         account: &'a AccountId,
-    ) -> LookupFuture<'a, Option<AppealableComment>>;
+    ) -> LookupFuture<'a, Option<ContentId>>;
 
     /// Publishes `comment_id` on a moderator's `appeal_upheld` decision,
     /// exactly as a pass of the review would: takes the switch lock shared,

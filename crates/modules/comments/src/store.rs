@@ -44,8 +44,7 @@
 //! |---|---|
 //! | [`send`] | 1; 2 writer and post's account; 3 shared; 4; 5; 6 the comment it replaces, then its own row by inserting it; 7; 9 |
 //! | [`apply`] of a verdict | 1; 2 writer and post's account; 3 shared; 6; 8 for a pass; 9 for a pass |
-//! | [`close_comments`] | 1; 2 the author; 3 exclusive |
-//! | [`open_comments`] | 1; 2 the author; 3 exclusive |
+//! | [`set_closed`] | 1; 2 the author; 3 exclusive |
 //! | [`claim`], [`fail`], [`defer`] in the review | 6, with `SKIP LOCKED` for a claim |
 //! | [`record_health`] in the review | the row of its minute, by inserting or updating it |
 //! | [`delete`] | 2 the writer; 6 |
@@ -94,8 +93,8 @@
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, AppealableComment, CommentStanding, DeviceKeyRecord, HeldComment,
-    HubDirectory, HubRecordSigner, KeyDirectory, PublishedPosts, ReviewReason, Standing, Verdict,
+    AccountStanding, CommentStanding, DeviceKeyRecord, HeldComment, HubDirectory, HubRecordSigner,
+    KeyDirectory, PublishedPosts, ReviewReason, Standing, Verdict,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::comment::{CommentRecord, SignedComment};
@@ -1537,46 +1536,31 @@ async fn lock_own_post(
     Ok(())
 }
 
-/// Turns comments off for `post_id` of `author`. Converges: 204 also when
-/// they are already off. Refuses with `post_not_found` for a post of
+/// Turns comments off or on for `post_id` of `author`. Converges on what
+/// it finds already so. Refuses with `post_not_found` for a post of
 /// another account or one the hub does not serve, and with
 /// `account_deleted` for a deleted caller on any post.
-pub(crate) async fn close_comments(
+pub(crate) async fn set_closed(
     pool: &PgPool,
     posts: &dyn PublishedPosts,
     standing: &dyn AccountStanding,
     author: &AccountId,
     post_id: &ContentId,
+    closed: bool,
 ) -> Result<(), Failure> {
     let mut tx = begin(pool).await?;
     lock_own_post(&mut tx, posts, standing, author, post_id).await?;
     lock_switch(&mut tx, post_id).await?;
-    sqlx::query(
-        "INSERT INTO comments.closed_posts (post_id, post_account) VALUES ($1, $2)
-         ON CONFLICT (post_id) DO NOTHING",
-    )
-    .bind(&post_id.to_bytes()[..])
-    .bind(&author.as_bytes()[..])
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(())
-}
-
-/// Turns comments on again for `post_id` of `author`. Converges: 204 also
-/// when they are already on. The same refusals as [`close_comments`].
-pub(crate) async fn open_comments(
-    pool: &PgPool,
-    posts: &dyn PublishedPosts,
-    standing: &dyn AccountStanding,
-    author: &AccountId,
-    post_id: &ContentId,
-) -> Result<(), Failure> {
-    let mut tx = begin(pool).await?;
-    lock_own_post(&mut tx, posts, standing, author, post_id).await?;
-    lock_switch(&mut tx, post_id).await?;
-    sqlx::query("DELETE FROM comments.closed_posts WHERE post_id = $1")
+    let sql = match closed {
+        true => {
+            "INSERT INTO comments.closed_posts (post_id, post_account) VALUES ($1, $2)
+             ON CONFLICT (post_id) DO NOTHING"
+        }
+        false => "DELETE FROM comments.closed_posts WHERE post_id = $1 AND post_account = $2",
+    };
+    sqlx::query(sql)
         .bind(&post_id.to_bytes()[..])
+        .bind(&author.as_bytes()[..])
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -1730,7 +1714,7 @@ pub(crate) async fn appealable(
     conn: &mut PgConnection,
     id: &ContentId,
     account: &AccountId,
-) -> Result<Option<AppealableComment>, Failure> {
+) -> Result<Option<ContentId>, Failure> {
     let row: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT post_id FROM comments.comments
          WHERE comment_id = $1 AND account = $2 AND state IN ('held', 'rephrase')
@@ -1740,12 +1724,7 @@ pub(crate) async fn appealable(
     .bind(&account.as_bytes()[..])
     .fetch_optional(conn)
     .await?;
-    let Some(post_id) = row else {
-        return Ok(None);
-    };
-    Ok(Some(AppealableComment {
-        post_id: text::id_from_db(&post_id)?,
-    }))
+    row.map(|post_id| text::id_from_db(&post_id)).transpose()
 }
 
 /// Takes the next position of the comment's post, reads the hub clock,

@@ -37,10 +37,10 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
-    AccountStanding, AppState, AppealableComment, Caller, CommentOf, HeldComment, LookupFuture,
-    MediaDelisting, ModuleRegistry, Problem, PublishedComments, PublishedPosts, RequestVerifier,
-    StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier,
-    StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
+    AccountStanding, AppState, Caller, CommentOf, HeldComment, LookupFuture, MediaDelisting,
+    ModuleRegistry, Problem, PublishedComments, PublishedPosts, RequestVerifier, StaffCaller,
+    StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture,
+    Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -309,7 +309,7 @@ impl PublishedComments for Comments {
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
         account: &'a AccountId,
-    ) -> LookupFuture<'a, Option<AppealableComment>> {
+    ) -> LookupFuture<'a, Option<ContentId>> {
         Box::pin(async move {
             let row: Option<Vec<u8>> = sqlx::query_scalar(
                 "SELECT post_id FROM test_comments.comments
@@ -320,11 +320,7 @@ impl PublishedComments for Comments {
             .bind(&account.as_bytes()[..])
             .fetch_optional(conn)
             .await?;
-            Ok(row.and_then(|post_id| {
-                Some(AppealableComment {
-                    post_id: ContentId::from_bytes(&post_id).ok()?,
-                })
-            }))
+            Ok(row.and_then(|post_id| ContentId::from_bytes(&post_id).ok()))
         })
     }
 
@@ -647,91 +643,47 @@ impl Site {
         .unwrap_or_else(|err| panic!("{err}"))
     }
 
-    /// The case id and writer of each `moderation.comment_removed`, in the
-    /// order published, each the whole payload and the one account the
-    /// outbox records for it.
+    /// The case id and writer of each `moderation.comment_removed`.
     async fn comment_removals(&self) -> Vec<(String, AccountId)> {
-        let rows: Vec<(Value, Vec<String>)> = sqlx::query_as(
-            "SELECT e.payload, array(SELECT encode(a.account, 'hex') FROM ws_core.event_accounts a
-                                     WHERE a.event_id = e.id)
-             FROM ws_core.events e WHERE e.topic = 'moderation.comment_removed' ORDER BY e.id",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-        rows.into_iter()
-            .map(|(payload, named)| {
-                let writer = payload["writer"].as_str().unwrap_or_default();
-                let case_id = payload["case_id"].as_str().unwrap_or_default();
-                let expected = json!({"case_id": case_id, "writer": writer});
-                assert_eq!(
-                    (&payload, &named[..]),
-                    (&expected, &[writer.to_owned()][..])
-                );
-                let account = unhex(writer).and_then(|b| b.try_into().ok());
-                (
-                    case_id.to_owned(),
-                    AccountId::from_bytes(account.unwrap_or_default()),
-                )
-            })
-            .collect()
+        self.published("comment_removed", "case_id", "writer").await
     }
 
-    /// The report id and reporter of each `moderation.report_decided`, in
-    /// the order published, each the whole payload and the one account
-    /// the outbox records for it.
+    /// The report id and reporter of each `moderation.report_decided`.
     async fn notices(&self) -> Vec<(String, AccountId)> {
-        let rows: Vec<(Value, Vec<String>)> = sqlx::query_as(
-            "SELECT e.payload, array(SELECT encode(a.account, 'hex') FROM ws_core.event_accounts a
-                                     WHERE a.event_id = e.id)
-             FROM ws_core.events e WHERE e.topic = 'moderation.report_decided' ORDER BY e.id",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-        rows.into_iter()
-            .map(|(payload, named)| {
-                let reporter = payload["reporter"].as_str().unwrap_or_default();
-                let report = payload["report_id"].as_str().unwrap_or_default();
-                let expected = json!({"report_id": report, "reporter": reporter});
-                assert_eq!(
-                    (&payload, &named[..]),
-                    (&expected, &[reporter.to_owned()][..])
-                );
-                let account = unhex(reporter).and_then(|b| b.try_into().ok());
-                (
-                    report.to_owned(),
-                    AccountId::from_bytes(account.unwrap_or_default()),
-                )
-            })
-            .collect()
+        self.published("report_decided", "report_id", "reporter")
+            .await
     }
 
     /// The complaint id and complainant of each
-    /// `moderation.complaint_decided`, in the order published, each the
-    /// whole payload and the one account the outbox records for erasure.
+    /// `moderation.complaint_decided`.
     async fn complaint_notices(&self) -> Vec<(String, AccountId)> {
+        self.published("complaint_decided", "complaint_id", "complainant")
+            .await
+    }
+
+    /// The members `id` and `account` of each event `moderation.{topic}`,
+    /// in the order published: they are the whole payload, and the outbox
+    /// records that one account for the erasure.
+    async fn published(&self, topic: &str, id: &str, account: &str) -> Vec<(String, AccountId)> {
         let rows: Vec<(Value, Vec<String>)> = sqlx::query_as(
             "SELECT e.payload, array(SELECT encode(a.account, 'hex') FROM ws_core.event_accounts a
                                      WHERE a.event_id = e.id)
-             FROM ws_core.events e WHERE e.topic = 'moderation.complaint_decided' ORDER BY e.id",
+             FROM ws_core.events e WHERE e.topic = 'moderation.' || $1 ORDER BY e.id",
         )
+        .bind(topic)
         .fetch_all(&self.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
         rows.into_iter()
             .map(|(payload, named)| {
-                let complainant = payload["complainant"].as_str().unwrap_or_default();
-                let complaint = payload["complaint_id"].as_str().unwrap_or_default();
-                let expected = json!({"complaint_id": complaint, "complainant": complainant});
-                assert_eq!(
-                    (&payload, &named[..]),
-                    (&expected, &[complainant.to_owned()][..])
-                );
-                let account = unhex(complainant).and_then(|b| b.try_into().ok());
+                let named_id = payload[id].as_str().unwrap_or_default();
+                let to = payload[account].as_str().unwrap_or_default();
+                assert_eq!(payload, json!({id: named_id, account: to}));
+                assert_eq!(named, [to]);
+                let bytes = unhex(to).and_then(|b| b.try_into().ok());
                 (
-                    complaint.to_owned(),
-                    AccountId::from_bytes(account.unwrap_or_default()),
+                    named_id.to_owned(),
+                    AccountId::from_bytes(bytes.unwrap_or_default()),
                 )
             })
             .collect()

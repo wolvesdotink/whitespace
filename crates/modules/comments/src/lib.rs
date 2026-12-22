@@ -40,8 +40,8 @@ use std::sync::Arc;
 use sqlx::PgConnection;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, AppealableComment, CommentOf, HeldComment, KeyDirectory, LookupError,
-    LookupFuture, Migration, Module, PublishedComments, Subscription, Task,
+    AccountExport, AppState, CommentOf, HeldComment, KeyDirectory, LookupError, LookupFuture,
+    Migration, Module, PublishedComments, Subscription, Task,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -180,7 +180,7 @@ impl PublishedComments for CommentRecords {
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
         account: &'a AccountId,
-    ) -> LookupFuture<'a, Option<AppealableComment>> {
+    ) -> LookupFuture<'a, Option<ContentId>> {
         Box::pin(async move {
             store::appealable(conn, comment_id, account)
                 .await

@@ -1446,18 +1446,7 @@ async fn close_comments(
     post_id: PathParam,
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
-    let post_id = path_id(post_id, POST_ID)?;
-    pick(signed.query_pairs(), [])?;
-    no_body(signed.body())?;
-    store::close_comments(
-        state.pool(),
-        posts(&state)?,
-        standing(&state)?,
-        &signed.caller().account(),
-        &post_id,
-    )
-    .await?;
-    Ok(StatusCode::NO_CONTENT)
+    set_closed(&state, post_id, &signed, true).await
 }
 
 /// Turn comments on again for one of the caller's posts.
@@ -1514,15 +1503,25 @@ async fn open_comments(
     post_id: PathParam,
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
+    set_closed(&state, post_id, &signed, false).await
+}
+
+async fn set_closed(
+    state: &AppState,
+    post_id: PathParam,
+    signed: &SignedRequest,
+    closed: bool,
+) -> Result<StatusCode, Failure> {
     let post_id = path_id(post_id, POST_ID)?;
     pick(signed.query_pairs(), [])?;
     no_body(signed.body())?;
-    store::open_comments(
+    store::set_closed(
         state.pool(),
-        posts(&state)?,
-        standing(&state)?,
+        posts(state)?,
+        standing(state)?,
         &signed.caller().account(),
         &post_id,
+        closed,
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)

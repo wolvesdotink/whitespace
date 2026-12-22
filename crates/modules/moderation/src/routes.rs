@@ -14,15 +14,13 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AppState, CommentStanding, LimitClass, LookupError, Problem, SignedRequest, StaffRequest,
-    limited, require,
+    AccountStanding, AppState, CommentStanding, LimitClass, LookupError, Problem,
+    PublishedComments, PublishedPosts, SignedRequest, StaffLog, StaffRequest, limited, require,
 };
 use ws_protocol::{ContentId, UnixTime};
 
 use crate::error::{Code, Failure};
-use crate::store::{
-    self, Basis, Decided, Position, Received, Ruling, TimePosition, Verdict, Written,
-};
+use crate::store::{self, Basis, Decided, Position, Ruling, TimePosition, Verdict, Written};
 use crate::{
     CaseState, Category, Complaint, ComplaintOutcome, ContentKind, Ground, Outcome, Party, Reach,
     StartedBy, hex,
@@ -877,15 +875,66 @@ fn decision_view(decided: Decided) -> DecisionView {
     }
 }
 
-fn received(received: Received) -> ReportReceived {
-    ReportReceived {
-        report_id: hex(&received.report_id),
-        received_at: received.received_at,
+fn wired<'a, T: ?Sized>(found: Option<&'a T>, what: &'static str) -> Result<&'a T, Failure> {
+    found.ok_or(Failure::Internal(what))
+}
+
+fn posts(state: &AppState) -> Result<&dyn PublishedPosts, Failure> {
+    wired(state.published_posts(), "the app has no published posts")
+}
+
+fn comments(state: &AppState) -> Result<&dyn PublishedComments, Failure> {
+    wired(
+        state.published_comments(),
+        "the app has no published comments",
+    )
+}
+
+fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
+    wired(state.account_standing(), "the app has no account standing")
+}
+
+fn staff_log(state: &AppState) -> Result<&dyn StaffLog, Failure> {
+    wired(state.staff_log(), "the app has no staff log")
+}
+
+fn restrictions(state: &AppState) -> Result<store::Restrictions<'_>, Failure> {
+    Ok(store::Restrictions {
+        posts: posts(state)?,
+        comments: comments(state)?,
+        delisting: wired(state.media_delisting(), "the app has no delist list")?,
+        standing: standing(state)?,
+        directory: wired(state.key_directory(), "the app has no key directory")?,
+    })
+}
+
+/// 201 for what the hub took now, 200 for the first of a repeat.
+fn answer<T, V: Serialize>(written: Written<T>, view: impl FnOnce(T) -> V) -> Response {
+    let (status, held) = match written {
+        Written::New(new) => (StatusCode::CREATED, new),
+        Written::Existing(old) => (StatusCode::OK, old),
+    };
+    (status, Json(view(held))).into_response()
+}
+
+/// The one value of the query's `cursor`, or `None` without one.
+fn one_cursor<'a>(cursors: impl Iterator<Item = &'a [u8]>) -> Result<Option<&'a [u8]>, Failure> {
+    match cursors.collect::<Vec<_>>().as_slice() {
+        [] => Ok(None),
+        [one] => Ok(Some(one)),
+        _ => Err(malformed("The query names at most one cursor.")),
     }
 }
 
-fn wired<'a, T: ?Sized>(found: Option<&'a T>, what: &'static str) -> Result<&'a T, Failure> {
-    found.ok_or(Failure::Internal(what))
+fn invalid_cursor() -> Failure {
+    Failure::refuse(Code::InvalidCursor, "The cursor is malformed.")
+}
+
+/// The cursor after the last entry of a full page, or `None`.
+fn next_cursor<T>(page: &[T], cursor: impl FnOnce(&T) -> String) -> Option<String> {
+    page.last()
+        .filter(|_| i64::try_from(page.len()) == Ok(store::PAGE))
+        .map(cursor)
 }
 
 const PROBLEM: &str = "application/problem+json";
@@ -925,18 +974,15 @@ async fn post_report(
     }
     let report = parse_report(signed.json()?)?;
     let with = store::Reporting {
-        posts: wired(state.published_posts(), "the app has no published posts")?,
-        comments: wired(
-            state.published_comments(),
-            "the app has no published comments",
-        )?,
-        standing: wired(state.account_standing(), "the app has no account standing")?,
+        posts: posts(&state)?,
+        comments: comments(&state)?,
+        standing: standing(&state)?,
     };
-    let outcome = store::report(state.pool(), with, &signed.caller().account(), &report).await?;
-    Ok(match outcome {
-        Written::New(new) => (StatusCode::CREATED, Json(received(new))).into_response(),
-        Written::Existing(old) => (StatusCode::OK, Json(received(old))).into_response(),
-    })
+    let written = store::report(state.pool(), with, &signed.caller().account(), &report).await?;
+    Ok(answer(written, |received| ReportReceived {
+        report_id: hex(&received.report_id),
+        received_at: received.received_at,
+    }))
 }
 
 /// An appeal against the reviewer's verdict on a comment.
@@ -988,25 +1034,18 @@ async fn post_appeal(
     let body: NewAppeal = signed.json()?;
     let comment_id = ContentId::from_text(&body.comment_id)
         .map_err(|_| malformed("comment_id is 66 lowercase hex digits."))?;
-    let comments = wired(
-        state.published_comments(),
-        "the app has no published comments",
-    )?;
-    let standing = wired(state.account_standing(), "the app has no account standing")?;
-    let account = signed.caller().account();
-    let outcome = store::appeal(state.pool(), comments, standing, &account, &comment_id).await?;
-    let (status, received) = match outcome {
-        Written::New(new) => (StatusCode::CREATED, new),
-        Written::Existing(old) => (StatusCode::OK, old),
-    };
-    Ok((
-        status,
-        Json(AppealReceived {
-            case_id: hex(&received.case_id),
-            received_at: received.received_at,
-        }),
+    let written = store::appeal(
+        state.pool(),
+        comments(&state)?,
+        standing(&state)?,
+        &signed.caller().account(),
+        &comment_id,
     )
-        .into_response())
+    .await?;
+    Ok(answer(written, |received| AppealReceived {
+        case_id: hex(&received.case_id),
+        received_at: received.received_at,
+    }))
 }
 
 /// The 1 byte of the group, 1 for cases with an `illegal` report, and the
@@ -1018,12 +1057,11 @@ fn cursor((illegal, seq): Position) -> String {
 }
 
 fn read_cursor(value: &[u8]) -> Result<Position, Failure> {
-    let invalid = || Failure::refuse(Code::InvalidCursor, "The cursor is malformed.");
-    let [group, seq @ ..] = parse_hex::<9>(value).ok_or_else(invalid)?;
+    let [group, seq @ ..] = parse_hex::<9>(value).ok_or_else(invalid_cursor)?;
     let illegal = match group {
         0 => false,
         1 => true,
-        _ => return Err(invalid()),
+        _ => return Err(invalid_cursor()),
     };
     Ok((illegal, i64::from_be_bytes(seq)))
 }
@@ -1060,19 +1098,11 @@ async fn list_cases(
     State(state): State<AppState>,
     staff: StaffRequest<require::Moderate>,
 ) -> Result<Json<CaseList>, Failure> {
-    let cursors: Vec<&[u8]> = staff.query_values(b"cursor").collect();
-    let after = match cursors.as_slice() {
-        [] => None,
-        [one] => Some(read_cursor(one)?),
-        _ => return Err(malformed("The query names at most one cursor.")),
-    };
+    let after = one_cursor(staff.query_values(b"cursor"))?
+        .map(read_cursor)
+        .transpose()?;
     let page = store::queue(state.pool(), after).await?;
-    let next_cursor = match page.last() {
-        Some(last) if i64::try_from(page.len()) == Ok(store::PAGE) => {
-            Some(cursor((last.illegal, last.seq)))
-        }
-        _ => None,
-    };
+    let next_cursor = next_cursor(&page, |last| cursor((last.illegal, last.seq)));
     let cases = page
         .iter()
         .map(|case| CaseSummary {
@@ -1114,8 +1144,7 @@ async fn get_case(
     staff: StaffRequest<require::Moderate>,
 ) -> Result<Json<CaseView>, Failure> {
     let case_id = case_id_of(case_id)?;
-    let log = wired(state.staff_log(), "the app has no staff log")?;
-    let case = store::read_case(state.pool(), log, staff.caller(), case_id)
+    let case = store::read_case(state.pool(), staff_log(&state)?, staff.caller(), case_id)
         .await?
         .ok_or(Failure::refuse(Code::CaseNotFound, "No case has this id."))?;
     Ok(Json(CaseView {
@@ -1179,17 +1208,11 @@ async fn get_case_comment(
     staff: StaffRequest<require::Moderate>,
 ) -> Result<Json<CaseComment>, Failure> {
     let case_id = case_id_of(case_id)?;
-    let log = wired(state.staff_log(), "the app has no staff log")?;
-    let comments = wired(
-        state.published_comments(),
-        "the app has no published comments",
-    )?;
-    let standing = wired(state.account_standing(), "the app has no account standing")?;
     let (writer, held) = store::read_case_comment(
         state.pool(),
-        log,
-        comments,
-        standing,
+        staff_log(&state)?,
+        comments(&state)?,
+        standing(&state)?,
         staff.caller(),
         case_id,
     )
@@ -1303,37 +1326,16 @@ async fn decide_case(
 ) -> Result<Response, Failure> {
     let case_id = case_id_of(case_id)?;
     let decision = parse_decision(staff.json()?)?;
-    let posts = wired(state.published_posts(), "the app has no published posts")?;
-    let comments = wired(
-        state.published_comments(),
-        "the app has no published comments",
-    )?;
-    let delisting = wired(state.media_delisting(), "the app has no delist list")?;
-    let standing = wired(state.account_standing(), "the app has no account standing")?;
-    let directory = wired(state.key_directory(), "the app has no key directory")?;
-    let log = wired(state.staff_log(), "the app has no staff log")?;
-    let caller = staff.caller();
-    Ok(
-        match store::decide(
-            state.pool(),
-            &store::Restrictions {
-                posts,
-                comments,
-                delisting,
-                standing,
-                directory,
-            },
-            log,
-            caller,
-            case_id,
-            &decision,
-        )
-        .await?
-        {
-            Written::New(new) => (StatusCode::CREATED, Json(decision_view(new))).into_response(),
-            Written::Existing(old) => (StatusCode::OK, Json(decision_view(old))).into_response(),
-        },
+    let written = store::decide(
+        state.pool(),
+        &restrictions(&state)?,
+        staff_log(&state)?,
+        staff.caller(),
+        case_id,
+        &decision,
     )
+    .await?;
+    Ok(answer(written, decision_view))
 }
 
 /// The 8 bytes of the time and the 16 of the id of the last entry a page
@@ -1346,33 +1348,19 @@ fn time_cursor((at, id): TimePosition) -> String {
 
 /// The position of the query's `cursor`, or `None` without one.
 fn read_time_cursor(signed: &SignedRequest) -> Result<Option<TimePosition>, Failure> {
-    let cursors: Vec<&[u8]> = signed.query_values(b"cursor").collect();
-    let value = match cursors.as_slice() {
-        [] => return Ok(None),
-        [one] => one,
-        _ => return Err(malformed("The query names at most one cursor.")),
+    let Some(value) = one_cursor(signed.query_values(b"cursor"))? else {
+        return Ok(None);
     };
-    let invalid = || Failure::refuse(Code::InvalidCursor, "The cursor is malformed.");
-    let (at, id) = value.split_at_checked(16).ok_or_else(invalid)?;
-    let at = parse_hex::<8>(at).ok_or_else(invalid)?;
-    let id = parse_hex::<16>(id).ok_or_else(invalid)?;
+    let (at, id) = value.split_at_checked(16).ok_or_else(invalid_cursor)?;
+    let at = parse_hex::<8>(at).ok_or_else(invalid_cursor)?;
+    let id = parse_hex::<16>(id).ok_or_else(invalid_cursor)?;
     Ok(Some((i64::from_be_bytes(at), id)))
 }
 
-/// The cursor after the last entry of a full page, or `None`.
-fn next_time_cursor<T>(page: &[T], position: impl Fn(&T) -> TimePosition) -> Option<String> {
-    match page.last() {
-        Some(last) if i64::try_from(page.len()) == Ok(store::PAGE) => {
-            Some(time_cursor(position(last)))
-        }
-        _ => None,
-    }
-}
-
-fn statement_view(statement: store::Statement) -> Result<Statement, Failure> {
+fn statement_view(statement: store::Statement) -> Statement {
     let decided = statement.decided;
     let (outcome, ground, law, rule) = decided.decision.ruling.columns();
-    Ok(Statement {
+    Statement {
         case_id: hex(&statement.case_id),
         content: content_ref(&statement.content),
         outcome,
@@ -1388,7 +1376,7 @@ fn statement_view(statement: store::Statement) -> Result<Statement, Failure> {
         media_delisted: decided.decision.ruling.delists_media(),
         complaint: statement.complaint,
         reversed_at: statement.reversed_at,
-    })
+    }
 }
 
 /// The statements of reasons about the caller's own content.
@@ -1422,12 +1410,12 @@ async fn list_statements(
 ) -> Result<Json<StatementList>, Failure> {
     let after = read_time_cursor(&signed)?;
     let page = store::statements(state.pool(), &signed.caller().account(), after).await?;
-    let next_cursor = next_time_cursor(&page, |last| (last.decided.decided_at, last.case_id));
+    let next_cursor = next_cursor(&page, |last| {
+        time_cursor((last.decided.decided_at, last.case_id))
+    });
     let (comment_statements, statements) = page
         .into_iter()
         .map(statement_view)
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
         .partition(|statement| statement.content.comment_id.is_some());
     Ok(Json(StatementList {
         statements,
@@ -1502,8 +1490,8 @@ async fn list_own_reports(
 ) -> Result<Json<OwnReportList>, Failure> {
     let after = read_time_cursor(&signed)?;
     let page = store::own_reports(state.pool(), &signed.caller().account(), after).await?;
-    let next_cursor = next_time_cursor(&page, |last| {
-        (last.received.received_at, last.received.report_id)
+    let next_cursor = next_cursor(&page, |last| {
+        time_cursor((last.received.received_at, last.received.report_id))
     });
     let (comment_reports, reports) = page
         .into_iter()
@@ -1577,19 +1565,18 @@ async fn post_complaint(
         return Err(malformed("This route takes no query."));
     }
     let (contested, explanation) = parse_complaint(signed.json()?)?;
-    let standing = wired(state.account_standing(), "the app has no account standing")?;
-    let account = signed.caller().account();
-    let written =
-        store::complain(state.pool(), standing, &account, contested, &explanation).await?;
-    let (status, lodged) = match written {
-        Written::New(new) => (StatusCode::CREATED, new),
-        Written::Existing(old) => (StatusCode::OK, old),
-    };
-    let received = ComplaintReceived {
+    let written = store::complain(
+        state.pool(),
+        standing(&state)?,
+        &signed.caller().account(),
+        contested,
+        &explanation,
+    )
+    .await?;
+    Ok(answer(written, |lodged| ComplaintReceived {
         complaint_id: hex(&lodged.complaint_id),
         received_at: lodged.received_at,
-    };
-    Ok((status, Json(received)).into_response())
+    }))
 }
 
 fn complaint_decision_view(decided: store::ComplaintDecided) -> ComplaintDecisionView {
@@ -1626,21 +1613,12 @@ async fn list_complaints(
     State(state): State<AppState>,
     staff: StaffRequest<require::Moderate>,
 ) -> Result<Json<ComplaintList>, Failure> {
-    let cursors: Vec<&[u8]> = staff.query_values(b"cursor").collect();
-    let after = match cursors.as_slice() {
-        [] => None,
-        [one] => Some(i64::from_be_bytes(parse_hex::<8>(one).ok_or_else(
-            || Failure::refuse(Code::InvalidCursor, "The cursor is malformed."),
-        )?)),
-        _ => return Err(malformed("The query names at most one cursor.")),
-    };
+    let after = one_cursor(staff.query_values(b"cursor"))?
+        .map(|value| parse_hex::<8>(value).ok_or_else(invalid_cursor))
+        .transpose()?
+        .map(i64::from_be_bytes);
     let page = store::open_complaints(state.pool(), after).await?;
-    let next_cursor = match page.last() {
-        Some(last) if i64::try_from(page.len()) == Ok(store::PAGE) => {
-            Some(hex(&last.seq.to_be_bytes()))
-        }
-        _ => None,
-    };
+    let next_cursor = next_cursor(&page, |last| hex(&last.seq.to_be_bytes()));
     let complaints = page
         .into_iter()
         .map(|complaint| ComplaintSummary {
@@ -1720,33 +1698,14 @@ async fn decide_complaint(
         reasons: body.reasons,
         removal: body.removal.map(parse_removal).transpose()?,
     };
-    let posts = wired(state.published_posts(), "the app has no published posts")?;
-    let comments = wired(
-        state.published_comments(),
-        "the app has no published comments",
-    )?;
-    let delisting = wired(state.media_delisting(), "the app has no delist list")?;
-    let standing = wired(state.account_standing(), "the app has no account standing")?;
-    let directory = wired(state.key_directory(), "the app has no key directory")?;
-    let log = wired(state.staff_log(), "the app has no staff log")?;
     let written = store::decide_complaint(
         state.pool(),
-        &store::Restrictions {
-            posts,
-            comments,
-            delisting,
-            standing,
-            directory,
-        },
-        log,
+        &restrictions(&state)?,
+        staff_log(&state)?,
         staff.caller(),
         complaint_id,
         &ruling,
     )
     .await?;
-    let (status, decided) = match written {
-        Written::New(new) => (StatusCode::CREATED, new),
-        Written::Existing(old) => (StatusCode::OK, old),
-    };
-    Ok((status, Json(complaint_decision_view(decided))).into_response())
+    Ok(answer(written, complaint_decision_view))
 }
