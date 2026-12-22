@@ -386,6 +386,12 @@ fn documents_the_posts_routes() {
             &["200", "400", "429", "500", "503"][..],
         ),
         (
+            "/posts/explore",
+            "get",
+            false,
+            &["200", "400", "429", "500", "503"][..],
+        ),
+        (
             "/posts/feed",
             "get",
             true,

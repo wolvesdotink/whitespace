@@ -383,6 +383,14 @@ export const operationTable = {
       }
     }
   },
+  "/posts/explore": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/posts/feed": {
     "get": {
       "signed": true,
