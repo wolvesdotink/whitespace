@@ -601,10 +601,18 @@ async fn remove_invitation_leaks_nothing(pool: sqlx::PgPool) {
     let inv_id = hex(&inv_bytes);
     let no = "ffffffffffffffffffffffffffffffff";
     let cases: &[(u8, &str, &str, u16)] = &[
-        (10, &org_id, &inv_id, 204), (10, &org_id, no, 204), (10, no, no, 204),
-        (2, &org_id, &inv_id, 204), (2, &org_id, no, 204), (2, no, no, 204),
-        (3, &org_id, &inv_id, 403), (3, &org_id, no, 403), (3, no, no, 204),
-        (50, &org_id, &inv_id, 204), (50, &org_id, no, 204), (50, no, no, 204),
+        (10, &org_id, &inv_id, 204),
+        (10, &org_id, no, 204),
+        (10, no, no, 204),
+        (2, &org_id, &inv_id, 204),
+        (2, &org_id, no, 204),
+        (2, no, no, 204),
+        (3, &org_id, &inv_id, 403),
+        (3, &org_id, no, 403),
+        (3, no, no, 204),
+        (50, &org_id, &inv_id, 204),
+        (50, &org_id, no, 204),
+        (50, no, no, 204),
     ];
     for &(seed, org, inv, code) in cases {
         if inv == inv_id.as_str() {
@@ -616,7 +624,13 @@ async fn remove_invitation_leaks_nothing(pool: sqlx::PgPool) {
             .bind(&account(1).as_bytes()[..]).execute(&site.pool).await.unwrap();
         }
         let r = site.remove_invitation(account(seed), org, inv).await;
-        assert_eq!(r.status.as_u16(), code, "seed={seed} org={} inv={}", &org[..8], &inv[..8]);
+        assert_eq!(
+            r.status.as_u16(),
+            code,
+            "seed={seed} org={} inv={}",
+            &org[..8],
+            &inv[..8]
+        );
     }
 }
 
@@ -632,15 +646,21 @@ async fn pagination_does_not_lose_subsecond_rows(pool: sqlx::PgPool) {
 
     for (i, us) in [(10u8, "000100"), (11, "000200"), (12, "000300")] {
         TestStanding::add(&site.pool, account(i)).await;
-        let mut id = [0u8; 16]; id[0] = i;
+        let mut id = [0u8; 16];
+        id[0] = i;
         sqlx::query(
             "INSERT INTO organisations.invitations \
              (id, organisation, account, role, invited_by, created_at) \
              VALUES ($1,$2,$3,0,$4,$5::timestamptz)",
         )
-        .bind(&id[..]).bind(&ob).bind(&account(i).as_bytes()[..])
-        .bind(&owner.as_bytes()[..]).bind(format!("2026-06-15 12:00:00.{us}+00"))
-        .execute(&site.pool).await.unwrap();
+        .bind(&id[..])
+        .bind(&ob)
+        .bind(&account(i).as_bytes()[..])
+        .bind(&owner.as_bytes()[..])
+        .bind(format!("2026-06-15 12:00:00.{us}+00"))
+        .execute(&site.pool)
+        .await
+        .unwrap();
     }
 
     let n = follow_pages(&site, &org_id, owner, "org_inv").await;
@@ -652,9 +672,12 @@ async fn pagination_does_not_lose_subsecond_rows(pool: sqlx::PgPool) {
             "UPDATE organisations.members SET joined_at = $3::timestamptz \
              WHERE organisation = $1 AND account = $2",
         )
-        .bind(&ob).bind(&account(s).as_bytes()[..])
+        .bind(&ob)
+        .bind(&account(s).as_bytes()[..])
         .bind(format!("2026-06-15 12:00:00.{us}+00"))
-        .execute(&site.pool).await.unwrap();
+        .execute(&site.pool)
+        .await
+        .unwrap();
     }
     let n = follow_pages(&site, &org_id, owner, "members").await;
     assert_eq!(n, 3, "list_members lost rows");
@@ -664,34 +687,52 @@ async fn pagination_does_not_lose_subsecond_rows(pool: sqlx::PgPool) {
     for i in 0u8..3 {
         let oid = create_org(&site, 60u8.saturating_add(i)).await;
         let oib = common::hex_to_bytes(&oid);
-        let mut id = [0u8; 16]; id[0] = 60u8.saturating_add(i);
+        let mut id = [0u8; 16];
+        id[0] = 60u8.saturating_add(i);
         sqlx::query(
             "INSERT INTO organisations.invitations \
              (id, organisation, account, role, invited_by, created_at) \
              VALUES ($1,$2,$3,0,$4,$5::timestamptz)",
         )
-        .bind(&id[..]).bind(&oib).bind(&reader.as_bytes()[..])
+        .bind(&id[..])
+        .bind(&oib)
+        .bind(&reader.as_bytes()[..])
         .bind(&account(60u8.saturating_add(i)).as_bytes()[..])
-        .bind(format!("2026-06-15 13:00:00.000{}00+00", i.saturating_add(1)))
-        .execute(&site.pool).await.unwrap();
+        .bind(format!(
+            "2026-06-15 13:00:00.000{}00+00",
+            i.saturating_add(1)
+        ))
+        .execute(&site.pool)
+        .await
+        .unwrap();
     }
     let n = follow_pages(&site, "", reader, "my_inv").await;
     assert_eq!(n, 3, "my_invitations lost rows");
 }
 
 /// Follows cursors with limit=1 and counts items in a list.
-async fn follow_pages(site: &Site, org_id: &str, caller: ws_protocol::AccountId, kind: &str) -> usize {
+async fn follow_pages(
+    site: &Site,
+    org_id: &str,
+    caller: ws_protocol::AccountId,
+    kind: &str,
+) -> usize {
     let mut n = 0usize;
     let mut q = "limit=1".to_owned();
     loop {
         let (key, r) = match kind {
-            "org_inv" => ("invitations", site.list_org_invitations(caller, org_id, &q).await),
+            "org_inv" => (
+                "invitations",
+                site.list_org_invitations(caller, org_id, &q).await,
+            ),
             "members" => ("members", site.list_members(caller, org_id, &q).await),
             _ => ("invitations", site.my_invitations(caller, &q).await),
         };
         n = n.saturating_add(r.body[key].as_array().unwrap().len());
         let c = &r.body["next_cursor"];
-        if c.is_null() { return n; }
+        if c.is_null() {
+            return n;
+        }
         q = format!("limit=1&cursor={}", c.as_str().unwrap());
     }
 }
@@ -707,17 +748,28 @@ async fn blocked_invitations_do_not_end_the_list_early(pool: sqlx::PgPool) {
         TestStanding::add(&site.pool, account(i)).await;
         let oid = create_org(&site, i).await;
         let ob = common::hex_to_bytes(&oid);
-        let mut id = [0u8; 16]; id[0] = i;
+        let mut id = [0u8; 16];
+        id[0] = i;
         sqlx::query(
             "INSERT INTO organisations.invitations (id, organisation, account, role, invited_by) \
              VALUES ($1,$2,$3,0,$4)",
         )
-        .bind(&id[..]).bind(&ob).bind(&reader.as_bytes()[..])
-        .bind(&account(i).as_bytes()[..]).execute(&site.pool).await.unwrap();
+        .bind(&id[..])
+        .bind(&ob)
+        .bind(&reader.as_bytes()[..])
+        .bind(&account(i).as_bytes()[..])
+        .execute(&site.pool)
+        .await
+        .unwrap();
     }
-    for i in 31u8..35 { TestBlockCheck::block(&site.pool, reader, account(i)).await; }
+    for i in 31u8..35 {
+        TestBlockCheck::block(&site.pool, reader, account(i)).await;
+    }
     let n = follow_pages(&site, "", reader, "my_inv").await;
-    assert_eq!(n, 1, "the unblocked invitation must be reachable through cursors");
+    assert_eq!(
+        n, 1,
+        "the unblocked invitation must be reachable through cursors"
+    );
 }
 
 /// Finding 5: delete the inviter without running the outbox; all four
@@ -731,16 +783,28 @@ async fn a_deleted_inviter_before_erasure_answers_null(pool: sqlx::PgPool) {
     let target = account(2);
     TestStanding::add(&site.pool, target).await;
     site.invite(account(1), &org_id, &hex(target.as_bytes()), "member")
-        .await.assert_status(StatusCode::CREATED);
+        .await
+        .assert_status(StatusCode::CREATED);
     TestStanding::delete_no_outbox(&site.pool, account(1)).await;
 
     let list = site.my_invitations(target, "").await;
-    assert!(list.body["invitations"][0]["invited_by"].is_null(), "my_invitations");
+    assert!(
+        list.body["invitations"][0]["invited_by"].is_null(),
+        "my_invitations"
+    );
     let org_list = site.list_org_invitations(account(3), &org_id, "").await;
-    assert!(org_list.body["invitations"][0]["invited_by"].is_null(), "list_org_invitations");
-    let repeat = site.invite(account(3), &org_id, &hex(target.as_bytes()), "member").await;
+    assert!(
+        org_list.body["invitations"][0]["invited_by"].is_null(),
+        "list_org_invitations"
+    );
+    let repeat = site
+        .invite(account(3), &org_id, &hex(target.as_bytes()), "member")
+        .await;
     assert!(repeat.body["invited_by"].is_null(), "invite repeat");
     let records = site.export(target).await;
-    let inv: Vec<_> = records.iter().filter(|r| r["kind"] == "invitation").collect();
+    let inv: Vec<_> = records
+        .iter()
+        .filter(|r| r["kind"] == "invitation")
+        .collect();
     assert!(inv[0]["data"]["invited_by"].is_null(), "export");
 }

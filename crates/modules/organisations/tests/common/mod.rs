@@ -169,9 +169,17 @@ impl TestStanding {
     pub async fn delete_no_outbox(pool: &PgPool, account: AccountId) {
         let id = &account.as_bytes()[..];
         sqlx::query("DELETE FROM test_identity.accounts WHERE account = $1")
-            .bind(id).execute(pool).await.unwrap_or_else(|err| panic!("{err}"));
-        sqlx::query("INSERT INTO test_identity.deleted (account) VALUES ($1) ON CONFLICT DO NOTHING")
-            .bind(id).execute(pool).await.unwrap_or_else(|err| panic!("{err}"));
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query(
+            "INSERT INTO test_identity.deleted (account) VALUES ($1) ON CONFLICT DO NOTHING",
+        )
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
     }
 }
 

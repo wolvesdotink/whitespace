@@ -5153,16 +5153,6 @@
               }
             }
           },
-          "404": {
-            "description": "`not_found` or `invitation_not_found`.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
           "410": {
             "description": "`account_deleted`.",
             "content": {
@@ -10875,14 +10865,14 @@
             "items": {
               "$ref": "#/components/schemas/InvitationView"
             },
-            "description": "The invitations of this page, newest first."
+            "description": "The invitations of this page, newest first. A page may hold fewer\nthan `limit` entries when blocked invitations were left out."
           },
           "next_cursor": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The cursor of the next page, or null on the last page."
+            "description": "The cursor of the next page, or null on the last page. A page\nwith a cursor may hold fewer than `limit` entries or none."
           }
         }
       },
