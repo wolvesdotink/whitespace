@@ -8,7 +8,7 @@ use ws_protocol::AccountId;
 
 use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
 use super::decisions::{Decided, decided};
-use super::{Content, PAGE, Received, content, id16, received};
+use super::{Content, Named, PAGE, Received, content, id16, received};
 use crate::error::Failure;
 use crate::{Complaint, Ground, Outcome, Party, StartedBy, hex};
 
@@ -30,7 +30,7 @@ pub(crate) struct Statement {
 pub(crate) type TimePosition = (i64, [u8; 16]);
 
 /// Up to [`PAGE`] decisions that restrict content `author` wrote, after
-/// `after`, newest first: a removal that withheld their post or comment.
+/// `after`, newest first: a removal that withheld it.
 /// A decision of no action restricts nothing, and a removal of content
 /// that was gone before it restricted nothing the author had not removed
 /// themselves.
@@ -142,7 +142,7 @@ pub(crate) struct OwnDecision {
 pub(crate) struct OwnReport {
     pub(crate) received: Received,
     /// What the report named; its author is not the reporter's to read.
-    pub(crate) content: Content,
+    pub(crate) named: Named,
     /// The decision of the report's case, or `None` while the case is
     /// open.
     pub(crate) decision: Option<OwnDecision>,
@@ -194,7 +194,7 @@ pub(crate) async fn own_reports(
             };
             Ok(OwnReport {
                 received: received((row.try_get("report_id")?, row.try_get("received_at")?))?,
-                content: content(row)?,
+                named: content(row)?.named,
                 decision,
             })
         })

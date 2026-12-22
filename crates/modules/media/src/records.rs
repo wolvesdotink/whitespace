@@ -68,20 +68,20 @@ impl ManifestRecords for MediaRecords {
 }
 
 /// The media module's [`MediaDelisting`], which finds the manifest a post
-/// names through the posts module's [`ManifestUsers`] in `U`. The binary
+/// or a story names through the [`ManifestUsers`] in `U`. The binary
 /// puts it into the [`ws_core::AppState`] with
 /// [`with_media_delisting`](ws_core::AppState::with_media_delisting).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Delister<U>(pub U);
 
 impl<U: ManifestUsers> MediaDelisting for Delister<U> {
-    fn delist_post_media<'a>(
+    fn delist_media<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        post_id: &'a ContentId,
+        content_id: &'a ContentId,
     ) -> LookupFuture<'a, ()> {
         Box::pin(async move {
-            store::list_post_media(conn, &self.0, post_id)
+            store::list_media(conn, &self.0, content_id)
                 .await
                 .map_err(lookup)
         })

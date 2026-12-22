@@ -50,6 +50,7 @@ import {
 } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { type KeyValue, storedOpened } from "../stories/opened";
+import { memoryOrganisations, type StoredOrganisation } from "./memoryOrganisations";
 import { memoryStorage } from "./memoryStorage";
 
 export const OWN = "a".repeat(32);
@@ -174,6 +175,8 @@ export type World = {
   reports: OwnReport[];
   /** The own account's notifications, newest first. */
   notifications: Notification[];
+  /** Every organisation on the hub, by id; the own account sees those it is a member of. */
+  organisations: Map<string, StoredOrganisation>;
 };
 
 export function profileOf(
@@ -274,6 +277,7 @@ export function memoryApi(
     withheldComments: world.withheldComments ?? new Map(),
     reports: world.reports ?? [],
     notifications: world.notifications ?? [],
+    organisations: world.organisations ?? new Map(),
   };
   /** The id of every comment the hub received, retries included, in order. */
   const sentComments: string[] = [];
@@ -368,6 +372,7 @@ export function memoryApi(
   };
 
   const api: AccountApi = {
+    ...memoryOrganisations(OWN, state.organisations, { requests, queued, page }),
     account: OWN,
     readProfile: async () =>
       (await queued<OwnProfile | null>("readProfile")) ?? { ok: true, value: null },
@@ -391,14 +396,15 @@ export function memoryApi(
       requests.push("GET /moderation/statements");
       const answer = queued<StatementsPage>("readStatements");
       if (answer !== undefined) return answer;
-      // As the hub: one page of both, then split by what was removed.
+      // As the hub: one page of all, then split by what was removed.
       const { items, nextCursor } = page(state.statements, cursor);
-      const ofComment = (statement: Statement) => statement.content.kind === "comment";
+      const of = (kind: string) => items.filter((statement) => statement.content.kind === kind);
       return {
         ok: true,
         value: {
-          statements: items.filter((statement) => !ofComment(statement)),
-          commentStatements: items.filter(ofComment),
+          statements: of("post"),
+          commentStatements: of("comment"),
+          storyStatements: of("story"),
           nextCursor,
         },
       };

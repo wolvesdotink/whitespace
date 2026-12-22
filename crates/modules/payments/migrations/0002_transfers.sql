@@ -16,5 +16,7 @@ ALTER TABLE transfer_intents
     -- Before when the worker leaves the intent alone. Only the worker reads
     -- and moves it.
     ADD COLUMN next_try bigint NOT NULL DEFAULT 0;
+-- An intent from before this migration waits until it is due too.
+UPDATE transfer_intents SET next_try = due_at;
 CREATE INDEX transfer_intents_work ON transfer_intents (next_try)
     WHERE state IN ('scheduled', 'sent') OR reverse_from IS NOT NULL;

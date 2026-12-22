@@ -43,6 +43,7 @@ import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { problemOfImageStory } from "../compose/refusals";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
 import type { SeenStorage } from "../notifications/seen";
+import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import {
   type PhotoEncoder,
   type PhotoPrep,
@@ -119,9 +120,10 @@ export type Statement = components["schemas"]["Statement"];
 
 /**
  * A report of a post, or with `comment_id` of a comment under it, as
- * `POST /moderation/reports` takes it (moderation protocol section 1).
+ * `POST /moderation/reports` takes it (moderation protocol section 1). The
+ * app reports no stories, so a report names a post.
  */
-export type NewReport = components["schemas"]["NewReport"];
+export type NewReport = components["schemas"]["NewReport"] & { readonly post_id: string };
 
 /**
  * The hub's confirmation of a report: its id and when the hub received it.
@@ -138,6 +140,8 @@ export type StatementsPage = {
   readonly statements: readonly Statement[];
   /** The statements about comments on the same page, newest first. */
   readonly commentStatements: readonly Statement[];
+  /** The statements about stories on the same page, newest first. */
+  readonly storyStatements: readonly Statement[];
   readonly nextCursor: string | null;
 };
 
@@ -411,7 +415,7 @@ export type Outcome<T> =
 export type StoryRowAccount = { readonly account: string; readonly newestStoryId: string };
 
 /** What a signed-in screen can ask the hub, as this account. */
-export interface AccountApi {
+export interface AccountApi extends OrganisationsApi {
   /** The account id, 32 lowercase hex digits. */
   readonly account: string;
   /** The account's profile, or `null` if it has none yet. */
@@ -1762,6 +1766,7 @@ export class SessionController {
     const verifyOthers = (page: PostPage, list: string | null) =>
       this.#verifyOthers(env, crypto, hub, page, { own: account, list }, live, stored, lookupOf);
     const api: AccountApi = {
+      ...organisationsApi(hub),
       account,
       readProfile: async () => {
         const answer = await hub.get("/profiles/me");
@@ -1800,12 +1805,13 @@ export class SessionController {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const { statements, comment_statements, next_cursor } = answer.data;
+        const { statements, comment_statements, story_statements, next_cursor } = answer.data;
         return {
           ok: true,
           value: {
             statements,
             commentStatements: comment_statements,
+            storyStatements: story_statements,
             nextCursor: next_cursor ?? null,
           },
         };
