@@ -69,7 +69,9 @@ export function ActionScreen({
           contentContainerStyle={{
             flexGrow: 1,
             paddingTop: insets.top + theme.layout.gutter,
-            paddingBottom: theme.layout.gutter,
+            // Without a bar of actions the list itself ends above what
+            // `endSpace` names, such as the tab bar.
+            paddingBottom: (actions === undefined ? endSpace : 0) + theme.layout.gutter,
             paddingHorizontal: side,
           }}
         >

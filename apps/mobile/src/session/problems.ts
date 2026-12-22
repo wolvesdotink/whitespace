@@ -193,6 +193,10 @@ export type Problem =
    * request gets the same answer, so only an update of the app helps.
    */
   | { readonly kind: "costs_unreadable" }
+  /** The search query has fewer than 2 characters (400 `query_too_short`). */
+  | { readonly kind: "query_too_short" }
+  /** The search query is too long, has too many words, or is otherwise malformed (400 `malformed`). */
+  | { readonly kind: "search_malformed" }
   /** Storage on this device failed. */
   | { readonly kind: "storage" }
   /** Anything else. The app has no better words for it. */
@@ -379,6 +383,15 @@ export function problemOfDeletion(error: ApiError): Problem {
   return problemOf(error);
 }
 
+/** What an error from `GET /profiles/search` means. */
+export function searchProblemOf(error: ApiError): Problem {
+  if (error.kind === "problem" && error.status === 400) {
+    if (error.is("query_too_short")) return { kind: "query_too_short" };
+    if (error.is("malformed")) return { kind: "search_malformed" };
+  }
+  return problemOf(error);
+}
+
 /** A `Retry-After` HTTP-date or delay in seconds, as seconds since the Unix epoch. */
 function retryAtOf(header: string | null, now: number = Date.now()): number | undefined {
   if (header === null) return undefined;
@@ -472,6 +485,10 @@ export function messageOf(problem: Problem): {
       // A browser tab gets the newest version by a reload; an installed app
       // only by an update.
       return { id: Platform.OS === "web" ? "costs.unreadableWeb" : "costs.unreadableApp" };
+    case "query_too_short":
+      return { id: "search.error.tooShort" };
+    case "search_malformed":
+      return { id: "search.error.malformed" };
     case "storage":
       return { id: "problem.storage" };
     case "unexpected":
