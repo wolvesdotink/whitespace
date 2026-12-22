@@ -25,6 +25,7 @@ const SENTENCES: Record<StaffAction, AdminMessageId> = {
   case_read: "log.action.case_read",
   case_decide: "log.action.case_decide",
   media_delist: "log.action.media_delist",
+  account_suspend: "log.action.account_suspend",
   complaint_decide: "log.action.complaint_decide",
   server_reboot: "log.action.server_reboot",
   costs_enter: "log.action.costs_enter",

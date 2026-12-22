@@ -5472,7 +5472,7 @@
           "moderation"
         ],
         "summary": "Decide a case. Requires `moderate`.",
-        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoved profile is shown to its owner alone, who shows another by saving\none with another handle. A removal of content its author or the account\ndeletion removed before, of a story that ended, or of a profile that says\nother words than the case is about still decides the case, and answers\n`withheld` false: nothing is withheld or delisted. Each decision writes an entry `case_decide` to the\nstaff log, and one that delists the media of content it withheld a second\nentry, `media_delist`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
+        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoved profile is shown to its owner alone, who shows another by saving\none with another handle. A removal of content its author or the account\ndeletion removed before, of a story that ended, or of a profile that says\nother words than the case is about still decides the case, and answers\n`withheld` false: nothing is withheld or delisted.\n\nA removal of illegal content with `suspend_until` also suspends the\ncontent's author until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, and one that suspends `account_suspend`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
         "operationId": "decide_case",
         "parameters": [
           {
@@ -5557,7 +5557,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided before this case opened; the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5567,7 +5567,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6288,7 +6288,7 @@
           "moderation"
         ],
         "summary": "The statements of reasons about the caller's own content.",
-        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe caller's profile, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words it removed. A\nstatement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
+        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe caller's profile, or that suspended the caller until\n`suspended_until`, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words it removed. A\nstatement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
         "operationId": "list_statements",
         "parameters": [
           {
@@ -6357,7 +6357,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications.",
-        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed` and `profile_removed`. Pass `cursor`\nfrom the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the\nnewer ones. The hub keeps no record of what the caller read, and\nreading writes nothing.",
+        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed` and\n`account_suspended`. Pass `cursor`\nfrom the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the\nnewer ones. The hub keeps no record of what the caller read, and\nreading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -11936,7 +11936,7 @@
             }
           },
           "429": {
-            "description": "`rate_limited`: the client sent too many requests of the rate limit class `follow`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `block`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11951,7 +11951,7 @@
             "whitespace_signature": []
           }
         ],
-        "x-whitespace-limit-class": "follow"
+        "x-whitespace-limit-class": "block"
       },
       "delete": {
         "tags": [
@@ -12016,7 +12016,7 @@
             }
           },
           "429": {
-            "description": "`rate_limited`: the client sent too many requests of the rate limit class `follow`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `block`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12031,7 +12031,7 @@
             "whitespace_signature": []
           }
         ],
-        "x-whitespace-limit-class": "follow"
+        "x-whitespace-limit-class": "block"
       }
     },
     "/social/followers": {
@@ -14358,6 +14358,26 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A moderator's decision suspended the caller's account for a time.\nIts statement of reasons, with the end, is the one with this\n`case_id` at `GET /moderation/statements`.",
+            "required": [
+              "case_id",
+              "kind"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The case id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "account_suspended"
+                ]
+              }
+            }
           }
         ],
         "description": "What a notification points to. `kind` names what happened, and the\nother members, which each kind names for itself, the ids to follow."
@@ -15859,6 +15879,14 @@
             "$ref": "#/components/schemas/StartedBy",
             "description": "What started the case."
           },
+          "suspended_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Until when the decision suspends the content's author, in seconds\nsince the Unix epoch. Absent for a decision that suspends nobody.\nOnce a complaint reversed the decision, the suspension is over."
+          },
           "withheld": {
             "type": "boolean",
             "description": "Whether the decision withheld the content: true for a removal of\ncontent the hub still held, false for no action, for a removal of\ncontent its author or the account deletion had removed before, for\none of a story that had ended, and for one of a profile that said\nother words by then. A removal that withheld nothing delisted\nnothing either."
@@ -17356,6 +17384,14 @@
                 "type": "null"
               }
             ]
+          },
+          "suspend_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "For the ground `illegal` only: also suspend the content's author\nuntil this time, in seconds since the Unix epoch, 1 to 184 days from\nnow. Only an author with an earlier removal of illegal content that\nstands and was decided at or before the opening of this case can be suspended.\nAbsent or null means no suspension."
           }
         },
         "additionalProperties": false
@@ -18036,7 +18072,7 @@
       },
       "Outcome": {
         "type": "string",
-        "description": "What a moderator decided. Suspending and closing accounts are later\nchanges, which add outcomes.",
+        "description": "What a moderator decided of the content. Suspending the author is a\npart of a removal. Closing accounts is a later change.",
         "enum": [
           "no_action",
           "removed",
@@ -18626,6 +18662,16 @@
             "type": "string",
             "description": "A URI that identifies the problem type. `about:blank` means the\nproblem is described by its status alone.",
             "default": "about:blank"
+          },
+          "until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the suspension ends, in seconds since the Unix epoch. An\nextension member, set with the code `account_suspended`.",
+            "example": 1767225600,
+            "minimum": 0
           }
         },
         "example": {
@@ -19668,6 +19714,7 @@
           "case_read",
           "case_decide",
           "media_delist",
+          "account_suspend",
           "complaint_decide",
           "server_reboot",
           "costs_enter"
@@ -19750,7 +19797,7 @@
           },
           "media_delisted": {
             "type": "boolean",
-            "description": "Whether the decision delisted the post's media: the hub issues no\ngrant for the bytes, in any post, and its provider stops serving\nthem and never stores them again. Always false for a comment and a\nprofile, which have no media."
+            "description": "Whether the decision delisted the post's media: the hub issues no\ngrant for the bytes, in any post, and its provider stops serving\nthem and never stores them again. Always false for a comment and a\nprofile, which have no media, and for a post or a story that was gone\nbefore the decision."
           },
           "outcome": {
             "$ref": "#/components/schemas/Outcome",
@@ -19793,6 +19840,14 @@
           "started_by": {
             "$ref": "#/components/schemas/StartedBy",
             "description": "What started the case: `report`, a person's report, not the\nplatform's own check."
+          },
+          "suspended_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Until when the decision suspends the content's author, in seconds\nsince the Unix epoch. Absent for a decision that suspends nobody.\nOnce a complaint reversed the decision, the suspension is over."
           }
         }
       },
@@ -20287,7 +20342,7 @@
         "type": "apiKey",
         "in": "header",
         "name": "Whitespace-Signature",
-        "description": "A request signed by a device key, as section 10 of docs/protocol/identity.md defines: base64url without padding of the signature block. The signature covers the method, the path, the canonical query, the BLAKE3 hash of the body, the account, the key id, the time, a nonce and the hub's audience. A refused signature gets 401 with a problem whose code says why."
+        "description": "A request signed by a device key, as section 10 of docs/protocol/identity.md defines: base64url without padding of the signature block. The signature covers the method, the path, the canonical query, the BLAKE3 hash of the body, the account, the key id, the time, a nonce and the hub's audience. A refused signature gets 401 with a problem whose code says why. While a moderator's suspension of the account runs, a request that publishes, follows, uploads or otherwise reaches other people gets 403 `account_suspended` with its end in `until`."
       }
     }
   },
