@@ -85,13 +85,15 @@ say "both web apps work under their security headers, and the app posts a photo"
 # The client offers a key for the classical group only and names ML-KEM second.
 openssl s_client -connect "$HUB_IP:443" -servername hub.example.org -groups X25519:X25519MLKEM768 -brief </dev/null 2>&1 | grep -q 'group: X25519MLKEM768'
 [ "$(on box curl -sk -o /dev/null -w '%{http_code}' --resolve "hub.example.org:443:$HUB_IP" https://hub.example.org/readyz)" = 404 ]
-fails on box curl -s --max-time 2 "telnet://$net.2:5432"
-fails on box curl -s --max-time 2 "http://$HUB_IP"
+for closed in "$net.2/5432" "$HUB_IP/80"; do fails on box timeout 2 bash -c "</dev/tcp/$closed"; done
 fails on hub runuser -u ws-worker -- cat /etc/whitespace/api.env
 say "ML-KEM is preferred; the probes, the database, port 80 and the secrets are closed"
 
+on hub systemctl stop ws@api
+node client.mjs check anna ben & reader=$!
+while kill -0 "$reader" && ! on hub ss -tnH state established '( sport = :443 )' | grep -q .; do sleep 0.1; done
 on hub systemctl restart ws@api ws@worker
-node client.mjs check anna ben
+wait "$reader"
 say "a restart is a wait, not an error"
 
 first=$(on hub cat /opt/whitespace/current/VERSION)
