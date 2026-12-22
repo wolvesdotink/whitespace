@@ -269,6 +269,9 @@ pub(crate) enum Failure {
         detail: &'static str,
         block: Option<u32>,
     },
+    /// The account shows its content only to people who are signed in, and
+    /// the request carries no reading pass.
+    SignInRequired,
     /// The database failed.
     Database(sqlx::Error),
     /// A hub key cannot sign or be supplied for verification, or this
@@ -365,6 +368,7 @@ impl IntoResponse for Failure {
                 }
                 problem.into_response()
             }
+            Self::SignInRequired => ws_core::sign_in_required(),
             Self::Database(err) => {
                 error!(error = %ws_core::loggable_database_error(&err), "posts: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)

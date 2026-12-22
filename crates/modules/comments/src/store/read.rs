@@ -1,7 +1,7 @@
 //! What people read: their own comments, and the pages of a post.
 
 use sqlx::{PgConnection, PgPool};
-use ws_core::{AccountStanding, HubDirectory, KeyDirectory, PublishedPosts};
+use ws_core::{AccountStanding, HubDirectory, KeyDirectory, PublishedPosts, Reader};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use super::{
@@ -173,6 +173,9 @@ macro_rules! page_query {
 /// The largest batch a page reads at once.
 const MAX_BATCH: i64 = 400;
 
+/// After how many comments a list ends for a reader without a pass.
+const MAX_STRANGER_ROWS: i64 = 1000;
+
 type ShownRow = (
     Vec<u8>,
     Vec<u8>,
@@ -216,22 +219,25 @@ pub(crate) fn may_serve(
 }
 
 /// The comments of `rows` the hub may serve, in their order: the writer
-/// is not deleted, and its signing key may serve them by [`may_serve`]
-/// and is named by no hub key certificate this process loaded.
+/// is not deleted and does not keep them from `reader`, and its signing key
+/// may serve them by [`may_serve`] and is named by no hub key certificate this process loaded.
 async fn servable(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     standing: &dyn AccountStanding,
-    rows: Vec<Shown>,
+    reader: &Reader,
+    mut rows: Vec<Shown>,
 ) -> Result<Vec<Shown>, Failure> {
-    if rows.is_empty() {
-        return Ok(rows);
-    }
     let mut writers: Vec<AccountId> = rows.iter().map(|row| row.account).collect();
     writers.sort_unstable();
     writers.dedup();
     let deleted = standing.deleted(conn, &writers).await?;
+    let closed = reader.closed_to(conn, &writers).await?;
+    rows.retain(|row| !deleted.contains(&row.account) && !closed.contains(&row.account));
+    if rows.is_empty() {
+        return Ok(rows);
+    }
     let mut signers: Vec<KeyId> = rows.iter().map(|row| row.signer_key_id).collect();
     signers.sort_unstable();
     signers.dedup();
@@ -246,12 +252,11 @@ async fn servable(
     Ok(rows
         .into_iter()
         .filter(|row| {
-            !deleted.contains(&row.account)
-                && may_serve(
-                    standing_of(&row.signer_key_id),
-                    &row.account,
-                    row.received_at,
-                )
+            may_serve(
+                standing_of(&row.signer_key_id),
+                &row.account,
+                row.received_at,
+            )
         })
         .collect())
 }
@@ -263,6 +268,7 @@ pub(crate) struct Readers<'a> {
     pub(crate) hub: &'a dyn HubDirectory,
     pub(crate) posts: &'a dyn PublishedPosts,
     pub(crate) standing: &'a dyn AccountStanding,
+    pub(crate) reader: &'a Reader,
 }
 
 /// Which comments of a post a page lists.
@@ -278,12 +284,15 @@ pub(crate) enum Listed {
 /// first, after the position `after`, or `None` if the hub serves no such
 /// post: it never published it, deleted it, or deleted its account. For
 /// [`Listed::HiddenFor`] also `None` when the post is another account's,
-/// and `account_deleted` when the caller is deleted.
+/// and `account_deleted` when the caller is deleted. Fails with
+/// `sign_in_required` when the post's author keeps it from the reader.
 ///
 /// A page reads on past comments it may not serve until it holds `limit`
 /// comments and the one after them, or the comments end. So an answer
 /// with a withheld comment equals the answer with that comment deleted,
-/// and a cursor never names a comment the hub did not serve.
+/// and a cursor never names a comment the hub did not serve. For a reader
+/// without a pass the comments end after [`MAX_STRANGER_ROWS`], so writers
+/// who keep theirs cannot make one request read them all.
 pub(crate) async fn page(
     pool: &PgPool,
     with: &Readers<'_>,
@@ -297,6 +306,7 @@ pub(crate) async fn page(
         hub,
         posts,
         standing,
+        reader,
     } = *with;
     let mut tx = begin_read(pool).await?;
     // The state is a literal in each query, so the planner can use the
@@ -330,10 +340,14 @@ pub(crate) async fn page(
     {
         return Ok(None);
     }
+    if !reader.may_read(&mut tx, author).await? {
+        return Err(Failure::SignInRequired);
+    }
     let closed = matches!(listed, Listed::Published) && is_closed(&mut tx, post_id).await?;
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut above = text::u64_to_db(after)?;
     let mut batch = i64::from(limit).saturating_add(1);
+    let mut read = 0_i64;
     let mut kept: Vec<Shown> = Vec::with_capacity(take.saturating_add(1));
     loop {
         let rows: Vec<ShownRow> = sqlx::query_as(query)
@@ -342,12 +356,14 @@ pub(crate) async fn page(
             .bind(batch)
             .fetch_all(&mut *tx)
             .await?;
-        let ended = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
+        read = read.saturating_add(batch);
+        let ended = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch
+            || (read >= MAX_STRANGER_ROWS && !reader.is_signed_in());
         let rows: Vec<Shown> = rows.into_iter().map(shown).collect::<Result<_, _>>()?;
         if let Some(last) = rows.last() {
             above = text::u64_to_db(last.position)?;
         }
-        kept.extend(servable(&mut tx, directory, hub, standing, rows).await?);
+        kept.extend(servable(&mut tx, directory, hub, standing, reader, rows).await?);
         if kept.len() > take || ended {
             break;
         }

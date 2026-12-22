@@ -294,6 +294,7 @@ impl Site {
         let state = AppState::new(pool.clone())
             .with_request_verifier(TestVerifier)
             .with_account_standing(TestStanding)
+            .with_reading_access(ws_core::ReadableByAll)
             .with_account_exports(registry.account_exports());
         let (router, _) = registry.router().split_for_parts();
         Self {

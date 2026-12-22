@@ -12,8 +12,10 @@ Every answer carries `Cache-Control: no-store`, so no cache serves a story past 
 |---|---|---|---|
 | `PUT /stories/{story_id}` | yes | Publishes a story of the caller | 201 published, 200 published before, 400, 401, 403, 409, 413, 422, 503 |
 | `DELETE /stories/{story_id}` | yes | Deletes a story of the caller | 204, 400, 401, 404, 410, 413 |
-| `GET /stories/by-account/{account}` | no | The account's live stories, newest first | 200, 400, 500, 503 |
+| `GET /stories/by-account/{account}` | no | The account's live stories, newest first | 200, 400, 401, 500, 503 |
 | `GET /stories/following` | yes | The accounts the caller follows that have a live story, by their newest story | 200, 400, 401, 410, 413, 500, 503 |
+
+The read by account takes a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one it then answers 401 `sign_in_required`, whether the account has a live story or not.
 
 Rate limit classes of `ws-api`: `PUT` and `DELETE /stories/{story_id}` are `post_write`, the class of publishing and deleting posts: a story costs the hub what a post costs, a signature check and a signature with the hub media key, so one budget per account covers both. The read by account is `post_read`, a public read limited per client only, as a creator's posts are. `GET /stories/following` is `feed`, limited per client and per account: the app reads it as it reads the following feed, from the same follow set, and its refusals are the feed's for the same causes. See "Rate limits" in the [root README](../../../README.md#rate-limits).
 

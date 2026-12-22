@@ -934,6 +934,7 @@ impl Site {
             .with_request_verifier(TestVerifier)
             .with_key_directory(TestDirectory)
             .with_account_standing(TestStanding)
+            .with_reading_access(ws_core::ReadableByAll)
             .with_published_posts(TestPosts)
             .with_hub_directory(hub.clone())
             .with_account_exports(registry.account_exports())
