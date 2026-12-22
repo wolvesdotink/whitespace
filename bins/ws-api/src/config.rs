@@ -12,7 +12,7 @@
 //! | `WS_HUB_FRANKING_KEY` | required | The secret key that tags encrypted messages, 64 lowercase hex digits. See [`Config::franking_keys`] |
 //! | `WS_HUB_RETIRED_FRANKING_KEYS` | unset | The franking keys before it, separated by commas. Secret. See [`Config::franking_keys`] |
 //! | `WS_DIRECTORY_PROVIDERS_FILE` | unset: no provider | The storage providers the directory answers for. See [`Config::providers`] |
-//! | `WS_API_LEGAL_TEXTS_DIR` | unset: no texts | The folder with the operator's legal texts. See [`crate::legal`] |
+//! | `WS_API_LEGAL_TEXTS_DIR` | required | The folder with the operator's legal texts, or `none`. See [`Config::legal_texts`] |
 //! | `WS_API_AUDIENCE` | the key id of the hub root key | If set, it must equal the key id of the hub root key, 64 lowercase hex digits |
 //! | `WS_API_ADDR` | `127.0.0.1:8080` | Socket address to listen on |
 //! | `WS_API_BODY_LIMIT_BYTES` | 2097152 (2 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
@@ -24,6 +24,7 @@
 //! | `WS_STAFF_FIRST_OWNER_KEY` | unset | The staff key of the first owner. See [`Config::first_owner`] |
 //! | `WS_WEB_PUSH_KEY`, `WS_WEB_PUSH_CONTACT` | unset: no web push | The key and the contact the push services of browsers know the hub by. See [`Config::push`] |
 //! | `WS_APPLE_PUSH_KEY`, `WS_APPLE_PUSH_KEY_ID`, `WS_APPLE_PUSH_TEAM_ID`, `WS_APPLE_PUSH_TOPIC`, `WS_APPLE_PUSH_ENVIRONMENT` | unset: no push to iPhones | The key Apple gives the operator, and what it is for. See [`Config::push`] |
+//! | `WS_GOOGLE_PUSH_SERVICE_ACCOUNT` | unset: no push to Android phones | The key file of a Google service account. See [`Config::push`] |
 
 //!
 //! Hosted storage, see [`HostedConfig`]. With none of the twelve settings
@@ -53,7 +54,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::legal::LegalTexts;
+use crate::legal::{LEGAL_TEXTS_DIR, LegalTexts};
 use crate::{FrankingKeys, HubMediaKey};
 use ws_app::config::{CommonConfig, ConfigError, PushSenders, Vars};
 use ws_core::LimitClass;
@@ -511,7 +512,8 @@ pub struct Config {
     /// Unset: the directory answers for no provider.
     pub providers: Vec<ProviderSetting>,
     /// `WS_API_LEGAL_TEXTS_DIR`: the operator's legal texts, see
-    /// [`crate::legal`]. Unset: this hub publishes none.
+    /// [`crate::legal`]. `none`: this hub publishes none. An operator writes
+    /// that word, so nobody opens a hub to people by forgetting the texts.
     pub legal_texts: Option<LegalTexts>,
     /// `WS_API_ADDR`: the address to listen on. Port 0 picks a free port.
     pub addr: SocketAddr,
@@ -527,8 +529,8 @@ pub struct Config {
     /// [`ws_staff::parse_staff_key`] reads it. The hub enrols it at start
     /// while it has no staff member, see [`ws_staff::enrol_first_owner`].
     pub first_owner: Option<VerifyingKey>,
-    /// The `WS_WEB_PUSH` and `WS_APPLE_PUSH` settings: the senders of
-    /// pushes, which here only check where a device registers.
+    /// The `WS_WEB_PUSH`, `WS_APPLE_PUSH` and `WS_GOOGLE_PUSH` settings: the
+    /// senders of pushes, which here only check where a device registers.
     pub push: PushSenders,
 }
 
@@ -650,7 +652,7 @@ impl Config {
             media_key,
             grant_key: grant_key.map(|key| key.verifying_key().clone()),
             providers: providers(vars)?,
-            legal_texts: LegalTexts::from_vars(vars)?,
+            legal_texts: legal_texts(vars)?,
             root_key,
             addr: vars.parse("WS_API_ADDR", Self::DEFAULT_ADDR, |value| {
                 value
@@ -994,6 +996,13 @@ fn audience(vars: &Vars<'_>, root_key: &VerifyingKey) -> Result<Audience, Config
 
 const ROOT_KEY_FILE: &str = "WS_HUB_ROOT_KEY_FILE";
 
+fn legal_texts(vars: &Vars<'_>) -> Result<Option<LegalTexts>, ConfigError> {
+    let what = "the folder with the operator's legal texts (docs/legal-texts.md), or `none` for a \
+                hub that is not open to people";
+    required(vars, LEGAL_TEXTS_DIR, what)?;
+    LegalTexts::from_vars(vars)
+}
+
 fn required(vars: &Vars<'_>, var: &'static str, what: &str) -> Result<String, ConfigError> {
     vars.get(var).ok_or_else(|| ConfigError {
         var,
@@ -1255,6 +1264,7 @@ mod tests {
             (MEDIA_KEY_SEED, SEED),
             (DIRECTORY_KEY_SEED, DIRECTORY_SEED),
             (FRANKING_KEY, FRANKING),
+            (LEGAL_TEXTS_DIR, "none"),
         ]);
         map.extend(pairs.iter().copied());
         Config::from_vars(&Vars::new(|name| map.get(name).map(|v| (*v).to_owned())))
@@ -1313,7 +1323,7 @@ mod tests {
     }
 
     #[test]
-    fn requires_the_root_key_and_certificates() {
+    fn requires_the_root_key_certificates_and_a_word_on_the_legal_texts() {
         let files = Files::new();
         let message = |pairs: &[(&str, &str)]| {
             let mut all = vec![("DATABASE_URL", URL)];
@@ -1326,6 +1336,12 @@ mod tests {
                 "WS_HUB_ROOT_KEY_FILE: is not set. Set it to the path of the hub root public \
                  key, as `ws-rootkey generate` writes it"
             )
+        );
+        let unset = message(&[(LEGAL_TEXTS_DIR, "")]).unwrap_or_default();
+        assert!(
+            unset.starts_with("WS_API_LEGAL_TEXTS_DIR: is not set. Set it to")
+                && unset.contains("or `none`"),
+            "{unset}"
         );
         // A working key, or anything else, is not a root key.
         let working = files.0.join("working.public");
@@ -2271,6 +2287,7 @@ mod tests {
             (MEDIA_KEY_SEED, SEED),
             (DIRECTORY_KEY_SEED, DIRECTORY_SEED),
             (FRANKING_KEY, FRANKING),
+            (LEGAL_TEXTS_DIR, "none"),
         ]);
         map.extend(pairs.iter().copied());
         let asked = std::cell::RefCell::new(std::collections::BTreeSet::new());

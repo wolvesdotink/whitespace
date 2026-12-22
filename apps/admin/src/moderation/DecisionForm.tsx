@@ -16,6 +16,7 @@ import {
   FIELD_ERRORS,
   type Field,
   GROUNDS,
+  offeredFields,
   offersDelisting,
   outcomeHintOf,
   questionOf,
@@ -27,7 +28,7 @@ import {
   unseenOf,
 } from "./decision";
 import { Choice, SendControls, useSending } from "./form";
-import type { Decision, Kind, Shown } from "./words";
+import { type Decision, FIELD_LABELS, type Kind, plain, type Shown, saysOther } from "./words";
 
 export function DecisionForm({
   client,
@@ -223,9 +224,61 @@ function Suspension({
 }
 
 /**
- * What a removal of `content` takes beyond its explanation: the ground,
- * then the law and, where there is media to delist, whether it goes, or
- * the rule. The case's form and a complaint's reversal with a removal ask for
+ * The parts of the reported profile, each with its reported words, of which
+ * the moderator chooses what is at fault. A part the profile says otherwise
+ * by now can still be chosen, and says that this hides nothing.
+ */
+function ProfileParts({
+  content,
+  chosen,
+  onChoose,
+  error,
+  locked,
+  name,
+}: {
+  content: Shown;
+  chosen: Draft["fields"];
+  onChoose: (fields: Draft["fields"]) => void;
+  error: string | undefined;
+  locked: boolean;
+  name: (text: string) => string;
+}) {
+  const t = useText();
+  const theme = useTheme();
+  const words =
+    content.kind === "profile" && content.shown?.kind === "profile" ? content.shown : null;
+  return (
+    <View role="group" aria-label={name(t("decide.fields"))} style={{ gap: theme.space.sm }}>
+      <Text variant="label">{t("decide.fields")}</Text>
+      {offeredFields(content).map((field) => (
+        <View key={field} style={{ gap: theme.space.xs }}>
+          <Checkbox
+            label={t(FIELD_LABELS[field])}
+            checked={chosen.includes(field)}
+            onChange={(on) => onChoose(on ? [...chosen, field] : chosen.filter((f) => f !== field))}
+            disabled={locked}
+          />
+          {words !== null && <Text variant="caption">{plain(words.reported[field] ?? "")}</Text>}
+          {words !== null && saysOther(words, field) && (
+            <Text variant="caption" tone="muted">
+              {t("decide.field_changed")}
+            </Text>
+          )}
+        </View>
+      ))}
+      {error !== undefined && (
+        <Text variant="caption" role="alert">
+          {error}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+/**
+ * What a removal of `content` takes beyond its explanation: for a profile
+ * the parts at fault, the ground, then the law and, where there is media to
+ * delist, whether it goes, or the rule. The case's form and a complaint's reversal with a removal ask for
  * it alike; each holds `draft` and its errors. `name` gives each choice
  * the name screen readers hear.
  */
@@ -252,6 +305,16 @@ export function RemovalFields({
   const lawError = errorOf("law");
   return (
     <>
+      {kind === "profile" && (
+        <ProfileParts
+          content={content}
+          chosen={draft.fields}
+          onChoose={(fields) => change({ fields }, "fields")}
+          error={errorOf("fields")}
+          locked={locked}
+          name={name}
+        />
+      )}
       <Choice
         label={t("decide.ground")}
         options={GROUNDS.map((value) => ({ value, label: t(`decide.ground_${value}`) }))}

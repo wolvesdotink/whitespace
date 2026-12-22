@@ -20,6 +20,7 @@
       "!**/tests/vectors",
       "!**/*.gen.ts",
       "!api/openapi.json",
+      "!crates/ws-reviewer-http/results",
       "!api/ops.openapi.json"
     ]
   },

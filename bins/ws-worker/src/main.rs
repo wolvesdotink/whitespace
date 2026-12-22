@@ -2,9 +2,10 @@
 //! module, and runs the tasks of every module, such as the review of
 //! comments, until SIGTERM or Ctrl-C.
 //!
-//! It reads the shared settings from `ws_app::config::CommonConfig` and
-//! the comment reviewer's and the push senders' from
-//! `ws_app::config::comment_reviewer` and `PushSenders`, and nothing else. At
+//! It reads the shared settings from `ws_app::config::CommonConfig`, the
+//! comment reviewer's and the push senders' from
+//! `ws_app::config::comment_reviewer` and `PushSenders`, and how long a
+//! reporter's contact data stays from `contact_retention`, and nothing else. At
 //! startup it migrates the database, like the API server (see the `ws_app`
 //! docs for why both do), then runs the ws-core dispatcher.
 //!
@@ -41,7 +42,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use tracing::{error, info, warn};
-use ws_app::config::{CommonConfig, PushSenders, Vars};
+use ws_app::config::{CommonConfig, ContactRetention, PushSenders, Vars};
 use ws_core::{Dispatcher, DispatcherConfig, Task, TaskExit};
 use ws_reviewer_http::HttpReviewer;
 
@@ -62,9 +63,10 @@ fn main() -> ExitCode {
     let vars = Vars::from_process();
     let read = CommonConfig::from_vars(&vars).and_then(|config| {
         let reviewer = ws_app::config::comment_reviewer(&vars)?;
-        Ok((config, reviewer, PushSenders::from_vars(&vars)?))
+        let contacts = ws_app::config::contact_retention(&vars)?;
+        Ok((config, reviewer, PushSenders::from_vars(&vars)?, contacts))
     });
-    let (config, reviewer, push) = match read {
+    let (config, reviewer, push, contacts) = match read {
         Ok(read) => read,
         Err(err) => {
             eprintln!("ws-worker: invalid configuration: {err}");
@@ -82,7 +84,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run(config, reviewer, push)) {
+    match runtime.block_on(run(config, reviewer, push, contacts)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "ws-worker failed");
@@ -95,6 +97,7 @@ async fn run(
     config: CommonConfig,
     reviewer: Option<HttpReviewer>,
     push: PushSenders,
+    contacts: ContactRetention,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let shutdown = ws_app::listen_for_shutdown()?;
     let registry = ws_app::registry()?;
@@ -122,7 +125,7 @@ async fn run(
         let grace = dispatcher_config
             .handler_timeout
             .saturating_add(SHUTDOWN_MARGIN);
-        let mut state = ws_app::handler_state(pool.clone());
+        let mut state = ws_app::handler_state(pool.clone()).with_extension(contacts);
         if let Some(reviewer) = reviewer {
             state = state.with_comment_reviewer(reviewer);
         }

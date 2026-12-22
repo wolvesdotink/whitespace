@@ -1,0 +1,170 @@
+// What only the phone builds have: keys that come out sealed, and the store
+// over the native library. jest.native.config.cjs runs it.
+
+import { deviceStore } from "../src/deviceStore.ts";
+import { CryptoError, loadCrypto } from "../src/index.ts";
+import { getRandomValues } from "../src/nativeModule.ts";
+import { hexOf, loadFixture } from "./helpers.ts";
+import { unlock } from "./nodePlayer.ts";
+
+const f = loadFixture();
+
+function codeOf(run: () => unknown): string | undefined {
+  try {
+    run();
+  } catch (error) {
+    return error instanceof CryptoError ? error.code : "no CryptoError";
+  }
+  return undefined;
+}
+
+test("a key comes out sealed, and opens only as what it was sealed as", async () => {
+  const crypto = await loadCrypto();
+  const root = crypto.generateRootKey();
+  const session = crypto.generateSession(f.account, f.hubRootKey);
+  const sealedRoot = root.exportForDeviceStorage();
+  const sealedSession = session.exportForDeviceStorage();
+  // The plain form starts with a fixed header; two sealed ones share nothing.
+  expect(hexOf(sealedRoot.subarray(0, 24))).not.toBe(
+    hexOf(root.exportForDeviceStorage().subarray(0, 24)),
+  );
+  expect(hexOf(crypto.restoreRootKey(sealedRoot).keyId)).toBe(hexOf(root.keyId));
+  const restored = crypto.restoreSession(sealedSession, f.hubRootKey);
+  expect(hexOf(restored.deviceKeyId)).toBe(hexOf(session.deviceKeyId));
+
+  expect(codeOf(() => crypto.restoreRootKey(sealedSession))).toBe("state_corrupt");
+  sealedSession[30] = (sealedSession[30] ?? 0) ^ 1;
+  expect(codeOf(() => crypto.restoreSession(sealedSession, f.hubRootKey))).toBe("state_corrupt");
+});
+
+test("an export request opens one answer, and says why it did not", async () => {
+  const request = (await loadCrypto()).createExportRequest(f.account, f.hubRootKey);
+  expect(request.body().recipient_key.length).toBeGreaterThan(2000);
+  const open = () => codeOf(() => request.open("no header", new Uint8Array(9), f.now));
+  expect(open()).toBe("malformed");
+  // The first answer took the key with it.
+  expect(open()).toBe("invalid_input");
+});
+
+test("the advertising label reaches a signed story, of text and of a photo", async () => {
+  const crypto = await loadCrypto();
+  const session = crypto.generateSession(f.account, f.hubRootKey);
+  const image = {
+    contentId: crypto.contentId(f.account),
+    size: 16,
+    mediaType: "image/png",
+    width: 9,
+    height: 16,
+    aspectRatio: 4 as const,
+  };
+  const manifest = session.signStoryManifest(image, new Uint8Array(32), f.now).envelope;
+  const labels = [false, true].flatMap((paidPartnership) => {
+    const options = { paidPartnership, createdAt: f.now };
+    const stories = [
+      session.signStory("Hi.", options),
+      session.signImageStory(image, manifest, options),
+    ];
+    // After the envelope's header, the version, the account, the created at
+    // and the length of no language.
+    return stories.map(({ envelope }) => envelope[42 + 1 + 16 + 8 + 1]);
+  });
+  expect(labels).toEqual([0, 0, 1, 1]);
+});
+
+test("the device store keeps a value for the next start and replaces only the one expected", async () => {
+  const vault = { unlock: () => {}, forgetRootKey: () => {} };
+  const { secrets, values } = deviceStore(vault);
+  const [a, b] = [new Uint8Array([1, 2]), new Uint8Array([3])];
+  expect(await secrets.get("account")).toBeNull();
+  expect(await secrets.replace("account", a, b)).toBe(false);
+  expect(await secrets.replace("account", null, a)).toBe(true);
+  expect(await secrets.replace("account", null, b)).toBe(false);
+  expect(await secrets.replace("account", b, a)).toBe(false);
+  expect(await secrets.replace("account", a, b)).toBe(true);
+  values.setItem("whitespace.name", "Zoë");
+
+  const next = deviceStore(vault);
+  expect(await next.secrets.get("account")).toEqual(b);
+  expect(next.values.getItem("whitespace.name")).toBe("Zoë");
+  await next.secrets.delete("account");
+  next.values.removeItem("whitespace.name");
+  expect(await secrets.get("account")).toBeNull();
+  expect(values.getItem("whitespace.name")).toBeNull();
+});
+
+test("the vault forgets a root key once, and not one a newer record holds", async () => {
+  let calls = 0;
+  let fails = false;
+  const forget = () => {
+    calls++;
+    if (fails) throw new Error("the Keystore failed");
+    unlock(true);
+  };
+  const { secrets } = deviceStore({ unlock, forgetRootKey: forget });
+  await secrets.forgetRootKey?.(null);
+  calls = 0;
+  const [held, bare] = [new Uint8Array([1]), new Uint8Array([2])];
+  await secrets.set("account", held);
+  expect(await secrets.forgetRootKey?.(null)).toBe(false);
+  expect(calls).toBe(0);
+  await secrets.replace("account", held, bare);
+  fails = true;
+  await expect(secrets.forgetRootKey?.(bare)).rejects.toThrow("the Keystore failed");
+  fails = false;
+  await secrets.forgetRootKey?.(bare);
+  await secrets.forgetRootKey?.(bare);
+  expect(calls).toBe(2);
+  await secrets.delete("account");
+});
+
+test("a root key made after a failed forget opens at the next start", async () => {
+  const crypto = await loadCrypto();
+  const root = crypto.generateRootKey();
+  let deleted = false;
+  const vault = {
+    unlock: () => {
+      unlock(deleted);
+      deleted = false;
+    },
+    forgetRootKey: () => {
+      deleted = true;
+      throw new Error("the phone is locked");
+    },
+  };
+  const { secrets } = deviceStore(vault);
+  await secrets.set("account", new Uint8Array([1]));
+  await secrets.delete("account");
+  await expect(secrets.forgetRootKey?.(null)).rejects.toThrow("the phone is locked");
+  expect(codeOf(() => root.exportForDeviceStorage())).toBe("unexpected");
+
+  expect(await secrets.get("account")).toBeNull();
+  const sealed = root.exportForDeviceStorage();
+  vault.unlock();
+  expect(hexOf(crypto.restoreRootKey(sealed).keyId)).toBe(hexOf(root.keyId));
+});
+
+test("a store that could not unlock rejects, and tries again on the next call", async () => {
+  let locked = true;
+  let unlocks = 0;
+  const { secrets } = deviceStore({
+    unlock: () => {
+      unlocks++;
+      if (locked) throw new Error("the phone is locked");
+    },
+    forgetRootKey: () => {},
+  });
+  await expect(secrets.get("account")).rejects.toThrow("the phone is locked");
+  locked = false;
+  expect(await secrets.get("account")).toBeNull();
+  expect(await secrets.get("account")).toBeNull();
+  expect(unlocks).toBe(2);
+});
+
+test("random values fill the view they are given and nothing beside it", () => {
+  const all = new Uint8Array(80);
+  getRandomValues(all.subarray(4, 76));
+  expect([...all.subarray(0, 4), ...all.subarray(76)]).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+  // Two pieces and the rest of a third, each its own draw.
+  const pieces = [4, 36, 68].map((at) => hexOf(all.subarray(at, at + 8)));
+  expect(new Set([...pieces, "0".repeat(16)]).size).toBe(4);
+});

@@ -444,6 +444,7 @@ describe("profiles", () => {
     bio: null,
     created_at: SIGNED_AT,
     updated_at: SIGNED_AT,
+    removed_fields: [],
     held_handles: [],
     next_handle_change_at: null,
   });
@@ -503,6 +504,7 @@ describe("searchProfiles", () => {
       bio: null,
       created_at: SIGNED_AT,
       updated_at: SIGNED_AT,
+      removed_fields: [],
       held_handles: [],
       next_handle_change_at: null,
     });
@@ -564,6 +566,17 @@ it("reads the reports and the statements of a hub from before reports of stories
   for (const read of [readReportsPage, readStatementsPage]) {
     expect(await read(api, null)).toEqual({ ok: true, value: { items: [], nextCursor: null } });
   }
+});
+
+it("sends a report of a profile by its account alone, and none for an id that is not one", async () => {
+  const { hub, api } = await signedIn();
+  const report = { category: "fraud", ground: "guideline", explanation: "Not them." } as const;
+  expect(await api.reportPost({ ...report, account: B })).toMatchObject({ ok: true });
+  expect(await api.reportPost({ ...report, account: "x" })).toEqual({
+    ok: false,
+    problem: { kind: "profile_gone" },
+  });
+  expect(hub.requests.filter(({ path }) => path === "/moderation/reports")).toHaveLength(1);
 });
 
 describe("a malformed answer", () => {

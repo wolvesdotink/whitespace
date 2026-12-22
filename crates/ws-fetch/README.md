@@ -4,7 +4,7 @@ HTTPS for a hub and its storage nodes: the guarded fetcher for an address a stra
 
 The hub fetches from an address a stranger chose; this crate makes one request under the rules of [decision 0005](../../docs/decisions/0005-connect-a-node.md), "Fetcher rules for the hub", and gives the caller the status, the media type and a body no longer than the caller allowed, or a refusal. The organisations module checks an organisation's website with it. The media module checks nodes with it, and will fetch objects from a connected node and deliver leases with it. `ws-web-push` sends wake-ups with it.
 
-`Http2Client` is no part of the guarded fetcher: `ws-phone-push` calls Apple's push service with it, whose host its code names.
+`Http2Client` and `HubClient` are no part of the guarded fetcher: `ws-phone-push` calls Apple's push service with the first and Google's with the second, whose hosts its code names.
 
 ## Use
 
@@ -14,7 +14,7 @@ The hub fetches from an address a stranger chose; this crate makes one request u
 
 `Trial` signs the grant and the lease of that check. `ws-conformance` uses it too, with an HTTP client of its own.
 
-`HubClient` is for the other direction. A node's operator names the hub, so none of the address rules below apply: it takes `https` with any host and port, and plain `http` only to a loopback address. It sends `GET` alone and shares the fetcher's TLS, answer and time rules (3, 5 and 6). Its base must never come from a request.
+`HubClient` is for the other direction. A node's operator names the hub, so none of the address rules below apply: it takes `https` with any host and port, and plain `http` only to a loopback address. `post` serves a host that the hub's own code names, such as Google's. Each request has a connection of its own, and it shares the fetcher's TLS, answer and time rules (3, 5 and 6). Its base must never come from a request.
 
 `Http2Client` sends `POST` requests over HTTP/2 to one service. It takes a base as `HubClient` does, opens one connection at the first request, keeps it and opens another after a failure. The answer and time rules (5 and 6) hold for it, but it offers TLS 1.2 beside 1.3. Its base must never come from a request either.
 

@@ -74,6 +74,16 @@ it.each([
   expect(namedBy(address)).toEqual(named);
 });
 
+it("says how long the hub keeps a name and an email address where it asks for them", async () => {
+  hub({ status: 200, body: { account: "5".repeat(32) } });
+  await open();
+  await name(`${AT}/u/ada`);
+  await press(en["report.category.hate"]);
+  await press(en["report.ground.illegal"]);
+  expect(await screen.findByLabelText(en["report.email"])).toBeOnTheScreen();
+  expect(screen.getByText(en["report.identityHowLong"])).toBeOnTheScreen();
+});
+
 it("gives the code only from the hub's answer, and repeats a lost report as the same one", async () => {
   const sent = hub(
     { status: 200, body: { account: "5".repeat(32) } },
@@ -117,7 +127,7 @@ it("shows what became of the report of a code, however it is typed, and says whe
   const field = screen.getByLabelText(en["openReport.code"]);
   await fireEvent.changeText(field, " 0123 4567-89AB CDEF 0123456789abcdef");
   await press(en["openReport.codeSend"]);
-  expect(await screen.findByText(/^Whitespace removed the profile on/)).toBeOnTheScreen();
+  expect(await screen.findByText(/decided to remove something from the profile/)).toBeOnTheScreen();
   expect(screen.getByText(en["statements.complaintByContact"])).toBeOnTheScreen();
   expect(screen.getByRole("link", { name: en["legal.contact"] })).toBeOnTheScreen();
   expect(screen.queryByText(/^Reported profile/)).toBeNull();
@@ -125,5 +135,5 @@ it("shows what became of the report of a code, however it is typed, and says whe
   await fireEvent.changeText(field, "f".repeat(32));
   await press(en["openReport.codeSend"]);
   expect(await screen.findByText(en["openReport.codeNothing"])).toBeOnTheScreen();
-  expect(screen.queryByText(/^Whitespace removed the profile on/)).toBeNull();
+  expect(screen.queryByText(/decided to remove something from the profile/)).toBeNull();
 });

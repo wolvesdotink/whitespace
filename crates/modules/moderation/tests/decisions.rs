@@ -273,6 +273,13 @@ async fn a_decision_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPoo
             Some("/delist_media"),
         ),
         (
+            "a field of a post",
+            with(json!({"fields": ["bio"]})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/fields"),
+        ),
+        (
             "unknown case",
             removal(),
             StatusCode::NOT_FOUND,

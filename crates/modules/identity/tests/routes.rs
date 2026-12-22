@@ -4,11 +4,11 @@
 mod common;
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::{Request, StatusCode, Uri};
 use common::*;
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
-use ws_crypto::VerifyingKey;
+use ws_crypto::{SigningKey, VerifyingKey};
 use ws_protocol::identity::{DeviceCertificate, SignedDeviceCertificate, SignedDeviceRevocation};
 use ws_protocol::{AccountId, KeyId, StructureType, UnixTime};
 
@@ -35,7 +35,7 @@ fn other_version(envelope: &[u8]) -> Vec<u8> {
 }
 
 /// A device certificate payload with a critical extension of unknown type.
-fn payload_with_critical_extension(account: AccountId, device: &ws_crypto::SigningKey) -> Vec<u8> {
+fn payload_with_critical_extension(account: AccountId, device: &SigningKey) -> Vec<u8> {
     let mut payload =
         DeviceCertificate::new(account, device.verifying_key(), UnixTime::from_secs(T0))
             .and_then(|c| c.to_payload_bytes())
@@ -89,6 +89,44 @@ async fn reserve_refuses_bad_root_keys(pool: PgPool) {
     hub.send(post_request("/identity/reservations", "{"))
         .await
         .assert_refused(BAD, "malformed");
+}
+
+// POST /identity/account-lookups
+
+#[sqlx::test(migrations = false)]
+async fn a_root_key_names_its_one_account_until_the_account_is_deleted(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let find = async |root: &SigningKey| {
+        let root_key = b64(root.verifying_key().as_bytes());
+        hub.post("/identity/account-lookups", json!({"root_key": root_key}))
+            .await
+    };
+    let stranger = root_key();
+    let nobody = find(&stranger).await;
+    nobody.assert_refused(NOT_FOUND, "unknown_account");
+    // A reservation takes no proof of the root key, so it names no account.
+    hub.reserve(&stranger).await;
+    assert_eq!(find(&stranger).await.body, nobody.body);
+
+    let account = hub.create_account().await;
+    let found = find(&account.root).await;
+    let found = found.assert_status(StatusCode::OK);
+    assert_eq!(found, &json!({"account": account.hex()}));
+
+    // The same root key gets no second account while it has this one.
+    let device = device_key();
+    let second = hub.reserve(&account.root).await;
+    let certified = certificate(&account.root, second, &device, T0);
+    hub.complete(second, &certified, &device)
+        .await
+        .assert_refused(CONFLICT, "account_exists");
+    assert_eq!(find(&account.root).await.body, *found);
+
+    hub.delete_account(&account)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    let deleted = find(&account.root).await;
+    assert_eq!((deleted.status, &deleted.body), (NOT_FOUND, &nobody.body));
 }
 
 // POST /identity/accounts
@@ -210,6 +248,94 @@ async fn a_creation_retry_matches_only_the_creation_certificate(pool: PgPool) {
     hub.complete(account.id, &original, &account.device)
         .await
         .assert_refused(CONFLICT, "revoked");
+}
+
+/// The SHA-256 of `terms v1`, from `sha256sum`.
+const VERSION_1: &str = "d24a52646caca68ff74fe2234eb81cea6588e7166fc195d54961ec7c0a6a6535";
+
+#[sqlx::test(migrations = false)]
+async fn a_hub_with_terms_records_which_ones_a_new_account_accepted(pool: PgPool) {
+    let first = Hub::start(pool.clone()).await;
+    let hub = first.publishing(&["terms v1", "Bedingungen v1"]);
+    let changed = hub.publishing(&["terms v2"]);
+    let (root, device) = (root_key(), device_key());
+    let body = |id: AccountId, terms: &Value| {
+        let envelope = certificate(&root, id, &device, T0);
+        let mut body = json!({"account": hex(id.as_bytes()), "certificate": b64(&envelope)});
+        if !terms.is_null() {
+            body["terms"] = terms.clone();
+        }
+        body
+    };
+    let creation =
+        |id: AccountId, body: &Value| hub.signed_post("/identity/accounts", body, &device, id);
+    let accepted = json!({"version": VERSION_1, "minimum_age": 16});
+
+    for (case, server, terms) in [
+        ("no acceptance", &hub, &Value::Null),
+        ("a text that changed since", &changed, &accepted),
+        ("a hub without terms", &first, &accepted),
+        (
+            "another age",
+            &hub,
+            &json!({"version": VERSION_1, "minimum_age": 15}),
+        ),
+    ] {
+        let id = hub.reserve(&root).await;
+        let reply = server.send(creation(id, &body(id, terms))).await;
+        assert_eq!(reply.status, CONFLICT, "{case}: {reply:?}");
+        assert_eq!(reply.body["code"], "terms_not_current", "{case}");
+    }
+
+    // The hub keeps the body and the signature, so nothing else may vary.
+    let id = hub.reserve(&root).await;
+    let original = body(id, &accepted);
+    let mut padded = original.clone();
+    padded["padding"] = json!("x".repeat(32 * 1024));
+    hub.send(creation(id, &padded))
+        .await
+        .assert_refused(BAD, "over_limit");
+    let mut asked = creation(id, &original);
+    *asked.uri_mut() = Uri::from_static("/identity/accounts?a=b");
+    hub.send(asked).await.assert_refused(BAD, "malformed");
+
+    let request = creation(id, &original);
+    let signature = request.headers()["whitespace-signature"].clone();
+    hub.send(request).await.assert_status(StatusCode::CREATED);
+    // The answer was lost and the terms changed: the retry finds the account.
+    hub.clock.advance(5);
+    changed
+        .send(creation(id, &original))
+        .await
+        .assert_status(StatusCode::OK);
+
+    let account = Account { id, root, device };
+    let lines = changed.export_lines(&account).await;
+    let records: Vec<&Value> = lines.iter().filter(|r| r["kind"] == "terms").collect();
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records[0]["data"],
+        json!({
+            "version": VERSION_1,
+            "text": "terms v1",
+            "minimum_age": 16,
+            "accepted_at": T0,
+            "request": {
+                "body": b64(original.to_string().as_bytes()),
+                "signature": signature.to_str().unwrap_or_default(),
+            },
+        })
+    );
+
+    changed
+        .delete_account(&account)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.terms_acceptances")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(left, 0);
 }
 
 fn certificate_for(

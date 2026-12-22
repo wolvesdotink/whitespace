@@ -31,8 +31,9 @@
 //! | [`decide`] an appeal's case | 5; for an upheld one 1, 2 the writer and the post's author, whether a block stands between them through [`ws_core::BlockCheck`], then what a pass of the review takes: the switch, 3, the position and the hub clock; for a rejected one 3; 9 |
 //! | [`complain`] | 2 the complainant; 7, by inserting it |
 //! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer or the profile's account and 3, for a comment, a story or a profile 5 the contested case, 4, 5 the removal's case, 6; 7; 9 |
-//! | [`read_case`], [`read_case_comment`], [`read_case_story`], [`read_case_profile`] | 9 |
+//! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_profile`] | 9 |
 //! | [`unlink`], one batch | 5, or 6, or 7 |
+//! | [`clear_contacts`], one batch | 6 |
 //!
 //! # The author of a case after an account deletion
 //!
@@ -80,12 +81,13 @@ use crate::error::{Code, Failure};
 use crate::{ContentKind, StartedBy};
 
 pub(crate) use accounts::{
-    BATCH, export_appeals, export_complaints, export_page, export_removed_profiles, unlink,
+    BATCH, clear_contacts, export_appeals, export_complaints, export_page, export_removed_profiles,
+    unlink,
 };
 pub(crate) use appeals::appeal;
 pub(crate) use cases::{
-    Position, needed_stories, queue, read_case, read_case_comment, read_case_profile,
-    read_case_story,
+    AFTER_URGENT, COMPLAINT_DAYS, Position, needed_stories, queue, read_case, read_case_comment,
+    read_case_post, read_case_profile, read_case_story,
 };
 pub(crate) use complaints::{
     ComplaintDecided, ComplaintRuling, Contested, complain, decide_complaint, open_complaints,

@@ -130,7 +130,7 @@ it("exports an account with its profile, posts and follows into one file the app
   expect(files).toHaveLength(1);
   const [file] = files;
   if (file === undefined) throw new Error("no file");
-  expect(file.name).toBe(outcome.value.name);
+  expect(file.name).toBe(outcome.value?.name);
   expect(file.name).toMatch(
     new RegExp(`^whitespace-export-${state.account}-\\d{4}-\\d{2}-\\d{2}\\.jsonl$`),
   );
@@ -146,7 +146,7 @@ it("exports an account with its profile, posts and follows into one file the app
     version: 1,
     account: state.account,
   });
-  expect(lines.at(-1)).toEqual({ type: "end", records: outcome.value.records });
+  expect(lines.at(-1)).toEqual({ type: "end", records: outcome.value?.records });
   expect(lines).toContainEqual(
     expect.objectContaining({
       section: "profiles",

@@ -1,0 +1,212 @@
+#!/bin/bash
+# Makes this Ubuntu 26.04 server a part of the platform, and installs or
+# updates the release it lies in. Run as root from the unpacked release,
+# after the server's folder of `keys.sh pack` lies at /etc/whitespace:
+#
+#   setup.sh database            Postgres on the volume, its backups
+#   setup.sh hub worker          ws-api behind Caddy, and ws-worker beside it
+#   setup.sh worker              ws-worker on a server of its own
+#
+# Running it again converges: that is how a setting, a renewed certificate or
+# a new release takes effect. RESTORE=1 with `database` or `hub` fills a new,
+# empty server from the backups before anything starts.
+set -euo pipefail
+here=$(realpath "$(dirname "$0")")
+release=$(dirname "$here")
+# shellcheck source=site.example.env
+. /etc/whitespace/site.env
+export DEBIAN_FRONTEND=noninteractive
+[ $# -gt 0 ] || { sed -n '2,15p' "$0" >&2; exit 2; }
+has() { [[ " $roles " == *" $1 "* ]]; }
+roles=$*
+
+(cd "$release" && sha256sum --quiet --check SHA256SUMS)
+chown -R root:root /etc/whitespace
+find /etc/whitespace -type f -exec chmod 600 {} +
+# The path to the public files is open; the secrets are root's, and systemd
+# hands each service its own.
+chmod 711 /etc/whitespace
+[ ! -d /etc/whitespace/certificates ] || chmod -R a+rX /etc/whitespace/{certificates,providers.json,legal-texts}
+
+# --- Packages: Ubuntu's, and two projects' own repositories -----------------
+packages=(nftables unattended-upgrades curl jq openssl ca-certificates)
+# Each repository and package once: a renewed certificate or the way back must
+# not wait for somebody's server.
+if has database; then
+  if [ ! -f /etc/apt/sources.list.d/pgdg.sources ]; then
+    apt-get update -q
+    apt-get install -qy postgresql-common
+    mkdir -p /etc/postgresql-common/createcluster.d
+    echo "create_main_cluster = false" >/etc/postgresql-common/createcluster.d/whitespace.conf
+    /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+  fi
+  packages+=(postgresql-19 pgbackrest)
+fi
+if has hub; then
+  if [ ! -f /etc/apt/keyrings/caddy.gpg ]; then
+    apt-get update -q
+    apt-get install -qy curl gpg
+    curl --proto '=https' -sSfL https://dl.cloudsmith.io/public/caddy/stable/gpg.key -o /tmp/caddy.asc
+    echo "783dfee04b19e851a928cd87b34710213ebbe7628f98d9f34595ab83be578c00  /tmp/caddy.asc" | sha256sum --check --quiet
+    gpg --dearmor --yes -o /etc/apt/keyrings/caddy.gpg /tmp/caddy.asc
+    rm /tmp/caddy.asc
+  fi
+  echo "deb [signed-by=/etc/apt/keyrings/caddy.gpg] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main" \
+    >/etc/apt/sources.list.d/caddy.list
+  packages+=(caddy restic openssh-client)
+fi
+# What is there stays as it is: unattended-upgrades updates it.
+installed=$(dpkg-query -W -f '${db:Status-Abbrev}\n' "${packages[@]}" 2>/dev/null | grep -c '^ii' || true)
+if [ "$installed" != ${#packages[@]} ]; then
+  apt-get update -q
+  apt-get install -qy --no-upgrade "${packages[@]}"
+  # A newer C library has systemd start itself anew just after apt has ended,
+  # and until that is done systemd answers nobody.
+  sleep 2
+  timeout 60 sh -c 'until systemctl daemon-reload 2>/dev/null; do sleep 1; done'
+fi
+cat >/etc/apt/apt.conf.d/52whitespace <<'EOF'
+Unattended-Upgrade::Origins-Pattern { "site=apt.postgresql.org"; "site=dl.cloudsmith.io"; };
+EOF
+
+# --- Firewall ---------------------------------------------------------------
+# The provider's firewall does not see the private network; this one does.
+# SSH: the provider's firewall says from where.
+open="tcp dport 22 accept"
+! has hub || open+=$'\n    tcp dport 443 accept'
+! has database || open+=$'\n    ip saddr { '"$APP_IPS"$' } ip daddr '"$DATABASE_IP"$' tcp dport 5432 accept'
+cat >/etc/nftables.conf <<EOF
+table inet host
+delete table inet host
+table inet host {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ct state established,related accept
+    iif lo accept
+    meta l4proto { icmp, ipv6-icmp } accept
+    $open
+  }
+}
+EOF
+systemctl enable -q nftables
+systemctl reload-or-restart nftables
+
+install -D -m 755 "$here/check.sh" /opt/whitespace/check.sh
+install -m 644 "$here"/files/whitespace-check.* /etc/systemd/system/
+
+# --- Database ---------------------------------------------------------------
+if has database; then
+  [ -z "$DATABASE_VOLUME" ] || "$here/volume.sh" "$DATABASE_VOLUME"
+  install -d -m 750 -o root -g postgres /etc/pgbackrest
+  install -m 640 -o root -g postgres /etc/whitespace/{pgbackrest.conf,backup.known_hosts,backup.key.pub} /etc/pgbackrest/
+  install -m 400 -o postgres /etc/whitespace/backup.key /etc/pgbackrest/
+  ln -sfn /etc/pgbackrest/pgbackrest.conf /etc/pgbackrest.conf
+  # A rebuilt server with its old volume: pg_createcluster may refuse what
+  # lies there, and the restore replaces it anyway.
+  if [ -n "${RESTORE:-}" ] && [ ! -d /etc/postgresql/19/main ] && [ -e /srv/whitespace/postgres ]; then
+    mv /srv/whitespace/postgres "/srv/whitespace/postgres.replaced-$(date +%s)"
+  fi
+  [ -e /srv/whitespace/postgres ] || new=1
+  [ -d /etc/postgresql/19/main ] || pg_createcluster 19 main --locale C.UTF-8 -d /srv/whitespace/postgres
+  cat >/etc/postgresql/19/main/conf.d/whitespace.conf <<EOF
+listen_addresses = '$DATABASE_IP'
+archive_mode = on
+archive_command = 'pgbackrest --stanza=whitespace archive-push %p'
+# At most this many seconds of work are missing from the backups.
+archive_timeout = 60
+EOF
+  {
+    echo "local all postgres peer"
+    for ip in ${APP_IPS//,/ }; do echo "host whitespace whitespace $ip/32 scram-sha-256"; done
+  } >/etc/postgresql/19/main/pg_hba.conf
+  mkdir -p /etc/systemd/system/postgresql@.service.d
+  # The private address exists only once the network is up.
+  printf '[Unit]\nAfter=network-online.target\nWants=network-online.target\nRequiresMountsFor=/srv/whitespace\n' \
+    >/etc/systemd/system/postgresql@.service.d/whitespace.conf
+  install -m 755 "$here/cases.sh" /opt/whitespace/
+  install -m 644 "$here"/files/whitespace-{database-backup,cases}.* /etc/systemd/system/
+  systemctl daemon-reload
+  if [ -n "${RESTORE:-}" ]; then
+    # Only the empty one pg_createcluster made just now.
+    [ -z "${new:-}" ] || rm -r /srv/whitespace/postgres
+    "$here/restore.sh" database
+  else
+    systemctl restart postgresql@19-main
+    runuser -u postgres -- psql -qv ON_ERROR_STOP=1 -f - <<EOF
+SELECT 'CREATE ROLE whitespace LOGIN' WHERE to_regrole('whitespace') IS NULL \gexec
+SELECT 'CREATE DATABASE whitespace OWNER whitespace' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'whitespace') \gexec
+ALTER ROLE whitespace PASSWORD '$(cat /etc/whitespace/database.password)';
+EOF
+    runuser -u postgres -- pgbackrest --stanza=whitespace stanza-create
+    # The first backup, so the server never runs without one.
+    systemctl start whitespace-database-backup.service
+  fi
+  systemctl enable -q --now whitespace-{database-backup,cases}.timer
+fi
+
+# --- The release and its services -------------------------------------------
+services=()
+! has hub || services+=(api)
+! has worker || services+=(worker)
+if [ ${#services[@]} -gt 0 ]; then
+  install -d /opt/whitespace/releases
+  target=/opt/whitespace/releases/$(cat "$release/VERSION")
+  [ "$release" = "$target" ] || { rm -rf "$target.new" && cp -r "$release" "$target.new" && rm -rf "$target" && mv -T "$target.new" "$target"; }
+  install -m 644 "$here/files/ws@.service" /etc/systemd/system/
+  for service in "${services[@]}"; do
+    id -u "ws-$service" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "ws-$service"
+  done
+fi
+if has hub; then
+  [ -z "$HUB_VOLUME" ] || "$here/volume.sh" "$HUB_VOLUME"
+  install -D -m 644 "$here/files/caddy.conf" /etc/systemd/system/caddy.service.d/whitespace.conf
+  install -m 644 "$here/files/Caddyfile" /etc/caddy/
+  install -m 644 "$here"/files/whitespace-files-backup.* /etc/systemd/system/
+  cat >/etc/ssh/ssh_config.d/whitespace.conf <<EOF
+Host whitespace-backup
+  HostName $BACKUP_HOST
+  Port $BACKUP_PORT
+  User $BACKUP_USER
+  IdentityFile /etc/whitespace/backup.key
+  IdentitiesOnly yes
+  UserKnownHostsFile /etc/whitespace/backup.known_hosts
+  StrictHostKeyChecking yes
+  BatchMode yes
+EOF
+  cat >/etc/whitespace/restic.env <<EOF
+RESTIC_REPOSITORY=sftp:whitespace-backup:$BACKUP_PATH/files
+RESTIC_PASSWORD_FILE=/etc/whitespace/restic.password
+RESTIC_CACHE_DIR=/var/cache/restic
+EOF
+  if [ -n "${RESTORE:-}" ]; then "$here/restore.sh" files; fi
+  install -d -m 700 -o ws-api -g ws-api /srv/whitespace/files
+fi
+systemctl daemon-reload
+if [ ${#services[@]} -gt 0 ]; then
+  # The new hub migrates the database, so nothing older may run beside it.
+  ! has worker || systemctl stop ws@worker
+  ln -sfn "$target" /opt/whitespace/current
+  started=$(date +%s)
+  for service in "${services[@]}"; do systemctl enable -q "ws@$service"; systemctl restart "ws@$service"; done
+fi
+if has hub; then
+  # A start with hosted storage can take 3.5 minutes (README, "Hosted storage").
+  for _ in $(seq 240); do
+    ! curl -sf http://127.0.0.1:8080/readyz >/dev/null || break
+    sleep 1
+  done
+  curl -sSf http://127.0.0.1:8080/readyz >/dev/null || { journalctl -n 20 --no-pager -u ws@api >&2; exit 1; }
+  systemctl enable -q caddy
+  systemctl reload-or-restart caddy
+  systemctl start whitespace-files-backup.service
+  systemctl enable -q --now whitespace-files-backup.timer
+fi
+systemctl enable -q --now whitespace-check.timer
+# Each process says at its start what it can do with its settings, for the
+# operator to read here. One that refuses a setting never gets there.
+for service in "${services[@]}"; do
+  timeout 60 sh -c "until journalctl -q -u ws@$service --since @$started | grep -q 'which devices'; do sleep 1; done" ||
+    { journalctl -n 20 --no-pager -u "ws@$service" >&2; exit 1; }
+  journalctl -q --no-pager -o cat -u "ws@$service" --since "@$started" | grep -E 'which devices|no reviewer'
+done
+echo "done: $roles, release $(cat "$release/VERSION")"
