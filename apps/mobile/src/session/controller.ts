@@ -1627,9 +1627,14 @@ export class SessionController {
                     ? "creation"
                     : "sign_in",
               );
-      // The hub looks at the terms only while no account has this id, so
-      // nothing is lost with these keys, and the person reads the terms again.
+      // The hub's refusal closed the reservation, so these keys can never
+      // have an account, and the person reads the terms again. If another tab
+      // got the account first, the app goes on with it.
       if (problem.kind === "terms_changed" && result.step === "account") {
+        if (result.record.state !== "pending") {
+          await this.#settle({ resumePending: false });
+          return;
+        }
         try {
           await env.core.discardPendingAccount(env.store, result.record);
         } catch (error: unknown) {
