@@ -8,10 +8,12 @@ use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{AccountStanding, AppState, LimitClass, Problem, SignedRequest, limited};
+use ws_protocol::identity::CanonicalQuery;
 
 use crate::env::Env;
 use crate::error::{Code, Failure, Refused};
@@ -561,10 +563,55 @@ fn sort_rule(sort: SearchSort) -> &'static str {
     }
 }
 
-fn parse_sort(value: Option<&str>) -> Result<SearchSort, Failure> {
+/// Parses the query string with `CanonicalQuery`, as the posts and
+/// comments modules do. Returns the allowed parameters.
+fn pick<'a, const N: usize>(
+    pairs: &'a [(Vec<u8>, Vec<u8>)],
+    allowed: [&'static [u8]; N],
+) -> Result<[Option<&'a [u8]>; N], Failure> {
+    let refused = || {
+        Failure::refuse(
+            Code::Malformed,
+            "The query has a parameter this endpoint does not take, or one twice.",
+        )
+    };
+    if pairs.len() > N {
+        return Err(refused());
+    }
+    let mut values = [None; N];
+    for (name, value) in pairs {
+        let index = allowed
+            .iter()
+            .position(|a| *a == name.as_slice())
+            .ok_or_else(refused)?;
+        if values[index].replace(value.as_slice()).is_some() {
+            return Err(refused());
+        }
+    }
+    Ok(values)
+}
+
+/// A `q` parameter: valid UTF-8 without control characters.
+fn query_text(bytes: Option<&[u8]>) -> Result<&str, Failure> {
+    let bytes =
+        bytes.ok_or_else(|| Failure::refuse(Code::Malformed, "The q parameter is required."))?;
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| Failure::refuse(Code::Malformed, "The query is not valid text."))?;
+    if text.bytes().any(|b| b < 0x20) {
+        return Err(Failure::refuse(
+            Code::Malformed,
+            "The query holds a control character.",
+        ));
+    }
+    Ok(text)
+}
+
+/// A `sort` parameter: `newest` or `handle`, or absent for the default.
+fn sort_from_bytes(value: Option<&[u8]>) -> Result<SearchSort, Failure> {
     match value {
-        None | Some("newest") => Ok(SearchSort::Newest),
-        Some("handle") => Ok(SearchSort::HandleAsc),
+        None => Ok(SearchSort::Newest),
+        Some(b"newest") => Ok(SearchSort::Newest),
+        Some(b"handle") => Ok(SearchSort::HandleAsc),
         _ => Err(Failure::refuse(
             Code::InvalidSort,
             "sort is \"newest\" or \"handle\".",
@@ -572,7 +619,8 @@ fn parse_sort(value: Option<&str>) -> Result<SearchSort, Failure> {
     }
 }
 
-fn parse_search_limit(value: Option<&str>) -> Result<u32, Failure> {
+/// A `limit` parameter: a whole number from 1 to 50 in decimal digits.
+fn limit_from_bytes(value: Option<&[u8]>) -> Result<u32, Failure> {
     let Some(value) = value else {
         return Ok(store::DEFAULT_SEARCH_PAGE);
     };
@@ -585,10 +633,13 @@ fn parse_search_limit(value: Option<&str>) -> Result<u32, Failure> {
             ),
         )
     };
-    if value.is_empty() || value.len() > 3 || !value.bytes().all(|b| b.is_ascii_digit()) {
+    if value.is_empty() || value.len() > 3 || !value.iter().all(u8::is_ascii_digit) {
         return Err(refused());
     }
-    let limit: u32 = value.parse().map_err(|_| refused())?;
+    let limit = value.iter().fold(0u32, |n, digit| {
+        n.wrapping_mul(10)
+            .wrapping_add(u32::from(digit.wrapping_sub(b'0')))
+    });
     if (1..=store::MAX_SEARCH_PAGE).contains(&limit) {
         Ok(limit)
     } else {
@@ -596,26 +647,30 @@ fn parse_search_limit(value: Option<&str>) -> Result<u32, Failure> {
     }
 }
 
-/// Parses query string pairs from a raw query. Returns at most 4 pairs.
-fn parse_query_pairs(raw: Option<&str>) -> Vec<(&str, &str)> {
-    let Some(raw) = raw else {
-        return Vec::new();
+/// A `cursor` parameter: decodes into a `SearchCursor` or refuses.
+fn cursor_from_bytes(
+    value: Option<&[u8]>,
+    sort: SearchSort,
+) -> Result<Option<store::SearchCursor>, Failure> {
+    let Some(raw) = value else {
+        return Ok(None);
     };
-    raw.split('&')
-        .filter(|pair| !pair.is_empty())
-        .map(|pair| {
-            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-            (name, value)
+    store::SearchCursor::decode(raw, sort)
+        .map(Some)
+        .ok_or_else(|| {
+            Failure::refuse(
+                Code::InvalidCursor,
+                "The cursor is malformed or belongs to another sort.",
+            )
         })
-        .collect()
 }
 
 /// Search profiles by handle or display name.
 ///
 /// A profile matches when its handle starts with the query or every word
 /// of the query starts a word of the display name, without regard to
-/// case. The query is at least 2 characters. A deleted account's profile
-/// is never in the results.
+/// case. The query is 2 to 100 characters and at most 5 words. A
+/// deleted account's profile is never in the results.
 ///
 /// The route is unsigned: the hub does not learn who searched. It writes
 /// nothing: no search history, no count. The request log records only
@@ -625,7 +680,7 @@ fn parse_query_pairs(raw: Option<&str>) -> Vec<(&str, &str)> {
     path = "/search",
     tag = "profiles",
     params(
-        ("q" = String, Query, description = "The search query, 2 to 100 characters."),
+        ("q" = String, Query, description = "The search query, 2 to 100 characters, at most 5 words."),
         ("sort" = Option<String>, Query, description = "The sort order: `newest` (default) or `handle`."),
         ("cursor" = Option<String>, Query, description = "The cursor of the next page, from a previous answer."),
         ("limit" = Option<u32>, Query, description = "How many profiles per page, 1 to 50, default 20."),
@@ -640,11 +695,12 @@ fn parse_query_pairs(raw: Option<&str>) -> Vec<(&str, &str)> {
         (
             status = 400,
             description = "`query_too_short`: the query has fewer than 2 characters. \
+                           `malformed`: `q` is above 100 characters, above 5 words, holds a \
+                           control character, is not valid text, or the query string has a \
+                           parameter this endpoint does not take, one twice, or `q` is missing. \
                            `invalid_sort`: the sort parameter is not `newest` or `handle`. \
                            `invalid_cursor`: the cursor does not parse or belongs to another sort. \
-                           `invalid_limit`: limit is not a whole number from 1 to 50. \
-                           `malformed`: the query string has a parameter this endpoint does not \
-                           take, or one twice, or `q` is missing.",
+                           `invalid_limit`: limit is not a whole number from 1 to 50.",
             body = Problem,
             content_type = "application/problem+json",
             headers(("Cache-Control" = String, description = "`public, max-age=60`")),
@@ -655,61 +711,16 @@ async fn search_profiles(
     State(state): State<AppState>,
     raw_query: RawQuery,
 ) -> Result<Json<SearchPage>, Failure> {
-    let pairs = parse_query_pairs(raw_query.0.as_deref());
+    let canonical = CanonicalQuery::parse(raw_query.0.as_deref().unwrap_or_default())
+        .map_err(|_| Failure::refuse(Code::Malformed, "The query does not parse."))?;
 
-    let mut q_val = None;
-    let mut sort_val = None;
-    let mut cursor_val = None;
-    let mut limit_val = None;
+    let [q_raw, sort_raw, cursor_raw, limit_raw] =
+        pick(canonical.pairs(), [b"q", b"sort", b"cursor", b"limit"])?;
 
-    for (name, value) in &pairs {
-        match *name {
-            "q" => {
-                if q_val.replace(*value).is_some() {
-                    return Err(Failure::refuse(
-                        Code::Malformed,
-                        "The query string has a parameter twice.",
-                    ));
-                }
-            }
-            "sort" => {
-                if sort_val.replace(*value).is_some() {
-                    return Err(Failure::refuse(
-                        Code::Malformed,
-                        "The query string has a parameter twice.",
-                    ));
-                }
-            }
-            "cursor" => {
-                if cursor_val.replace(*value).is_some() {
-                    return Err(Failure::refuse(
-                        Code::Malformed,
-                        "The query string has a parameter twice.",
-                    ));
-                }
-            }
-            "limit" => {
-                if limit_val.replace(*value).is_some() {
-                    return Err(Failure::refuse(
-                        Code::Malformed,
-                        "The query string has a parameter twice.",
-                    ));
-                }
-            }
-            _ => {
-                return Err(Failure::refuse(
-                    Code::Malformed,
-                    "The query string has a parameter this endpoint does not take.",
-                ));
-            }
-        }
-    }
-
-    let q_raw =
-        q_val.ok_or_else(|| Failure::refuse(Code::Malformed, "The q parameter is required."))?;
-
-    let q = percent_decode(q_raw);
+    let q_text = query_text(q_raw)?;
+    let q: String = q_text.nfc().collect();
     let q = q.trim();
+
     let char_len = q.chars().fold(0usize, |n, _| n.saturating_add(1));
     if char_len < store::MIN_QUERY_LEN {
         return Err(Failure::refuse(
@@ -730,20 +741,22 @@ async fn search_profiles(
         ));
     }
 
-    let sort = parse_sort(sort_val)?;
-    let limit = parse_search_limit(limit_val)?;
+    let words = q
+        .split_whitespace()
+        .fold(0usize, |n, _| n.saturating_add(1));
+    if words > store::MAX_QUERY_WORDS {
+        return Err(Failure::refuse(
+            Code::Malformed,
+            format!(
+                "The query must be at most {} words.",
+                store::MAX_QUERY_WORDS
+            ),
+        ));
+    }
 
-    let cursor = match cursor_val {
-        Some(raw) => Some(
-            store::SearchCursor::decode(raw.as_bytes(), sort).ok_or_else(|| {
-                Failure::refuse(
-                    Code::InvalidCursor,
-                    "The cursor is malformed or belongs to another sort.",
-                )
-            })?,
-        ),
-        None => None,
-    };
+    let sort = sort_from_bytes(sort_raw)?;
+    let limit = limit_from_bytes(limit_raw)?;
+    let cursor = cursor_from_bytes(cursor_raw, sort)?;
 
     let page = store::search(state.pool(), standing(&state)?, q, sort, cursor, limit).await?;
 
@@ -752,39 +765,6 @@ async fn search_profiles(
         next_cursor: page.next.map(|c| c.encode()),
         rule: sort_rule(sort),
     }))
-}
-
-/// Percent-decodes a query parameter value.
-fn percent_decode(input: &str) -> String {
-    let mut out = Vec::with_capacity(input.len());
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(high), Some(low)) = (hex_digit(bytes[i + 1]), hex_digit(bytes[i + 2]))
-        {
-            out.push((high << 4) | low);
-            i += 3;
-            continue;
-        }
-        if bytes[i] == b'+' {
-            out.push(b' ');
-        } else {
-            out.push(bytes[i]);
-        }
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_default()
-}
-
-fn hex_digit(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 /// The text of a path parameter. A parameter that is not UTF-8 is the
