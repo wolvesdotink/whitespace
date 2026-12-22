@@ -284,8 +284,8 @@ export class AccountRecordDamagedError extends Error {
  * device key, certifies it and creates the account.
  *
  * Before the creation request is sent, the account helpers store both keys
- * together under `account`, the root key until `forgetRootKey`: this call creates the record in the `pending`
- * state with no attempts, using `replace` so that it never overwrites
+ * together under `account`, the root key until `forgetRootKey`: this call
+ * creates the record in the `pending` state with no attempts, using `replace` so that it never overwrites
  * another record. After the client has built and signed the request, and
  * before it sends it, this call records its attempt in the record with a
  * compare-and-write on the version it holds. If the comparison loses to a
@@ -541,8 +541,9 @@ export async function resumeAccount(
 }
 
 /**
- * Returns the record without its keys, or `null` if the slot is empty. It checks the record's structure and checksum. It loads no
- * key, so a record whose keys do not load still reads here.
+ * Returns the record without its keys, or `null` if the slot is empty. It
+ * checks the record's structure and checksum. It loads no key, so a record
+ * whose keys do not load still reads here.
  */
 export async function readAccountRecord(store: SecretStore): Promise<AccountRecord | null> {
   return withRecord(store, (parsed) => parsed.info);
