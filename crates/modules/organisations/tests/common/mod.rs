@@ -605,6 +605,36 @@ impl Site {
         .await
     }
 
+    /// Creates an organisation owned by `owner_seed` and returns its id.
+    pub async fn create_org(&self, owner_seed: u8) -> String {
+        let owner = account(owner_seed);
+        TestStanding::add(&self.pool, owner).await;
+        let key = hex(&[owner_seed; 16]);
+        let reply = self
+            .create(owner, "Test Org", "A test organisation", &key)
+            .await;
+        reply.assert_status(StatusCode::CREATED);
+        reply.body["id"].as_str().unwrap().to_owned()
+    }
+
+    /// Inserts `account_seed` as a member with `role` directly.
+    pub async fn insert_member(&self, org_id: &str, account_seed: u8, role: i16) {
+        let acct = account(account_seed);
+        TestStanding::add(&self.pool, acct).await;
+        let org_bytes = hex_to_bytes(org_id);
+        sqlx::query(
+            "INSERT INTO organisations.members (organisation, account, role)
+             VALUES ($1, $2, $3)
+             ON CONFLICT (organisation, account) DO UPDATE SET role = $3",
+        )
+        .bind(&org_bytes)
+        .bind(&acct.as_bytes()[..])
+        .bind(role)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
     /// `POST /organisations/{org_id}/leave`.
     pub async fn leave(&self, caller: AccountId, org_id: &str) -> Reply {
         self.call(
