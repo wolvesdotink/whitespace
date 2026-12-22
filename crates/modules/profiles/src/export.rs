@@ -12,6 +12,7 @@ use ws_protocol::AccountId;
 use crate::env::Env;
 use crate::error::Failure;
 use crate::store;
+use crate::text;
 
 fn export_error(failure: Failure) -> ExportError {
     match failure {
@@ -21,8 +22,8 @@ fn export_error(failure: Failure) -> ExportError {
     }
 }
 
-/// Writes the account's profile, when it last changed its handle, and the
-/// handles held for it. The format is in the crate README.
+/// Writes the account's profile, when it last changed its handle, the
+/// handles held for it and those a decision removed. The format is in the crate README.
 pub(crate) struct ProfilesExport;
 
 async fn write(
@@ -59,11 +60,17 @@ async fn write(
             .await
             .map_err(export_error)?;
         for held in &page {
-            sink.record(
-                "held_handle",
-                &json!({ "handle": held.handle, "held_until": held.held_until }),
-            )
-            .await?;
+            let (kind, data) = match held.removed_by.as_deref() {
+                None => (
+                    "held_handle",
+                    json!({ "handle": held.handle, "held_until": held.held_until }),
+                ),
+                Some(case_id) => (
+                    "removed_handle",
+                    json!({ "handle": held.handle, "case_id": text::hex(case_id) }),
+                ),
+            };
+            sink.record(kind, &data).await?;
         }
         match page.last() {
             Some(last) if page.len() == store::export_page_len() => {

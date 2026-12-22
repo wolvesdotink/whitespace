@@ -242,7 +242,7 @@ Rejected: an authorisation captured later. Card networks hold one for about 5 to
 
 ## 6. The commission
 
-The costs module sets the rate once a quarter (docs/PLAN.md, "Commission at cost"): last quarter's costs plus any reserve top-up, less support to the platform, divided by last quarter's volume, at most 10 percent.
+The costs module sets the rate once a quarter (docs/PLAN.md, "Commission at cost"): last quarter's costs plus a fourth of what the reserve lacks, less support to the platform, divided by last quarter's volume, at most 10 percent.
 
 - The costs module stores each quarter's rate with the inputs that produced it, and exposes the current one through `CommissionRate`.
 - It reads volume, commission, support to the platform and the costs the platform bore through `PaymentCosts`. The cost page shows them and the difference. A refund, a dispute or a late win counts in the month it is entered, and a total from which a reader could work out one person's part waits for a later month (`crates/modules/payments/README.md`).
@@ -378,7 +378,7 @@ All before step 18.
 2. Confirm the store rules on linking out for payment, including where the amount may be chosen.
 3. Set the currency for the first opening (the plan and the costs module use EUR).
 4. Set the countries of the first opening.
-5. Confirm the ceiling of 10 percent, the reserve of six months and the starting rate at the ceiling.
+5. **The limits.** Answered: the ceiling of 10 percent and the reserve of six months are fixed in the code, and the rate starts at the ceiling. Each rate asks for a fourth of what the reserve lacks. Rejected: asking for all of it at once, which keeps the rate higher for longer.
 6. Confirm that an unaccepted share of a project's money goes to the project's fund.
 7. Confirm that giving and receiving money needs an adult of 18.
 8. Decide the seven-day delay, and whether recipients with a history get a shorter one or none.

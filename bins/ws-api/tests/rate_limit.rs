@@ -210,6 +210,26 @@ async fn one_accounts_limit_does_not_touch_another(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::OK);
 }
 
+#[sqlx::test(migrations = false)]
+async fn one_group_gets_a_fifth_of_the_messages_an_account_may_send(pool: PgPool) {
+    let budget = [(LimitClass::MessageSend, account(10, 3600))];
+    let (setup, _clock) = start(pool, limits(&budget)).await;
+    let sender = setup.device().await;
+    let send = async |group: &str| {
+        let path = format!("/messaging/groups/{group}/messages");
+        setup.send(setup.signed(&sender, "POST", &path, "")).await
+    };
+    let groups = ["0", "1", "2", "3", "4", "5"].map(|digit| digit.repeat(64));
+    for group in &groups[..5] {
+        for _ in 0..2 {
+            assert_eq!(send(group).await.status, StatusCode::BAD_REQUEST);
+        }
+        // The same group in another spelling.
+        assert_limited(&send(&format!("%3{group}")).await, 1800);
+    }
+    assert_limited(&send(&groups[5]).await, 360);
+}
+
 /// A request whose signature does not verify for the account it names.
 fn forged(
     setup: &Setup,

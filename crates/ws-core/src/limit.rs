@@ -126,7 +126,8 @@ classes! {
     PostRead = "post_read",
     /// The following feed.
     Feed = "feed",
-    /// Key directory reads.
+    /// Key directory reads, and a storage provider's reads of its delist
+    /// list.
     KeyDirectory = "key_directory",
     /// Upload grants of hosted storage.
     MediaGrant = "media_grant",
@@ -158,6 +159,16 @@ classes! {
     KeyPackageFetch = "key_package_fetch",
     /// Setting up to receive money, which calls the payment provider.
     PaymentSetup = "payment_setup",
+    /// Creating MLS groups.
+    GroupCreate = "group_create",
+    /// Commits to an MLS group, and leaving one.
+    GroupCommit = "group_commit",
+    /// Sending messages to MLS groups. The API server also bounds how much of
+    /// the account budget goes to one group.
+    MessageSend = "message_send",
+    /// Reading and acknowledging a device's queue, and the tree for a welcome
+    /// in it.
+    MessageQueue = "message_queue",
     /// The payment provider's webhooks. They name no account, so only the
     /// client budget applies.
     PaymentWebhook = "payment_webhook",
@@ -199,7 +210,11 @@ impl LimitClass {
             | LimitClass::InvitationWrite
             | LimitClass::KeyPackagePublish
             | LimitClass::KeyPackageFetch
-            | LimitClass::PaymentSetup => true,
+            | LimitClass::PaymentSetup
+            | LimitClass::GroupCreate
+            | LimitClass::GroupCommit
+            | LimitClass::MessageSend
+            | LimitClass::MessageQueue => true,
             LimitClass::Health
             | LimitClass::Other
             | LimitClass::Preflight

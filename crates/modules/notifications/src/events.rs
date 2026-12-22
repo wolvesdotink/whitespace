@@ -10,7 +10,7 @@ use tracing::warn;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, CommentRemoved,
     ComplaintDecided, Delivery, Event, ExportError, ExportFuture, ExportSink, HandlerError,
-    PostRemoved, ReportDecided, StoryRemoved, Subscription,
+    PostRemoved, ProfileRemoved, ReportDecided, StoryRemoved, Subscription,
 };
 use ws_protocol::AccountId;
 
@@ -47,6 +47,13 @@ impl Notice for StoryRemoved {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let account = self.accounts().into_iter().next()?;
         Some((account, Subject::StoryRemoved(self.case()?)))
+    }
+}
+
+impl Notice for ProfileRemoved {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let account = self.accounts().into_iter().next()?;
+        Some((account, Subject::ProfileRemoved(self.case()?)))
     }
 }
 
@@ -98,8 +105,8 @@ impl<E: Notice> Event for Raw<E> {
 /// an event whose account is null, since the account was deleted before the
 /// decision. A payload that does not parse is logged and dropped.
 ///
-/// `moderation.post_removed`, `moderation.comment_removed` and
-/// `moderation.story_removed` exist only if a decision withheld the
+/// `moderation.post_removed`, `moderation.comment_removed`,
+/// `moderation.story_removed` and `moderation.profile_removed` exist only if a decision withheld the
 /// content, so a removal of
 /// content its author had deleted makes none.
 /// `moderation.report_decided` comes once for each report of a decided

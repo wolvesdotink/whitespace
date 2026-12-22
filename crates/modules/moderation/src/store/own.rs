@@ -8,7 +8,7 @@ use ws_protocol::AccountId;
 
 use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
 use super::decisions::{Decided, decided};
-use super::{Content, Named, PAGE, Received, content, id16, received};
+use super::{Content, PAGE, Received, content, id16, received};
 use crate::error::Failure;
 use crate::{Complaint, Ground, Outcome, Party, StartedBy, hex};
 
@@ -43,8 +43,9 @@ pub(crate) async fn statements(
 ) -> Result<Vec<Statement>, Failure> {
     let (decided_at, case_id) = after.unzip();
     let rows = sqlx::query(
-        "SELECT c.kind, c.author, c.content_id, c.post_id, d.case_id, d.outcome, d.ground,
-                d.law, d.rule, d.explanation, d.started_by, d.automated, d.reach, d.ends_at,
+        "SELECT c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio,
+                d.case_id, d.outcome, d.ground, d.law, d.rule, d.explanation, d.started_by,
+                d.automated, d.reach, d.ends_at,
                 d.staff, d.decided_at, d.delist_media, d.withheld
          FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
          WHERE c.author = $1 AND (d.withheld OR c.started_by = 'appeal')
@@ -141,8 +142,10 @@ pub(crate) struct OwnDecision {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OwnReport {
     pub(crate) received: Received,
-    /// What the report named; its author is not the reporter's to read.
-    pub(crate) named: Named,
+    /// What the report named. Its author is the reporter's to read only for
+    /// a profile, which the report named by its account, and the words of a
+    /// profile's case are not.
+    pub(crate) content: Content,
     /// The decision of the report's case, or `None` while the case is
     /// open.
     pub(crate) decision: Option<OwnDecision>,
@@ -159,7 +162,7 @@ pub(crate) async fn own_reports(
     let (received_at, report_id) = after.unzip();
     let rows = sqlx::query(
         "SELECT r.report_id, r.received_at, r.case_id,
-                c.kind, c.author, c.content_id, c.post_id,
+                c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio,
                 d.outcome, d.ground, d.automated, d.decided_at
          FROM moderation.reports r JOIN moderation.cases c USING (case_id)
               LEFT JOIN moderation.decisions d USING (case_id)
@@ -194,7 +197,7 @@ pub(crate) async fn own_reports(
             };
             Ok(OwnReport {
                 received: received((row.try_get("report_id")?, row.try_get("received_at")?))?,
-                named: content(row)?.named,
+                content: content(row)?,
                 decision,
             })
         })

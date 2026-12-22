@@ -362,6 +362,7 @@ describe("the profile form", () => {
     [{ field: "handle", code: "handle_taken" }, "profileForm.error.handleTaken"],
     [{ field: "handle", code: "handle_held" }, "profileForm.error.handleHeld"],
     [{ field: "handle", code: "handle_reserved" }, "profileForm.error.handleReserved"],
+    [{ field: "handle", code: "handle_removed" }, "profileForm.error.handleRemoved"],
     [{ field: "handle", code: "handle_change_too_soon" }, "profileForm.error.handleTooSoon"],
     [{ field: "display_name", code: "invalid_characters" }, "profileForm.error.nameCharacters"],
     [{ field: "bio", code: "too_long" }, "profileForm.error.bioTooLong"],

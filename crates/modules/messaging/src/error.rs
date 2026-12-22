@@ -3,8 +3,11 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use ws_core::Problem;
+use ws_mls::HubError;
+use ws_protocol::Error as Invalid;
 
-/// Every code the messaging module uses.
+/// The codes the messaging module gives itself. A refusal of `ws-mls` carries
+/// its own, [`HubError::code`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Code {
     /// The request is syntactically wrong.
@@ -20,6 +23,14 @@ pub enum Code {
     DevicePackageLimitReached,
     /// An 11th device tried to publish key packages.
     TooManyDevices,
+    /// The commit brings a third account into a direct chat.
+    DirectChatFull,
+    /// An account cannot be brought into the group.
+    NotReachable,
+    /// The device missed entries of the group.
+    FellBehind,
+    /// No welcome with this number waits in the queue of the device.
+    WelcomeNotFound,
 }
 
 impl Code {
@@ -32,6 +43,10 @@ impl Code {
             Self::BatchTooLarge => "batch_too_large",
             Self::DevicePackageLimitReached => "device_package_limit_reached",
             Self::TooManyDevices => "too_many_devices",
+            Self::DirectChatFull => "direct_chat_full",
+            Self::NotReachable => "not_reachable",
+            Self::FellBehind => "fell_behind",
+            Self::WelcomeNotFound => "welcome_not_found",
         }
     }
 
@@ -41,7 +56,12 @@ impl Code {
             Self::Malformed | Self::BatchTooLarge => StatusCode::BAD_REQUEST,
             Self::AccountDeleted => StatusCode::GONE,
             Self::InvalidKeyPackage => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::DevicePackageLimitReached | Self::TooManyDevices => StatusCode::CONFLICT,
+            Self::NotReachable => StatusCode::FORBIDDEN,
+            Self::WelcomeNotFound => StatusCode::NOT_FOUND,
+            Self::DevicePackageLimitReached
+            | Self::TooManyDevices
+            | Self::DirectChatFull
+            | Self::FellBehind => StatusCode::CONFLICT,
         }
     }
 }
@@ -51,6 +71,8 @@ impl Code {
 pub enum Failure {
     /// A refusal with a code and a human sentence.
     Refuse(Code, String),
+    /// A refusal of `ws-mls`, or a stored group that it cannot use.
+    Group(HubError),
     /// The key package at this index of the batch was refused, and why.
     Entry(usize, String),
     /// A database error.
@@ -64,11 +86,52 @@ impl Failure {
     pub fn refuse(code: Code, detail: impl Into<String>) -> Self {
         Self::Refuse(code, detail.into())
     }
+
+    /// The failure of a task, without a value of the database.
+    pub fn loggable(&self) -> String {
+        match self {
+            Self::Database(err) => ws_core::loggable_database_error(err).to_string(),
+            Self::Internal(what) => (*what).to_owned(),
+            Self::Refuse(..) | Self::Entry(..) | Self::Group(_) => "a refusal".to_owned(),
+        }
+    }
+}
+
+/// The status and the sentence for a refusal of `ws-mls`.
+fn refusal(error: HubError) -> (StatusCode, &'static str) {
+    match error {
+        HubError::Malformed | HubError::Protocol(Invalid::Malformed) => (
+            StatusCode::BAD_REQUEST,
+            "The bytes are not the MLS message this endpoint takes, or do not fit the group.",
+        ),
+        HubError::OverLimit | HubError::Protocol(Invalid::OverLimit) => {
+            (StatusCode::BAD_REQUEST, "The message is over its limit.")
+        }
+        HubError::NotAMember => (
+            StatusCode::FORBIDDEN,
+            "The device is not a member of the group.",
+        ),
+        HubError::EpochConflict | HubError::StaleEpoch | HubError::FutureEpoch => (
+            StatusCode::CONFLICT,
+            "The group is at another epoch. Read the queue and decide again.",
+        ),
+        HubError::GroupFull => (StatusCode::CONFLICT, "A group has at most 100 devices."),
+        _ => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The hub does not take this change of the group.",
+        ),
+    }
 }
 
 impl From<sqlx::Error> for Failure {
     fn from(err: sqlx::Error) -> Self {
         Self::Database(err)
+    }
+}
+
+impl From<HubError> for Failure {
+    fn from(error: HubError) -> Self {
+        Self::Group(error)
     }
 }
 
@@ -88,6 +151,17 @@ impl From<ws_core::LookupError> for Failure {
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         match self {
+            Self::Group(error) => {
+                let Some(code) = error.code() else {
+                    return Self::Internal("a stored group is broken, or OpenMLS failed")
+                        .into_response();
+                };
+                let (status, detail) = refusal(error);
+                Problem::new(status)
+                    .with_code(code)
+                    .with_detail(detail)
+                    .into_response()
+            }
             Self::Refuse(code, detail) => Problem::new(code.status())
                 .with_code(code.as_str())
                 .with_detail(detail)

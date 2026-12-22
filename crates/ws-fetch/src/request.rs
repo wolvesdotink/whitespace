@@ -246,6 +246,10 @@ impl FetchRequest<'_> {
     }
 }
 
+/// A connection as the fetcher uses it.
+pub(crate) trait Connection: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Connection for T {}
+
 pub(crate) type IoFuture<'a, T> = Pin<Box<dyn Future<Output = std::io::Result<T>> + Send + 'a>>;
 
 /// What the fetcher asks the system for. Tests replace it; the address and
@@ -255,7 +259,7 @@ pub(crate) trait Network: Send + Sync {
     fn resolve<'a>(&'a self, name: &'a str) -> IoFuture<'a, Vec<IpAddr>>;
 
     /// A TCP connection to `addr`.
-    fn connect(&self, addr: SocketAddr) -> IoFuture<'_, TcpStream>;
+    fn connect(&self, addr: SocketAddr) -> IoFuture<'_, Box<dyn Connection>>;
 }
 
 pub(crate) struct System;
@@ -272,8 +276,8 @@ impl Network for System {
         })
     }
 
-    fn connect(&self, addr: SocketAddr) -> IoFuture<'_, TcpStream> {
-        Box::pin(TcpStream::connect(addr))
+    fn connect(&self, addr: SocketAddr) -> IoFuture<'_, Box<dyn Connection>> {
+        Box::pin(async move { Ok(Box::new(TcpStream::connect(addr).await?) as Box<_>) })
     }
 }
 
@@ -296,11 +300,15 @@ impl Fetcher {
     }
 
     fn on(network: Box<dyn Network>, slots: Slots) -> Result<Self, FetchError> {
-        Ok(Self {
-            tls: build_tls_connector()?,
+        Ok(Self::with_tls(network, slots, build_tls_connector()?))
+    }
+
+    pub(crate) fn with_tls(network: Box<dyn Network>, slots: Slots, tls: TlsConnector) -> Self {
+        Self {
+            tls,
             network,
             slots,
-        })
+        }
     }
 
     /// Sends `req` to the node on a connection of its own and reads the
@@ -324,7 +332,7 @@ impl Fetcher {
         &self,
         name: &str,
         deadline: Instant,
-    ) -> Result<impl AsyncRead + AsyncWrite + Unpin + Send + 'static, FetchError> {
+    ) -> Result<TlsStream<Box<dyn Connection>>, FetchError> {
         let end = after(CONNECT_TIMEOUT);
         let late = FetchError::ConnectTimeout;
         let addrs = within(self.network.resolve(name), end, deadline, late.clone())
@@ -353,7 +361,7 @@ pub(crate) async fn connect_first(
     addrs: &[SocketAddr],
     end: Instant,
     deadline: Instant,
-) -> Result<TcpStream, FetchError> {
+) -> Result<Box<dyn Connection>, FetchError> {
     let mut failed = FetchError::ConnectTimeout;
     for (addr, left) in addrs.iter().zip((1..=addrs.len()).rev()) {
         let time = end.saturating_duration_since(Instant::now());
@@ -376,10 +384,10 @@ pub(crate) async fn connect_first(
 pub(crate) async fn handshake(
     tls: &TlsConnector,
     name: &str,
-    tcp: TcpStream,
+    tcp: Box<dyn Connection>,
     end: Instant,
     deadline: Instant,
-) -> Result<TlsStream<TcpStream>, FetchError> {
+) -> Result<TlsStream<Box<dyn Connection>>, FetchError> {
     let server = ServerName::try_from(name.to_owned()).map_err(|_| FetchError::Tls)?;
     let shaken = tls.connect(server, tcp);
     within(shaken, end, deadline, FetchError::ConnectTimeout)

@@ -234,7 +234,8 @@ left           = reserve before + commission + support - costs - borne - late co
 reserve        = left, at least 0
 founders       = what left lacks to 0
 reserve target = (costs + borne, at least 0) * 6 / 3, rounded down
-needed         = costs + borne + (reserve target - reserve) - support
+top-up         = a fourth of (reserve target - reserve), rounded up; all of it if it is below 0
+needed         = costs + borne + top-up - support
 rate           = needed / volume, rounded down to 0.01 percent, from 0 to the ceiling of 10 percent
 ```
 
@@ -344,8 +345,8 @@ These are the rules and defaults of the first version. The project owner may cha
 | Two processes at once | Both take the ledger's lock, and the second finds the step done. The primary key is the last guard | A lock of its own: a cost could come in between two reads of the ledger |
 | The payments of a month | Stored once | Read from the payments ledger each time: whether a total is held back depends on the months before |
 | An amount that is held back | Left out of the rate, and the rate is higher until it shows | Counted at once: a reader could work it out from the rate |
-| Missing reserve | Asked for in full at once, as the plan's formula says (open for the owner) | Spread over several quarters: a lower rate, and a reserve that takes longer |
-| Ceiling and months of reserve | Constants of this module, stored with each rate | Settings, as the plan says: two processes with different ones would answer two rates before the first is stored |
+| Missing reserve (owner decision) | Each rate asks for a fourth of what is missing | All of it at once: the first years' rate would be higher. Equal parts by a fixed plan: a second piece of state, which a late cost or a bad quarter would upset |
+| Ceiling and months of reserve (owner decision) | Constants of this module, stored with each rate | Settings, as the plan says: two processes with different ones would answer two rates before the first is stored |
 | Payments on a hub that takes none | `payments` and `commission` are null | Zeros: a client would claim that the platform earned nothing |
 | An amount that waits | Null in its month, and left out of the difference | Leaving the field out: a client could not tell it from an older hub. A difference that counts it: it would give the amount away |
 | When the next rate applies | The hub serves the quarter and the day | A client that works out the day: the rule would stand in two places. The day of the calculation alone: a reader would take it for the day of the change |

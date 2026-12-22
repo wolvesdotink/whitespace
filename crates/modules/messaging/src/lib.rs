@@ -1,8 +1,11 @@
-//! The messaging module: MLS key packages on the hub.
+//! The messaging module: MLS key packages, the order of what each group
+//! receives, and the queue of each device.
 //!
-//! A device publishes key packages, the hub hands one per device of an
-//! account to a fetcher, and deletes them when the device or its account
-//! asks. This is build step 3 of the messaging protocol (section 19 of
+//! A device publishes key packages, and the hub hands one per device of an
+//! account to a fetcher. A device creates a group and changes it by commits.
+//! The hub checks each, orders them with the messages that devices send, and
+//! puts them into the queues of the devices, which read and acknowledge them.
+//! These are build steps 3 and 5 of the messaging protocol (section 19 of
 //! `docs/protocol/messaging.md`). The README lists the routes, the codes,
 //! the lock order and the decisions.
 
@@ -29,13 +32,25 @@
 )]
 
 mod error;
+mod export;
+mod group_routes;
+mod groups;
+mod messages;
+mod queues;
 mod routes;
 mod store;
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AccountDeleted, AppState, Delivery, Migration, Module, Subscription};
+use ws_core::{
+    AccountDeleted, AccountExport, AppState, CancellationToken, Delivery, DeviceRevoked, Migration,
+    Module, Subscription, Task, TaskExit,
+};
 
 pub use error::Code;
+pub use group_routes::GROUP_BODY_LIMIT;
 pub use store::{
     MAX_DEVICES_PER_ACCOUNT, MAX_KEY_PACKAGE_SIZE, MAX_PACKAGES_PER_DEVICE,
     MAX_PACKAGES_PER_REQUEST,
@@ -58,11 +73,30 @@ impl Module for Messaging {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "key packages",
-            include_str!("../migrations/0001_key_packages.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "key packages",
+                include_str!("../migrations/0001_key_packages.sql"),
+            ),
+            Migration::new(
+                2,
+                "groups and queues",
+                include_str!("../migrations/0002_groups_and_queues.sql"),
+            ),
+            Migration::new(
+                3,
+                "revoked devices",
+                include_str!("../migrations/0003_revoked_devices.sql"),
+            ),
+            Migration::new(4, "trees", include_str!("../migrations/0004_trees.sql")),
+            Migration::new(5, "leaving", include_str!("../migrations/0005_leaving.sql")),
+            Migration::new(
+                6,
+                "messages",
+                include_str!("../migrations/0006_messages.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
@@ -70,11 +104,51 @@ impl Module for Messaging {
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {
-        vec![erase_on_deletion()]
+        vec![erase_on_deletion(), end_on_revocation()]
+    }
+
+    fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
+        Some(Arc::new(export::MessagingExport))
+    }
+
+    fn tasks(&self) -> Vec<Task> {
+        vec![Task::new("expire_entries", expire_entries)]
     }
 }
 
-/// Removes the deleted account's key packages.
+/// How often the worker looks for entries that waited too long. An hour is
+/// short beside the 30 days they wait.
+const EXPIRY_INTERVAL: Duration = Duration::from_secs(3600);
+
+/// One round of the task: removes every queue entry that waited 30 days by
+/// the hub clock. The worker runs it every hour.
+///
+/// # Errors
+///
+/// A description fit for a log, which names no account and no group.
+pub async fn expire_entries_now(state: &AppState) -> Result<(), String> {
+    let expired = queues::expire(state).await;
+    expired.map_err(|failure| failure.loggable())
+}
+
+async fn expire_entries(state: AppState, shutdown: CancellationToken) -> TaskExit {
+    loop {
+        let round = async {
+            if let Err(why) = expire_entries_now(&state).await {
+                tracing::warn!(why, "messaging: removing expired entries failed");
+            }
+            tokio::time::sleep(EXPIRY_INTERVAL).await;
+        };
+        tokio::select! {
+            () = shutdown.cancelled() => return TaskExit::ShutDown,
+            () = round => {}
+        }
+    }
+}
+
+/// Removes the deleted account's key packages and queues, takes it off its
+/// groups and tells their members. The name is from when there were only key
+/// packages. Stored deliveries carry it, so it stays.
 fn erase_on_deletion() -> Subscription {
     Subscription::new(
         "erase_messaging_key_packages",
@@ -83,9 +157,23 @@ fn erase_on_deletion() -> Subscription {
                 .event
                 .account_id()
                 .ok_or("the deletion event names no account")?;
-            let mut conn = state.pool().acquire().await?;
-            store::erase_account(&mut conn, &account).await?;
-            Ok(())
+            store::erase_account(state.pool(), &account).await?;
+            let ended = groups::end_delivery(&state, &account, None).await;
+            ended.map_err(|failure| failure.loggable().into())
+        },
+    )
+}
+
+/// Tells the members of its groups of a revoked device and removes its
+/// queue.
+fn end_on_revocation() -> Subscription {
+    Subscription::new(
+        "end_messaging_delivery",
+        |state: AppState, delivery: Delivery<DeviceRevoked>| async move {
+            let ids = delivery.event.ids();
+            let (account, device) = ids.ok_or("the revocation event names no device")?;
+            let ended = groups::end_delivery(&state, &account, Some(&device)).await;
+            ended.map_err(|failure| failure.loggable().into())
         },
     )
 }
