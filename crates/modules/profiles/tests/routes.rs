@@ -38,6 +38,7 @@ async fn the_first_put_creates_the_profile_and_every_read_finds_it(pool: PgPool)
             "updated_at": T0,
             "next_handle_change_at": null,
             "held_handles": [],
+            "removed_by_case": null,
         })
     );
     assert_no_count_keys(&own);

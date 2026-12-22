@@ -5,7 +5,7 @@ use sqlx::{PgConnection, PgPool};
 use ws_core::AccountStanding;
 use ws_protocol::AccountId;
 
-use super::{Profile, ProfileRow, lookup_failure, profile_from_row, to_db};
+use super::{Profile, ProfileRow, lookup_failure, profile_from_row, shown, to_db};
 use crate::error::{Code, Failure};
 use crate::fields::Handle;
 use crate::text;
@@ -182,7 +182,7 @@ pub(crate) async fn search(
     Ok((live, next))
 }
 
-/// The query of one batch: the profiles whose handle starts with `$1` and
+/// The query of one batch, without withheld profiles: the profiles whose handle starts with `$1` and
 /// those whose name matches the tsquery `$2`, where an empty one matches
 /// none, after the place `$after`, in the order `$order`, at most `$3`.
 macro_rules! search_sql {
@@ -191,6 +191,8 @@ macro_rules! search_sql {
             "SELECT account, handle, display_name, bio, created_at, updated_at FROM (
                  (SELECT * FROM profiles.profiles
                   WHERE $1 <> '' AND handle ^@ $1 AND ",
+            shown!(),
+            " AND ",
             $after,
             " ORDER BY ",
             $order,
@@ -198,6 +200,8 @@ macro_rules! search_sql {
                  UNION
                  (SELECT * FROM profiles.profiles
                   WHERE $2 <> '' AND to_tsvector('simple', display_name) @@ $2::tsquery AND ",
+            shown!(),
+            " AND ",
             $after,
             " ORDER BY ",
             $order,

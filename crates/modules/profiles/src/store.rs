@@ -46,6 +46,10 @@
 //! 5. The clock row, which [`module_clock`] locks before it samples the
 //!    system time.
 //!
+//! A moderation decision, through [`crate::ProfileRecords`], takes step 0
+//! or none, then step 1 and the row of one handle. It creates and deletes
+//! no row, so it needs no handle lock, and it does not lock the clock row.
+//!
 //! The handler of an account deletion, [`erase`], takes steps 1 to 5 in
 //! the same order. It takes no step 0: the deletion committed before the
 //! handler ran, so the identity row is gone.
@@ -100,8 +104,10 @@ use crate::hooks::hook;
 use crate::reserved::is_reserved;
 use crate::text;
 
+mod moderation;
 mod search;
 
+pub use moderation::ProfileRecords;
 #[cfg(test)]
 pub(crate) use search::HANDLE_ORDER_SQL;
 pub(crate) use search::{
@@ -156,6 +162,8 @@ pub(crate) struct OwnProfile {
     pub(crate) next_handle_change_at: Option<u64>,
     /// The handles held for the account, by the end of their hold.
     pub(crate) held: Vec<Held>,
+    /// The case whose decision withholds the profile, if one does.
+    pub(crate) removed_by: Option<Vec<u8>>,
 }
 
 /// A profile to store, valid in every field.
@@ -309,6 +317,15 @@ macro_rules! select_profile {
     };
 }
 
+/// The condition of every read that shows a profile to others: no decision
+/// removed its handle.
+macro_rules! shown {
+    () => {
+        "handle NOT IN (SELECT handle FROM profiles.handles WHERE removed_by IS NOT NULL)"
+    };
+}
+pub(crate) use shown;
+
 fn profile_from_row(row: ProfileRow) -> Result<Profile, Failure> {
     let (account, handle, display_name, bio, created_at, updated_at) = row;
     Ok(Profile {
@@ -334,18 +351,19 @@ async fn load_profile(
 
 /// The profile whose handle is `handle`, or `None`. A held handle belongs
 /// to no profile, so it finds nothing, exactly like a handle never used.
-/// Neither does the handle of a deleted account, also before [`erase`]
-/// removed its profile.
+/// Neither does the handle of a withheld profile, or of a deleted account,
+/// also before [`erase`] removed its profile.
 pub(crate) async fn by_handle(
     pool: &PgPool,
     standing: &dyn AccountStanding,
     handle: &Handle,
 ) -> Result<Option<Profile>, Failure> {
     let mut conn = pool.acquire().await?;
-    let row: Option<ProfileRow> = sqlx::query_as(select_profile!("WHERE handle = $1"))
-        .bind(handle.as_str())
-        .fetch_optional(&mut *conn)
-        .await?;
+    let row: Option<ProfileRow> =
+        sqlx::query_as(concat!(select_profile!("WHERE handle = $1 AND "), shown!()))
+            .bind(handle.as_str())
+            .fetch_optional(&mut *conn)
+            .await?;
     let Some(profile) = row.map(profile_from_row).transpose()? else {
         return Ok(None);
     };
@@ -355,7 +373,8 @@ pub(crate) async fn by_handle(
     Ok(Some(profile))
 }
 
-/// The profile of `account`, or `None`, also for a deleted account.
+/// The profile of `account`, or `None`, also for a withheld profile and a
+/// deleted account.
 pub(crate) async fn by_account(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -365,7 +384,22 @@ pub(crate) async fn by_account(
     if is_deleted(&mut conn, standing, account).await? {
         return Ok(None);
     }
-    load_profile(&mut conn, account).await
+    load_shown(&mut conn, account).await
+}
+
+/// The profile of `account`, unless a decision withholds it.
+async fn load_shown(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<Profile>, Failure> {
+    let row: Option<ProfileRow> = sqlx::query_as(concat!(
+        select_profile!("WHERE account = $1 AND "),
+        shown!()
+    ))
+    .bind(&account.as_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(profile_from_row).transpose()
 }
 
 /// The profile of `account` with what only the account sees, or `None`.
@@ -396,16 +430,20 @@ async fn load_own(
     let Some(profile) = load_profile(conn, account).await? else {
         return Ok(None);
     };
-    let changed_at: Option<i64> =
-        sqlx::query_scalar("SELECT handle_changed_at FROM profiles.accounts WHERE account = $1")
-            .bind(&account.as_bytes()[..])
-            .fetch_one(&mut *conn)
-            .await?;
+    let (changed_at, removed_by): (Option<i64>, Option<Vec<u8>>) = sqlx::query_as(
+        "SELECT a.handle_changed_at, h.removed_by
+         FROM profiles.accounts a JOIN profiles.handles h ON h.handle = $2
+         WHERE a.account = $1",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(&profile.handle)
+    .fetch_one(&mut *conn)
+    .await?;
     let next_handle_change_at = changed_at
         .map(from_db)
         .transpose()?
         .map(|at| at.saturating_add(HANDLE_CHANGE_INTERVAL_SECS))
-        .filter(|&next| next > now);
+        .filter(|&next| next > now && removed_by.is_none());
     let rows: Vec<(String, i64)> = sqlx::query_as(
         "SELECT handle, held_until FROM profiles.handles
          WHERE account = $1 AND held_until > $2
@@ -428,6 +466,7 @@ async fn load_own(
         profile,
         next_handle_change_at,
         held,
+        removed_by,
     }))
 }
 
@@ -489,16 +528,16 @@ async fn lock_handles(conn: &mut PgConnection, handles: &[&str]) -> Result<(), F
     Ok(())
 }
 
-/// Locks the row of a handle that the account holds or uses.
-async fn lock_handle(conn: &mut PgConnection, handle: &str) -> Result<(), Failure> {
-    let locked: Option<i32> =
-        sqlx::query_scalar("SELECT 1 FROM profiles.handles WHERE handle = $1 FOR UPDATE")
-            .bind(handle)
-            .fetch_optional(&mut *conn)
-            .await?;
-    locked
-        .map(|_| ())
-        .ok_or(Failure::Internal("the profile's handle has no row"))
+/// Locks the row of a handle that the account holds or uses. Returns
+/// whether a decision removed the handle.
+async fn lock_handle(conn: &mut PgConnection, handle: &str) -> Result<bool, Failure> {
+    sqlx::query_scalar(
+        "SELECT removed_by IS NOT NULL FROM profiles.handles WHERE handle = $1 FOR UPDATE",
+    )
+    .bind(handle)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or(Failure::Internal("the profile's handle has no row"))
 }
 
 /// The row of a handle a write wants to take, locked.
@@ -507,10 +546,11 @@ enum Claim {
     /// account, and the inserted row is the lock.
     Inserted,
     /// The handle has a row, now locked: who owns it, and until when it is
-    /// held, or `None` if it is in use.
+    /// held, or `None` if it is in use or a decision removed it.
     Existing {
         owner: Option<Vec<u8>>,
         held_until: Option<i64>,
+        removed: bool,
     },
 }
 
@@ -537,14 +577,19 @@ async fn claim_handle(
         return Ok(Claim::Inserted);
     }
     hook!(env, ClaimConflicted);
-    let row: Option<(Option<Vec<u8>>, Option<i64>)> = sqlx::query_as(
-        "SELECT account, held_until FROM profiles.handles WHERE handle = $1 FOR UPDATE",
+    let row: Option<(Option<Vec<u8>>, Option<i64>, bool)> = sqlx::query_as(
+        "SELECT account, held_until, removed_by IS NOT NULL
+         FROM profiles.handles WHERE handle = $1 FOR UPDATE",
     )
     .bind(handle)
     .fetch_optional(&mut *conn)
     .await?;
-    row.map(|(owner, held_until)| Claim::Existing { owner, held_until })
-        .ok_or(Failure::Internal("a handle row vanished under its lock"))
+    row.map(|(owner, held_until, removed)| Claim::Existing {
+        owner,
+        held_until,
+        removed,
+    })
+    .ok_or(Failure::Internal("a handle row vanished under its lock"))
 }
 
 /// Deletes up to [`CLEANUP_BATCH`] rows of holds that ended by the stored
@@ -653,6 +698,10 @@ fn too_soon(next: u64) -> Failure {
 /// ever takes is not a change. A change holds the old handle for the
 /// account for [`HOLD_SECS`].
 ///
+/// A handle that a decision removed is refused to its owner, also while
+/// the withheld profile still uses it. The owner replaces a withheld
+/// profile by taking another handle, however recent the last change is.
+///
 /// Publishes `profiles.profile_created` or `profiles.profile_updated` in
 /// the same transaction. A refusal rolls everything back, so it leaves
 /// nothing behind, no event either.
@@ -690,11 +739,12 @@ pub(crate) async fn put(
     lock_handles(&mut tx, &rows).await?;
     rows.sort_unstable();
     let mut claim = None;
+    let mut withheld = false;
     for &handle in &rows {
         if handle == target {
             claim = Some(claim_handle(&mut tx, handle, account, env).await?);
         } else {
-            lock_handle(&mut tx, handle).await?;
+            withheld = lock_handle(&mut tx, handle).await?;
         }
     }
     let claim = claim.ok_or(Failure::Internal("the target handle was not claimed"))?;
@@ -702,8 +752,23 @@ pub(crate) async fn put(
     let now = module_clock(&mut tx, env).await?;
     hook!(env, ClockRead);
 
+    let id = &account.as_bytes()[..];
+    if let Claim::Existing {
+        owner: Some(owner),
+        removed: true,
+        ..
+    } = &claim
+        && owner == id
+    {
+        return Err(Failure::refuse(
+            Code::HandleRemoved,
+            "A moderation decision removed the profile with this handle. Take another handle.",
+        )
+        .at(Field::Handle.pointer()));
+    }
     if is_change
         && !first
+        && !withheld
         && let Some(at) = changed_at
     {
         let next = from_db(at)?.saturating_add(HANDLE_CHANGE_INTERVAL_SECS);
@@ -711,10 +776,13 @@ pub(crate) async fn put(
             return Err(too_soon(next));
         }
     }
-    if let Claim::Existing { owner, held_until } = &claim {
+    if let Claim::Existing {
+        owner, held_until, ..
+    } = &claim
+    {
         // A hold whose account the hub deleted has no owner, and counts as
         // another account's hold.
-        if owner.as_deref() == Some(&account.as_bytes()[..]) {
+        if owner.as_deref() == Some(id) {
             if !is_change && held_until.is_some() {
                 return Err(Failure::Internal("the profile's handle is marked held"));
             }
@@ -740,7 +808,6 @@ pub(crate) async fn put(
         }
     }
 
-    let id = &account.as_bytes()[..];
     let at = to_db(now)?;
     if is_change {
         // Take the handle: a new row, an ended hold of another account, or
@@ -844,13 +911,16 @@ pub(crate) async fn put(
     Ok((saved, own))
 }
 
-/// Marks `handle` held for its account until `now` plus [`HOLD_SECS`].
+/// Marks `handle` held for its account until `now` plus [`HOLD_SECS`]. A
+/// removed handle stays as it is: taken, with no end.
 async fn hold(conn: &mut PgConnection, handle: &str, now: u64) -> Result<(), Failure> {
-    sqlx::query("UPDATE profiles.handles SET held_until = $2 WHERE handle = $1")
-        .bind(handle)
-        .bind(to_db(now.saturating_add(HOLD_SECS))?)
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query(
+        "UPDATE profiles.handles SET held_until = $2 WHERE handle = $1 AND removed_by IS NULL",
+    )
+    .bind(handle)
+    .bind(to_db(now.saturating_add(HOLD_SECS))?)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 
@@ -904,9 +974,9 @@ pub(crate) async fn delete(
 
 /// Removes what the module keeps about a deleted account: its profile, its
 /// row in `accounts`, and its link to every handle. Each handle it used or
-/// held becomes a hold for no account: the profile's handle for
-/// [`HOLD_SECS`] from now, a held handle until its hold ends. A hold that
-/// ended goes. Publishes nothing.
+/// held becomes a hold for no account: the profile's handle and a removed
+/// one for [`HOLD_SECS`] from now, a held handle until its hold ends. A hold
+/// that ended goes. Publishes nothing.
 ///
 /// Idempotent: once the account's row is gone, it finds nothing to do.
 /// Takes the locks of the module's order, steps 1 to 5.
@@ -940,7 +1010,8 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId, env: &Env) -> Resu
         .execute(&mut *tx)
         .await?;
     sqlx::query(
-        "UPDATE profiles.handles SET account = NULL, held_until = coalesce(held_until, $2)
+        "UPDATE profiles.handles
+         SET account = NULL, held_until = coalesce(held_until, $2), removed_by = NULL
          WHERE account = $1",
     )
     .bind(id)
@@ -981,16 +1052,27 @@ pub(crate) async fn export_profile(
     load_profile(conn, account).await
 }
 
-/// One page of the handles held for the account, ended or not, after the
-/// handle `after`, in handle order.
+/// A handle of the account that its profile does not use, or that a
+/// decision removed.
+pub(crate) struct ExportedHandle {
+    pub(crate) handle: String,
+    /// When its hold ends, or `None` for a removed handle.
+    pub(crate) held_until: Option<u64>,
+    /// The case whose decision removed it, if one did.
+    pub(crate) removed_by: Option<Vec<u8>>,
+}
+
+/// One page of the handles held for the account, ended or not, and of its
+/// removed handles, after the handle `after`, in handle order.
 pub(crate) async fn export_holds(
     conn: &mut PgConnection,
     account: &AccountId,
     after: &str,
-) -> Result<Vec<Held>, Failure> {
-    let rows: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT handle, held_until FROM profiles.handles
-         WHERE account = $1 AND held_until IS NOT NULL AND handle > $2
+) -> Result<Vec<ExportedHandle>, Failure> {
+    let rows: Vec<(String, Option<i64>, Option<Vec<u8>>)> = sqlx::query_as(
+        "SELECT handle, held_until, removed_by FROM profiles.handles
+         WHERE account = $1 AND (held_until IS NOT NULL OR removed_by IS NOT NULL)
+           AND handle > $2
          ORDER BY handle LIMIT $3",
     )
     .bind(&account.as_bytes()[..])
@@ -999,10 +1081,11 @@ pub(crate) async fn export_holds(
     .fetch_all(&mut *conn)
     .await?;
     rows.into_iter()
-        .map(|(handle, held_until)| {
-            Ok(Held {
+        .map(|(handle, held_until, removed_by)| {
+            Ok(ExportedHandle {
                 handle,
-                held_until: from_db(held_until)?,
+                held_until: held_until.map(from_db).transpose()?,
+                removed_by,
             })
         })
         .collect()
