@@ -67,7 +67,10 @@ export type Module = Calls<
       hubRootKey: Uint8Array,
     ) => wasm.ViewerState);
   readonly ObjectCheck: new (contentId: Uint8Array, size: number) => wasm.ObjectCheck;
-  readonly PostDraft: new (language?: string | null) => wasm.PostDraft;
+  readonly PostDraft: new (
+    language: string | null | undefined,
+    paidPartnership: boolean,
+  ) => wasm.PostDraft;
 };
 
 declare const unixSecondsBrand: unique symbol;
