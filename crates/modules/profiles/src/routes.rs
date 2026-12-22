@@ -63,7 +63,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
     let public = OpenApiRouter::default()
         .routes(limited(LimitClass::HandleLookup, routes!(by_handle)))
         .routes(limited(LimitClass::HandleLookup, routes!(by_account)))
-        .routes(limited(LimitClass::HandleLookup, routes!(search_profiles)))
+        .routes(limited(LimitClass::ProfileSearch, routes!(search_profiles)))
         .layer(map_response(public_cache));
     own.merge(public).layer(Extension(Shared { env }))
 }
@@ -597,7 +597,7 @@ fn query_text(bytes: Option<&[u8]>) -> Result<&str, Failure> {
         bytes.ok_or_else(|| Failure::refuse(Code::Malformed, "The q parameter is required."))?;
     let text = std::str::from_utf8(bytes)
         .map_err(|_| Failure::refuse(Code::Malformed, "The query is not valid text."))?;
-    if text.bytes().any(|b| b < 0x20) {
+    if text.chars().any(char::is_control) {
         return Err(Failure::refuse(
             Code::Malformed,
             "The query holds a control character.",
@@ -669,7 +669,7 @@ fn cursor_from_bytes(
 ///
 /// A profile matches when its handle starts with the query or every word
 /// of the query starts a word of the display name, without regard to
-/// case. The query is 2 to 100 characters and at most 5 words. A
+/// case. The query is 2 to 100 characters and at most 8 terms. A
 /// deleted account's profile is never in the results.
 ///
 /// The route is unsigned: the hub does not learn who searched. It writes
@@ -680,7 +680,7 @@ fn cursor_from_bytes(
     path = "/search",
     tag = "profiles",
     params(
-        ("q" = String, Query, description = "The search query, 2 to 100 characters, at most 5 words."),
+        ("q" = String, Query, description = "The search query, 2 to 100 characters, at most 8 terms."),
         ("sort" = Option<String>, Query, description = "The sort order: `newest` (default) or `handle`."),
         ("cursor" = Option<String>, Query, description = "The cursor of the next page, from a previous answer."),
         ("limit" = Option<u32>, Query, description = "How many profiles per page, 1 to 50, default 20."),
@@ -695,7 +695,7 @@ fn cursor_from_bytes(
         (
             status = 400,
             description = "`query_too_short`: the query has fewer than 2 characters. \
-                           `malformed`: `q` is above 100 characters, above 5 words, holds a \
+                           `malformed`: `q` is above 100 characters, above 8 terms, holds a \
                            control character, is not valid text, or the query string has a \
                            parameter this endpoint does not take, one twice, or `q` is missing. \
                            `invalid_sort`: the sort parameter is not `newest` or `handle`. \
@@ -737,19 +737,6 @@ async fn search_profiles(
             format!(
                 "The query must be at most {} characters.",
                 store::MAX_QUERY_LEN
-            ),
-        ));
-    }
-
-    let words = q
-        .split_whitespace()
-        .fold(0usize, |n, _| n.saturating_add(1));
-    if words > store::MAX_QUERY_WORDS {
-        return Err(Failure::refuse(
-            Code::Malformed,
-            format!(
-                "The query must be at most {} words.",
-                store::MAX_QUERY_WORDS
             ),
         ));
     }
