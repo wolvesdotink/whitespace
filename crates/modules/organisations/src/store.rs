@@ -298,8 +298,6 @@ pub(crate) struct OrgView {
 
 /// Encodes a cursor from joined_at and organisation id.
 pub(crate) fn encode_cursor(joined_at: time::OffsetDateTime, org_id: &[u8; 16]) -> String {
-    // "epoch_micros:hex_org_id" -- Postgres timestamptz has microsecond
-    // precision, so this is lossless.
     let micros = joined_at
         .unix_timestamp_nanos()
         .checked_div(1_000)
@@ -307,13 +305,20 @@ pub(crate) fn encode_cursor(joined_at: time::OffsetDateTime, org_id: &[u8; 16]) 
     format!("{}:{}", micros, text::hex(org_id))
 }
 
-/// Decodes a cursor into (epoch_micros, org_id).
-pub(crate) fn decode_cursor(value: &[u8]) -> Option<(i64, [u8; 16])> {
+/// Decodes a cursor into (OffsetDateTime, org_id). The first part is
+/// one or more ASCII digits with no sign or space, and the microseconds
+/// must convert to a valid `OffsetDateTime`.
+pub(crate) fn decode_cursor(value: &[u8]) -> Option<(time::OffsetDateTime, [u8; 16])> {
     let text = std::str::from_utf8(value).ok()?;
     let (micros_str, hex_str) = text.split_once(':')?;
+    if micros_str.is_empty() || !micros_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
     let micros: i64 = micros_str.parse().ok()?;
+    let nanos = i128::from(micros).checked_mul(1_000)?;
+    let ts = time::OffsetDateTime::from_unix_timestamp_nanos(nanos).ok()?;
     let org_id = text::parse_hex::<16>(hex_str.as_bytes())?;
-    Some((micros, org_id))
+    Some((ts, org_id))
 }
 
 /// Lists the organisations the caller is a member of, newest
@@ -323,7 +328,7 @@ pub(crate) async fn list(
     pool: &PgPool,
     standing: &dyn AccountStanding,
     caller: &AccountId,
-    before: Option<(i64, [u8; 16])>,
+    before: Option<(time::OffsetDateTime, [u8; 16])>,
     limit: u32,
 ) -> Result<MembershipPage, Failure> {
     let mut tx = begin_read(pool).await?;
@@ -332,15 +337,7 @@ pub(crate) async fn list(
     let fetch = i64::from(limit).saturating_add(1);
 
     let rows: Vec<(Vec<u8>, String, i16, time::OffsetDateTime)> =
-        if let Some((micros, org_id)) = before {
-            // Reconstruct the timestamp from epoch microseconds.
-            let secs = micros.checked_div(1_000_000).unwrap_or(0);
-            let remainder_us = micros.checked_rem(1_000_000).unwrap_or(0);
-            let nanos = remainder_us.saturating_mul(1_000);
-            let ts = time::OffsetDateTime::from_unix_timestamp(secs)
-                .unwrap_or(time::OffsetDateTime::UNIX_EPOCH)
-                .checked_add(time::Duration::nanoseconds(nanos))
-                .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+        if let Some((ts, org_id)) = before {
             sqlx::query_as(
                 "SELECT o.id, o.name, m.role, m.joined_at
                  FROM organisations.members m
@@ -396,8 +393,10 @@ pub(crate) const ERASE_BATCH: i64 = 100;
 ///
 /// Works in batches, in `ORDER BY organisation` to avoid deadlocks with
 /// another concurrent erasure. Locks organisation rows `FOR UPDATE` before
-/// counting owners and admins. Idempotent: if the rows are gone, does
-/// nothing.
+/// counting owners and admins. After all batches, a separate transaction
+/// deletes the account's creation keys without holding any organisation
+/// lock, so it cannot deadlock with another erasure's cascade.
+/// Idempotent: if the rows are gone, does nothing.
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     let me = id(account);
     loop {
@@ -483,14 +482,21 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
             }
         }
 
-        // Remove creation keys of this account for surviving organisations.
-        sqlx::query("DELETE FROM organisations.creation_keys WHERE account = $1")
-            .bind(me)
-            .execute(&mut *tx)
-            .await?;
-
         tx.commit().await?;
     }
+
+    // Delete creation keys in a separate transaction that holds no
+    // organisation lock. This avoids a deadlock where the cascade from
+    // a deleted organisation waits on a creation_keys row this
+    // transaction locks, while this transaction waits on an
+    // organisation row the other erasure holds.
+    let mut tx = begin(pool).await?;
+    sqlx::query("DELETE FROM organisations.creation_keys WHERE account = $1")
+        .bind(me)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
     Ok(())
 }
 

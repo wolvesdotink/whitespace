@@ -192,7 +192,9 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
 }
 
 /// An opaque cursor from the previous page.
-fn decode_cursor(value: Option<&[u8]>) -> Result<Option<(i64, [u8; 16])>, Failure> {
+fn decode_cursor(
+    value: Option<&[u8]>,
+) -> Result<Option<(time::OffsetDateTime, [u8; 16])>, Failure> {
     let Some(value) = value else {
         return Ok(None);
     };
@@ -235,8 +237,8 @@ fn no_query(signed: &SignedRequest) -> Result<(), Failure> {
         ),
         (
             status = 400,
-            description = "`malformed`: the body does not parse, or the creation key is \
-                           not 32 lowercase hex digits. \
+            description = "`malformed`: the body does not parse, the creation key is \
+                           not 32 lowercase hex digits, or the request has a query. \
                            `name_too_short`, `name_too_long`, `name_bad_characters`: \
                            the name is invalid. \
                            `description_too_long`, `description_bad_characters`, \
@@ -353,7 +355,8 @@ async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<
         (status = 200, description = "The organisation, as the caller's membership sees it.", body = OrganisationView),
         (
             status = 400,
-            description = "`malformed`: the id is not 32 lowercase hex digits.",
+            description = "`malformed`: the id is not 32 lowercase hex digits, \
+                           or the request has a query.",
             body = Problem,
             content_type = "application/problem+json",
         ),

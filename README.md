@@ -618,7 +618,7 @@ The organisations module in `crates/modules/organisations` keeps organisations a
 | `GET /organisations/{id}` | yes | One organisation the caller is a member of |
 | `GET /organisations` | yes | The organisations the caller is a member of, newest membership first, in pages |
 
-A member sees the organisations it belongs to. For anyone else, and for an id that does not exist, the same 404, so the route tells nobody whether an organisation exists. No count of members anywhere. An account owns at most 10 organisations. Roles are stored as integers so later roles need no migration; only `owner` is written today. When an account is deleted, its memberships go; if the last owner leaves and no admin exists, the organisation closes. `crates/modules/organisations/README.md` lists each decision and why.
+A member sees the organisations it belongs to. For anyone else, and for an id that does not exist, the same 404, so the route tells nobody whether an organisation exists. No count of members anywhere. An account creates no organisation while it owns 10 or more; a promotion can take it above. Roles are stored as integers; adding a role needs a migration that widens the `CHECK` on `role`. Only `owner` is written today. When an account is deleted, its memberships go; if the last owner leaves and no admin exists, the organisation closes. `crates/modules/organisations/README.md` lists each decision and why.
 
 ## Key directory
 

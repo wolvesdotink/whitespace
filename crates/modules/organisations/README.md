@@ -40,7 +40,7 @@ Three tables in the `organisations` schema: `organisations` with the id, name, d
 
 ## Deleted accounts
 
-When an account is deleted, its memberships go. If the account was the last owner and no admin exists, the organisation closes: its rows go. The rule that promotes the longest-serving admin to owner is in the erasure handler; a later change that adds the admin role changes one place there. A tie between admins is broken by `joined_at ASC, account ASC`. The erasure reads organisations `ORDER BY organisation` and locks them `ORDER BY id FOR UPDATE` before deleting memberships and counting owners, so two concurrent erasures take the same locks in the same order and cannot deadlock.
+When an account is deleted, its memberships go. If the account was the last owner and no admin exists, the organisation closes: its rows go. The erasure handler already promotes the longest-serving admin to owner when the last owner leaves; when the application adds a way to give the admin role, the handler works without changes. A tie between admins is broken by `joined_at ASC, account ASC`. The erasure reads organisations `ORDER BY organisation` and locks them `ORDER BY id FOR UPDATE` before deleting memberships and counting owners, so two concurrent erasures take the same locks in the same order and cannot deadlock. After all batches, the account's creation keys are deleted in a separate transaction that holds no organisation lock, so it cannot wait on another erasure's cascade.
 
 ## Export
 
@@ -57,7 +57,7 @@ The `organisations` section of the account export lists the account's membership
 
 ## Tests
 
-One test file in `tests/organisations.rs` with one test per behaviour: creating makes the owner; a repeat makes no second; a non-member and a missing id get the same 404; a member reads its organisation; the list holds exactly the caller's; the ownership limit; deletion of the owner closes the organisation; the export; concurrent creations; list pagination; created_at on 201 and 200; a deleted caller gets 410; a GET with a body is refused; two owners erased at once; an erased creator leaves no byte of its id; text validation.
+One test file in `tests/organisations.rs` with one test per behaviour: creating makes the owner; a repeat makes no second (with created_at on both); a non-member and a missing id get the same 404; a member reads its organisation (with created_at from creation); the list holds exactly the caller's; the ownership limit; deletion of the owner closes the organisation; the export; concurrent creations (exact status counts); list pagination; a deleted caller gets 410; a GET with a body is refused; two owners erased at once close the organisation; an erased creator leaves no byte of its id; text validation; refused cursors; promotion of the longest-serving admin and close without admin.
 
 ## Not here yet
 

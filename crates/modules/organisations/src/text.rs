@@ -309,12 +309,7 @@ fn has_overlong_cluster(text: &str) -> bool {
         .any(|cluster| cluster.chars().nth(CLUSTER_MAX).is_some())
 }
 
-fn check_text_len(text: &str, max: usize, max_line_breaks: Option<usize>) -> bool {
-    if let Some(limit) = max_line_breaks
-        && text.matches('\n').nth(limit).is_some()
-    {
-        return false;
-    }
+fn check_text_len(text: &str, max: usize) -> bool {
     let len = text.graphemes(true).count();
     len > 0 && len <= max
 }
@@ -352,7 +347,7 @@ impl ValidName {
                 "The name holds a character that is not allowed.",
             ));
         }
-        if !check_text_len(&name, NAME_MAX, None) {
+        if !check_text_len(&name, NAME_MAX) {
             return Err(Failure::refuse(
                 Code::NameTooLong,
                 "A name has at most 60 characters.",

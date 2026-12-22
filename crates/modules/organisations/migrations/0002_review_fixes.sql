@@ -25,6 +25,9 @@ WHERE octet_length(o.creation_key) = 32;
 -- Drop the creation_key column from organisations.
 ALTER TABLE organisations DROP COLUMN creation_key;
 
+-- Closing an organisation cascades to creation_keys by organisation.
+CREATE INDEX creation_keys_by_organisation ON creation_keys (organisation);
+
 -- The list cursor: memberships of one account by (joined_at DESC,
 -- organisation DESC), for a strict total order that never loses rows
 -- made in the same instant.
