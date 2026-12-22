@@ -22,7 +22,7 @@ use crate::error::{Code, Failure};
 use crate::payees::{self, Payee};
 use crate::store::clock;
 use crate::transfers::ask;
-use crate::{PaymentService, log_word};
+use crate::{PaymentService, log_word, support};
 
 /// The version of the words a person states now. The README holds them.
 const WORDS: i32 = 1;
@@ -32,14 +32,15 @@ const COUNTRIES: &str = "AT BE BG CA CH CY CZ DE DK EE ES FI FR GB GR HR HU IE I
                          NL NO PL PT RO SE SI SK US";
 
 /// By how many seconds the provider's clock may be behind the hub's.
-const CLOCK_MARGIN: i64 = 60 * 60;
+pub(crate) const CLOCK_MARGIN: i64 = 60 * 60;
 
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(LimitClass::PaymentSetup, routes!(start)))
         .routes(limited(LimitClass::PaymentSetup, routes!(renew_link)))
         .routes(limited(LimitClass::AccountRead, routes!(read)))
-        .layer(DefaultBodyLimit::max(1024)) // For four short members.
+        .merge(support::routes())
+        .layer(DefaultBodyLimit::max(1024)) // For a few short members.
         .layer(map_response(no_store))
 }
 
@@ -74,10 +75,10 @@ struct OnboardingView {
     state: Option<AccountStatus>,
 }
 
-/// What every route here can refuse.
+/// What every signed route can refuse.
 #[derive(IntoResponses)]
 #[expect(dead_code, reason = "it only describes the answers")]
-enum Refusals {
+pub(crate) enum Refusals {
     /// `malformed`.
     #[response(status = 400, content_type = "application/problem+json")]
     Malformed(Problem),
@@ -194,12 +195,12 @@ async fn read(
     Ok(Json(OnboardingView { state }))
 }
 
-fn service(state: &AppState) -> Result<&PaymentService, Failure> {
+pub(crate) fn service(state: &AppState) -> Result<&PaymentService, Failure> {
     let off = Failure::refuse(Code::PaymentsOff, "This hub takes no payments.");
     state.extension::<PaymentService>().ok_or(off)
 }
 
-fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
+pub(crate) fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
     let missing = Failure::Internal("the app has no account standing");
     state.account_standing().ok_or(missing)
 }
