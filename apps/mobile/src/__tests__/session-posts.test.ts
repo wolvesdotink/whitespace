@@ -107,6 +107,26 @@ describe("posts of other accounts", () => {
     });
   });
 
+  it("read the explore sample unsigned, with a revoked post shown as unverified", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    hub.pages.set("explore", signedPage({ entries: ["revoked", "active"] }));
+    const explore = await api.readExplore(null);
+    expect(explore).toEqual({
+      ok: true,
+      value: {
+        posts: [
+          { kind: "unverified", id: REVOKED_POST_ID },
+          expect.objectContaining({ kind: "text", author: AUTHOR }),
+        ],
+        nextCursor: null,
+      },
+    });
+    const req = hub.requests.find((r) => r.path === "/posts/explore");
+    expect(req).toBeDefined();
+    expect(req?.signed).toBe(false);
+  });
+
   it("show a post with an image as its text and its image's alt text, checked with its manifest", async () => {
     const { hub, api } = await signedIn();
     hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);

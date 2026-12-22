@@ -110,7 +110,7 @@ type Action = {
 export type TimelineEmpty = {
   readonly icon?: IconName;
   readonly title: string;
-  readonly body: string;
+  readonly body?: string;
   readonly action?: Action;
 };
 
@@ -123,8 +123,8 @@ export type TimelineProps = {
   rule: string;
   status: TimelineStatus;
   more: TimelineMore;
-  /** What the list shows when the page has no posts. */
-  empty: TimelineEmpty;
+  /** What the list shows when the page has no posts. Without it, an empty list shows nothing. */
+  empty?: TimelineEmpty;
   /**
    * Pull to refresh, if the list offers it. The header offers a button for
    * the same, for those who cannot pull.
@@ -346,9 +346,11 @@ export function Timeline({
     <View style={{ gap: theme.space.lg, paddingBottom: theme.space.sm }}>
       {header}
       <View ref={startRef} tabIndex={-1} testID="timeline-start">
-        <Text variant="caption" tone="muted">
-          {rule}
-        </Text>
+        {rule !== "" && (
+          <Text variant="caption" tone="muted">
+            {rule}
+          </Text>
+        )}
       </View>
       {/* A refresh that failed keeps the posts on screen and says why above them. */}
       {status.kind === "error" && items.length > 0 && (
@@ -383,16 +385,16 @@ export function Timeline({
           {...(status.retry !== undefined && { action: status.retry })}
         />
       </Panel>
-    ) : (
+    ) : empty !== undefined ? (
       <Panel>
         <EmptyState
           icon={empty.icon ?? "create"}
           title={empty.title}
-          body={empty.body}
+          {...(empty.body !== undefined && { body: empty.body })}
           {...(empty.action !== undefined && { action: empty.action })}
         />
       </Panel>
-    );
+    ) : null;
 
   const footer =
     items.length === 0 || more.kind === "end" ? null : more.kind === "idle" ? (
@@ -450,7 +452,7 @@ export function Timeline({
         onViewableItemsChanged={onViewable}
         viewabilityConfig={VIEWABILITY}
         ListHeaderComponent={listHeader}
-        ListEmptyComponent={inset(emptyContent)}
+        ListEmptyComponent={emptyContent === null ? undefined : inset(emptyContent)}
         ListFooterComponent={footer === null ? undefined : inset(footer)}
         onEndReachedThreshold={0.5}
         onEndReached={() => {
