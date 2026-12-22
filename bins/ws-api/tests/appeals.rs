@@ -132,6 +132,83 @@ impl Fixture {
     fn by_own(&self) -> (&SigningKey, &str) {
         (&self.owner, &self.oid)
     }
+
+    /// What the moderator reads at `path`.
+    async fn read(&self, path: &str) -> Value {
+        let (status, body) = staff(&self.setup, self.by_mod(), "GET", path, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        body
+    }
+
+    /// The writer's own view of the comment `id`.
+    async fn own_view(&self, id: &str) -> Value {
+        self.setup
+            .call(&self.writer, "GET", &format!("/comments/{id}"))
+            .await
+            .json()
+    }
+
+    /// The comments everyone reads under the post.
+    async fn listed(&self) -> Value {
+        let path = format!("/comments/by-post/{}", self.post);
+        self.setup.send(common::get(&path)).await.json()["comments"].clone()
+    }
+
+    /// The writer reads the statement of the appeal's decision, and can
+    /// lodge no complaint against it.
+    async fn check_statement(&self, case: &str, outcome: &str) {
+        let read = self
+            .setup
+            .call(&self.writer, "GET", "/moderation/statements")
+            .await
+            .json();
+        let statement = &read["comment_statements"][0];
+        assert_eq!(
+            (&statement["outcome"], &statement["complaint"]),
+            (&json!(outcome), &json!({"state": "not_available"}))
+        );
+        let body = json!({"case_id": case, "explanation": "I disagree."}).to_string();
+        let signed = self
+            .setup
+            .signed(&self.writer, "POST", "/moderation/complaints", &body);
+        let refused = self.setup.send(signed).await;
+        assert_eq!(
+            (refused.status, refused.json()["code"].as_str()),
+            (StatusCode::NOT_FOUND, Some("decision_not_found"))
+        );
+    }
+
+    /// The comment of `case` cannot be published any more: upholding is
+    /// refused, and the open case then takes a rejection.
+    async fn only_rejects(&self, case: &str, why: &str) {
+        let upheld = json!({"outcome": "appeal_upheld", "explanation": "The reviewer was wrong."});
+        let (status, refused) = decide(self, self.by_mod(), case, upheld).await;
+        assert_eq!(
+            (status, refused["code"].as_str()),
+            (StatusCode::CONFLICT, Some("cannot_publish")),
+            "{why}"
+        );
+        let rejected = json!({"outcome": "appeal_rejected", "explanation": why});
+        let (status, _) = decide(self, self.by_mod(), case, rejected).await;
+        assert_eq!(status, StatusCode::CREATED, "{why}");
+    }
+
+    /// Turns comments under the post off with `PUT`, on with `DELETE`.
+    async fn switch(&self, method: &str) {
+        let path = format!("/comments/by-post/{}/closed", self.post);
+        let reply = self.setup.call(&self.author, method, &path).await;
+        assert_eq!(reply.status, StatusCode::NO_CONTENT);
+    }
+}
+
+async fn delete_account(s: &Setup, d: &Device) {
+    let deletion = AccountDeletion::new(d.account, s.audience, s.now())
+        .sign(&d.root)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let body = json!({"deletion": URL_SAFE_NO_PAD.encode(deletion.as_bytes())}).to_string();
+    let path = format!("/identity/accounts/{}/deletion", hex(d.account.as_bytes()));
+    let reply = s.send(request("POST", &path, body, None)).await;
+    assert!(reply.status.is_success());
 }
 
 async fn fixture(pool: PgPool) -> Fixture {
@@ -188,8 +265,9 @@ async fn who_may_appeal_and_the_one_404_for_everything_else(pool: PgPool) {
     let (st, rcv) = appeal(&f.setup, &f.writer, &h).await;
     assert_eq!(st, StatusCode::CREATED, "{rcv}");
     let ch = case_id(&rcv);
-    let (st, _) = appeal(&f.setup, &f.writer, &rid).await;
+    let (st, rcv) = appeal(&f.setup, &f.writer, &rid).await;
     assert_eq!(st, StatusCode::CREATED);
+    let crp = case_id(&rcv);
     // Repeat answers the first.
     let (st, again) = appeal(&f.setup, &f.writer, &h).await;
     assert_eq!((st, case_id(&again)), (StatusCode::OK, ch.clone()));
@@ -228,7 +306,7 @@ async fn who_may_appeal_and_the_one_404_for_everything_else(pool: PgPool) {
     }
 
     // Queue lists both appeal cases; staff reads held and rephrase state.
-    let (_, q) = staff(&f.setup, f.by_mod(), "GET", "/moderation/cases", None).await;
+    let q = f.read("/moderation/cases").await;
     let cases = q["cases"].as_array().cloned().unwrap_or_default();
     assert_eq!(cases.len(), 2);
     for c in &cases {
@@ -237,32 +315,15 @@ async fn who_may_appeal_and_the_one_404_for_everything_else(pool: PgPool) {
             (Some("appeal"), Some(0))
         );
     }
-    let (st, cc) = staff(
-        &f.setup,
-        f.by_mod(),
-        "GET",
-        &format!("/moderation/cases/{ch}/comment"),
-        None,
-    )
-    .await;
-    assert_eq!((st, cc["state"].as_str()), (StatusCode::OK, Some("held")));
-    assert!(cc["reason"].is_string() && cc["comment"].is_string());
-    let crp = case_id(&appeal(&f.setup, &f.writer, &rid).await.1);
-    let (_, rc) = staff(
-        &f.setup,
-        f.by_mod(),
-        "GET",
-        &format!("/moderation/cases/{crp}/comment"),
-        None,
-    )
-    .await;
-    assert_eq!(rc["state"], "rephrase");
-
-    let view = f
-        .setup
-        .call(&f.writer, "GET", &format!("/comments/{h}"))
-        .await;
-    assert_eq!(view.json()["appeal"], "open");
+    for (case, state) in [(&ch, "held"), (&crp, "rephrase")] {
+        let read = f.read(&format!("/moderation/cases/{case}/comment")).await;
+        assert_eq!(read["state"], state);
+        assert!(
+            read["reason"].is_string() && read["comment"].is_string(),
+            "{read}"
+        );
+    }
+    assert_eq!(f.own_view(&h).await["appeal"], "open");
 }
 
 #[sqlx::test(migrations = false)]
@@ -280,43 +341,15 @@ async fn appeal_upheld_publishes_the_comment(pool: PgPool) {
         (st, d["outcome"].as_str()),
         (StatusCode::CREATED, Some("appeal_upheld"))
     );
-    // Published in the post's list.
-    let page = f
-        .setup
-        .send(common::get(&format!("/comments/by-post/{}", f.post)))
-        .await;
-    assert_eq!(page.json()["comments"][0]["comment_id"], json!(h));
-    // Writer's view: published, no appeal.
-    let v = f
-        .setup
-        .call(&f.writer, "GET", &format!("/comments/{h}"))
-        .await
-        .json();
+    assert_eq!(f.listed().await[0]["comment_id"], json!(h));
+    let v = f.own_view(&h).await;
     assert_eq!(
         (v["state"].as_str(), &v["appeal"]),
         (Some("published"), &Value::Null)
     );
-    // Statement with not_available complaint.
-    let stmts = f
-        .setup
-        .call(&f.writer, "GET", "/moderation/statements")
-        .await
-        .json();
-    let cs = &stmts["comment_statements"][0];
-    assert_eq!(
-        (cs["outcome"].as_str(), &cs["complaint"]),
-        (Some("appeal_upheld"), &json!({"state": "not_available"}))
-    );
-    // Staff reads the comment as published now.
-    let (_, cc) = staff(
-        &f.setup,
-        f.by_mod(),
-        "GET",
-        &format!("/moderation/cases/{cid}/comment"),
-        None,
-    )
-    .await;
-    assert_eq!(cc["state"], "published");
+    f.check_statement(&cid, "appeal_upheld").await;
+    let read = f.read(&format!("/moderation/cases/{cid}/comment")).await;
+    assert_eq!(read["state"], "published");
     // Same decision again: 200. Another moderator, same body: case_closed.
     assert_eq!(
         decide(&f, f.by_mod(), &cid, dec.clone()).await.0,
@@ -326,19 +359,6 @@ async fn appeal_upheld_publishes_the_comment(pool: PgPool) {
     assert_eq!(
         (st, cl["code"].as_str()),
         (StatusCode::CONFLICT, Some("case_closed"))
-    );
-    // Complaint against the decision is refused.
-    let cb = json!({"case_id": cid, "explanation": "I disagree."}).to_string();
-    let cr = f
-        .setup
-        .send(
-            f.setup
-                .signed(&f.writer, "POST", "/moderation/complaints", &cb),
-        )
-        .await;
-    assert_eq!(
-        (cr.status, cr.json()["code"].as_str()),
-        (StatusCode::NOT_FOUND, Some("decision_not_found"))
     );
 }
 
@@ -357,54 +377,13 @@ async fn appeal_rejected_leaves_the_comment_and_a_second_appeal_answers_the_firs
     .await;
     assert_eq!(st, StatusCode::CREATED);
 
-    let v = f
-        .setup
-        .call(&f.writer, "GET", &format!("/comments/{h}"))
-        .await
-        .json();
-    assert_eq!(v["appeal"], "rejected");
-    assert_eq!(
-        f.setup
-            .send(common::get(&format!("/comments/by-post/{}", f.post)))
-            .await
-            .json()["comments"],
-        json!([])
-    );
-    // A second appeal answers the first; view still says rejected.
+    assert_eq!(f.listed().await, json!([]));
+    // A second appeal answers the first and opens nothing.
     let (st, again) = appeal(&f.setup, &f.writer, &h).await;
     assert_eq!((st, case_id(&again)), (StatusCode::OK, cid.clone()));
-    assert_eq!(
-        f.setup
-            .call(&f.writer, "GET", &format!("/comments/{h}"))
-            .await
-            .json()["appeal"],
-        "rejected"
-    );
-    let (_, q) = staff(&f.setup, f.by_mod(), "GET", "/moderation/cases", None).await;
-    assert!(q["cases"].as_array().unwrap_or(&vec![]).is_empty());
-    // Statement and complaint.
-    let stmts = f
-        .setup
-        .call(&f.writer, "GET", "/moderation/statements")
-        .await
-        .json();
-    assert_eq!(stmts["comment_statements"][0]["outcome"], "appeal_rejected");
-    assert_eq!(
-        stmts["comment_statements"][0]["complaint"],
-        json!({"state": "not_available"})
-    );
-    let cb = json!({"case_id": cid, "explanation": "I disagree."}).to_string();
-    let cr = f
-        .setup
-        .send(
-            f.setup
-                .signed(&f.writer, "POST", "/moderation/complaints", &cb),
-        )
-        .await;
-    assert_eq!(
-        (cr.status, cr.json()["code"].as_str()),
-        (StatusCode::NOT_FOUND, Some("decision_not_found"))
-    );
+    assert_eq!(f.own_view(&h).await["appeal"], "rejected");
+    assert_eq!(f.read("/moderation/cases").await["cases"], json!([]));
+    f.check_statement(&cid, "appeal_rejected").await;
 }
 
 #[sqlx::test(migrations = false)]
@@ -412,156 +391,48 @@ async fn a_decision_that_cannot_publish_leaves_the_case_open_and_rejection_then_
     pool: PgPool,
 ) {
     let f = fixture(pool).await;
-    let upheld = json!({"outcome": "appeal_upheld", "explanation": "The reviewer was wrong."});
-    let rejected = |reason: &str| json!({"outcome": "appeal_rejected", "explanation": reason});
+    let s = &f.setup;
 
-    // Case 1: writer deleted the comment.
-    let del = held(&f.setup, &f.writer, &f.post).await;
-    let cdel = case_id(&appeal(&f.setup, &f.writer, &del).await.1);
-    f.setup
-        .call(&f.writer, "DELETE", &format!("/comments/{del}"))
+    let del = held(s, &f.writer, &f.post).await;
+    let cdel = case_id(&appeal(s, &f.writer, &del).await.1);
+    s.call(&f.writer, "DELETE", &format!("/comments/{del}"))
         .await;
-    let (st, r) = decide(&f, f.by_mod(), &cdel, upheld.clone()).await;
-    assert_eq!(
-        (st, r["code"].as_str()),
-        (StatusCode::CONFLICT, Some("cannot_publish"))
-    );
-    assert_eq!(
-        decide(&f, f.by_mod(), &cdel, rejected("Deleted.")).await.0,
-        StatusCode::CREATED
-    );
+    f.only_rejects(&cdel, "Deleted.").await;
 
-    // Case 2: comments closed on the post.
-    let cl = held(&f.setup, &f.writer, &f.post).await;
-    let ccl = case_id(&appeal(&f.setup, &f.writer, &cl).await.1);
-    let close = format!("/comments/by-post/{}/closed", f.post);
-    assert_eq!(
-        f.setup
-            .send(f.setup.signed(&f.author, "PUT", &close, ""))
-            .await
-            .status,
-        StatusCode::NO_CONTENT
-    );
-    let (st, r) = decide(&f, f.by_mod(), &ccl, upheld.clone()).await;
-    assert_eq!(
-        (st, r["code"].as_str()),
-        (StatusCode::CONFLICT, Some("cannot_publish"))
-    );
-    assert_eq!(
-        decide(&f, f.by_mod(), &ccl, rejected("Closed.")).await.0,
-        StatusCode::CREATED
-    );
-    assert_eq!(
-        f.setup
-            .send(f.setup.signed(&f.author, "DELETE", &close, ""))
-            .await
-            .status,
-        StatusCode::NO_CONTENT
-    );
+    let cl = held(s, &f.writer, &f.post).await;
+    let case = case_id(&appeal(s, &f.writer, &cl).await.1);
+    f.switch("PUT").await;
+    f.only_rejects(&case, "Closed.").await;
+    f.switch("DELETE").await;
 
-    // Case 3: writer replaced the comment (rephrase, then replace).
     let renv = comment(&f.writer, &f.post, "I will replace this.");
     let rid = comment_id(&renv);
-    send(&f.setup, &f.writer, &renv).await;
-    review_with(&f.setup, RephrasingReviewer).await;
-    let crep = case_id(&appeal(&f.setup, &f.writer, &rid).await.1);
+    send(s, &f.writer, &renv).await;
+    review_with(s, RephrasingReviewer).await;
+    let case = case_id(&appeal(s, &f.writer, &rid).await.1);
     let rep = comment(&f.writer, &f.post, "Better version.");
-    let repid = comment_id(&rep);
-    let rb = json!({"comment": URL_SAFE_NO_PAD.encode(&rep), "replaces": rid}).to_string();
-    assert_eq!(
-        f.setup
-            .send(
-                f.setup
-                    .signed(&f.writer, "PUT", &format!("/comments/{repid}"), &rb)
-            )
-            .await
-            .status,
-        StatusCode::ACCEPTED
-    );
-    let (st, r) = decide(&f, f.by_mod(), &crep, upheld.clone()).await;
-    assert_eq!(
-        (st, r["code"].as_str()),
-        (StatusCode::CONFLICT, Some("cannot_publish"))
-    );
-    assert_eq!(
-        decide(&f, f.by_mod(), &crep, rejected("Replaced.")).await.0,
-        StatusCode::CREATED
-    );
+    let path = format!("/comments/{}", comment_id(&rep));
+    let body = json!({"comment": URL_SAFE_NO_PAD.encode(&rep), "replaces": rid}).to_string();
+    let replaced = s.send(s.signed(&f.writer, "PUT", &path, &body)).await;
+    assert_eq!(replaced.status, StatusCode::ACCEPTED);
+    f.only_rejects(&case, "Replaced.").await;
 
-    // Case 4: post author's account deleted.
-    let p2 = publish(&f.setup, &f.author, "About to leave.").await;
-    let h4 = held(&f.setup, &f.writer, &p2).await;
-    let c4 = case_id(&appeal(&f.setup, &f.writer, &h4).await.1);
-    let era = AccountDeletion::new(f.author.account, f.setup.audience, f.setup.now())
-        .sign(&f.author.root)
-        .unwrap_or_else(|e| panic!("{e}"));
-    let db = json!({"deletion": URL_SAFE_NO_PAD.encode(era.as_bytes())}).to_string();
-    let dp = format!(
-        "/identity/accounts/{}/deletion",
-        hex(f.author.account.as_bytes())
-    );
-    assert!(
-        f.setup
-            .send(request("POST", &dp, db, None))
-            .await
-            .status
-            .is_success()
-    );
-    let (st, r) = decide(&f, f.by_mod(), &c4, upheld.clone()).await;
-    assert_eq!(
-        (st, r["code"].as_str()),
-        (StatusCode::CONFLICT, Some("cannot_publish"))
-    );
-    assert_eq!(
-        decide(&f, f.by_mod(), &c4, rejected("Author gone."))
-            .await
-            .0,
-        StatusCode::CREATED
-    );
+    let post = publish(s, &f.author, "About to leave.").await;
+    let h4 = held(s, &f.writer, &post).await;
+    let case = case_id(&appeal(s, &f.writer, &h4).await.1);
+    delete_account(s, &f.author).await;
+    f.only_rejects(&case, "Author gone.").await;
 
-    // Case 5: writer's account deleted.
-    let author2 = f.setup.device().await;
-    let writer2 = f.setup.device().await;
-    let p3 = publish(&f.setup, &author2, "Still here.").await;
-    let h5 = held(&f.setup, &writer2, &p3).await;
-    let c5 = case_id(&appeal(&f.setup, &writer2, &h5).await.1);
-    let era2 = AccountDeletion::new(writer2.account, f.setup.audience, f.setup.now())
-        .sign(&writer2.root)
-        .unwrap_or_else(|e| panic!("{e}"));
-    let db2 = json!({"deletion": URL_SAFE_NO_PAD.encode(era2.as_bytes())}).to_string();
-    let dp2 = format!(
-        "/identity/accounts/{}/deletion",
-        hex(writer2.account.as_bytes())
-    );
-    assert!(
-        f.setup
-            .send(request("POST", &dp2, db2, None))
-            .await
-            .status
-            .is_success()
-    );
-    let (st, r) = decide(&f, f.by_mod(), &c5, upheld).await;
-    assert_eq!(
-        (st, r["code"].as_str()),
-        (StatusCode::CONFLICT, Some("cannot_publish"))
-    );
-    assert_eq!(
-        decide(&f, f.by_mod(), &c5, rejected("Writer gone."))
-            .await
-            .0,
-        StatusCode::CREATED
-    );
+    let (author, writer) = (s.device().await, s.device().await);
+    let post = publish(s, &author, "Still here.").await;
+    let h5 = held(s, &writer, &post).await;
+    let case = case_id(&appeal(s, &writer, &h5).await.1);
+    delete_account(s, &writer).await;
+    f.only_rejects(&case, "Writer gone.").await;
 
     // Staff log holds case_read and case_decide; no comment or explanation
     // text appears anywhere in the serialized entries.
-    staff(
-        &f.setup,
-        f.by_mod(),
-        "GET",
-        &format!("/moderation/cases/{cdel}"),
-        None,
-    )
-    .await;
+    f.read(&format!("/moderation/cases/{cdel}")).await;
     let (_, log) = staff(&f.setup, f.by_own(), "GET", "/staff/log", None).await;
     let entries = log["entries"].as_array().unwrap_or_else(|| panic!("{log}"));
     let actions: Vec<&str> = entries

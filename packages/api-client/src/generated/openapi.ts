@@ -3348,15 +3348,9 @@ export interface components {
         };
         /** @description One page of the caller's open invitations. */
         InvitationPage: {
-            /**
-             * @description The invitations of this page, newest first. A page may hold fewer
-             *     than `limit` entries when blocked invitations were left out.
-             */
+            /** @description The invitations of this page, newest first. */
             invitations: components["schemas"]["InvitationView"][];
-            /**
-             * @description The cursor of the next page, or null on the last page. A page
-             *     with a cursor may hold fewer than `limit` entries or none.
-             */
+            /** @description The cursor of the next page, or null on the last page. */
             next_cursor?: string | null;
         };
         /** @description One invitation as the invited person sees it. */

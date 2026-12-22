@@ -1,0 +1,578 @@
+//! The bodies the routes read and answer.
+
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+use crate::{
+    CaseState, Category, Complaint, ComplaintOutcome, ContentKind, Ground, Outcome, Party, Reach,
+    StartedBy,
+};
+
+/// A report of a post, or of a comment under a post.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewReport {
+    /// The post id, 66 lowercase hex digits, as the posts routes name a
+    /// post: the post reported, or the post the reported comment stands
+    /// under.
+    pub post_id: String,
+    /// For a report of a comment only: the comment id, 66 lowercase hex
+    /// digits, as the comments routes name a comment.
+    #[serde(default)]
+    pub comment_id: Option<String>,
+    /// What the report says is wrong.
+    pub category: Category,
+    /// Whether the reporter holds the post to be illegal or against the
+    /// guideline.
+    pub ground: Ground,
+    /// Why, in plain text: 1 to 2000 characters, not only white space, no
+    /// control characters but line feed and tab.
+    pub explanation: String,
+    /// For the ground `illegal` only, and then required and true: the
+    /// reporter believes the report accurate and complete, in good faith.
+    #[serde(default)]
+    pub good_faith: Option<bool>,
+    /// For the ground `illegal` outside the category `child_sexual_abuse`
+    /// only, and then required: the reporter's name, 1 to 200 characters.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Required with `name`, and only with it: the reporter's email
+    /// address, at most 254 characters, with one `@` and text on both
+    /// sides. The hub sends it no mail yet.
+    #[serde(default)]
+    pub email: Option<String>,
+}
+
+/// The reporter's confirmation: the report's id and when the hub received
+/// it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReportReceived {
+    /// The report id, 32 lowercase hex digits.
+    pub report_id: String,
+    /// When the hub received the report, in seconds since the Unix epoch.
+    pub received_at: i64,
+}
+
+/// The content a case names.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ContentRef {
+    /// What kind of content.
+    pub kind: ContentKind,
+    /// The account id of the post's author, or of the comment's writer, 32
+    /// lowercase hex digits.
+    pub author: String,
+    /// The post id, 66 lowercase hex digits: the post, or the post the
+    /// comment stands under. Read the post through `GET /posts/{post_id}`
+    /// and the comment through `GET /moderation/cases/{case_id}/comment`.
+    pub post_id: String,
+    /// For a comment only: the comment id, 66 lowercase hex digits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment_id: Option<String>,
+}
+
+/// An open case as the queue lists it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CaseSummary {
+    /// The case id, 32 lowercase hex digits.
+    pub case_id: String,
+    /// What the case names.
+    pub content: ContentRef,
+    /// What started the case: `report` or `appeal`.
+    pub started_by: StartedBy,
+    /// When the case opened, in seconds since the Unix epoch.
+    pub opened_at: i64,
+    /// How many reports the case holds. Only the queue, which requires
+    /// `moderate`, shows it. Zero for an appeal case.
+    pub report_count: i64,
+    /// Whether a report of the case says `illegal`.
+    pub illegal: bool,
+}
+
+/// A page of the queue.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CaseList {
+    /// Open cases, those with an `illegal` report first, then oldest
+    /// first. At most 50.
+    pub cases: Vec<CaseSummary>,
+    /// The cursor of the next page, or null on the last page. Treat it as
+    /// opaque.
+    pub next_cursor: Option<String>,
+}
+
+/// The name and email address an `illegal` report gave.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Contact {
+    /// The reporter's name.
+    pub name: String,
+    /// The reporter's email address.
+    pub email: String,
+}
+
+/// A report of a case, as a moderator reads it. It never names the
+/// reporter's account.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReportView {
+    /// The report id, 32 lowercase hex digits.
+    pub report_id: String,
+    /// When the hub received the report, in seconds since the Unix epoch.
+    pub received_at: i64,
+    /// What the report says is wrong.
+    pub category: Category,
+    /// Illegal or against the guideline.
+    pub ground: Ground,
+    /// The reporter's explanation.
+    pub explanation: String,
+    /// For an `illegal` report outside `child_sexual_abuse`, the name and
+    /// email address the reporter gave; otherwise null.
+    pub contact: Option<Contact>,
+}
+
+/// Who the comment a case names is served to now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CaseCommentState {
+    /// To everyone, in the post's list.
+    Published,
+    /// Hidden by the post's author: to the writer and the post's author.
+    Hidden,
+    /// Withheld by a moderator's removal: to the writer, and to a
+    /// moderator through the case.
+    Withheld,
+    /// Held by the reviewer: only the writer sees it.
+    Held,
+    /// Sent back by the reviewer with a reason: only the writer sees it.
+    Rephrase,
+    /// To nobody: the writer deleted it, or it went with its post or an
+    /// account, the writer's from the moment of its deletion. The answer
+    /// holds none of its text.
+    Gone,
+}
+
+/// The key directory's answers a moderator needs to verify the comment,
+/// as the post's list serves them (section 9 of
+/// docs/protocol/comments.md).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct CaseCommentDirectory {
+    /// The key standing envelopes (structure type 49) of the device key
+    /// that signed the comment, in base64url without padding.
+    pub key_standings: Vec<String>,
+    /// The hub key certificate envelopes (structure type 48) of the hub
+    /// media key that signed the record and of the hub directory key, in
+    /// base64url without padding.
+    pub hub_key_certificates: Vec<String>,
+}
+
+/// The comment a case names, as the hub holds it now. The hub does not
+/// vouch for the text: a client verifies the signature as for the post's
+/// list.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CaseComment {
+    /// The comment's writer, the `author` of the case, 32 lowercase hex
+    /// digits.
+    pub writer: String,
+    /// Who the comment is served to now.
+    pub state: CaseCommentState,
+    /// The reviewer's reason for holding or sending back the comment, for
+    /// `held` and `rephrase` only. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The comment envelope in base64url without padding, null when gone.
+    pub comment: Option<String>,
+    /// The comment record in base64url without padding, null when gone.
+    pub record: Option<String>,
+    /// Hub data, outside every signature: when the hub published the
+    /// comment, in seconds since the Unix epoch, null when gone or not yet
+    /// published.
+    pub published_at: Option<u64>,
+    /// The directory answers to verify the comment, empty when gone.
+    pub directory: CaseCommentDirectory,
+}
+
+/// A case with its reports.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CaseView {
+    /// The case id, 32 lowercase hex digits.
+    pub case_id: String,
+    /// What the case names.
+    pub content: ContentRef,
+    /// What started the case: `report` or `appeal`.
+    pub started_by: StartedBy,
+    /// Where the case stands.
+    pub state: CaseState,
+    /// When the case opened, in seconds since the Unix epoch.
+    pub opened_at: i64,
+    /// The reports, oldest first. Empty for an appeal case.
+    pub reports: Vec<ReportView>,
+    /// The decision that closed the case, or null while it is open.
+    pub decision: Option<DecisionView>,
+    /// The complaints against the decision, oldest first.
+    pub complaints: Vec<ComplaintView>,
+}
+
+/// A complaint against a case's decision, as a moderator reads it. It
+/// never names the complainant's account.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ComplaintView {
+    /// The complaint id, 32 lowercase hex digits, which its decision names.
+    pub complaint_id: String,
+    /// Who lodged it: the author of the content, or a reporter of the case.
+    pub party: Party,
+    /// When the hub received it, in seconds since the Unix epoch.
+    pub received_at: i64,
+    /// The complainant's reasons, plain text as they wrote it.
+    pub explanation: String,
+    /// The moderator's decision of the complaint, or null while it is open.
+    pub decision: Option<ComplaintDecisionView>,
+}
+
+/// An open complaint as the staff list shows it. Its text is in the case
+/// read, which writes the staff log.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ComplaintSummary {
+    /// The complaint id, 32 lowercase hex digits.
+    pub complaint_id: String,
+    /// The case whose decision it contests, 32 lowercase hex digits.
+    pub case_id: String,
+    /// Who lodged it: the author of the content, or a reporter of the case.
+    pub party: Party,
+    /// When the hub received it, in seconds since the Unix epoch.
+    pub received_at: i64,
+}
+
+/// A page of the open complaints.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ComplaintList {
+    /// Open complaints, oldest first. At most 50.
+    pub complaints: Vec<ComplaintSummary>,
+    /// The cursor of the next page, or null on the last page. Treat it as
+    /// opaque.
+    pub next_cursor: Option<String>,
+}
+
+/// A moderator's decision of a complaint (article 20 of the Digital
+/// Services Act).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewComplaintDecision {
+    /// Whether the decision stands or is reversed. A reporter's complaint
+    /// against a removal cannot be reversed in this version.
+    pub outcome: ComplaintOutcome,
+    /// Why, in plain text, for the complainant: 1 to 2000 characters, not
+    /// only white space, no control characters but line feed and tab.
+    pub reasons: String,
+    /// For `reversed` on a reporter's complaint against no action only,
+    /// and then required unless another complaint reversed the decision
+    /// before: the removal of the post, with the members and the rules of
+    /// a case's removal.
+    #[serde(default)]
+    pub removal: Option<NewRemoval>,
+}
+
+/// The removal a reversal of a reporter's complaint against no action
+/// makes: what a decision of a case gives for `removed`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewRemoval {
+    /// Required: whether the content is illegal or breaks the guideline.
+    #[serde(default)]
+    pub ground: Option<Ground>,
+    /// For the ground `illegal` only, and then required: the law the
+    /// content breaks, 1 to 200 characters on one line.
+    #[serde(default)]
+    pub law: Option<String>,
+    /// For the ground `guideline` only, and then required: the guideline
+    /// rule the content breaks.
+    #[serde(default)]
+    pub rule: Option<Category>,
+    /// Why, in plain text, for the author, who reads it in the statement
+    /// of reasons: 1 to 2000 characters, not only white space, no control
+    /// characters but line feed and tab.
+    pub explanation: String,
+    /// For the ground `illegal` only: delist every object of the post's
+    /// media, as a case's removal does. Absent means false.
+    #[serde(default)]
+    pub delist_media: bool,
+}
+
+/// A complaint's decision as the hub holds it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ComplaintDecisionView {
+    /// Whether the decision stands or was reversed.
+    pub outcome: ComplaintOutcome,
+    /// The moderator's reasons for the complainant.
+    pub reasons: String,
+    /// The staff id of the moderator who decided the complaint, 32
+    /// lowercase hex digits.
+    pub staff: String,
+    /// Whether that moderator also made the decision the complaint
+    /// contests. The hub does not refuse it; see the module README.
+    pub same_moderator: bool,
+    /// When the hub recorded it, in seconds since the Unix epoch.
+    pub decided_at: i64,
+    /// For a reversal of a reporter's complaint that removed the post: the
+    /// case whose decision is the removal, 32 lowercase hex digits;
+    /// otherwise null.
+    pub removal_case_id: Option<String>,
+}
+
+/// A complaint against a decision (article 20 of the Digital Services
+/// Act). It names the decision by exactly one of `case_id` and
+/// `report_id`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewComplaint {
+    /// For the author: the `case_id` of a statement of reasons, 32
+    /// lowercase hex digits.
+    #[serde(default)]
+    pub case_id: Option<String>,
+    /// For a reporter: the id of their report, 32 lowercase hex digits,
+    /// whose case's decision they contest.
+    #[serde(default)]
+    pub report_id: Option<String>,
+    /// Why, in plain text: 1 to 2000 characters, not only white space, no
+    /// control characters but line feed and tab.
+    pub explanation: String,
+}
+
+/// The complainant's confirmation: the complaint's id and when the hub
+/// received it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ComplaintReceived {
+    /// The complaint id, 32 lowercase hex digits.
+    pub complaint_id: String,
+    /// When the hub received the complaint, in seconds since the Unix
+    /// epoch.
+    pub received_at: i64,
+}
+
+/// A moderator's decision of a case: the facts of a statement of reasons
+/// (article 17(3) of the Digital Services Act) that the moderator gives.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewDecision {
+    /// What the moderator decides.
+    pub outcome: Outcome,
+    /// For `removed` only, and then required: whether the content is
+    /// illegal or breaks the guideline.
+    #[serde(default)]
+    pub ground: Option<Ground>,
+    /// For the ground `illegal` only, and then required: the law the
+    /// content breaks, 1 to 200 characters on one line.
+    #[serde(default)]
+    pub law: Option<String>,
+    /// For the ground `guideline` only, and then required: the guideline
+    /// rule the content breaks.
+    #[serde(default)]
+    pub rule: Option<Category>,
+    /// Why, in plain text, for the person who will read it: 1 to 2000
+    /// characters, not only white space, no control characters but line
+    /// feed and tab.
+    pub explanation: String,
+    /// For the ground `illegal` only: delist every object of the removed
+    /// post's media, at once and for good. The hosted provider stops
+    /// serving the bytes and never stores them again, also for every
+    /// other post that holds the same bytes, of any account. Version 1
+    /// cannot undo it. Absent means false.
+    #[serde(default)]
+    pub delist_media: bool,
+}
+
+/// A decision as the hub holds it: what the moderator gave, and what the
+/// hub adds.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DecisionView {
+    /// What the moderator decided.
+    pub outcome: Outcome,
+    /// For `removed`, illegal or against the guideline; otherwise null.
+    pub ground: Option<Ground>,
+    /// For the ground `illegal`, the law; otherwise null.
+    pub law: Option<String>,
+    /// For the ground `guideline`, the rule; otherwise null.
+    pub rule: Option<Category>,
+    /// Whether the moderator chose to delist the removed post's media.
+    pub delist_media: bool,
+    /// Whether the decision withheld the post: true for a removal of a
+    /// post the hub still held, false for no action and for a removal of
+    /// a post its author or the account deletion had removed before. A
+    /// removal that withheld nothing delisted nothing either.
+    pub withheld: bool,
+    /// The moderator's explanation.
+    pub explanation: String,
+    /// What started the case.
+    pub started_by: StartedBy,
+    /// Whether automated means decided. Always false: a person decides.
+    pub automated: bool,
+    /// How far the decision reaches.
+    pub reach: Reach,
+    /// When the decision's effect ends, in seconds since the Unix epoch,
+    /// or null for no end.
+    pub ends_at: Option<i64>,
+    /// The staff id of the moderator who decided, 32 lowercase hex digits.
+    pub staff: String,
+    /// When the hub recorded the decision, in seconds since the Unix
+    /// epoch.
+    pub decided_at: i64,
+}
+
+/// A statement of reasons (article 17(3) of the Digital Services Act)
+/// about content the caller wrote: what the decision stores, without
+/// anything about the reports or the moderator.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Statement {
+    /// The case id, 32 lowercase hex digits: the decision's name, which a
+    /// complaint will give.
+    pub case_id: String,
+    /// The content the decision restricts.
+    pub content: ContentRef,
+    /// What was decided.
+    pub outcome: Outcome,
+    /// How far the decision reaches.
+    pub reach: Reach,
+    /// When the decision's effect ends, in seconds since the Unix epoch,
+    /// or null for no end.
+    pub ends_at: Option<i64>,
+    /// When the hub recorded the decision, in seconds since the Unix
+    /// epoch.
+    pub decided_at: i64,
+    /// What started the case: `report`, a person's report, not the
+    /// platform's own check.
+    pub started_by: StartedBy,
+    /// Whether automated means decided, or found the content. Always
+    /// false: a person reported it and a person decided.
+    pub automated: bool,
+    /// Illegal or against the guideline, for a removal. Null for an
+    /// appeal decision.
+    pub ground: Option<Ground>,
+    /// For the ground `illegal`, the law the content breaks; otherwise
+    /// null.
+    pub law: Option<String>,
+    /// For the ground `guideline`, the rule the content breaks; otherwise
+    /// null.
+    pub rule: Option<Category>,
+    /// The moderator's explanation of why the content breaks the law or
+    /// the rule.
+    pub explanation: String,
+    /// Whether the decision delisted the post's media: the hub issues no
+    /// grant for the bytes, in any post, and its provider stops serving
+    /// them and never stores them again. Always false for a comment, which
+    /// has no media.
+    pub media_delisted: bool,
+    /// Whether the platform takes a complaint about the decision.
+    pub complaint: Complaint,
+    /// When a moderator reversed the decision on a complaint, in seconds
+    /// since the Unix epoch, or null while it stands. A reversed removal no
+    /// longer withholds the post; media it delisted stays delisted.
+    pub reversed_at: Option<i64>,
+}
+
+/// A page of the caller's statements.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StatementList {
+    /// The statements about posts, newest first.
+    pub statements: Vec<Statement>,
+    /// The statements about comments, newest first, each with a `content`
+    /// of kind `comment`. Apart from `statements`, so that a client that
+    /// knows only statements about posts shows none of them as one about a
+    /// post. The two lists together hold at most 50, and the cursor follows
+    /// the last of both.
+    pub comment_statements: Vec<Statement>,
+    /// The cursor of the next page, or null on the last page. Treat it as
+    /// opaque.
+    pub next_cursor: Option<String>,
+}
+
+/// The decision of a report's case, as its reporter reads it: what was
+/// decided, on which ground, that a person decided, and how to contest
+/// it. Nothing of the law, the rule, the explanation, the media or the
+/// moderator.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OwnReportDecision {
+    /// When the hub recorded the decision, in seconds since the Unix
+    /// epoch.
+    pub decided_at: i64,
+    /// What was decided.
+    pub outcome: Outcome,
+    /// For `removed`, whether the post was removed as illegal or as
+    /// against the guideline; otherwise null.
+    pub ground: Option<Ground>,
+    /// Whether automated means decided. Always false: a person decides.
+    pub automated: bool,
+    /// Whether the platform takes a complaint about the decision.
+    pub complaint: Complaint,
+    /// When a moderator reversed the decision on a complaint, in seconds
+    /// since the Unix epoch, or null while it stands. It never says who
+    /// complained.
+    pub reversed_at: Option<i64>,
+    /// What holds in place of a decision of no action that a complaint
+    /// reversed: the removal of the post. Null while the decision stands,
+    /// and for a reversed removal, which no decision replaces.
+    pub replaced_by: Option<ReplacingRemoval>,
+}
+
+/// The removal that holds in place of a reversed decision of no action.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReplacingRemoval {
+    /// What was decided: `removed`.
+    pub outcome: Outcome,
+    /// Whether the post was removed as illegal or as against the
+    /// guideline.
+    pub ground: Option<Ground>,
+    /// When the hub recorded the removal, in seconds since the Unix
+    /// epoch.
+    pub decided_at: i64,
+    /// When a moderator reversed the removal on the author's complaint, in
+    /// seconds since the Unix epoch, or null while it stands.
+    pub reversed_at: Option<i64>,
+}
+
+/// A report the caller sent, with the decision of its case.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OwnReport {
+    /// The report id, 32 lowercase hex digits, as the confirmation gave
+    /// it.
+    pub report_id: String,
+    /// When the hub received the report, in seconds since the Unix epoch.
+    pub received_at: i64,
+    /// The post id the report named, 66 lowercase hex digits, or for a
+    /// report of a comment the post the comment stands under.
+    pub post_id: String,
+    /// For a report of a comment only: the comment id, 66 lowercase hex
+    /// digits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment_id: Option<String>,
+    /// The decision of the report's case, or null while the case is open.
+    pub decision: Option<OwnReportDecision>,
+}
+
+/// A page of the caller's reports.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OwnReportList {
+    /// The reports of posts, newest first.
+    pub reports: Vec<OwnReport>,
+    /// The reports of comments, newest first, each with `comment_id`.
+    /// Apart from `reports`, so that a client that knows only reports of
+    /// posts shows none of them as a report of a post. The two lists
+    /// together hold at most 50, and the cursor follows the last of both.
+    pub comment_reports: Vec<OwnReport>,
+    /// The cursor of the next page, or null on the last page. Treat it as
+    /// opaque.
+    pub next_cursor: Option<String>,
+}
+
+/// An appeal against the reviewer's verdict on a comment.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewAppeal {
+    /// The comment id, 66 lowercase hex digits.
+    pub comment_id: String,
+}
+
+/// The confirmation of an appeal: the case id and when the hub received
+/// it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AppealReceived {
+    /// The case id, 32 lowercase hex digits.
+    pub case_id: String,
+    /// When the hub received the appeal, in seconds since the Unix epoch.
+    pub received_at: i64,
+}
