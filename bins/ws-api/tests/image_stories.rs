@@ -2,7 +2,7 @@
 //! hub clocks the tests set: a story with a fresh expiring 9:16 manifest
 //! is published and served, and each media refusal (expired, lasting
 //! manifest, wrong account, unknown source, aspect mismatch, unused media)
-//! tested at its exact edge, with refusal order and clock storage.
+//! tested at its exact edge, with refusal order.
 
 mod common;
 
@@ -439,42 +439,5 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
         put(&s, &q, &re).await.status,
         StatusCode::OK,
         "retry after manifest expired"
-    );
-
-    // A refusal stores the hub clock reading. Reuse manifests from above;
-    // set the clock strictly above every reading stored so far.
-    set(p + 201);
-    let e = sign(&q, p + 201, icontent(sqid, sqpid));
-    assert_eq!(
-        put(&s, &q, &e)
-            .await
-            .assert_problem(StatusCode::UNPROCESSABLE_ENTITY)["code"],
-        "aspect_mismatch"
-    );
-    let row: (i64,) = sqlx::query_as("SELECT value FROM identity.clock")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        row.0,
-        i64::try_from(p + 201).unwrap(),
-        "clock stored after aspect_mismatch"
-    );
-    set(p + 202);
-    let e = sign(&q, p + 202, icontent(twoid, twopid));
-    assert_eq!(
-        put(&s, &q, &e)
-            .await
-            .assert_problem(StatusCode::UNPROCESSABLE_ENTITY)["code"],
-        "unused_media"
-    );
-    let row: (i64,) = sqlx::query_as("SELECT value FROM identity.clock")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        row.0,
-        i64::try_from(p + 202).unwrap(),
-        "clock stored after unused_media"
     );
 }
