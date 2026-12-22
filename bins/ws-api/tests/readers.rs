@@ -251,9 +251,15 @@ async fn the_pass_is_the_same_for_everybody_and_ends(pool: PgPool) {
     assert_ne!(site.pass(&site.setup, 0).await, first);
     run(&pool, hour_passes).await;
     // An ended pass is refused also where a read without one is not.
-    let refused = site.read("/posts/explore", Some(&first)).await;
-    let problem = refused.assert_problem(StatusCode::UNAUTHORIZED);
-    assert_eq!(problem["code"], "reading_pass_refused");
+    let refused = async || {
+        let refused = site.read("/posts/explore", Some(&first)).await;
+        let problem = refused.assert_problem(StatusCode::UNAUTHORIZED);
+        assert_eq!(problem["code"], "reading_pass_refused");
+    };
+    refused().await;
+    // So is one of an hour to come, which a clock that went back leaves.
+    run(&pool, "UPDATE identity.reading_passes SET hour = hour + 4").await;
+    refused().await;
 }
 
 /// Both bounds are 1000. The open items come after more than that.

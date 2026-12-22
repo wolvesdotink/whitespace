@@ -1628,7 +1628,7 @@ pub(crate) async fn admits(
     let hour = hour(conn, env).await?;
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM identity.reading_passes
-                        WHERE hour >= $1 - 1 AND sha256(pass) = sha256($2))",
+                        WHERE hour BETWEEN $1 - 1 AND $1 AND sha256(pass) = sha256($2))",
     )
     .bind(hour)
     .bind(&pass)
