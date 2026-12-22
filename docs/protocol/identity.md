@@ -53,7 +53,7 @@ Every account has one root key and one or more device keys.
 
 ### Account holder
 
-A person with an account. They hold the root key, in their recovery phrase and on every device they signed in (sections 6.1 and 6.2), and one device key per signed-in device. The account holder is trusted for one thing: the choice of which device keys act for the account.
+A person with an account. They hold the root key in their recovery phrase (sections 6.1 and 6.2), and one device key per signed-in device. The account holder is trusted for one thing: the choice of which device keys act for the account.
 
 ### Device
 
@@ -96,13 +96,14 @@ It can:
 
 ### A stolen device
 
-A device holds two keys, and it matters which of them the attacker gets. A device stores the root key beside its device key (section 6.2), so an attacker who can read that storage has what a stolen recovery phrase gives (next heading).
-
-An attacker who holds only the device key, for example through a signer that never gives out the root key, can act for the account until the key is revoked. They cannot:
+A signed-in device holds one signing key, its own device key (section 6.2). An attacker who has it can act for the account until the key is revoked, which takes the recovery phrase. They cannot:
 
 - certify a new device key, because that needs the root key;
 - revoke another device key of the account (section 9.3);
-- make their own sign-out take effect earlier than when the hub receives it (section 9.4), so they cannot use it to invalidate what the device did before.
+- make their own sign-out take effect earlier than when the hub receives it (section 9.4), so they cannot use it to invalidate what the device did before;
+- delete the account (section 9.5).
+
+The device that created the account is the exception until the account holder has confirmed that they kept the phrase. Until then it stores the root key too, and an attacker who can read that storage has what a stolen recovery phrase gives (next heading).
 
 ### A stolen recovery phrase
 
@@ -210,13 +211,18 @@ Rejected alternatives:
 - Accepting the first four letters of a word, which are unique in the list, or guessing the nearest word. A mistyped word would pass for another one.
 - Word lists in other languages. A phrase would then need its language to be read, and some words are in two lists.
 
-### 6.2 Decision: every device that signs in keeps the root key
+### 6.2 Decision: a device keeps its own key and not the root key
 
-A device that creates an account, or signs in to one with the recovery phrase, stores the root key beside its device key. A sign-out deletes the device key and leaves the root key, until the account holder removes the account from the device.
+A signed-in device stores its own device key and, of the root key, only the public half, to check what the hub says about the account. The recovery phrase is the only copy of the root key.
 
-What this means: each signed-in device can revoke a lost one, show the phrase again and delete the account. A thief who can read one device's storage holds the account, as with a stolen phrase (section 4), and revoking that device does not take the root key from them.
+- A device that signs in with the phrase MUST use the root key in memory only, to certify its device key, and MUST NOT store it. It stores the certificate, so an enrolment whose answer was lost can be sent again without the root key.
+- The device that creates the account stores the root key until the account holder has confirmed that they kept the phrase. It MUST then delete it, and can no longer show the phrase. It MUST NOT delete it before the hub acknowledged the account.
+- A sign-out deletes the device key. If the device still holds the root key, it keeps it, because it can be the only copy, until the account holder confirms the phrase or removes the account from the device. Otherwise it deletes its record of the account, and the next sign-in starts on an empty device.
+- Revoking a device key and deleting the account take the phrase, typed on a signed-in device. The device MUST check that the phrase's root key is this account's, sign the one statement and forget the root key again.
 
-Rejected alternative: a device that signs in with the phrase certifies its device key and forgets the root key. A thief would then get less from such a device. But the device that created the account holds the root key in any case, and is as easily lost. Its holder could then revoke it, or delete the account, only by typing the phrase again, on the day they lost a device. When a root key can change (section 18, question 2), this decision is to be made again.
+What this costs: an account holder who confirmed the phrase and lost it can go on with the devices they have, and can add no device, revoke none and never delete the account.
+
+Rejected alternative: every device that signs in keeps the root key, and could then revoke a lost device or delete the account without the phrase. A thief who reads the storage of one device would hold the account for good, and revoking that device would not help, because the root key certifies the next one.
 
 ### 6.3 Signing in with the phrase
 
@@ -225,7 +231,7 @@ The new device has the phrase and the account's handle, from the account holder,
 1. Read the phrase (section 6.1). On an error it sends nothing.
 2. Ask the hub for the account id of the handle, and for the account's root key statement with the hub key certificates.
 3. Verify the statement for that account id with the hub root key, as directory section 11.4 says, and compare the root key it names with the phrase's root key. If the statement does not verify, or names another key, the device stops. Until here it has sent nothing that depends on the phrase.
-4. Make a device key, certify it with the root key (section 8), and store both keys.
+4. Make a device key, certify it with the root key (section 8), store the device key with the certificate, and wipe the root key (section 6.2).
 5. Send the enrolment request (section 10.8). If no answer comes, it sends the same certificate again under a new signature, so that one sign-in never leaves two device keys at the hub.
 
 Step 3 is what tells a person that the phrase is not this account's: a phrase with a typo that passes the checksum, the phrase of another account, of an account at another hub, or of a wallet.
@@ -387,7 +393,7 @@ A device that signs out SHOULD send the sign-out to the hub and then delete its 
 
 The hub cannot revoke a device key in the sense of this section. It can refuse requests from any key, which is availability and is in its hands anyway.
 
-Why a device key must not revoke other device keys: the person who steals a device gets its key. If a device key could revoke others, the thief could sign out every other device of the owner. The owner would need the root key to certify a new device, so stealing one device would lock the owner out of the account. In a recovery through a second signed-in device (section 18), the thief could also race the owner and revoke the device the owner recovers with. The power to change which devices act for an account stays with the root key. In version 1 a signed-in device stores that key too (section 6.2), so this protects against a thief of the device key alone.
+Why a device key must not revoke other device keys: the person who steals a device gets its key. If a device key could revoke others, the thief could sign out every other device of the owner. The owner would need the root key to certify a new device, so stealing one device would lock the owner out of the account. In a recovery through a second signed-in device (section 18), the thief could also race the owner and revoke the device the owner recovers with. The power to change which devices act for an account stays with the root key. A signed-in device does not store that key (section 6.2).
 
 ### 9.4 When a revocation takes effect
 
@@ -833,12 +839,12 @@ These are undecided. None of them blocks version 1 of the formats. Each lists th
 
 1. Key transparency. Signed directory answers are answered by `docs/protocol/directory.md`: its answers carry certificates and revocations as the exact envelopes of sections 8 and 9 with R, a time, and a signature by the hub directory key with a context under `whitespace/directory/`. A change of an account's root key is visible to the account's own devices, which check the hub's root key statement (directory section 8.3), and to verifiers that pinned the old key, which refuse the new one. It is not visible to verifiers on first contact, and the hub can show different root keys to different verifiers (directory section 8.4). Closing that needs key transparency, which stays open (directory section 18, question 1).
 2. Root key rotation and recovery after a compromise. The account id stays the same (section 5.1). A planned rotation could be a statement signed by both the old and the new root key. A recovery after the root key is lost or stolen needs the hub to vouch for the new key, and MUST then be visible under question 1, with a delay and a notice to every signed-in device, so the real owner can object. Device certificates signed by the old root key stop counting when the new root key takes over, unless the new root key signs them again. Type code 20 is a candidate.
-3. Bringing the root key to a new device from one that is signed in, without the phrase, for example by a QR code. The recovery phrase and which device holds the root key are decided in sections 6.1 to 6.3. Constraints: the hub MUST never receive the root key or its seed. A transfer between devices MUST be authenticated by the signed-in device and encrypted with ML-KEM, never relying on TLS.
+3. Bringing the root key to a new device from one that is signed in, without the phrase, for example by a QR code. The recovery phrase and where the root key is kept are decided in sections 6.1 to 6.3. A signed-in device holds no root key, so the holder would still type the phrase on one of the two devices, or the signed-in device would need a power it does not have today. Constraints: the hub MUST never receive the root key or its seed. A transfer between devices MUST be authenticated by the signed-in device and encrypted with ML-KEM, never relying on TLS.
 4. Email verification. Login is email plus a device key. Email is not a key and signs nothing: a confirmed email address MUST NOT by itself let anyone make a device key act for an account, since only the root key signs certificates. What email does then is for the HTTP API document: account lookup, notices, and the delay of question 2.
 5. Response signing. Section 10.9 authenticates the signed export header and the encrypted chunk sequence of a sealed export. Other identity HTTP responses, including deletion status and error responses, are unsigned and can be changed in transit. Certificates and revocations inside responses are signed already. If responses get signatures, they get their own context, `whitespace/identity/v1/api-response`, with the hub's key, and bind the request's nonce, so a response cannot be replayed for another request.
 6. Hardware key storage. On iOS the device key is to live in the Secure Enclave, on Android in Keystore where it supports ML-DSA (plan, section Cryptography). Constraints: the platform MUST sign in pure ML-DSA-65 with a context string, and the key cannot be exported, which this document already requires. `canonical_request` in the reference implementation returns the bytes such a signer needs. Where Android falls back to a software key wrapped by a Keystore key, the device key exists in memory while signing.
-7. Device suspension by another device. A device that holds only a device key cannot revoke a lost one under section 9.3. In version 1 every signed-in device holds the root key (section 6.2), so this matters only once some do not. The hub MAY offer to refuse requests from a device key at the request of another device of the account. That is a hub decision, not a revocation, and other verifiers do not see it. Whether to offer it, and how it relates to question 3, is open.
-8. Certificate expiry. Certificates do not expire (section 8). As the root key is on every signed-in device (section 6.2), an expiry with automatic renewal would limit how long a forgotten key acts. It would come as a critical extension or a new payload version.
+7. Device suspension by another device. A signed-in device cannot revoke a lost one without the phrase (sections 6.2 and 9.3), so a holder who does not have the phrase at hand cannot stop a thief at once. The hub MAY offer to refuse requests from a device key at the request of another device of the account. That is a hub decision, not a revocation, and other verifiers do not see it. Whether to offer it, and how it relates to question 3, is open.
+8. Certificate expiry. Certificates do not expire (section 8). An expiry would limit how long a forgotten key acts, but a device cannot renew its own certificate, because it does not hold the root key (section 6.2): the holder would type the phrase for each renewal. It would come as a critical extension or a new payload version.
 9. Signing more of a request. `Content-Type` and other headers are not signed, and section 10.6 makes servers ignore them for meaning. If an endpoint ever needs a header to decide what to do, the canonical form must grow a field for it.
 10. Storage providers that verify requests. The audience already allows it (section 10.2). Version 1 of the storage HTTP binding signs no request to a provider, see section 5.7 of `docs/protocol/storage-http.md`.
 11. A cargo-fuzz target for the identity parsers and the query canonicalisation, which this version covers with property tests.

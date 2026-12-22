@@ -33,7 +33,7 @@ The format, version 1, is described in [`crates/modules/identity/README.md`](../
 
 ## What deletion removes
 
-A person deletes their account with their root key, the key that created the account. A device key alone cannot do it. Every signed-in device stores the root key too, and the recovery phrase holds it, so whoever can read either can delete the account (sections 4 and 6.2 of the identity protocol). The deletion names the hub. The hub accepts a correctly signed deletion when its clock is within 300 seconds of the signing time. Deletion status becomes `complete` once all deliveries for events naming the account are done and the dispatcher removes those events and their deliveries.
+A person deletes their account with their root key, the key that created the account. A device key alone cannot do it. The recovery phrase holds the root key, and a signed-in device does not keep it once the person confirmed the phrase, so deleting the account takes the phrase (section 6.2 of the identity protocol). The app has no screen for the phrase yet: today the device that created the account still holds the root key and signs the deletion with it. The deletion names the hub. The hub accepts a correctly signed deletion when its clock is within 300 seconds of the signing time. Deletion status becomes `complete` once all deliveries for events naming the account are done and the dispatcher removes those events and their deliveries.
 
 The deletion takes effect at once. There is no waiting period and no undo.
 

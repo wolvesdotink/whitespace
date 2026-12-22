@@ -618,7 +618,7 @@ The key is derived from the recovery phrase using BLAKE3 key derivation:
 backup_key = derive_key("whitespace/messaging/v1/backup-key", [recovery_phrase_seed])
 ```
 
-where `recovery_phrase_seed` is the 32-byte seed that the recovery phrase encodes, which is the seed of the root key (identity section 6.1), and `derive_key` is `ws_crypto::derive_key`, BLAKE3 in its key derivation mode.
+where `recovery_phrase_seed` is the 32-byte seed that the recovery phrase encodes, which is the seed of the root key (identity section 6.1), and `derive_key` is `ws_crypto::derive_key`, BLAKE3 in its key derivation mode. A device has that seed only while the account holder creates the account or types the phrase (identity section 6.2), so it derives the backup key then and stores the backup key, never the seed.
 
 The backup is sealed with `SymmetricKey::seal` (XChaCha20-Poly1305), passing the associated data `"whitespace/messaging/v1/backup"` (ASCII). A backup is a single sealed blob. Its binary layout, where it is stored and how a restored device learns that the hub gave it the newest one are to be defined before its build step (section 19, step 11).
 
@@ -810,7 +810,7 @@ WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test messaging_vectors
 
 These are undecided. Each lists the constraints this document puts on the answer.
 
-1. **The recovery phrase and the backup key.** The phrase encodes the 32-byte seed of the root key, and every signed-in device holds that key (identity sections 6.1 and 6.2), so each device can derive the backup key of section 11.2 and write backups. What stays open is whether to derive it. A stolen device holds that key, and revoking the device does not change it, so the hub must serve a backup only to a device that is not revoked. The alternative is a random backup key sealed under the phrase, which can be replaced after a theft and costs one more secret to carry over.
+1. **The recovery phrase and the backup key.** The phrase encodes the 32-byte seed of the root key, and a signed-in device does not keep that key (identity sections 6.1 and 6.2). A device that is to write backups therefore stores the backup key of section 11.2, derived while it had the phrase. What stays open is whether to derive it. A stolen device holds the backup key, and revoking the device does not change it, so the hub must serve a backup only to a device that is not revoked. The alternative is a random backup key sealed under the phrase, which can be replaced after a theft and costs one more secret to carry over.
 
 2. **MLS key rotation interval.** This version does not say how often a device updates its leaf key by an empty commit. More frequent updates let a group recover sooner from a leaked key. Recommendation: at least every 24 hours while the app is active, and on an app start after a gap of more than 1 hour. At 100 leaves each such commit is about 190 KB for every member, so large groups may need a longer interval.
 

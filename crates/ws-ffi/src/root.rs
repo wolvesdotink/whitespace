@@ -25,8 +25,8 @@ use crate::{SignedStatement, identity_device_key};
 /// The secret stays inside this handle. Two methods give it out:
 /// [`export_for_device_storage`](Self::export_for_device_storage), in the
 /// stored form of this crate, for the platform's protected storage, and
-/// [`phrase`](Self::phrase), for the person to write down. Every device
-/// that signs in with the phrase holds the root key (identity section
+/// [`phrase`](Self::phrase), for the person to write down. A device
+/// stores it only until the person confirmed the phrase (identity section
 /// 6.2); the package README says what each platform can protect.
 pub struct RootKey {
     key: SigningKey,
