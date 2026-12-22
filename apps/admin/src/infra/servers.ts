@@ -13,6 +13,7 @@ import type { AdminMessageId } from "@whitespace/i18n/admin";
 import type { IntlShape } from "react-intl";
 import { plain } from "../moderation/words";
 import { type Refusal, refusalOf } from "../staff/refusal";
+import { createdLine, labelLine, locationLine, say, statusWordIn } from "./lines";
 
 export type OpsServer = opsComponents["schemas"]["OpsServer"];
 type ServerStatus = opsComponents["schemas"]["ServerStatus"];
@@ -35,11 +36,7 @@ const STATUSES: Record<ServerStatus, AdminMessageId> = {
  * status this version has no word for, which reads as `unrecognised`.
  */
 export function statusWord(status: string): AdminMessageId {
-  return known(status) ? STATUSES[status] : STATUSES.unrecognised;
-}
-
-function known(status: string): status is ServerStatus {
-  return Object.hasOwn(STATUSES, status);
+  return statusWordIn(status, STATUSES, STATUSES.unrecognised);
 }
 
 /**
@@ -47,28 +44,16 @@ function known(status: string): status is ServerStatus {
  * language. Every string of the service shows its hidden characters.
  */
 export function serverLines(intl: IntlShape, server: OpsServer): string[] {
-  const say = (id: AdminMessageId, values?: Record<string, string | number>) =>
-    intl.formatMessage({ id }, values);
-  const service = server.service == null ? null : plain(server.service);
-  const role = server.role == null ? null : plain(server.role);
   return [
-    say("infra.type", {
+    say(intl, "infra.type", {
       type: plain(server.server_type),
       cores: server.cores,
       memory: intl.formatNumber(server.memory_gb),
       disk: server.disk_gb,
     }),
-    say("infra.location", { location: plain(server.location), country: plain(server.country) }),
-    say("infra.created", {
-      at: intl.formatDate(server.created * 1000, { dateStyle: "medium", timeStyle: "short" }),
-    }),
-    service !== null && role !== null
-      ? say("infra.labels", { service, role })
-      : service !== null
-        ? say("infra.label_service", { service })
-        : role !== null
-          ? say("infra.label_role", { role })
-          : say("infra.unlabelled"),
+    locationLine(intl, server.location, server.country),
+    createdLine(intl, server.created),
+    labelLine(intl, server.service, server.role, "infra.unlabelled"),
   ];
 }
 

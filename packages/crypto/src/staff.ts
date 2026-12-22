@@ -307,6 +307,14 @@ export class StaffOpsClient {
   }
 
   /**
+   * `GET /ops/volumes`: the project's volumes, for a member with
+   * `operate_infrastructure`, as the provider answered at most 60 seconds ago.
+   */
+  volumes(signal?: AbortSignal): Promise<ApiResult<Operation<"/ops/volumes", "get", opsPaths>>> {
+    return this.#client.get("/ops/volumes", withSignal(signal));
+  }
+
+  /**
    * `POST /ops/servers/{id}/reboot`: asks the provider to reboot the server
    * `id` of the list gracefully. Within five minutes of an accepted reboot
    * the service answers every request for that server with the same action.

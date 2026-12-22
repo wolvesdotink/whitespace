@@ -75,6 +75,7 @@ describe("generated files", () => {
       "get /posts/by-account/{account}",
       "get /posts/{post_id}",
       "get /profiles/by-account/{account}",
+      "get /profiles/search",
       "get /profiles/{handle}",
       "get /readyz",
       "get /stories/by-account/{account}",
