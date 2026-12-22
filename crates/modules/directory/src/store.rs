@@ -674,6 +674,9 @@ fn check_evidence(device: &RecordedDevice, root: &VerifyingKey) -> Result<(), Fa
             Revocation::SignOut(signed) => signed
                 .verify(certificate.contents().device_key(), &device.account, at)
                 .map(|_| ()),
+            // `revocation` gives none: the identity module records no root
+            // key change.
+            Revocation::RootKeyChange(_) => Err(ws_protocol::Error::WrongStructureType),
         };
         checked.map_err(|_| Failure::Internal("a recorded revocation does not verify at its R"))?;
     }

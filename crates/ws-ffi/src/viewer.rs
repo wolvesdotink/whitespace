@@ -220,7 +220,7 @@ impl ViewerState {
         let statement = SignedRootKeyStatement::from_bytes(envelope)?;
         let mut inner = self.lock();
         let now = inner.now(system_time);
-        let verified = inner.state.pin(&account, &statement, now)?;
+        let verified = inner.state.pin(&account, &statement, &[], now)?;
         let key = verified.contents().root_key().as_bytes().to_vec();
         if !inner.pins.iter().any(|(a, _)| *a == account) {
             inner.pins.push((account, key));
@@ -245,7 +245,7 @@ impl ViewerState {
         let account = encoding::account(account)?;
         let key = encoding::verifying_key(root_key, ws_protocol::identity::ROOT_KEY_ALGORITHM)?;
         let mut inner = self.lock();
-        inner.state.pins_mut().insert(account, &key)?;
+        inner.state.insert_pin(account, &key)?;
         if !inner.pins.iter().any(|(a, _)| *a == account) {
             inner.pins.push((account, key.as_bytes().to_vec()));
         }
