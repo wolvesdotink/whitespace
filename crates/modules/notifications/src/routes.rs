@@ -43,6 +43,13 @@ pub enum About {
         /// The case id, 32 lowercase hex digits.
         case_id: String,
     },
+    /// A moderator decided one of the caller's complaints. The outcome
+    /// and the reasons are on the complaint with this `complaint_id` in
+    /// the caller's statements or reports.
+    ComplaintDecided {
+        /// The complaint id, 32 lowercase hex digits.
+        complaint_id: String,
+    },
 }
 
 /// One notification of the caller.
@@ -83,6 +90,9 @@ pub(crate) fn view(stored: Stored) -> Notification {
         Subject::CommentRemoved(case) => About::CommentRemoved {
             case_id: hex(&case),
         },
+        Subject::ComplaintDecided(complaint) => About::ComplaintDecided {
+            complaint_id: hex(&complaint),
+        },
     };
     Notification {
         id: stored.seq,
@@ -121,8 +131,9 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// The caller's notifications.
 ///
 /// Newest first, 50 a page: what was done to the caller or decided about
-/// them, each a pointer to where they read it. Today three kinds,
-/// `post_removed`, `report_decided` and `comment_removed`. Pass `cursor` from the last page
+/// them, each a pointer to where they read it. Today four kinds,
+/// `post_removed`, `report_decided`, `comment_removed` and
+/// `complaint_decided`. Pass `cursor` from the last page
 /// for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the
 /// newer ones. The hub keeps no record of what the caller read, and
 /// reading writes nothing.

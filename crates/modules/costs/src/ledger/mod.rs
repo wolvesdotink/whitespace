@@ -370,6 +370,28 @@ pub struct Sourced {
     pub entry: Entry,
 }
 
+/// What kind of rule a refusal is about. The route matches on this
+/// exhaustively; the reason is prose for the operator's file output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalKind {
+    /// The entry is in a currency the ledger does not keep.
+    WrongCurrency,
+    /// The same id appears in the source with other values.
+    DuplicateId,
+    /// The month has not begun yet.
+    FutureMonth,
+    /// The correction names an entry that is not in the ledger or the source.
+    UnknownCorrects,
+    /// The correction names another correction, not a cost.
+    CorrectsCorrection,
+    /// The ledger holds an entry with this id and other values.
+    Conflict,
+    /// A cost and its corrections would sum to less than zero.
+    SumBelowZero,
+    /// The source as a whole, such as an empty file.
+    Source,
+}
+
 /// Why one entry, or the source as a whole, was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
@@ -377,6 +399,8 @@ pub struct Refusal {
     pub place: String,
     /// What is wrong and what to write instead.
     pub reason: String,
+    /// Which rule was broken, so a route can match on it.
+    pub kind: RefusalKind,
 }
 
 impl Refusal {
@@ -385,6 +409,16 @@ impl Refusal {
         Self {
             place: place.into(),
             reason: reason.into(),
+            kind: RefusalKind::Source,
+        }
+    }
+
+    /// A refusal at `place` for `reason` of `kind`.
+    pub fn of(kind: RefusalKind, place: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            place: place.into(),
+            reason: reason.into(),
+            kind,
         }
     }
 }

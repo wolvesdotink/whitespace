@@ -18,7 +18,7 @@ import type { AccountApi, CommentsPage, Outcome, PostComment } from "../session/
 import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
 import { CommentAction } from "./CommentAction";
-import { CommentWriter } from "./CommentWriter";
+import { CommentWriter, useCommentMode } from "./CommentWriter";
 import { OwnComments, type OwnCommentsState, useOwnComments } from "./OwnComments";
 
 /**
@@ -159,7 +159,10 @@ export function useCommentRows(
  * under the post that others do not see, with what became of each. It can
  * delete each of its own comments, published or not, after a question, as
  * it deletes a post: focus then goes to the start of the list, and the
- * announcements say that the comment is deleted.
+ * announcements say that the comment is deleted. A comment in `rephrase`
+ * or `unreviewable` offers a control to write it in other words or send it
+ * again: pressing it enters replacing mode and puts its text into an empty
+ * field.
  *
  * For the post's `author`, when it is this account, each comment of
  * another account offers "Hide" beside "Report", after a question, with
@@ -194,6 +197,17 @@ export function CommentsScreen({
     }, [list]),
   );
 
+  const mode = useCommentMode(
+    api,
+    post,
+    stop.signal,
+    (state) => {
+      void own.reload();
+      if (state === "published") void list.refresh();
+    },
+    () => void own.reload(),
+  );
+
   const { remove } = own;
   const deleteComment = useCallback(
     async (id: string) => {
@@ -201,12 +215,13 @@ export function CommentsScreen({
       if (!answer.ok) return answer;
       remove(id);
       list.filter((entry) => entry.id !== id);
+      mode.endReplace(id);
       // The focused menu left with its comment.
       focus(start.current);
       announcer.say("commentMenu.deleted");
       return { ok: true } as const;
     },
-    [api, remove, list, announcer],
+    [api, remove, list, announcer, mode],
   );
   const authored = author === api.account;
   const hideComment = useCallback(
@@ -260,6 +275,13 @@ export function CommentsScreen({
           ),
         }
       : own.state;
+  useEffect(() => {
+    if (ownShown.kind !== "ready" || mode.replacing === null) return;
+    const found = ownShown.comments.find((c) => c.id === mode.replacing?.id);
+    if (found === undefined || (found.state !== "rephrase" && found.state !== "unreviewable")) {
+      mode.endReplace(mode.replacing.id);
+    }
+  }, [ownShown, mode]);
   const title = intl.formatMessage({ id: "comments.title" });
   return (
     <View style={{ flex: 1 }} testID="comments">
@@ -279,21 +301,12 @@ export function CommentsScreen({
                 />
               </View>
             )}
-            {!gone && (
-              <CommentWriter
-                api={api}
-                post={post}
-                signal={stop.signal}
-                onSent={(state) => {
-                  void own.reload();
-                  if (state === "published") void list.refresh();
-                }}
-              />
-            )}
+            {!gone && <CommentWriter mode={mode} />}
             <OwnComments
               state={ownShown}
               retry={() => void own.reload()}
               onDelete={deleteComment}
+              mode={mode}
             />
           </View>
         }
