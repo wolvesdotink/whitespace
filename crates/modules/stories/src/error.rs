@@ -35,6 +35,7 @@ pub(crate) enum Code {
     TooLong,
     AspectMismatch,
     UnusedMedia,
+    MediaNotScanned,
     StoryIdMismatch,
     StoryDeleted,
     StoryNotFound,
@@ -68,6 +69,7 @@ impl Code {
             Self::TooLong => "too_long",
             Self::AspectMismatch => "aspect_mismatch",
             Self::UnusedMedia => "unused_media",
+            Self::MediaNotScanned => "media_not_scanned",
             Self::StoryIdMismatch => "story_id_mismatch",
             Self::StoryDeleted => "story_deleted",
             Self::StoryNotFound => "story_not_found",
@@ -88,7 +90,6 @@ impl Code {
             | Self::UnknownCriticalExtension
             | Self::UnsupportedAlgorithm
             | Self::WrongStructureType
-            | Self::ManifestMismatch
             | Self::StoryIdMismatch => StatusCode::BAD_REQUEST,
             Self::WrongSigner | Self::BadSignature | Self::WrongAccount => StatusCode::FORBIDDEN,
             Self::UnsupportedBlock
@@ -104,7 +105,9 @@ impl Code {
             | Self::TooLong
             | Self::AspectMismatch
             | Self::UnusedMedia => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::StoryDeleted => StatusCode::CONFLICT,
+            Self::ManifestMismatch | Self::MediaNotScanned | Self::StoryDeleted => {
+                StatusCode::CONFLICT
+            }
             Self::StoryNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
         }

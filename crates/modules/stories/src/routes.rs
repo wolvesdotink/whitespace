@@ -26,7 +26,7 @@ use ws_core::{
 };
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::story::SignedStory;
-use ws_protocol::{AccountId, ContentId, KeyId};
+use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::error::{Code, Failure};
 use crate::store::{self, Outcome, Served};
@@ -319,14 +319,19 @@ fn manifest_records(state: &AppState) -> Option<&dyn ManifestRecords> {
             description = "`wrong_signer`: the hub has no record of the story's signing key, the \
                            key is not a device key of the request's account, its revocation is \
                            recorded at or before the receipt time, or a hub key certificate names \
-                           it. `bad_signature`: the signature does not verify. `wrong_account`: \
-                           the story names another account than the request.",
+                           it; for an image story, the same for the manifest's signing key. \
+                           `bad_signature`: the signature does not verify. `wrong_account`: \
+                           the story names another account than the request, or the manifest \
+                           names another account than the story.",
             body = Problem,
             content_type = "application/problem+json",
         ),
         (
             status = 409,
-            description = "`story_deleted`: the story id was deleted and is never published again.",
+            description = "`manifest_mismatch`: an image story names a manifest the hub does not \
+                           hold, or whose account deleted it. `story_deleted`: the story id was \
+                           deleted and is never published again. `media_not_scanned`: the hub \
+                           holds no pixel size for the image.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -342,6 +347,8 @@ fn manifest_records(state: &AppState) -> Option<&dyn ManifestRecords> {
                            show. `not_yet_valid`: created at is more than 300 seconds after the \
                            hub clock. `expired`: created at is 300 seconds or more before the hub \
                            clock, the manifest is too old, or the story of a retry has ended. \
+                           `unknown_source`: the image block names no original of the manifest. \
+                           `media_mismatch`: the original has a known type that is not an image. \
                            `lasting_manifest`: the manifest has no expiry time. \
                            `aspect_mismatch`: the original's pixel size does not match 9:16. \
                            `unused_media`: the manifest lists an original the story does not \
@@ -483,24 +490,37 @@ async fn directory_answers(
         return Ok(Some(StoryDirectory::default()));
     }
     let mut signers: Vec<KeyId> = stories.iter().map(|s| s.signer_key_id).collect();
+    // Include the manifest's signing key so a viewer can verify it.
+    signers.extend(
+        stories
+            .iter()
+            .filter_map(|s| s.manifest.as_ref().map(|m| m.signer_key_id)),
+    );
     signers.sort_unstable();
     signers.dedup();
     let mut media: Vec<KeyId> = stories.iter().map(|s| s.media_key_id).collect();
     media.sort_unstable();
     media.dedup();
     let answers = hub(state)?.answers(state, &signers, &media).await?;
-    let key_of = |story: &Served| {
+    let key_of = |key_id: KeyId, account: &AccountId, at: UnixTime| {
         answers
             .standings
             .iter()
-            .find(|standing: &&AnsweredStanding| standing.key_id == story.signer_key_id)
+            .find(|standing: &&AnsweredStanding| standing.key_id == key_id)
             .map(|standing| (&standing.account, standing.revoked_at))
+            .is_some_and(|(key_account, revoked_at)| {
+                key_account == account && revoked_at.is_none_or(|r| r > at)
+            })
     };
-    if !stories
-        .iter()
-        .all(|story| store::may_serve(key_of(story), &story.account, story.published_at))
-    {
-        return Ok(None);
+    for story in stories {
+        if !key_of(story.signer_key_id, &story.account, story.published_at) {
+            return Ok(None);
+        }
+        if let Some(ref manifest) = story.manifest
+            && !key_of(manifest.signer_key_id, &story.account, manifest.received_at)
+        {
+            return Ok(None);
+        }
     }
     Ok(Some(StoryDirectory {
         key_standings: answers.key_standings.iter().map(|b| b64(b)).collect(),
@@ -565,12 +585,14 @@ async fn account_stories(
 ) -> Result<Json<StoryPage>, Failure> {
     let account = path_account(account)?;
     nothing_else(query.0.is_some_and(|q| !q.is_empty()), &[])?;
+    let records = manifest_records(&state)
+        .ok_or(Failure::Internal("the app has no manifest records"))?;
     for _ in 0..READ_ATTEMPTS {
         let stories = store::live(
             state.pool(),
             directory(&state)?,
             hub(&state)?,
-            manifest_records(&state),
+            Some(records),
             account,
         )
         .await?;
@@ -590,7 +612,7 @@ fn story_view(story: &Served) -> StoryView {
         story_id: story.story_id.to_text(),
         story: b64(&story.envelope),
         publication: b64(&story.record),
-        manifest: story.manifest.as_ref().map(|m| b64(m)),
+        manifest: story.manifest.as_ref().map(|m| b64(&m.envelope)),
         display_hints: story
             .hints
             .iter()
@@ -675,6 +697,7 @@ async fn following_stories(
         state.pool(),
         directory(&state)?,
         hub(&state)?,
+        manifest_records(&state),
         graph(&state)?,
         standing(&state)?,
         &signed.caller().account(),

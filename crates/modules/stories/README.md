@@ -57,7 +57,8 @@ Every refusal is a problem detail with a `code`.
 | `wrong_signer` | 403 | The hub has no record of the story's key, the key acts for another account than the request, its revocation is recorded at or before the receipt time, or a hub key certificate names it. For an image story, the same for the manifest's signing key |
 | `bad_signature` | 403 | The story's signature does not verify |
 | `wrong_account` | 403 | The story names another account than the request, or the manifest names another account than the story |
-| `manifest_mismatch` | 400 | An image story names a manifest the hub does not hold, or whose account deleted it |
+| `manifest_mismatch` | 409 | An image story names a manifest the hub does not hold, or whose account deleted it |
+| `media_not_scanned` | 409 | The hub holds no pixel size for the image; the original was delisted or the scan has not run |
 | `story_deleted` | 409 | The story id was deleted and is never published again |
 | `unsupported_block` | 422 | The story's block is one this version cannot show |
 | `not_yet_valid` | 422 | The story's created at is more than 300 seconds after the hub clock |
@@ -76,18 +77,19 @@ Every refusal is a problem detail with a `code`.
 ## Publishing
 
 1. The path, the body, the story id against the content id of the envelope, the envelope layout.
-2. For an image story, the manifest is locked through `ManifestRecords`, and the hub checks that it is published, not deleted, belongs to the caller, has an expiry time, and its created at lies after P minus 300 seconds.
-3. Under the story id's lock, the configuration row and the signing key's shared lock, one reading of the hub clock is now, the receipt time and the publication time P. For a retry, P is the time it was first published.
-4. Steps 5 to 12 of section 9 with the request's account, through `Signed<Story>::verify_for_publication` of ws-protocol, then the publish rule through `Story::check_publishable`.
-5. For an image story, the original's pixel size matches 9:16 (posts section 10.5), and the manifest lists no other original.
-6. A deleted story id gets `story_deleted`. A published one gets 200 with its first record while it is live, and `expired` once it has ended.
-7. The hub checks that its media key may sign at P, signs the record with the receipt and publication time P and, for an image story, the manifest receipt, and stores the story and the record in the same transaction.
+2. Under the story id's lock, the configuration row, for an image story the manifest's lock shared, the shared locks on the story's signing key and the manifest's in ascending key id order, then one reading of the hub clock is now, the receipt time and the publication time P. For a retry, P is the time it was first published. A missing or deleted manifest is handed to verification, which answers `manifest_mismatch` after the signature check.
+3. Steps 5 to 12 of section 9 with the request's account, through `Signed<Story>::verify_for_publication` of ws-protocol, then `Manifest::check_publishable` at P (the manifest's freshness and expiry), then the publish rule through `Story::check_publishable`.
+4. For an image story, the original's pixel size matches 9:16 (posts section 10.5), and the manifest lists no other original. A delisted original is refused with `media_not_scanned`.
+5. A deleted story id gets `story_deleted`. A published one gets 200 with its first record while it is live, and `expired` once it has ended. A retry does not recheck the manifest.
+6. The hub checks that its media key may sign at P, signs the record with the receipt and publication time P and, for an image story, the manifest receipt, and stores the story and the record in the same transaction. Every refusal commits the transaction so the hub clock reading is stored.
 
 The hub clock never goes back, so P never decreases. A revocation of the signing key waits for its shared lock and then reads the same clock, so it is either recorded at or before P, and the story is refused, or at or after P.
 
 ## Expiry of the media
 
 The story's expiry (E, P plus 86400 seconds) and the manifest's expiry are two times. The manifest outlives the story when its expiry time is its created at plus 86400 seconds, because the hub publishes the story only with a manifest whose created at lies after P minus 300 seconds (section 7.3 of the stories protocol). After the manifest's expiry time, the media module stops renewing its lease and the hosted provider deletes the objects once every lease and upload hold that keeps them ends, including clock skew and cleanup. A story deleted early does not shorten the manifest's lease: the media module owns the manifest, and the manifest lives until its own expiry. The stories protocol does not ask for more.
+
+A deletion of the manifest while a story is live is refused with `manifest_in_use` by the media module: the stories module registers as a `ManifestUsers` through `ChainedManifestUsers`, which checks both posts and stories. The publication takes the manifest's lock shared, so the deletion, which takes it exclusively, waits for the commit, and from then on the row names the manifest. After the story ends and the worker removes its row, the manifest deletion succeeds. A viewer verifies every story from the answer alone: the read serves the manifest's envelope, its signing key's standing and its receipt time with the story.
 
 ## The end of a story
 

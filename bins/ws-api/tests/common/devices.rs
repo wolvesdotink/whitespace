@@ -311,7 +311,7 @@ impl Setup {
             .with_hub_directory(wrap(directory))
             .with_export_signer(export_signer)
             .with_manifest_records(ws_media::MediaRecords)
-            .with_manifest_users(ws_posts::PostsManifests)
+            .with_manifest_users(ws_stories::ChainedManifestUsers::new(ws_posts::PostsManifests))
             .with_published_posts(ws_posts::PostsRecords)
             .with_published_comments(ws_comments::CommentRecords)
             .with_media_delisting(ws_media::Delister(ws_posts::PostsManifests))

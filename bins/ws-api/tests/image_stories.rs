@@ -1,7 +1,8 @@
 //! Image stories with the real identity, directory and media modules: a
 //! story with a fresh expiring 9:16 manifest is published and served with
-//! its manifest, display hints and delisted objects, and each refusal of
-//! section 10 for an image story at its edge.
+//! its manifest, display hints and delisted objects, verified by the
+//! client core's verifier, and each refusal of section 10 for an image
+//! story at its edge.
 
 mod common;
 
@@ -9,14 +10,21 @@ use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::devices::{Device, Setup, hex};
+use common::hub::{Viewer, list as list_b64};
 use common::images::png;
-use common::storage::{self, grant, upload_and_register};
+use common::storage::{self, grant};
 use common::{Reply, get};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_protocol::post::{AspectRatio, ImageBlock};
 use ws_protocol::story::{Story, StoryContent};
 use ws_protocol::{ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId, UnixTime};
+
+fn unb64(value: &Value) -> Vec<u8> {
+    URL_SAFE_NO_PAD
+        .decode(value.as_str().unwrap_or_default())
+        .unwrap_or_else(|err| panic!("{err}"))
+}
 
 fn image_content(manifest_id: ContentId, photo_id: ContentId) -> StoryContent {
     let image = ImageBlock::new(photo_id, AspectRatio::Portrait9x16, "A lake at dawn.")
@@ -52,16 +60,27 @@ async fn live(setup: &Setup, device: &Device) -> Value {
     reply.json()
 }
 
-/// Registers a manifest with an expiry time for a story, returning its id
-/// and the content id of the photo.
+/// Uploads the bytes of `photo`, registers a manifest with an expiry time
+/// signed by `device`, and returns the manifest id and the photo's
+/// content id. The manifest's created at and expires at are both relative
+/// to the hub clock, with the expiry 86400 seconds after created at.
 async fn story_manifest(setup: &Setup, device: &Device, photo: &[u8]) -> (ContentId, ContentId) {
+    story_manifest_at(setup, device, photo, None).await
+}
+
+/// Like [`story_manifest`] but with a custom created at.
+async fn story_manifest_at(
+    setup: &Setup,
+    device: &Device,
+    photo: &[u8],
+    created_at: Option<UnixTime>,
+) -> (ContentId, ContentId) {
     let photo_id = ContentId::of(photo);
     let (grant_b64, _) = grant(setup, device, photo).await;
     let envelope = URL_SAFE_NO_PAD
         .decode(&grant_b64)
         .unwrap_or_else(|err| panic!("{err}"));
 
-    // Upload the photo.
     use axum::body::Body;
     use axum::http::{Request, header};
     use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
@@ -77,9 +96,8 @@ async fn story_manifest(setup: &Setup, device: &Device, photo: &[u8]) -> (Conten
     let reply = setup.send(upload).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
 
-    // Register a manifest with an expiry time.
     // check-allow(test-clock): the manifest's created at and expires at are set by hand.
-    let now = common::devices::now();
+    let now = created_at.unwrap_or_else(common::devices::now);
     let entry = ObjectEntry::new(
         photo_id,
         u64::try_from(photo.len()).unwrap_or(0),
@@ -114,10 +132,12 @@ fn photo_square() -> Vec<u8> {
 async fn an_image_story_is_published_and_served_with_its_manifest(pool: PgPool) {
     let (setup, _hosted, _dir) = storage::start_hosted(&pool, None).await;
     let quill = setup.device().await;
+    let brush = setup.second_device(&quill).await;
     let photo = photo_9x16();
-    let (manifest_id, photo_id) = story_manifest(&setup, &quill, &photo).await;
 
-    // Publish the image story.
+    // The manifest is signed by brush, the story by quill (finding 2).
+    let (manifest_id, photo_id) = story_manifest(&setup, &brush, &photo).await;
+
     let at = common::devices::now().as_secs();
     let content = image_content(manifest_id, photo_id);
     let envelope = sign_story(&quill, at, content);
@@ -127,7 +147,8 @@ async fn an_image_story_is_published_and_served_with_its_manifest(pool: PgPool) 
     assert_eq!(published["story_id"], id(&envelope));
     assert!(published["publication"].is_string());
 
-    // The read serves the manifest envelope, display hints and delisted.
+    // The read serves the manifest envelope, display hints and delisted,
+    // and the directory answers include the manifest's signing key.
     let page = live(&setup, &quill).await;
     let stories = page["stories"]
         .as_array()
@@ -148,6 +169,74 @@ async fn an_image_story_is_published_and_served_with_its_manifest(pool: PgPool) 
         .as_array()
         .unwrap_or_else(|| panic!("no delisted"));
     assert!(delisted.is_empty());
+
+    // The directory answers have at least two key standings (story signer
+    // and manifest signer are different devices).
+    let standings = page["directory"]["key_standings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no key_standings"));
+    assert!(
+        standings.len() >= 2,
+        "both signers' standings: {standings:?}"
+    );
+
+    // The client core's verifier passes with the manifest signed by
+    // another device (finding 2).
+    let mut viewer = Viewer::of_test_root();
+    let hub_keys = setup.send(get("/directory/hub-keys")).await;
+    viewer
+        .learn(&hub_keys.json(), common::devices::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+    let root_path = format!(
+        "/directory/accounts/{}/root-key",
+        hex(quill.account.as_bytes())
+    );
+    let statement = setup.send(get(&root_path)).await;
+    viewer
+        .pin(&quill.account, &statement.json(), common::devices::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+    let now = common::devices::now();
+    for cert in list_b64(&page["directory"]["hub_key_certificates"]) {
+        viewer
+            .state
+            .keyring_mut()
+            .add(&cert, now)
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+    let standing_list = list_b64(&page["directory"]["key_standings"]);
+    let manifest_bytes = unb64(&story["manifest"]);
+    viewer
+        .state
+        .verify_published_story(
+            &unb64(&story["publication"]),
+            &unb64(&story["story"]),
+            Some(&manifest_bytes),
+            standing_list.iter().map(Vec::as_slice),
+            None,
+            Some(&quill.account),
+            now,
+        )
+        .unwrap_or_else(|err| panic!("verify_published_story failed: {err}"));
+
+    // A deletion of the manifest while the story is live is refused
+    // (finding 4).
+    let manifest_path = format!("/media/manifests/{}", manifest_id.to_text());
+    let delete_reply = setup
+        .send(setup.signed(&quill, "DELETE", &manifest_path, ""))
+        .await;
+    assert_eq!(
+        delete_reply.assert_problem(StatusCode::CONFLICT)["code"],
+        "manifest_in_use",
+        "manifest deletion is refused while a story is live"
+    );
+
+    // The read and the following list still serve the story.
+    let page2 = live(&setup, &quill).await;
+    assert_eq!(page2["stories"].as_array().map(|a| a.len()), Some(1));
+
+    // A retry of the publication answers 200 with the same record.
+    let retry_reply = put(&setup, &quill, &envelope).await;
+    assert_eq!(retry_reply.status, StatusCode::OK, "{:?}", retry_reply.body);
 }
 
 #[sqlx::test(migrations = false)]
@@ -155,7 +244,9 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
     let (setup, _hosted, _dir) = storage::start_hosted(&pool, None).await;
     let quill = setup.device().await;
     let other = setup.device().await;
-    let at = common::devices::now().as_secs();
+    // check-allow(test-clock): the manifest's created at is set by hand.
+    let now = common::devices::now();
+    let at = now.as_secs();
 
     // A good 9:16 photo and manifest for the base case.
     let photo = photo_9x16();
@@ -165,7 +256,7 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
     let (lasting_id, _) = {
         let photo2 = png(22090, 3);
         let photo2_id = ContentId::of(&photo2);
-        let id = upload_and_register(
+        let id = common::storage::upload_and_register(
             &setup,
             &quill,
             &grant(&setup, &quill, &photo2).await.0,
@@ -184,51 +275,10 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
 
     // A square photo (not 9:16) with its manifest.
     let square = photo_square();
-    let (square_manifest_id, square_photo_id) = {
-        let square_id = ContentId::of(&square);
-        let (grant_b64, _) = grant(&setup, &quill, &square).await;
-
-        use axum::body::Body;
-        use axum::http::{Request, header};
-        use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
-        let envelope = URL_SAFE_NO_PAD
-            .decode(&grant_b64)
-            .unwrap_or_else(|err| panic!("{err}"));
-        let upload = Request::post(format!("{}/v1/uploads", ws_api::config::STORAGE_PATH))
-            .header(
-                GRANT_HEADER,
-                encode_grant_header(&envelope).unwrap_or_else(|err| panic!("{err}")),
-            )
-            .header(header::CONTENT_TYPE, "application/octet-stream")
-            .header(header::CONTENT_LENGTH, square.len())
-            .body(Body::from(square.to_vec()))
-            .unwrap_or_else(|err| panic!("{err}"));
-        let reply = setup.send(upload).await;
-        assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
-
-        let now = common::devices::now();
-        let entry = ObjectEntry::new(
-            square_id,
-            u64::try_from(square.len()).unwrap_or(0),
-            MediaType::Png,
-            ObjectRole::Original,
-            vec![ProviderId::from_bytes(storage::PROVIDER)],
-        )
-        .unwrap_or_else(|err| panic!("{err}"));
-        let manifest = Manifest::new(quill.account, now, vec![entry])
-            .and_then(|m| m.with_expiry(UnixTime::from_secs(now.as_secs() + 86400)))
-            .and_then(|m| m.sign(&quill.key))
-            .unwrap_or_else(|err| panic!("{err}"));
-        let mid = ContentId::of(manifest.as_bytes());
-        let body = json!({ "manifest": URL_SAFE_NO_PAD.encode(manifest.as_bytes()) }).to_string();
-        let path = format!("/media/manifests/{}", mid.to_text());
-        let reply = setup.send(setup.signed(&quill, "PUT", &path, &body)).await;
-        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
-        (mid, square_id)
-    };
+    let (square_manifest_id, square_photo_id) = story_manifest(&setup, &quill, &square).await;
 
     // A manifest with two originals.
-    let (two_originals_id, _) = {
+    let (two_originals_id, two_first_photo_id) = {
         let photo_a = png(22090, 4);
         let photo_b = png(22090, 5);
         let (grant_a, _) = grant(&setup, &quill, &photo_a).await;
@@ -254,7 +304,6 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
             assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
         }
 
-        let now = common::devices::now();
         let entries = vec![
             ObjectEntry::new(
                 ContentId::of(&photo_a),
@@ -285,13 +334,27 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
         (mid, ContentId::of(&photo_a))
     };
 
+    // A manifest whose created at is P minus 300 (refused: P >= created_at + 300).
+    let old_photo = png(22090, 6);
+    let (old_manifest_id, old_photo_id) = story_manifest_at(
+        &setup,
+        &quill,
+        &old_photo,
+        Some(UnixTime::from_secs(at.saturating_sub(300))),
+    )
+    .await;
+
+    // A manifest whose created at is P minus 299 (published: P < created_at + 300).
+    let fresh_photo = png(22090, 7);
+    let (fresh_manifest_id, fresh_photo_id) = story_manifest_at(
+        &setup,
+        &quill,
+        &fresh_photo,
+        Some(UnixTime::from_secs(at.saturating_sub(299))),
+    )
+    .await;
+
     let cases: &[(&str, StoryContent, StatusCode, &str)] = &[
-        (
-            "no manifest published",
-            image_content(ContentId::of(b"absent"), ContentId::of(b"photo")),
-            StatusCode::BAD_REQUEST,
-            "manifest_mismatch",
-        ),
         (
             "a manifest without an expiry time",
             {
@@ -312,6 +375,12 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
             "wrong_account",
         ),
         (
+            "manifest created at P minus 300 (refused)",
+            image_content(old_manifest_id, old_photo_id),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "expired",
+        ),
+        (
             "a square original (not 9:16)",
             {
                 let image = ImageBlock::new(square_photo_id, AspectRatio::Portrait9x16, "")
@@ -326,11 +395,36 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
         ),
         (
             "a manifest with two originals",
-            image_content(two_originals_id, ContentId::of(&png(22090, 4))),
+            image_content(two_originals_id, two_first_photo_id),
             StatusCode::UNPROCESSABLE_ENTITY,
             "unused_media",
         ),
     ];
+
+    // A bad signature beside a missing manifest answers bad_signature,
+    // not manifest_mismatch: the signature is checked first (finding 3).
+    {
+        let content = image_content(ContentId::of(b"absent"), ContentId::of(b"photo"));
+        let mut envelope = sign_story(&quill, at, content);
+        // Corrupt one byte of the signature to break verification. The
+        // signer key id stays intact so the hub finds the key, but the
+        // crypto check fails.
+        if let Some(byte) = envelope.last_mut() {
+            *byte ^= 0xff;
+        }
+        // The content id of the corrupted envelope is different; use it.
+        let tampered_id = ContentId::of(&envelope);
+        let put_body = json!({ "story": URL_SAFE_NO_PAD.encode(&envelope) }).to_string();
+        let path = format!("/stories/{}", tampered_id.to_text());
+        let reply = setup
+            .send(setup.signed(&quill, "PUT", &path, &put_body))
+            .await;
+        let problem = reply.assert_problem(StatusCode::FORBIDDEN);
+        assert_eq!(
+            problem["code"], "bad_signature",
+            "bad signature beside a missing manifest"
+        );
+    }
 
     for (label, content, expected_status, expected_code) in cases {
         let envelope = sign_story(&quill, at, content.clone());
@@ -341,6 +435,16 @@ async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
             "{label}"
         );
     }
+
+    // The manifest at P minus 299 passes.
+    let fresh = sign_story(&quill, at, image_content(fresh_manifest_id, fresh_photo_id));
+    let reply = put(&setup, &quill, &fresh).await;
+    assert_eq!(
+        reply.status,
+        StatusCode::CREATED,
+        "manifest at P minus 299: {:?}",
+        reply.body
+    );
 
     // The good case still passes.
     let good = sign_story(&quill, at, image_content(manifest_id, photo_id));

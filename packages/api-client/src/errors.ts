@@ -589,6 +589,7 @@ export const storyProblemCodes = [
   "too_long",
   "aspect_mismatch",
   "unused_media",
+  "media_not_scanned",
   "story_id_mismatch",
   "story_deleted",
   "story_not_found",

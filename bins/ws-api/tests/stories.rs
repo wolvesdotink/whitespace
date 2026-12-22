@@ -309,7 +309,7 @@ async fn the_hub_refuses_what_section_10_refuses(pool: PgPool) {
             "an image story without a published manifest",
             &quill,
             signed(&quill, at, image),
-            StatusCode::BAD_REQUEST,
+            StatusCode::CONFLICT,
             "manifest_mismatch",
         ),
         (

@@ -54,11 +54,14 @@ mod store;
 use std::sync::Arc;
 use std::time::Duration;
 
+use sqlx::PgConnection;
 use tracing::warn;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, CancellationToken, Migration, Module, Subscription, Task, TaskExit,
+    AccountExport, AppState, CancellationToken, LookupError, LookupFuture, ManifestUsers,
+    Migration, Module, Subscription, Task, TaskExit,
 };
+use ws_protocol::ContentId;
 
 pub use routes::{
     BODY_LIMIT_BYTES, DisplayHints, FollowedStories, FollowedStory, NewStory, StoryDirectory,
@@ -70,6 +73,66 @@ pub use store::{MAX_FOLLOWED_WITH_STORIES, MAX_LIVE_STORIES};
 /// ended story's row stays about this long after its end while the worker
 /// runs, served only in its owner's export.
 pub const REMOVAL_INTERVAL: Duration = Duration::from_secs(300);
+
+/// The module's answer to the media module: whether a live story names a
+/// manifest. The app combines it with the posts module's answer through
+/// [`ChainedManifestUsers`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StoriesManifests;
+
+impl StoriesManifests {
+    /// Whether a live, non-deleted story names `manifest_id`.
+    pub fn names_manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            store::names_manifest(conn, manifest_id)
+                .await
+                .map_err(LookupError::Database)
+        })
+    }
+}
+
+/// A [`ManifestUsers`] that checks both a primary (posts) and a
+/// secondary (stories) source. The media module's deletion calls
+/// [`ManifestUsers::names_manifest`]: this returns true when either
+/// a post or a live story names the manifest.
+#[derive(Debug)]
+pub struct ChainedManifestUsers<P: ManifestUsers> {
+    primary: P,
+}
+
+impl<P: ManifestUsers> ChainedManifestUsers<P> {
+    /// Wraps `primary` and adds the stories module's check.
+    pub fn new(primary: P) -> Self {
+        Self { primary }
+    }
+}
+
+impl<P: ManifestUsers> ManifestUsers for ChainedManifestUsers<P> {
+    fn names_manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            if self.primary.names_manifest(conn, manifest_id).await? {
+                return Ok(true);
+            }
+            StoriesManifests.names_manifest(conn, manifest_id).await
+        })
+    }
+
+    fn post_manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<ContentId>> {
+        self.primary.post_manifest(conn, post_id)
+    }
+}
 
 /// The stories module.
 #[derive(Debug, Default)]
