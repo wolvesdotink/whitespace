@@ -125,11 +125,34 @@ pub enum Code {
     /// identify a person or device, or a block the hub does not read. With
     /// `objects`.
     ImagePersonalMetadata,
+    /// `scan_not_found`: the hub knows of no scan of this object for the
+    /// caller, or the caller's account does not hold the object.
+    ScanNotFound,
+    /// `scan_failed`: the hub gave up a scan of a video that failed again and
+    /// again. The app reports the video once more.
+    ScanFailed,
+    /// `video_too_long`: longer than a post may hold or the hub reads. The
+    /// `video_` codes stand for files of sound too.
+    VideoTooLong,
+    /// `video_too_large`: the file has too many bytes.
+    VideoTooLarge,
+    /// `video_quality_too_high`: the picture or the bitrate is above a limit.
+    VideoQualityTooHigh,
+    /// `video_unsupported_format`: a codec, profile, rotation, cut or
+    /// container the hub does not take.
+    VideoUnsupportedFormat,
+    /// `video_type_mismatch`: a video without picture, or sound without sound.
+    VideoTypeMismatch,
+    /// `video_malformed`: the file does not parse, or ends before its data.
+    VideoMalformed,
+    /// `video_not_clean_copy`: the file is not laid out as a clean copy, or
+    /// holds what one leaves out, such as a place or a name.
+    VideoNotCleanCopy,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 44] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -165,6 +188,15 @@ impl Code {
         Self::ImageUnsupportedOrientation,
         Self::ImageLocationMetadata,
         Self::ImagePersonalMetadata,
+        Self::ScanNotFound,
+        Self::ScanFailed,
+        Self::VideoTooLong,
+        Self::VideoTooLarge,
+        Self::VideoQualityTooHigh,
+        Self::VideoUnsupportedFormat,
+        Self::VideoTypeMismatch,
+        Self::VideoMalformed,
+        Self::VideoNotCleanCopy,
     ];
 
     /// The codes of a scan's refusal, which the store keeps as verdicts:
@@ -235,6 +267,15 @@ impl Code {
             Self::ImageUnsupportedOrientation => "image_unsupported_orientation",
             Self::ImageLocationMetadata => "image_location_metadata",
             Self::ImagePersonalMetadata => "image_personal_metadata",
+            Self::ScanNotFound => "scan_not_found",
+            Self::ScanFailed => "scan_failed",
+            Self::VideoTooLong => "video_too_long",
+            Self::VideoTooLarge => "video_too_large",
+            Self::VideoQualityTooHigh => "video_quality_too_high",
+            Self::VideoUnsupportedFormat => "video_unsupported_format",
+            Self::VideoTypeMismatch => "video_type_mismatch",
+            Self::VideoMalformed => "video_malformed",
+            Self::VideoNotCleanCopy => "video_not_clean_copy",
         }
     }
 
@@ -248,8 +289,8 @@ impl Code {
     /// entries or that the scan refuses. Objects the provider does not hold, a full account and a
     /// deleted manifest id are 409: the hub's records rule them out until
     /// something changes. Too many uploads at once is 429, an unknown
-    /// manifest 404, a hub without hosted storage or a provider that is not
-    /// ready 503, and a deleted account 410.
+    /// manifest or scan 404, a hub without hosted storage or a provider that is not
+    /// ready 503, as is a scan the hub gave up, and a deleted account 410.
     pub const fn status(self) -> StatusCode {
         match self {
             Self::Malformed
@@ -276,14 +317,23 @@ impl Code {
             | Self::ImageMalformed
             | Self::ImageUnsupportedOrientation
             | Self::ImageLocationMetadata
-            | Self::ImagePersonalMetadata => StatusCode::UNPROCESSABLE_ENTITY,
+            | Self::ImagePersonalMetadata
+            | Self::VideoTooLong
+            | Self::VideoTooLarge
+            | Self::VideoQualityTooHigh
+            | Self::VideoUnsupportedFormat
+            | Self::VideoTypeMismatch
+            | Self::VideoMalformed
+            | Self::VideoNotCleanCopy => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ObjectsMissing
             | Self::StorageFull
             | Self::ManifestDeleted
             | Self::ManifestInUse => StatusCode::CONFLICT,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
-            Self::ManifestNotFound => StatusCode::NOT_FOUND,
-            Self::HostedStorageOff | Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::ManifestNotFound | Self::ScanNotFound => StatusCode::NOT_FOUND,
+            Self::HostedStorageOff | Self::Unavailable | Self::ScanFailed => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             Self::AccountDeleted => StatusCode::GONE,
         }
     }

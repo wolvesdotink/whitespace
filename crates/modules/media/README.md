@@ -14,6 +14,8 @@ Every answer carries `Cache-Control: no-store`, so a deleted manifest stops bein
 | `PUT /media/manifests/{manifest_id}` | yes | Registers a manifest of the caller | 201 accepted, 200 accepted before, 400, 401, 403, 409, 410, 413, 422, 503 |
 | `GET /media/manifests/{manifest_id}` | yes | A manifest of the caller, its receipt and its objects | 200, 400, 401, 404, 413, 503 |
 | `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller | 204, 400, 401, 404, 409, 410, 413, 503 |
+| `PUT /media/scans/{media_type}/{content_id}` | yes | Reports an uploaded video or file of sound to be scanned | 200, 400, 401, 409, 410, 413, 422, 503 |
+| `GET /media/scans/{media_type}/{content_id}` | yes | Reads where that scan stands | 200, 400, 401, 404, 413, 422, 503 |
 
 The hub authorizes `GET` and `DELETE` only for the creating account. Any other account gets the same 404 as for a manifest id the hub never accepted, from the same lookup, and an unsigned request gets 401. DELETE checks ownership before acquiring the manifest's advisory lock. A foreign or unknown manifest ID returns `manifest_not_found` without acquiring that lock.
 
@@ -24,8 +26,9 @@ Bodies. Envelopes are base64url without padding, content ids and manifest ids 66
 - `POST /media/grants` takes `{"content_id", "size", "media_type", "role"}` with the codes of sections 7.1 and 7.2, and answers `{"grant", "grant_id", "provider_id", "base_url", "expires_at"}`. The app uploads to `base_url` by [the HTTP binding](../../../docs/protocol/storage-http.md).
 - `PUT /media/manifests/{manifest_id}` takes `{"manifest": "<envelope>"}` and answers `{"manifest_id", "received_at", "expires_at"}`, with `expires_at` null for a manifest that does not expire. A 201 also has `Location: /media/manifests/{manifest_id}`.
 - `GET /media/manifests/{manifest_id}`: `{"manifest_id", "account", "manifest", "received_at", "expires_at", "objects": [{"content_id", "size", "media_type", "role", "locations": [{"provider_id", "base_url"}], "lost", "unconfirmed", "delisted"}]}`, and `derivations` for a manifest the hub derived objects for (see "Derived objects"). `lost` means the latest recorded acknowledgement reported the object absent. When the latest acknowledgement reports it present, the hub uses the greatest acknowledged retention deadline recorded for the manifest. The object is `unconfirmed` and has no location once the hub clock reaches that deadline. A lost object has no location either, and neither has a `delisted` one, which the hub delisted (see "Delisting"). The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing.
+- `PUT` and `GET /media/scans/{media_type}/{content_id}` take no body and answer `{"content_id", "media_type", "state", "code"}`, see "Videos and sound".
 
-Rate limit classes of `ws-api`: `POST /media/grants` is `media_grant`, limited per client and per account: the limit of 64 unexpired grants per account, each at least 900 seconds long, bounds the grants issued, and the account budget also bounds the requests the module refuses. `PUT` and `DELETE /media/manifests/{manifest_id}` are `media_manifest` and `GET` is `account_read`, limited per client and per account. The routes of the hosted provider under `/hosted-storage` are outside the layer and keep the provider's own limits. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: `POST /media/grants` is `media_grant`, limited per client and per account: the limit of 64 unexpired grants per account, each at least 900 seconds long, bounds the grants issued, and the account budget also bounds the requests the module refuses. `PUT` and `DELETE /media/manifests/{manifest_id}` and the `PUT` of a scan are `media_manifest`, and both `GET` routes are `account_read`, limited per client and per account. The routes of the hosted provider under `/hosted-storage` are outside the layer and keep the provider's own limits. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 ## Refusals
 
@@ -35,14 +38,14 @@ Every refusal is an RFC 9457 problem with a stable `code`. Missing-object, size-
 |---|---|
 | 400 | `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`, `unknown_media_type`, `manifest_id_mismatch` |
 | 403 | `wrong_signer`, `bad_signature`, `wrong_account`, and `delisted` for a grant of a content id the hub delisted |
-| 404 | `manifest_not_found` |
+| 404 | `manifest_not_found`, `scan_not_found` |
 | 409 | `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_in_use`. `manifest_in_use` answers the deletion of a manifest that a post names which the hub published and the account has not deleted. `storage_full` answers a grant whose object would pass the account's byte limit (an object a live hold of the account already charges adds nothing), and a registration whose lease the provider refused for that limit |
 | 410 | `account_deleted`: the caller's account was deleted while the request ran. A request signed after the deletion fails earlier, at the signature check, because the account's device keys are gone |
-| 422 | `not_yet_valid`, `expired`, `unsupported_location`, `size_mismatch`, `hash_mismatch`, `media_type_not_supported`, and the refusals of the scan: `image_type_mismatch`, `image_over_limit`, `image_truncated`, `image_trailing_data`, `image_malformed`, `image_unsupported_orientation`, `image_location_metadata`, `image_personal_metadata` (see "Scanning") |
+| 422 | `not_yet_valid`, `expired`, `unsupported_location`, `size_mismatch`, `hash_mismatch`, `media_type_not_supported`, and the refusals of the scan: `image_type_mismatch`, `image_over_limit`, `image_truncated`, `image_trailing_data`, `image_malformed`, `image_unsupported_orientation`, `image_location_metadata`, `image_personal_metadata` (see "Scanning"), `video_too_long`, `video_too_large`, `video_quality_too_high`, `video_unsupported_format`, `video_type_mismatch`, `video_malformed`, `video_not_clean_copy` (see "Videos and sound") |
 | 429 | `rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`. |
-| 503 | `hosted_storage_off`, `unavailable` with `Retry-After: 5` |
+| 503 | `hosted_storage_off`, `scan_failed`, `unavailable` with `Retry-After: 5` |
 
-The codes of section 18 of the storage protocol keep their names, `delisted` among them, and so do `rate_limited` of the binding and `wrong_account` of the post protocol. `manifest_id_mismatch`, `unsupported_location`, `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_in_use`, `manifest_not_found`, `account_deleted`, `hosted_storage_off`, `media_type_not_supported` and the `image_` codes are the module's own.
+The codes of section 18 of the storage protocol keep their names, `delisted` among them, and so do `rate_limited` of the binding and `wrong_account` of the post protocol. `manifest_id_mismatch`, `unsupported_location`, `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_in_use`, `manifest_not_found`, `account_deleted`, `hosted_storage_off`, `media_type_not_supported` and the `image_`, `video_` and `scan_` codes are the module's own.
 
 ## Registering a manifest
 
@@ -86,12 +89,12 @@ This needs a change to the storage protocol, see "Protocol change" below.
 
 ## Derived objects
 
-What the hub makes from an original of a manifest, such as the segments and playlists of a video, reaches viewers in a derivation the hub media key signs (section 9.2 of the storage protocol). `src/derivation.rs` is the interface for the job that makes them; no job calls it yet.
+What the hub makes from an original of a manifest, such as the segments and playlists of a video, reaches viewers in a derivation the hub media key signs (section 9.2 of the storage protocol). `src/derivation.rs` is the interface for what makes them, which is the scan of a video.
 
 - `store_derived` records which original an object comes from and stores the object at the hosted provider, for the account that posts, in pieces of 64 KiB. It blocks, so that a writer such as `ws_video::repackage` can call it, and runs the writer twice: once for the size and the content id a grant names, once for the upload.
-- `attach_derivation` leases the objects with the manifest, signs the derivation and records both. It takes the place of an earlier derivation of the same original on that manifest. It answers `objects_missing` if the provider does not hold every object, or if one was not stored as derived from this original, and the job stores them again. Both answer `delisted` once the hub delisted the original or an object.
+- `attach_derivation` leases the objects with the manifest, signs the derivation and records both. It takes the place of an earlier derivation of the same original on that manifest. It answers `objects_missing` if the provider does not hold every object, or if one was not stored as derived from this original, and the scan stores them again. Both answer `delisted` once the hub delisted the original or an object.
 
-Both converge, so a job that was cut off starts again from its first object. An object that no derivation names goes with its upload hold, after six hours. The account that posts pays for derived objects as for its own, first by that hold and then by the lease, so its storage limit covers them.
+Both converge, so a scan that was cut off starts again from its first object. An object that no derivation names goes with its upload hold, after six hours. The account that posts pays for derived objects as for its own, first by that hold and then by the lease, so its storage limit covers them.
 
 From then on the manifest's leases, renewals, lost objects and end cover them: they stay while a live manifest names them, and go with a deleted manifest, an expired story or a deleted account. The read answers them as `derivations`: `[{"source", "derivation", "locations", "lost", "delisted"}]`, one for each original with a derivation, where `derivation` is the signed envelope that lists the objects, and `lost` and `delisted` name those a viewer cannot fetch.
 
@@ -99,11 +102,31 @@ Decisions:
 
 - A derived object is a row of `media.manifest_objects` with its original as `source`, and the original's row holds the signed derivation, so one renewal and one erasure cover everything a manifest keeps. Rejected: tables of their own with a second lease and a second renewal, which could fail apart from the first and leave a post whose original is served and whose video is not.
 - The hub signs itself a grant for each object, with no row in `media.grants`: the grant never leaves the process. Rejected: a way into the provider without a grant, which would need its own limits, holds and account checks.
-- The job keeps the list of what it stored until a manifest names it. Rejected: a second list here, which the job's own record would repeat.
+- The scan's row keeps the list of what it stored, for every manifest that names the original. Rejected: a second list here, which would repeat it.
+
+## Videos and sound
+
+An original of media type 16 (MP4) or 20 (audio MP4) is scanned by a job in the background, not by the registration. `src/video.rs` runs it with `ws-video`, `src/store/video.rs` keeps its row in `media.video_scans`: one for each content id, media type and version of the parser. The registration does not read the verdict yet and refuses these types with `media_type_not_supported`, see "Not here yet".
+
+1. The app uploads the clean copy and reports it with `PUT /media/scans/{media_type}/{content_id}`.
+2. It reads the same path with `GET` until `state` is no longer `waiting`. `accepted`: the hub takes the file. `refused`: never these bytes, and `code` is a `video_` code. `stopped`: no verdict, and `code` says why: `storage_full`, `delisted`, `objects_missing`, `hash_mismatch`, `account_deleted`, or `scan_failed` after five tries. A new `PUT` starts a stopped scan again.
+
+**Who may ask.** Only an account that holds the object at the provider, by its own upload or a manifest. Any other gets the answer for an object nobody uploaded: `objects_missing` for the report, `scan_not_found` for the read. A verdict depends on the bytes alone and holds for every account that holds them. What stopped a scan is answered only to the account that reported it.
+
+**What is bounded.** `ws-api` runs two scans at once in each process, and never two of one account. A scan runs on a blocking thread, holds at most 36 MiB of the original, and ends after ten minutes. The process that has a job says every 15 seconds that it still works, so a job whose process stopped is free again after a minute. The hub tries a failed one again after 30 seconds and longer each time, five times in all. `ws-video` has the limits on the file itself; a video has at most 10 minutes.
+
+**What the row keeps.** For an accepted file, the derived objects in the order of the derivation. The provider holds them for six hours, like any upload. A row with a verdict names no account and stays. A waiting or stopped one names the account that reported it, goes with that account, and is removed a day after its report.
+
+Decisions:
+
+- A task takes the next job from the database every two seconds. Rejected: starting the scan from the request, which would lose it with the process, and `ws-worker`, which has neither the hub media key nor hosted storage.
+- A process keeps its job by saying that it still works. Rejected: a claim as long as the longest scan, which would leave a video unchecked for ten minutes after each restart of the hub.
+- Media type 17 (QuickTime) stays refused: the clean copy is an MP4. Rejected: taking the clean copy under the type of the recording it came from, which would tell a viewer the wrong container.
+- One `video_` code for each thing a person can do about a file. Rejected: a code for each refusal of `ws-video`, of which most end in the same advice.
 
 ## Account deletion
 
-The module handles `identity.account_deleted`. Its handler removes every row that names the account: the account's manifests in `media.manifests`, each with its `media.manifest_objects` and `media.leases` rows, and its grants in `media.grants`. `media.scanned_objects` and `media.derived_objects` name no account and stay, because other manifests may name the same bytes. The events the module published name the account, and the outbox removes them when the erasure finishes.
+The module handles `identity.account_deleted`. Its handler removes every row that names the account: the account's manifests in `media.manifests`, each with its `media.manifest_objects` and `media.leases` rows, its scans without a verdict in `media.video_scans`, and its grants in `media.grants`. The verdicts there, `media.scanned_objects` and `media.derived_objects` name no account and stay, because other manifests may name the same bytes. The events the module published name the account, and the outbox removes them when the erasure finishes.
 
 Before it removes the grant rows, the handler ends the account at the hosted provider (`ws_storage::end_account`, rule 6 in the docs of `ws_storage::state::postgres`):
 
@@ -295,17 +318,18 @@ The HTTP binding's section 13 says how the hosted provider counts stored bytes: 
 
 ## Not here yet
 
-- Scanning of video, AVIF and HEIC, which the hub refuses with `media_type_not_supported`, and moderation of what an image shows. See "Scanning".
+- The registration of a manifest with a video or a file of sound, the second half of step 10 of [decision 0004](../../../docs/decisions/0004-video-and-audio.md): it must take one only with a good verdict, attach the derivation before it answers, and run the scan again if the provider no longer holds the segments.
+- Scanning of AVIF and HEIC, which the hub refuses with `media_type_not_supported`, and moderation of what an image or a video shows. See "Scanning".
 - Previews from the scan (posts section 10.4). `derive` encodes one and the scanner drops it: keeping and serving it needs a derivation for images and a route, and the posts README says why posts do without it for now.
-- A sweep of `media.scanned_objects`. Its rows are never removed: rows of an older scanner version stay, and so do rows of objects the provider no longer holds, which outlive the objects and the accounts that uploaded them. One account can add about 3 rows a second (64 objects in each of the 30 registrations `media_manifest` allows in 10 minutes), and many accounts together as many as the slots scan, hundreds a second for small images. A row of an object that is gone tells nobody anything, since the hub answers a kept verdict only about an object the provider serves, so the cost is space. The open work is a sweep that removes the verdicts of objects the provider no longer holds, and those of older scanner versions.
+- A sweep of `media.scanned_objects` and of the verdicts in `media.video_scans`. Their rows are never removed: rows of an older scanner version stay, and so do rows of objects the provider no longer holds, which outlive the objects and the accounts that uploaded them. One account can add about 3 rows a second (64 objects in each of the 30 registrations `media_manifest` allows in 10 minutes), and many accounts together as many as the slots scan, hundreds a second for small images. A row of an object that is gone tells nobody anything, since the hub answers a kept verdict only about an object the provider serves, so the cost is space. The open work is a sweep that removes the verdicts of objects the provider no longer holds, and those of older scanner versions.
 - A viewer endpoint for published manifests, and a hub-signed receipt for it. The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing (section 12 of the storage protocol); for the manifest of a post the publication record carries it.
-- Repair of lost objects by the hub. The hub has no second copy of an original, so the creator uploads a lost one again. A lost derived object comes back when the job stores it again.
+- Repair of lost objects by the hub. The hub has no second copy of an original, so the creator uploads a lost one again. Nothing stores a lost derived object again yet.
 - Signing the derivations of a retired hub media key again. Until then its certificate must stay valid while the hub serves them (section 9.2).
 - Application-layer confidentiality for unpublished media. An observer who can read the application messages can learn content ids from grant requests and uploads and the signed manifest envelope from registration. A provider serves any available object to a requester who knows its content id. The gate controls what the hub serves. Confidentiality of unpublished media is outside this version's application-layer guarantees. Closing that needs encryption at the application layer, which is an owner decision.
 - Providers other than the hosted one, and the hub delist feed (binding section 7.1). An entry that lists another provider is refused with `unsupported_location`. A delisting reaches only the hosted provider: the list has no sequence numbers or per-provider lists yet.
 - Delisting by anything but a moderator's decision: a media scan hit, an authority's order without a case, a hash list shared with other platforms. Relisting, which version 1 of the protocol does not have.
 - Stopping the leases of a manifest whose post a moderator withheld without delisting, so that its objects go when their lease ends. Until then such objects stay served to anyone who knows a content id while the manifest lives.
-- The job that derives objects from a video (step 10 of [decision 0004](../../../docs/decisions/0004-video-and-audio.md)), thumbnails and usage metering.
+- Thumbnails and usage metering.
 - Grant revocation: a grant stays valid until it expires, also after the device key that asked for it is revoked. The provider checks only the grant. Only the deletion of an account revokes grants, those of that account at the hosted provider.
 - Telling a provider the hub does not run that an account was deleted. Such a provider keeps the account's objects until their leases end.
 

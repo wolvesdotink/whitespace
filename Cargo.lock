@@ -4570,6 +4570,7 @@ dependencies = [
  "ws-imaging",
  "ws-protocol",
  "ws-storage",
+ "ws-video",
  "zeroize",
 ]
 

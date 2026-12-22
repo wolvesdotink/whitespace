@@ -25,7 +25,7 @@ use tokio::sync::mpsc::Receiver;
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, MAX_OBJECT_SIZE};
 use ws_protocol::{AccountId, ContentId, ObjectVerifier, ProviderId, check_base_url};
 use ws_storage::{
-    AccountUsage, Conditional, KeySource, Provider, ProviderError, Refusal, StateStore,
+    AccountUsage, ByteRange, Conditional, KeySource, Provider, ProviderError, Refusal, StateStore,
     StorageBackend, SystemClock,
 };
 
@@ -141,6 +141,17 @@ pub trait HostedStorage: Send + Sync + 'static {
     /// `None` if it does not serve it, without reading its bytes.
     fn object_size(&self, id: ContentId) -> StorageFuture<'_, Option<u64>>;
 
+    /// The size at which the provider serves the object `id` now, if a live
+    /// hold of `account` keeps it: `account` uploaded these bytes, or a
+    /// manifest of it names them. `None` for an object only others hold, as
+    /// for one nobody uploaded.
+    fn held_size(&self, account: AccountId, id: ContentId) -> StorageFuture<'_, Option<u64>>;
+
+    /// The bytes `range` of the object `id`, not verified, or `None` if the
+    /// provider does not serve the object or it ends before the range does.
+    /// The bytes are held in memory, so the caller bounds the range.
+    fn read_range(&self, id: ContentId, range: ByteRange) -> StorageFuture<'_, Option<Vec<u8>>>;
+
     /// Fetches the object `id` and verifies it against `id` and `size`.
     /// Reads at most `size` bytes: a provider that serves more is answered
     /// [`Fetched::SizeMismatch`] once the bytes pass `size`. The bytes are
@@ -218,6 +229,35 @@ where
             match self.provider.open(id, None).await {
                 Ok(download) => Ok(Some(download.unmetered().object_size())),
                 Err(ProviderError::Refused(Refusal::NotFound)) => Ok(None),
+                Err(other) => Err(failure(other)),
+            }
+        })
+    }
+
+    fn held_size(&self, account: AccountId, id: ContentId) -> StorageFuture<'_, Option<u64>> {
+        Box::pin(async move {
+            if !self.provider.holds(account, id).await.map_err(failure)? {
+                return Ok(None);
+            }
+            self.object_size(id).await
+        })
+    }
+
+    fn read_range(&self, id: ContentId, range: ByteRange) -> StorageFuture<'_, Option<Vec<u8>>> {
+        Box::pin(async move {
+            let read = async {
+                let mut download = self.provider.open(id, Some(range)).await?.unmetered();
+                let mut bytes = Vec::new();
+                while let Some(chunk) = download.next_chunk().await? {
+                    bytes.extend_from_slice(&chunk);
+                }
+                Ok(bytes)
+            };
+            match read.await {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(ProviderError::Refused(Refusal::NotFound | Refusal::RangeNotSatisfiable)) => {
+                    Ok(None)
+                }
                 Err(other) => Err(failure(other)),
             }
         })
@@ -538,6 +578,12 @@ mod tests {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
         fn object_size(&self, _: ContentId) -> StorageFuture<'_, Option<u64>> {
+            Box::pin(async { Err(StorageFailure::Unavailable) })
+        }
+        fn held_size(&self, _: AccountId, _: ContentId) -> StorageFuture<'_, Option<u64>> {
+            Box::pin(async { Err(StorageFailure::Unavailable) })
+        }
+        fn read_range(&self, _: ContentId, _: ByteRange) -> StorageFuture<'_, Option<Vec<u8>>> {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
         fn fetch_object(&self, _: ContentId, _: ScanSize) -> StorageFuture<'_, Fetched> {

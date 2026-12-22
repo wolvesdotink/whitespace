@@ -21,15 +21,15 @@ use tokio::sync::Notify;
 use ws_media::{
     Apply, Code, Delister, DerivationError, Fetched, GrantKey, HostedMedia, HostedStorage,
     LeaseAnswer, Limits, ProviderStorage, ScanSize, StorageFailure, StorageFuture,
-    attach_derivation, store_derived,
+    attach_derivation, scan_next_video, store_derived,
 };
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, UPLOAD_HOLD_SECS};
 use ws_protocol::{
     ContentId, MediaType, ObjectEntry, ObjectRole, SignedDerivation, SignedManifest, UnixTime,
 };
 use ws_storage::{
-    FsBackend, HubKeys, ManualClock, PgStateStore, Provider, ProviderError, ProviderOptions,
-    Refusal, UploadPolicy,
+    ByteRange, FsBackend, HubKeys, ManualClock, PgStateStore, Provider, ProviderError,
+    ProviderOptions, Refusal, UploadPolicy,
 };
 
 use common::*;
@@ -108,6 +108,18 @@ impl HostedStorage for GatedStorage {
 
     fn object_size(&self, id: ContentId) -> StorageFuture<'_, Option<u64>> {
         self.inner.object_size(id)
+    }
+
+    fn held_size(
+        &self,
+        account: ws_protocol::AccountId,
+        id: ContentId,
+    ) -> StorageFuture<'_, Option<u64>> {
+        self.inner.held_size(account, id)
+    }
+
+    fn read_range(&self, id: ContentId, range: ByteRange) -> StorageFuture<'_, Option<Vec<u8>>> {
+        self.inner.read_range(id, range)
     }
 
     fn fetch_object(&self, id: ContentId, size: ScanSize) -> StorageFuture<'_, Fetched> {
@@ -2130,4 +2142,222 @@ async fn delisting_an_original_reaches_what_was_derived_from_it(pool: PgPool) {
         world.derivation(&other).await["delisted"],
         json!([ContentId::of(&theirs).to_text()])
     );
+}
+
+/// The clean copy of a fixture of `ws-video`, which is what the app uploads.
+fn clean_copy(fixture: &str) -> Vec<u8> {
+    let (file, mut copy) = (recording(fixture), Vec::new());
+    let written = if fixture.ends_with(".m4a") {
+        ws_video::audio::clean_copy(&file, &mut copy).map(drop)
+    } else {
+        ws_video::clean_copy(&file, 60, &mut copy).map(drop)
+    };
+    written.unwrap_or_else(|err| panic!("{err}"));
+    copy
+}
+
+fn recording(fixture: &str) -> Vec<u8> {
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ws-video/tests/fixtures");
+    std::fs::read(format!("{fixtures}/{fixture}")).unwrap_or_else(|err| panic!("{err}"))
+}
+
+impl World {
+    /// Reports (`PUT`) or reads (`GET`) the scan of the video `id`, and gives
+    /// its state and code.
+    async fn video(&self, creator: &Creator, method: &str, id: ContentId) -> Value {
+        let path = format!("/media/scans/16/{}", id.to_text());
+        let reply = self.site.call(method, &path, Some(creator.account)).await;
+        let view = reply.assert_status(StatusCode::OK);
+        json!([view["state"], view["code"]])
+    }
+
+    /// Uploads `video` as `creator` and reports it.
+    async fn report(&self, creator: &Creator, video: &[u8]) -> ContentId {
+        let id = self.upload(creator, video).await;
+        assert_eq!(
+            self.video(creator, "PUT", id).await,
+            json!(["waiting", null])
+        );
+        id
+    }
+
+    /// Lets a task of the hub take one scan, and says whether it found one.
+    async fn scan(&self) -> bool {
+        scan_next_video(&self.site.state)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    async fn sql(&self, sql: &'static str) {
+        sqlx::query(sql)
+            .execute(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    async fn count(&self, sql: &'static str) -> i64 {
+        sqlx::query_scalar(sql)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+}
+
+/// An accepted file leaves everything a player streams at the provider, listed
+/// in the order of a derivation, and a verdict that names nobody.
+#[sqlx::test(migrations = false)]
+async fn a_scan_stores_what_a_player_streams(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    for (file, media_type) in [("good.mp4", 16), ("sound.m4a", 20)] {
+        let id = world.upload(&quill, &clean_copy(file)).await;
+        let path = format!("/media/scans/{media_type}/{}", id.to_text());
+        let report = world.site.call("PUT", &path, Some(quill.account)).await;
+        assert_eq!(report.assert_status(StatusCode::OK)["state"], "waiting");
+        assert!(world.scan().await);
+        let read = world.site.call("GET", &path, Some(quill.account)).await;
+        assert_eq!(
+            read.assert_status(StatusCode::OK),
+            &json!({"content_id": id.to_text(), "media_type": media_type, "state": "accepted", "code": null})
+        );
+        let (objects, roles, account): (Vec<Vec<u8>>, Vec<i16>, Option<Vec<u8>>) = sqlx::query_as(
+            "SELECT object_ids, object_roles, account FROM media.video_scans
+             WHERE content_id = $1",
+        )
+        .bind(&id.to_bytes()[..])
+        .fetch_one(&world.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!((roles, account), (vec![5, 5, 4, 4], None), "{file}");
+        let mut stored = Vec::new();
+        for object in &objects {
+            let id = ContentId::from_bytes(object).unwrap_or_else(|err| panic!("{err}"));
+            stored.push((id, bytes_of(&world.provider, id).await));
+        }
+        // The last playlist, where a player starts, names the one before it,
+        // and that one the segments.
+        for (list, named) in [(3, 2), (2, 1), (2, 0)] {
+            let text = String::from_utf8_lossy(&stored[list].1);
+            assert!(text.contains(&stored[named].0.to_text()), "{file}");
+        }
+    }
+    assert!(!world.scan().await);
+}
+
+/// A file with a name or a place in it is refused, and the hub makes nothing
+/// from it.
+#[sqlx::test(migrations = false)]
+async fn a_video_that_is_no_clean_copy_is_refused(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let bytes = recording("with_udta.mp4");
+    let id = world.report(&quill, &bytes).await;
+    assert!(world.scan().await);
+    let refused = json!(["refused", "video_not_clean_copy"]);
+    assert_eq!(world.video(&quill, "GET", id).await, refused);
+    // A verdict stays, whoever reports the bytes again.
+    assert_eq!(world.video(&quill, "PUT", id).await, refused);
+    assert_eq!(world.stored_files(), 1);
+}
+
+/// An account that does not hold the bytes, never did or no longer does, gets
+/// the answers for bytes nobody uploaded.
+#[sqlx::test(migrations = false)]
+async fn a_verdict_is_only_for_an_account_that_holds_the_video(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    let bytes = clean_copy("good.mp4");
+    let id = world.report(&quill, &bytes).await;
+    assert!(world.scan().await);
+
+    let unknown = clean_copy("no_audio.mp4");
+    for known in [&bytes, &unknown] {
+        let id = ContentId::of(known);
+        let path = format!("/media/scans/16/{}", id.to_text());
+        let read = world.site.call("GET", &path, Some(wren.account)).await;
+        read.assert_refused(StatusCode::NOT_FOUND, "scan_not_found");
+        let report = world.site.call("PUT", &path, Some(wren.account)).await;
+        report.assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[id]);
+    }
+
+    world.set_clock(START + 3600).await;
+    world.upload(&wren, &bytes).await;
+    let accepted = json!(["accepted", null]);
+    assert_eq!(world.video(&wren, "PUT", id).await, accepted);
+    world.set_clock(HOLD_ENDS).await;
+    assert_eq!(world.video(&wren, "GET", id).await, accepted);
+    let path = format!("/media/scans/16/{}", id.to_text());
+    let read = world.site.call("GET", &path, Some(quill.account)).await;
+    read.assert_refused(StatusCode::NOT_FOUND, "scan_not_found");
+}
+
+/// No two processes work on one scan, one account's files take one slot, a
+/// scan whose process stopped runs again, and one that never ends well is
+/// given up until somebody reports it again.
+#[sqlx::test(migrations = false)]
+async fn a_scan_belongs_to_one_process_until_that_stops(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    let first = world.report(&quill, &clean_copy("good.mp4")).await;
+    // Another process has the first.
+    world
+        .sql("UPDATE media.video_scans SET attempts = 1, free_at = now() + interval '1 hour'")
+        .await;
+    let second = world.report(&quill, &clean_copy("no_audio.mp4")).await;
+    assert!(!world.scan().await);
+    let theirs = world.report(&wren, &clean_copy("rotated.mp4")).await;
+    assert!(world.scan().await);
+    assert!(!world.scan().await);
+    let (waiting, accepted) = (json!(["waiting", null]), json!(["accepted", null]));
+    assert_eq!(world.video(&wren, "GET", theirs).await, accepted);
+    assert_eq!(world.video(&quill, "GET", second).await, waiting);
+
+    // That process stopped, and the first is one that takes each down.
+    world
+        .sql("UPDATE media.video_scans SET free_at = now(), attempts = attempts * 5 WHERE account IS NOT NULL")
+        .await;
+    assert!(world.scan().await);
+    assert!(!world.scan().await);
+    assert_eq!(world.video(&quill, "GET", second).await, accepted);
+    let given_up = json!(["stopped", "scan_failed"]);
+    assert_eq!(world.video(&quill, "GET", first).await, given_up);
+    assert_eq!(world.video(&quill, "PUT", first).await, waiting);
+    assert!(world.scan().await);
+    assert_eq!(world.video(&quill, "GET", first).await, accepted);
+}
+
+/// A scan stores nothing for an account that was deleted, or from an original
+/// that was delisted, after the report. The erasure removes what names the
+/// account, and the renewal a scan without a verdict that nobody asks for.
+#[sqlx::test(migrations = false)]
+async fn a_scan_stores_nothing_after_a_deletion_or_a_delisting(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    let id = world.report(&wren, &clean_copy("no_audio.mp4")).await;
+    sqlx::query("INSERT INTO media.delisted (content_id) VALUES ($1)")
+        .bind(&id.to_bytes()[..])
+        .execute(&world.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(world.scan().await);
+    let delisted = json!(["stopped", "delisted"]);
+    assert_eq!(world.video(&wren, "GET", id).await, delisted);
+
+    world.report(&quill, &clean_copy("good.mp4")).await;
+    world.site.delete_account(quill.account).await;
+    assert!(world.scan().await);
+    assert_eq!(world.stored_files(), 2);
+    let scans = "SELECT count(*) FROM media.video_scans";
+    assert_eq!(world.count(scans).await, 2);
+    world.site.run_outbox().await;
+    assert_eq!(world.count(scans).await, 1);
+
+    world
+        .sql("UPDATE media.video_scans SET queued_at = now() - interval '2 days'")
+        .await;
+    world.site.renew().await;
+    assert_eq!(world.count(scans).await, 0);
 }

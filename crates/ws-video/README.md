@@ -2,7 +2,7 @@
 
 Reads untrusted MP4 and QuickTime files for the Whitespace hub, writes the clean copy a device uploads, and repackages it for streaming. [Decision record 0004](../../docs/decisions/0004-video-and-audio.md) says why.
 
-The crate answers a description of the file or a refusal with a code. It decodes no frame and nothing calls it yet. It is steps 1 to 3, 7 and 8 of the pipeline: read the box tree and judge the file, write it anew without what the parser does not know, filter what the samples hold, and cut the file into segments with playlists, for a video and for a file of sound alone.
+The crate answers a description of the file or a refusal with a code. It decodes no frame. The media module runs `repackage` in the hub. It is steps 1 to 3, 7 and 8 of the pipeline: read the box tree and judge the file, write it anew without what the parser does not know, filter what the samples hold, and cut the file into segments with playlists, for a video and for a file of sound alone.
 
 ## Four entry points
 

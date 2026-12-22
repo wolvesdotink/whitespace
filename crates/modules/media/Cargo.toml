@@ -14,8 +14,9 @@ base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
-# Scans run on blocking threads, bounded by a semaphore.
-tokio = { workspace = true, features = ["rt", "sync"] }
+# Scans run on blocking threads: images bounded by a semaphore, videos by the
+# tasks that take them, in a bounded time.
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
@@ -24,6 +25,7 @@ ws-crypto.workspace = true
 ws-imaging.workspace = true
 ws-protocol.workspace = true
 ws-storage.workspace = true
+ws-video.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

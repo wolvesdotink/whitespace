@@ -341,6 +341,7 @@
 //! stops renewing them; it learns nothing else of the deletion.
 
 mod derivation;
+mod video;
 
 use std::sync::Arc;
 
@@ -369,6 +370,7 @@ use crate::scan::{self, Verdict};
 use crate::text;
 
 pub(crate) use derivation::{Hub, ServedDerivation};
+pub(crate) use video::{CLAIM_SECS, Job, claim, reclaim_scans, settle};
 
 /// The first key of every advisory lock of this module, "mdia" in ASCII.
 /// The second key comes from the manifest id, see [`manifest_lock_key`].
@@ -2399,7 +2401,8 @@ async fn renew_one(
 ///    It revokes those grants, ends every hold of the account and removes
 ///    the account from the provider's rows. With no provider state in the
 ///    database it does nothing.
-/// 3. The account's grant rows.
+/// 3. The account's scans of videos that have no verdict, and its grant
+///    rows. A scan under way stores nothing more: the standing refuses it.
 ///
 /// Every step removes what is left, so a retry after a failure, or a
 /// second delivery, finishes the rest and changes nothing more. The grant
@@ -2460,10 +2463,12 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
             ws_storage::StorageError::Database(error) => Failure::Database(error),
             other => Failure::Storage(other.to_string()),
         })?;
-    sqlx::query("DELETE FROM media.grants WHERE account = $1")
-        .bind(id)
-        .execute(pool)
-        .await?;
+    for sql in [
+        "DELETE FROM media.video_scans WHERE account = $1",
+        "DELETE FROM media.grants WHERE account = $1",
+    ] {
+        sqlx::query(sql).bind(id).execute(pool).await?;
+    }
     Ok(())
 }
 
