@@ -26,17 +26,18 @@ class SaveFileModule : Module() {
     Name("WhitespaceSaveFile")
 
     AsyncFunction("save") { name: String, mediaType: String, bytes: ByteArray, promise: Promise ->
-      if (open != null) throw CodedException("a dialog is open already")
-      val dialog = Intent(Intent.ACTION_CREATE_DOCUMENT)
-        .addCategory(Intent.CATEGORY_OPENABLE)
-        .setType(mediaType)
-        .putExtra(Intent.EXTRA_TITLE, name)
-      val activity = appContext.throwingActivity
-      open = Open(bytes, promise)
+      val asked = Open(bytes, promise)
       try {
+        if (open != null) throw CodedException("a dialog is open already")
+        val dialog = Intent(Intent.ACTION_CREATE_DOCUMENT)
+          .addCategory(Intent.CATEGORY_OPENABLE)
+          .setType(mediaType)
+          .putExtra(Intent.EXTRA_TITLE, name)
+        val activity = appContext.throwingActivity
+        open = asked
         activity.startActivityForResult(dialog, REQUEST)
       } catch (error: Exception) {
-        open = null
+        if (open === asked) open = null
         bytes.fill(0)
         throw error
       }
