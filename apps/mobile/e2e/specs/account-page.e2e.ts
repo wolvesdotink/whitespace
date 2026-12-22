@@ -63,8 +63,9 @@ test("following an account found on the Explore tab brings its posts into the fe
       `GET /directory/accounts/${account}/root-key unsigned`,
       // Whether the header offers the account's stories.
       `GET /stories/by-account/${account} unsigned`,
-      // Whether this account follows that one is the viewer's own state.
+      // Whether this account follows or blocks that one is the viewer's own state.
       `GET /social/following/${account} signed`,
+      `GET /social/blocks/${account} signed`,
       // So is whether it likes each post the page shows.
       `GET /social/post-likes?post_ids=${postIds.join(",")} signed`,
     ].sort(),
@@ -170,12 +171,13 @@ test("following an account found on the Explore tab brings its posts into the fe
     .click();
   await openTab(page, "tabs.profile");
   await page.getByRole("link", { name: text("block.listLink") }).click();
+  const blockedList = page.getByTestId("blocked-list");
   await expect(page.getByRole("heading", { name: text("block.listTitle") })).toBeVisible();
-  await expect(page.getByText(author.profile.name)).toBeVisible();
+  await expect(blockedList.getByText(author.profile.name)).toBeVisible();
 
   // Unblock from the list: the row leaves.
-  await page.getByRole("button", { name: text("block.unblock") }).click();
-  await expect(page.getByText(author.profile.name)).toHaveCount(0);
+  await blockedList.getByRole("button", { name: text("block.unblock") }).click();
+  await expect(blockedList.getByText(author.profile.name)).toHaveCount(0);
   await expect(page.getByText(text("block.emptyTitle"))).toBeVisible();
   await shoot(page, "blocked list empty");
 
