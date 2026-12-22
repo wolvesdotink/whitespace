@@ -125,6 +125,188 @@
         "x-whitespace-limit-class": "post_read"
       }
     },
+    "/comments/by-post/{post_id}/closed": {
+      "put": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "Turn comments off for one of the caller's posts.",
+        "description": "The post's author stops accepting new comments under the post. Comments\nalready published stay where they are, and a comment waiting for review\nis not published until comments are on again. Idempotent: 204 also when\ncomments are already off. A post of another account gets the same 404 as\na post the hub does not serve.",
+        "operationId": "close_comments",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Comments are off for the post."
+          },
+          "400": {
+            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: the hub serves no post with this id, or the post is not the caller's.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "comment_hide"
+      },
+      "delete": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "Turn comments on again for one of the caller's posts.",
+        "description": "The post's author accepts new comments under the post again. Comments\nthat waited for review while comments were off become due again.\nIdempotent: 204 also when comments are already on. The same 404 as for\nturning them off.",
+        "operationId": "open_comments",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Comments are on for the post."
+          },
+          "400": {
+            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: the hub serves no post with this id, or the post is not the caller's.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "comment_hide"
+      }
+    },
     "/comments/by-post/{post_id}/hidden": {
       "get": {
         "tags": [
@@ -7818,6 +8000,10 @@
           "directory"
         ],
         "properties": {
+          "closed": {
+            "type": "boolean",
+            "description": "Whether the post's author turned comments off for this post."
+          },
           "comments": {
             "type": "array",
             "items": {
