@@ -413,9 +413,7 @@ pub(crate) async fn list(
 ///
 /// Works in batches, in `ORDER BY project` to avoid deadlocks with
 /// another concurrent erasure. Locks project rows `FOR UPDATE` before
-/// counting members. After all batches, a separate transaction
-/// deletes the account's creation keys without holding any project
-/// lock, so it cannot deadlock with another erasure's cascade.
+/// counting members. The account's creation keys go last.
 /// Idempotent: if the rows are gone, does nothing.
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     let me = id(account);
@@ -480,23 +478,14 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
                 write_archived(&mut tx, project_id).await?;
             }
         }
-        // One at a time in ascending id order: the cascade then takes the
-        // creation keys in the order that the end of this function does.
-        let empty: Vec<Vec<u8>> = sqlx::query_scalar(
-            "SELECT p.id FROM projects.projects p
+        sqlx::query(
+            "DELETE FROM projects.projects p
              WHERE p.id = ANY($1) AND NOT EXISTS (
-                 SELECT 1 FROM projects.members m WHERE m.project = p.id)
-             ORDER BY p.id",
+                 SELECT 1 FROM projects.members m WHERE m.project = p.id)",
         )
         .bind(&projects)
-        .fetch_all(&mut *tx)
+        .execute(&mut *tx)
         .await?;
-        for project_id in &empty {
-            sqlx::query("DELETE FROM projects.projects WHERE id = $1")
-                .bind(project_id)
-                .execute(&mut *tx)
-                .await?;
-        }
 
         tx.commit().await?;
     }
