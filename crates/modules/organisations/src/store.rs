@@ -1252,12 +1252,11 @@ pub(crate) async fn set_role(
     let mut tx = begin_and_lock_caller(pool, standing, caller).await?;
 
     // Lock the organisation FOR UPDATE so owner counts are serialised.
-    let org_exists: Option<()> = sqlx::query_as(
-        "SELECT FROM organisations.organisations WHERE id = $1 FOR UPDATE",
-    )
-    .bind(&org_id[..])
-    .fetch_optional(&mut *tx)
-    .await?;
+    let org_exists: Option<()> =
+        sqlx::query_as("SELECT FROM organisations.organisations WHERE id = $1 FOR UPDATE")
+            .bind(&org_id[..])
+            .fetch_optional(&mut *tx)
+            .await?;
     if org_exists.is_none() {
         tx.rollback().await?;
         return Err(Failure::refuse(
@@ -1412,12 +1411,11 @@ pub(crate) async fn remove_member(
     let mut tx = begin_and_lock_caller(pool, standing, caller).await?;
 
     // Lock the organisation FOR UPDATE so owner counts are serialised.
-    let org_exists: Option<()> = sqlx::query_as(
-        "SELECT FROM organisations.organisations WHERE id = $1 FOR UPDATE",
-    )
-    .bind(&org_id[..])
-    .fetch_optional(&mut *tx)
-    .await?;
+    let org_exists: Option<()> =
+        sqlx::query_as("SELECT FROM organisations.organisations WHERE id = $1 FOR UPDATE")
+            .bind(&org_id[..])
+            .fetch_optional(&mut *tx)
+            .await?;
 
     let caller_role = if org_exists.is_some() {
         membership_role(&mut tx, org_id, caller).await?
@@ -1512,12 +1510,11 @@ pub(crate) async fn leave_organisation(
     let mut tx = begin_and_lock_caller(pool, standing, caller).await?;
 
     // Lock the organisation FOR UPDATE so owner counts are serialised.
-    let org_exists: Option<()> = sqlx::query_as(
-        "SELECT FROM organisations.organisations WHERE id = $1 FOR UPDATE",
-    )
-    .bind(&org_id[..])
-    .fetch_optional(&mut *tx)
-    .await?;
+    let org_exists: Option<()> =
+        sqlx::query_as("SELECT FROM organisations.organisations WHERE id = $1 FOR UPDATE")
+            .bind(&org_id[..])
+            .fetch_optional(&mut *tx)
+            .await?;
 
     if org_exists.is_none() {
         // Org does not exist: convergent 204.

@@ -51,42 +51,183 @@ async fn set_role_permissions(pool: sqlx::PgPool) {
 
     let target = |seed: u8| hex(account(seed).as_bytes());
 
-    type Case = (u8, u8, &'static str, StatusCode, Option<&'static str>, &'static str);
+    type Case = (
+        u8,
+        u8,
+        &'static str,
+        StatusCode,
+        Option<&'static str>,
+        &'static str,
+    );
     let cases: &[Case] = &[
         // Owner changes others.
-        (1, 4, "editor", StatusCode::OK, None, "owner promotes member to editor"),
-        (1, 4, "admin", StatusCode::OK, None, "owner promotes member to admin"),
-        (1, 4, "owner", StatusCode::OK, None, "owner promotes member to owner"),
-        (1, 4, "member", StatusCode::OK, None, "owner demotes back to member"),
-        (1, 3, "admin", StatusCode::OK, None, "owner promotes editor to admin"),
-        (1, 3, "member", StatusCode::OK, None, "owner demotes editor to member"),
-        (1, 3, "editor", StatusCode::OK, None, "owner sets editor back"),
-        (1, 2, "member", StatusCode::OK, None, "owner demotes admin to member"),
+        (
+            1,
+            4,
+            "editor",
+            StatusCode::OK,
+            None,
+            "owner promotes member to editor",
+        ),
+        (
+            1,
+            4,
+            "admin",
+            StatusCode::OK,
+            None,
+            "owner promotes member to admin",
+        ),
+        (
+            1,
+            4,
+            "owner",
+            StatusCode::OK,
+            None,
+            "owner promotes member to owner",
+        ),
+        (
+            1,
+            4,
+            "member",
+            StatusCode::OK,
+            None,
+            "owner demotes back to member",
+        ),
+        (
+            1,
+            3,
+            "admin",
+            StatusCode::OK,
+            None,
+            "owner promotes editor to admin",
+        ),
+        (
+            1,
+            3,
+            "member",
+            StatusCode::OK,
+            None,
+            "owner demotes editor to member",
+        ),
+        (
+            1,
+            3,
+            "editor",
+            StatusCode::OK,
+            None,
+            "owner sets editor back",
+        ),
+        (
+            1,
+            2,
+            "member",
+            StatusCode::OK,
+            None,
+            "owner demotes admin to member",
+        ),
         (1, 2, "admin", StatusCode::OK, None, "owner sets admin back"),
-        (1, 5, "admin", StatusCode::OK, None, "owner demotes other owner to admin"),
-        (1, 5, "owner", StatusCode::OK, None, "owner sets other owner back"),
+        (
+            1,
+            5,
+            "admin",
+            StatusCode::OK,
+            None,
+            "owner demotes other owner to admin",
+        ),
+        (
+            1,
+            5,
+            "owner",
+            StatusCode::OK,
+            None,
+            "owner sets other owner back",
+        ),
         // Admin changes others within range.
-        (2, 4, "editor", StatusCode::OK, None, "admin promotes member to editor"),
-        (2, 4, "admin", StatusCode::OK, None, "admin promotes member to admin"),
-        (2, 4, "member", StatusCode::OK, None, "admin demotes member back"),
-        (2, 3, "admin", StatusCode::OK, None, "admin promotes editor to admin"),
-        (2, 3, "editor", StatusCode::OK, None, "admin sets editor back"),
+        (
+            2,
+            4,
+            "editor",
+            StatusCode::OK,
+            None,
+            "admin promotes member to editor",
+        ),
+        (
+            2,
+            4,
+            "admin",
+            StatusCode::OK,
+            None,
+            "admin promotes member to admin",
+        ),
+        (
+            2,
+            4,
+            "member",
+            StatusCode::OK,
+            None,
+            "admin demotes member back",
+        ),
+        (
+            2,
+            3,
+            "admin",
+            StatusCode::OK,
+            None,
+            "admin promotes editor to admin",
+        ),
+        (
+            2,
+            3,
+            "editor",
+            StatusCode::OK,
+            None,
+            "admin sets editor back",
+        ),
         // Admin cannot give owner.
-        (2, 4, "owner", StatusCode::UNPROCESSABLE_ENTITY, Some("invalid_role"),
-         "admin cannot set role to owner"),
+        (
+            2,
+            4,
+            "owner",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some("invalid_role"),
+            "admin cannot set role to owner",
+        ),
         // Admin cannot change an owner.
-        (2, 1, "admin", StatusCode::FORBIDDEN, Some("forbidden"),
-         "admin cannot change an owner"),
+        (
+            2,
+            1,
+            "admin",
+            StatusCode::FORBIDDEN,
+            Some("forbidden"),
+            "admin cannot change an owner",
+        ),
         // Member and editor cannot change roles.
-        (3, 4, "editor", StatusCode::FORBIDDEN, Some("forbidden"),
-         "editor cannot change roles"),
-        (4, 3, "admin", StatusCode::FORBIDDEN, Some("forbidden"),
-         "member cannot change roles"),
+        (
+            3,
+            4,
+            "editor",
+            StatusCode::FORBIDDEN,
+            Some("forbidden"),
+            "editor cannot change roles",
+        ),
+        (
+            4,
+            3,
+            "admin",
+            StatusCode::FORBIDDEN,
+            Some("forbidden"),
+            "member cannot change roles",
+        ),
     ];
 
     for &(caller_seed, target_seed, new_role, status, code, label) in cases {
         let reply = site
-            .set_role(account(caller_seed), &org_id, &target(target_seed), new_role)
+            .set_role(
+                account(caller_seed),
+                &org_id,
+                &target(target_seed),
+                new_role,
+            )
             .await;
         assert_eq!(reply.status, status, "{label}: got {:#}", reply.body);
         if let Some(code) = code {
@@ -143,9 +284,7 @@ async fn set_same_role_is_noop(pool: sqlx::PgPool) {
     insert_member(&site, &org_id, 2, 2).await; // admin
 
     let target = hex(account(2).as_bytes());
-    let reply = site
-        .set_role(account(1), &org_id, &target, "admin")
-        .await;
+    let reply = site.set_role(account(1), &org_id, &target, "admin").await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.body["role"], "admin");
 }
@@ -168,9 +307,7 @@ async fn last_owner_in_each_route(pool: sqlx::PgPool) {
     reply.assert_refused(StatusCode::CONFLICT, "last_owner");
 
     // Cannot be removed.
-    let reply = site
-        .remove_member(account(1), &org_id, &owner_hex)
-        .await;
+    let reply = site.remove_member(account(1), &org_id, &owner_hex).await;
     reply.assert_refused(StatusCode::CONFLICT, "last_owner");
 
     // Cannot leave.
@@ -222,50 +359,36 @@ async fn remove_member_permissions(pool: sqlx::PgPool) {
     let target = |seed: u8| hex(account(seed).as_bytes());
 
     // Owner removes anyone.
-    let reply = site
-        .remove_member(account(1), &org_id, &target(4))
-        .await;
+    let reply = site.remove_member(account(1), &org_id, &target(4)).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "owner removes member");
 
     // Restore for the next test.
     insert_member(&site, &org_id, 4, 0).await;
 
     // Owner removes an owner.
-    let reply = site
-        .remove_member(account(1), &org_id, &target(5))
-        .await;
+    let reply = site.remove_member(account(1), &org_id, &target(5)).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "owner removes owner");
 
     // Admin removes member.
-    let reply = site
-        .remove_member(account(2), &org_id, &target(4))
-        .await;
+    let reply = site.remove_member(account(2), &org_id, &target(4)).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "admin removes member");
 
     // Admin removes editor.
-    let reply = site
-        .remove_member(account(6), &org_id, &target(3))
-        .await;
+    let reply = site.remove_member(account(6), &org_id, &target(3)).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "admin removes editor");
 
     // Admin removes another admin.
-    let reply = site
-        .remove_member(account(2), &org_id, &target(6))
-        .await;
+    let reply = site.remove_member(account(2), &org_id, &target(6)).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "admin removes admin");
 
     // Admin cannot remove an owner.
     insert_member(&site, &org_id, 7, 2).await; // new admin
-    let reply = site
-        .remove_member(account(7), &org_id, &target(1))
-        .await;
+    let reply = site.remove_member(account(7), &org_id, &target(1)).await;
     reply.assert_refused(StatusCode::FORBIDDEN, "forbidden");
 
     // Member below admin cannot remove.
     insert_member(&site, &org_id, 8, 0).await;
-    let reply = site
-        .remove_member(account(8), &org_id, &target(4))
-        .await;
+    let reply = site.remove_member(account(8), &org_id, &target(4)).await;
     reply.assert_refused(StatusCode::FORBIDDEN, "forbidden");
 }
 
@@ -276,15 +399,11 @@ async fn remove_absent_member_converges(pool: sqlx::PgPool) {
     let org_id = create_org(&site, 1).await;
 
     let stranger = hex(account(99).as_bytes());
-    let reply = site
-        .remove_member(account(1), &org_id, &stranger)
-        .await;
+    let reply = site.remove_member(account(1), &org_id, &stranger).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT);
 
     // Repeat.
-    let reply = site
-        .remove_member(account(1), &org_id, &stranger)
-        .await;
+    let reply = site.remove_member(account(1), &org_id, &stranger).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT);
 }
 
@@ -344,9 +463,7 @@ async fn removed_admin_cannot_invite(pool: sqlx::PgPool) {
 
     // Remove the admin.
     let admin_hex = hex(account(2).as_bytes());
-    let reply = site
-        .remove_member(account(1), &org_id, &admin_hex)
-        .await;
+    let reply = site.remove_member(account(1), &org_id, &admin_hex).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT);
 
     // The removed admin's next invite is refused.
@@ -374,19 +491,14 @@ async fn invitation_survives_sender_removal(pool: sqlx::PgPool) {
 
     // Remove the admin who sent the invitation.
     let admin_hex = hex(account(2).as_bytes());
-    let reply = site
-        .remove_member(account(1), &org_id, &admin_hex)
-        .await;
+    let reply = site.remove_member(account(1), &org_id, &admin_hex).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT);
 
     // The invitation is still open.
     assert_eq!(site.invitation_count().await, 1);
 
     // The target can still accept it.
-    let inv_id = site
-        .my_invitations(target, "")
-        .await
-        .body["invitations"][0]["id"]
+    let inv_id = site.my_invitations(target, "").await.body["invitations"][0]["id"]
         .as_str()
         .unwrap()
         .to_owned();

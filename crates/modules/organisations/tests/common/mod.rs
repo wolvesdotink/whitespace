@@ -595,12 +595,7 @@ impl Site {
     }
 
     /// `DELETE /organisations/{org_id}/members/{account}`.
-    pub async fn remove_member(
-        &self,
-        caller: AccountId,
-        org_id: &str,
-        target: &str,
-    ) -> Reply {
+    pub async fn remove_member(&self, caller: AccountId, org_id: &str, target: &str) -> Reply {
         self.call(
             "DELETE",
             &format!("/organisations/{org_id}/members/{target}"),

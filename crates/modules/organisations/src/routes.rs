@@ -53,10 +53,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             LimitClass::InvitationWrite,
             routes!(remove_invitation),
         ))
-        .routes(limited(
-            LimitClass::InvitationWrite,
-            routes!(remove_member),
-        ))
+        .routes(limited(LimitClass::InvitationWrite, routes!(remove_member)))
         .routes(limited(
             LimitClass::InvitationWrite,
             routes!(leave_organisation),
@@ -925,9 +922,15 @@ async fn set_role(
     })?;
     let target = ws_protocol::AccountId::from_bytes(target_bytes);
     let caller = signed.caller().account();
-    let result =
-        store::set_role(state.pool(), standing(&state)?, &caller, &org_id, &target, new_role)
-            .await?;
+    let result = store::set_role(
+        state.pool(),
+        standing(&state)?,
+        &caller,
+        &org_id,
+        &target,
+        new_role,
+    )
+    .await?;
     Ok(Json(MemberEntry {
         account: text::hex(&result.account),
         role: store::role_name(result.role).to_owned(),
