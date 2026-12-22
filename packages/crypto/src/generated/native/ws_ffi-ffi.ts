@@ -357,6 +357,11 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_func_sha256_text": {
+      args: [FfiType.RustBuffer],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_method_clienterror_uniffi_trait_display": {
       args: [FfiType.Handle],
       ret: FfiType.RustBuffer,
@@ -623,6 +628,11 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_ffi_checksum_func_post_id_text": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_func_sha256_text": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -945,6 +955,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_func_media_type_code(mime: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_func_media_type_mime(code: number, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_func_post_id_text(envelope: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_func_sha256_text(data: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_clienterror_uniffi_trait_display(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_constructor_exportrequest_generate(account: Uint8Array, hubRootKey: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_method_exportrequest_body(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -999,6 +1010,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_func_media_type_code(): number;
     uniffi_ws_ffi_checksum_func_media_type_mime(): number;
     uniffi_ws_ffi_checksum_func_post_id_text(): number;
+    uniffi_ws_ffi_checksum_func_sha256_text(): number;
     uniffi_ws_ffi_checksum_constructor_exportrequest_generate(): number;
     uniffi_ws_ffi_checksum_method_exportrequest_body(): number;
     uniffi_ws_ffi_checksum_constructor_objectcheck_new(): number;

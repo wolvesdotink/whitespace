@@ -256,12 +256,7 @@ export async function openEditProfile(page: Page): Promise<void> {
 }
 
 /** The tabs of the tab bar, by the message of their label. */
-export type TabLabel =
-  | "tabs.home"
-  | "tabs.explore"
-  | "tabs.create"
-  | "tabs.messages"
-  | "tabs.profile";
+export type TabLabel = "tabs.home" | "tabs.explore" | "tabs.create" | "tabs.profile";
 
 /** Opens a tab of the tab bar. */
 export async function openTab(page: Page, tab: TabLabel, locale: Locale = "en"): Promise<void> {

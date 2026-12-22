@@ -262,6 +262,7 @@ export function ReportScreen({
         {asksIdentity(draft) && (
           <>
             <Text>{intl.formatMessage({ id: "report.identityWhy" })}</Text>
+            <Text>{intl.formatMessage({ id: "report.identityHowLong" })}</Text>
             <TextField
               ref={keep("name")}
               testID="report-name"

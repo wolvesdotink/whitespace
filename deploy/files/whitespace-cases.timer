@@ -1,0 +1,7 @@
+[Timer]
+OnCalendar=*:0/4
+# Within five minutes: by default systemd may take one more.
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

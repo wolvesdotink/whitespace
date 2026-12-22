@@ -13,7 +13,7 @@ on:
       - packages/**
       - "!packages/*/src/**"
       - "!packages/*/test/**"
-      - "!packages/i18n/messages/**"
+      - "!packages/i18n/messages/admin/**"
       - "!**/*.md"
       - package.json
       - pnpm-lock.yaml
@@ -40,7 +40,7 @@ on:
       - packages/**
       - "!packages/*/src/**"
       - "!packages/*/test/**"
-      - "!packages/i18n/messages/**"
+      - "!packages/i18n/messages/admin/**"
       - "!**/*.md"
       - package.json
       - pnpm-lock.yaml
