@@ -662,19 +662,30 @@ pub(crate) async fn grant(
     .bind(db_time(issued.expires_at)?)
     .execute(&mut *tx)
     .await?;
-    // The provider's delist list holds what the hub granted to it. The
-    // hosted provider has none: it learns delistings inside the hub.
+    record_granted(&mut tx, provider, request.object).await?;
+    tx.commit().await?;
+    Ok(issued)
+}
+
+/// Records that the hub granted `object` to `provider`, whose delist list
+/// holds what the hub granted to it. The hosted provider has none: it
+/// learns delistings inside the hub. The last statement of a grant, see
+/// the module docs.
+async fn record_granted(
+    conn: &mut PgConnection,
+    provider: ProviderId,
+    object: ContentId,
+) -> Result<(), Failure> {
     sqlx::query(
         "INSERT INTO media.provider_objects (provider_id, content_id)
          SELECT provider_id, $2 FROM media.delist_feeds WHERE provider_id = $1
          ON CONFLICT DO NOTHING",
     )
     .bind(&provider.as_bytes()[..])
-    .bind(&request.object.to_bytes()[..])
-    .execute(&mut *tx)
+    .bind(&object.to_bytes()[..])
+    .execute(&mut *conn)
     .await?;
-    tx.commit().await?;
-    Ok(issued)
+    Ok(())
 }
 
 /// Refuses a new upload of `object` that would take `account` above a

@@ -2082,6 +2082,10 @@ async fn delisting_an_original_reaches_what_was_derived_from_it(pool: PgPool) {
     use ws_core::MediaDelisting as _;
 
     let world = World::new(pool).await;
+    // The provider keeps a delist list, as a connected node does.
+    let list = sqlx::query("INSERT INTO media.delist_feeds (provider_id) VALUES ($1)");
+    let list = list.bind(&PROVIDER.as_bytes()[..]).execute(&world.pool);
+    list.await.unwrap_or_else(|e| panic!("{e}"));
     let quill = world.site.creator(account(1), 1).await;
     let wren = world.site.creator(account(2), 2).await;
     let original = object(1, 2500);
@@ -2130,4 +2134,8 @@ async fn delisting_an_original_reaches_what_was_derived_from_it(pool: PgPool) {
         world.derivation(&other).await["delisted"],
         json!([ContentId::of(&theirs).to_text()])
     );
+    // The list holds the original and all four.
+    let granted = "SELECT count(*) FROM media.provider_objects";
+    let granted = sqlx::query_scalar::<_, i64>(granted).fetch_one(&world.pool);
+    assert_eq!(granted.await.unwrap_or_else(|e| panic!("{e}")), 5);
 }
