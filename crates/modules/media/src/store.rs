@@ -58,6 +58,10 @@
 //!   [`KeyDirectory::device_keys`], which locks nothing.
 //! - Recording a renewal attempt that failed before it could record its
 //!   own outcome: 1 (exclusive), 4, 5.
+//! - A derivation ([`Hub::attach`]) takes the locks of a registration in the
+//!   same order, without 3: 1 (exclusive), 2, the lease at the hosted
+//!   provider, 4, 5. The grants the hub signs for derived objects take 2
+//!   and then 4.
 //! - A grant: the transaction-scoped advisory lock of the account's grant
 //!   issuance, which only a grant takes, then 2, then 4, then 5.
 //! - The identity module takes reservation rows, then 3, shared or
@@ -82,13 +86,15 @@
 //!   takes. It reads the post and the manifest's objects without a lock,
 //!   and takes rows of `media.delisted` in the order of the content ids,
 //!   holding them until it commits. The handler of
-//!   `moderation.post_removed` takes the same rows in the same order in a
-//!   transaction that takes nothing else, then marks each told in a
-//!   statement of its own. A registration, a deletion, a renewal and the
-//!   erasure write `media.manifest_objects`, which the listing reads
-//!   without waiting, and never touch `media.delisted`; a grant and every
-//!   manifest read read it without a lock. So two decisions that list a
-//!   shared object take it in one order: the second waits for the first
+//!   `moderation.post_removed` and each renewal pass take the same rows in
+//!   the same order in a transaction that takes nothing else, then mark
+//!   each told in a statement of its own. Storing a derived object writes
+//!   its one row of `media.derived_objects` last. A registration, a
+//!   derivation, a deletion, a renewal and the erasure write
+//!   `media.manifest_objects`, which the listing reads without waiting, and
+//!   never touch `media.delisted`; a grant and every manifest read read it
+//!   without a lock. So two decisions that list a shared object take it in
+//!   one order: the second waits for the first
 //!   to end, then finds the entry and goes on.
 //!
 //! Every transaction takes the locks it needs in that order and holds each
@@ -275,6 +281,17 @@
 //! manifest's leases keep being renewed, and the provider charges it to
 //! the accounts whose leases or upload holds keep it.
 //!
+//! # Derived objects
+//!
+//! What the hub made from an original is a row of `media.manifest_objects`
+//! with that original as its `source`, and the original's row holds the
+//! derivation the hub signed. So the manifest's leases, its renewals, its
+//! lost objects and its erasure cover derived objects as they cover its
+//! own. An object counts as delisted when its content id or its source is
+//! on the delist list. `media.derived_objects` records each such object and
+//! its original before the upload and keeps the pair for good, also when no
+//! manifest names the object any more, so a delisting reaches it then.
+//!
 //! # Account deletion
 //!
 //! The handler of `identity.account_deleted` runs [`erase`]. It removes
@@ -287,8 +304,8 @@
 //!   them.
 //!
 //! `media.scanned_objects`, the verdicts of the scans of content ids, sizes
-//! and media types, names no account and stays: other manifests may
-//! name the same bytes. The events the module published name the account,
+//! and media types, and `media.derived_objects` name no account and stay:
+//! other manifests may name the same bytes. The events the module published name the account,
 //! and the outbox removes them with the erasure.
 //!
 //! Between the two, [`ws_storage::end_account`] ends the account at the
@@ -323,6 +340,8 @@
 //! keeps the account's objects until their leases end, since the hub
 //! stops renewing them; it learns nothing else of the deletion.
 
+mod derivation;
+
 use std::sync::Arc;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
@@ -332,7 +351,7 @@ use ws_core::{
     ManifestUsers, ObjectHints, Standing, publish as publish_event,
 };
 use ws_imaging::{DisplayHints, ImageType};
-use ws_protocol::limits::MAX_GRANT_LIFETIME_SECS;
+use ws_protocol::limits::{MAX_GRANT_LIFETIME_SECS, MAX_LEASE_OBJECTS};
 use ws_protocol::{
     AccountId, ContentId, GrantId, KeyId, Lease, LeaseAcknowledgement, Manifest, MediaType,
     ObjectEntry, ObjectRole, SignedLease, SignedManifest, UnixTime, UploadGrant, UploadGrantFields,
@@ -348,6 +367,8 @@ use crate::hosted::{
 };
 use crate::scan::{self, Verdict};
 use crate::text;
+
+pub(crate) use derivation::{Hub, ServedDerivation};
 
 /// The first key of every advisory lock of this module, "mdia" in ASCII.
 /// The second key comes from the manifest id, see [`manifest_lock_key`].
@@ -492,7 +513,7 @@ async fn lock_standing(
     Ok(())
 }
 
-fn storage(failure: StorageFailure) -> Failure {
+pub(crate) fn storage(failure: StorageFailure) -> Failure {
     match failure {
         StorageFailure::Unavailable => Failure::refuse(
             Code::Unavailable,
@@ -575,45 +596,9 @@ pub(crate) async fn grant(
     // Section 16: the hub issues no grant for a delisted content id. A
     // grant issued while the content id is being delisted is harmless: the
     // provider refuses an upload of a content id on its delist list.
-    let delisted: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM media.delisted WHERE content_id = $1)")
-            .bind(&request.object.to_bytes()[..])
-            .fetch_one(pool)
-            .await?;
-    if delisted {
-        return Err(Failure::refuse(
-            Code::Delisted,
-            "The hub delisted this object and issues no grant for it.",
-        ));
-    }
+    derivation::refuse_delisted(pool, &[request.object]).await?;
     let account = caller.account();
-    let limits = hosted.limits;
-    // One call, one snapshot and one provider clock reading, as the
-    // reservation counts. An object whose bytes a live hold of the account
-    // already charges, such as one uploaded again after the provider lost
-    // it, adds nothing: the provider admits its upload against that hold.
-    let usage = hosted
-        .storage
-        .upload_usage(account, request.object, request.size)
-        .await
-        .map_err(storage)?;
-    if usage.uploads >= limits.max_uploads {
-        return Err(Failure::refuse(
-            Code::RateLimited,
-            "The account has as many uploads running as it may have at once.",
-        ));
-    }
-    let total = usage.stored_bytes.saturating_add(usage.pending_bytes);
-    if total > limits.max_stored_bytes {
-        return Err(Failure::refuse(
-            Code::StorageFull,
-            "The object would take the account above the bytes it may store.",
-        ));
-    }
-    let id = GrantId::from_bytes(
-        ws_crypto::random_bytes::<16>()
-            .map_err(|_| Failure::Internal("the random source failed"))?,
-    );
+    check_room(hosted, account, request.object, request.size).await?;
     let provider = hosted.storage.provider_id();
 
     let mut tx = begin(pool).await?;
@@ -646,27 +631,19 @@ pub(crate) async fn grant(
             "The account holds as many unexpired upload grants as it may.",
         ));
     }
-    let expires_at = issued_at.saturating_add(grant_lifetime(request.size));
-    let fields = UploadGrantFields {
-        id,
+    let issued = sign_grant(
+        hosted,
         account,
-        device_key: caller.key_id(),
-        provider,
-        object: request.object,
-        size: request.size,
-        media_type,
+        caller.key_id(),
+        (request.object, request.size, media_type),
         issued_at,
-        expires_at,
-    };
-    let signed = UploadGrant::new(fields)
-        .and_then(|grant| grant.sign(hosted.grant_key.signing_key()))
-        .map_err(|_| Failure::Internal("signing an upload grant failed"))?;
+    )?;
     sqlx::query(
         "INSERT INTO media.grants (grant_id, account, device_key_id, provider_id, content_id,
                                    size, media_type, issued_at, expires_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
-    .bind(&id.as_bytes()[..])
+    .bind(&issued.id.as_bytes()[..])
     .bind(&account.as_bytes()[..])
     .bind(&caller.key_id().as_bytes()[..])
     .bind(&provider.as_bytes()[..])
@@ -674,10 +651,73 @@ pub(crate) async fn grant(
     .bind(text::u64_to_db(request.size)?)
     .bind(i32::from(media_type.code()))
     .bind(db_time(issued_at)?)
-    .bind(db_time(expires_at)?)
+    .bind(db_time(issued.expires_at)?)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    Ok(issued)
+}
+
+/// Refuses a new upload of `object` that would take `account` above a
+/// limit, by one snapshot and one provider clock reading, as the
+/// reservation counts. An object whose bytes a live hold of the account
+/// already charges, such as one uploaded again after the provider lost it,
+/// adds nothing: the provider admits its upload against that hold.
+async fn check_room(
+    hosted: &HostedMedia,
+    account: AccountId,
+    object: ContentId,
+    size: u64,
+) -> Result<(), Failure> {
+    let limits = hosted.limits;
+    let usage = hosted
+        .storage
+        .upload_usage(account, object, size)
+        .await
+        .map_err(storage)?;
+    if usage.uploads >= limits.max_uploads {
+        return Err(Failure::refuse(
+            Code::RateLimited,
+            "The account has as many uploads running as it may have at once.",
+        ));
+    }
+    let total = usage.stored_bytes.saturating_add(usage.pending_bytes);
+    if total > limits.max_stored_bytes {
+        return Err(Failure::refuse(
+            Code::StorageFull,
+            "The object would take the account above the bytes it may store.",
+        ));
+    }
+    Ok(())
+}
+
+/// Signs a grant for the upload of an object, given as its content id,
+/// size and media type, that `key` asked for.
+fn sign_grant(
+    hosted: &HostedMedia,
+    account: AccountId,
+    key: KeyId,
+    (object, size, media_type): (ContentId, u64, MediaType),
+    issued_at: UnixTime,
+) -> Result<IssuedGrant, Failure> {
+    let id = GrantId::from_bytes(
+        ws_crypto::random_bytes::<16>()
+            .map_err(|_| Failure::Internal("the random source failed"))?,
+    );
+    let expires_at = issued_at.saturating_add(grant_lifetime(size));
+    let signed = UploadGrant::new(UploadGrantFields {
+        id,
+        account,
+        device_key: key,
+        provider: hosted.storage.provider_id(),
+        object,
+        size,
+        media_type,
+        issued_at,
+        expires_at,
+    })
+    .and_then(|grant| grant.sign(hosted.grant_key.signing_key()))
+    .map_err(|_| Failure::Internal("signing an upload grant failed"))?;
     Ok(IssuedGrant {
         envelope: signed.as_bytes().to_vec(),
         id,
@@ -1491,13 +1531,13 @@ pub(crate) async fn keep_verdict(
     Ok(())
 }
 
-/// Whether an object of `manifest_id` has no accepted verdict, and so no
-/// display hints. Locks nothing.
+/// Whether an object `manifest_id` lists has no accepted verdict, and so
+/// no display hints. Locks nothing.
 async fn lacks_hints(conn: &mut PgConnection, manifest_id: &ContentId) -> Result<bool, Failure> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (
              SELECT 1 FROM media.manifest_objects o
-             WHERE o.manifest_id = $1 AND NOT EXISTS (
+             WHERE o.manifest_id = $1 AND o.source IS NULL AND NOT EXISTS (
                  SELECT 1 FROM media.scanned_objects s
                  WHERE s.content_id = o.content_id AND s.size = o.size
                    AND s.media_type = o.media_type AND s.verdict = 'accepted'))",
@@ -1507,8 +1547,9 @@ async fn lacks_hints(conn: &mut PgConnection, manifest_id: &ContentId) -> Result
     .await?)
 }
 
-/// The delisted objects of the manifests of `manifest_ids`, as pairs of
-/// manifest id and content id. For [`ws_core::ManifestRecords`].
+/// The delisted objects the manifests of `manifest_ids` list, as pairs of
+/// manifest id and content id, for [`ws_core::ManifestRecords`]: its
+/// callers serve the manifests without their derivations.
 pub(crate) async fn delisted(
     conn: &mut PgConnection,
     manifest_ids: &[ContentId],
@@ -1520,7 +1561,7 @@ pub(crate) async fn delisted(
     let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
         "SELECT DISTINCT o.manifest_id, o.content_id
          FROM media.manifest_objects o JOIN media.delisted d USING (content_id)
-         WHERE o.manifest_id = ANY($1)",
+         WHERE o.manifest_id = ANY($1) AND o.source IS NULL",
     )
     .bind(&ids)
     .fetch_all(&mut *conn)
@@ -1535,18 +1576,21 @@ pub(crate) async fn delisted(
         .collect()
 }
 
-/// Puts the content id of every object of the manifest that `post_id`
-/// names on the hub's delist list, untold, on the caller's transaction,
-/// for [`ws_core::MediaDelisting`]. An entry already on the list stays as
-/// it is. Inserts in the order of the content ids, so two transactions
-/// that list a shared object wait for each other in one order. Takes no
-/// other lock: the post and the manifest's objects are read without one.
-pub(crate) async fn list_post_media(
+/// Puts the content id of every object of the manifest that `content_id`, a
+/// post or a story, names, also of those the hub derived for it, on the
+/// hub's delist list, untold, on the caller's transaction, for
+/// [`ws_core::MediaDelisting`]. An entry already on the list stays as it is.
+/// Inserts in the order of the content ids, so two transactions that list a
+/// shared object wait for each other in one order. Takes no other lock: the
+/// content and the manifest's objects are read without one.
+/// [`tell_provider`] lists what other manifests hold that the hub derived
+/// from the same originals.
+pub(crate) async fn list_media(
     conn: &mut PgConnection,
     users: &dyn ManifestUsers,
-    post_id: &ContentId,
+    content_id: &ContentId,
 ) -> Result<(), Failure> {
-    let Some(manifest) = users.post_manifest(conn, post_id).await? else {
+    let Some(manifest) = users.content_manifest(conn, content_id).await? else {
         return Ok(());
     };
     sqlx::query(
@@ -1561,30 +1605,35 @@ pub(crate) async fn list_post_media(
     Ok(())
 }
 
-/// The delivery of a removal that delists media (section 16): tells the
-/// hosted provider of every content id on the list it was not told of,
-/// with [`ws_storage::delist_content`], which stops serving the object
-/// and lists its bytes for deletion, whatever its leases, and marks each
-/// told once the provider's step committed. With no provider state in the
-/// database the provider step does nothing and the entry stays untold,
+/// The delivery of a removal that delists media (section 16), and a part of
+/// each renewal pass. Lists every object the hub ever derived from an
+/// original that is on the delist list, whether or not a manifest names it,
+/// and tells the hosted provider of every content id on the list it was not
+/// told of, with [`ws_storage::delist_content`], which stops serving the
+/// object and lists its bytes for deletion, whatever its leases, and marks
+/// each told once the provider's step committed. With no provider state in
+/// the database the provider step does nothing and the entry stays untold,
 /// for a provider that starts later.
 ///
-/// A decision of this version listed the post's media in its own
-/// transaction, and the list names no account, so an account deletion
-/// before the delivery changes nothing here. An event of a decision
-/// recorded before decisions listed the media is listed first, from the
-/// manifest the post still names; for any other event that adds nothing.
+/// The decision listed the media in its own transaction, and the list names
+/// no account, so an account deletion before the delivery changes nothing
+/// here. An object is recorded as derived before it is uploaded, and none is
+/// once its original is on the list, so the delivery finds all of them but
+/// one whose record commits in the same instant. That one the next pass
+/// finds.
 ///
 /// It converges: a second delivery finds nothing untold, a failure at the
 /// provider fails the delivery and its retry finds the entry untold.
-pub(crate) async fn delist_post_media(
-    pool: &PgPool,
-    users: &dyn ManifestUsers,
-    post_id: &ContentId,
-) -> Result<(), Failure> {
-    let mut tx = begin(pool).await?;
-    list_post_media(&mut tx, users, post_id).await?;
-    tx.commit().await?;
+pub(crate) async fn tell_provider(pool: &PgPool) -> Result<(), Failure> {
+    sqlx::query(
+        "INSERT INTO media.delisted (content_id)
+         SELECT DISTINCT o.content_id FROM media.delisted d
+         JOIN media.derived_objects o ON o.source = d.content_id
+         ORDER BY o.content_id
+         ON CONFLICT (content_id) DO NOTHING",
+    )
+    .execute(pool)
+    .await?;
     let untold: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT content_id FROM media.delisted WHERE NOT provider_told ORDER BY content_id",
     )
@@ -1820,10 +1869,13 @@ pub(crate) async fn delete(
     .bind(db_time(now)?)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE media.leases SET renew = false WHERE manifest_id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    for sql in [
+        "UPDATE media.leases SET renew = false WHERE manifest_id = $1",
+        "UPDATE media.manifest_objects SET derivation = NULL
+         WHERE manifest_id = $1 AND derivation IS NOT NULL",
+    ] {
+        sqlx::query(sql).bind(id).execute(&mut *tx).await?;
+    }
     let event = ManifestDeleted {
         manifest_id: manifest_id.to_text(),
         account: text::hex(account.as_bytes()),
@@ -1865,9 +1917,10 @@ impl ServedObject {
     }
 }
 
-/// A row of `media.manifest_objects`: content id, size, media type, role,
-/// when the object was found lost, and whether the hub delisted it.
-type ObjectRow = (Vec<u8>, i64, i32, i16, Option<i64>, bool);
+/// A row of `media.manifest_objects` of an object the manifest lists:
+/// content id, size, media type, role, when the object was found lost,
+/// whether the hub delisted it, and the derivation of an original.
+type ObjectRow = (Vec<u8>, i64, i32, i16, Option<i64>, bool, Option<Vec<u8>>);
 
 /// A manifest the hub serves.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1877,6 +1930,8 @@ pub(crate) struct Served {
     pub(crate) received_at: UnixTime,
     pub(crate) expires_at: Option<UnixTime>,
     pub(crate) objects: Vec<ServedObject>,
+    /// One for each original the hub derived objects from.
+    pub(crate) derivations: Vec<ServedDerivation>,
 }
 
 /// The manifest `manifest_id` of `account`, if the hub serves it: the
@@ -1917,12 +1972,15 @@ pub(crate) async fn read(
     }
     let rows: Vec<ObjectRow> = sqlx::query_as(
         "SELECT o.content_id, o.size, o.media_type, o.role, o.lost_at,
-                EXISTS (SELECT 1 FROM media.delisted d WHERE d.content_id = o.content_id)
-         FROM media.manifest_objects o WHERE o.manifest_id = $1 ORDER BY o.position",
+                EXISTS (SELECT 1 FROM media.delisted d WHERE d.content_id = o.content_id),
+                o.derivation
+         FROM media.manifest_objects o
+         WHERE o.manifest_id = $1 AND o.source IS NULL ORDER BY o.position",
     )
     .bind(&manifest_id.to_bytes()[..])
     .fetch_all(&mut *tx)
     .await?;
+    let mut derivations = derivation::served(&mut tx, manifest_id, &rows).await?;
     let lease: Option<(Vec<u8>, i64)> =
         sqlx::query_as("SELECT provider_id, retain_until FROM media.leases WHERE manifest_id = $1")
             .bind(&manifest_id.to_bytes()[..])
@@ -1937,24 +1995,30 @@ pub(crate) async fn read(
     // acted on the reading, so the reading is stored first: a system clock
     // that goes back afterwards never restores the location.
     let unconfirmed = now >= time(retain_until)?;
-    if unconfirmed && rows.iter().any(|row| row.4.is_none()) {
+    if unconfirmed && (!derivations.is_empty() || rows.iter().any(|row| row.4.is_none())) {
         persist_clock(pool, directory, now).await?;
+    }
+    for derivation in &mut derivations {
+        derivation.provider_id = (!unconfirmed).then_some(provider_id);
     }
     let objects = rows
         .into_iter()
-        .map(|(content_id, size, media_type, role, lost_at, delisted)| {
-            Ok(ServedObject {
-                content_id: text::content_id_from_db(&content_id)?,
-                size: text::u64_from_db(size)?,
-                media_type: u16::try_from(media_type)
-                    .map_err(|_| Failure::Internal("a media type out of range"))?,
-                role: u8::try_from(role).map_err(|_| Failure::Internal("a role out of range"))?,
-                provider_id,
-                lost: lost_at.is_some(),
-                unconfirmed: lost_at.is_none() && unconfirmed,
-                delisted,
-            })
-        })
+        .map(
+            |(content_id, size, media_type, role, lost_at, delisted, _)| {
+                Ok(ServedObject {
+                    content_id: text::content_id_from_db(&content_id)?,
+                    size: text::u64_from_db(size)?,
+                    media_type: u16::try_from(media_type)
+                        .map_err(|_| Failure::Internal("a media type out of range"))?,
+                    role: u8::try_from(role)
+                        .map_err(|_| Failure::Internal("a role out of range"))?,
+                    provider_id,
+                    lost: lost_at.is_some(),
+                    unconfirmed: lost_at.is_none() && unconfirmed,
+                    delisted,
+                })
+            },
+        )
         .collect::<Result<Vec<_>, Failure>>()?;
     Ok(Some(Served {
         account: found.account,
@@ -1962,6 +2026,7 @@ pub(crate) async fn read(
         received_at: found.received_at,
         expires_at: found.expires_at,
         objects,
+        derivations,
     }))
 }
 
@@ -2207,7 +2272,8 @@ async fn renew_one(
         return Ok(Renewal::Deferred);
     }
     let objects: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT content_id FROM media.manifest_objects WHERE manifest_id = $1 ORDER BY position",
+        "SELECT content_id FROM media.manifest_objects WHERE manifest_id = $1
+         GROUP BY content_id ORDER BY min(position)",
     )
     .bind(id)
     .fetch_all(&mut *tx)
@@ -2216,19 +2282,27 @@ async fn renew_one(
         .iter()
         .map(|bytes| text::content_id_from_db(bytes))
         .collect::<Result<Vec<_>, _>>()?;
-    let lease = sign_lease(
-        hosted,
-        &found.account,
-        manifest_id,
-        now,
-        new_until,
-        &objects,
-    )?;
-    let delivered = deliver(hosted, &lease, now, Apply::Always).await;
+    // A manifest with derivations can have more objects than one lease may
+    // list. If a later lease fails, the hub records none of them, and the
+    // next attempt raises the same holds again.
+    let mut absent = Vec::new();
+    let mut first = None;
+    let mut delivered = Ok(());
+    for part in objects.chunks(MAX_LEASE_OBJECTS) {
+        let lease = sign_lease(hosted, &found.account, manifest_id, now, new_until, part)?;
+        match deliver(hosted, &lease, now, Apply::Always).await {
+            Ok(more) => absent.extend(more),
+            Err(failure) => {
+                delivered = Err(failure);
+                break;
+            }
+        }
+        first.get_or_insert(lease);
+    }
     hook!(env, RenewDelivered);
     let _ = directory.hub_clock_at_least(&mut tx, now).await?;
-    let absent = match delivered {
-        Ok(absent) => absent,
+    let lease = match delivered {
+        Ok(()) => first.ok_or(Failure::Internal("a manifest without objects"))?,
         Err(Failure::Refused {
             code: Code::AccountDeleted,
             ..

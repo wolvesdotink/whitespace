@@ -612,7 +612,7 @@ Checks after parsing. The verifier has a manifest it has already verified:
 
 Check 4 runs against the current time, also when the verifier verified the manifest earlier. So a derivation never outlives its manifest. A derivation has no expiry time of its own, and the hub MUST NOT sign a derivation for a manifest whose expiry time has passed by its own clock. A retained manifest (section 8) is not a verified manifest, so no derivation verifies against it.
 
-Before serving a derivation, the hub MUST fetch, verify and scan each listed object and receive a present acknowledgement from each listed provider for a lease covering that object at least until the manifest expires. For a manifest without an expiry time, that lease may have no end or an end the hub renews while it serves the derivation. If an object is reported absent, the hub stores it at that provider again under a new grant, or signs a new derivation without that location, and runs the steps again.
+Before serving a derivation, the hub MUST fetch, verify and scan each listed object and receive a present acknowledgement from each listed provider for a lease covering that object at least until the manifest expires. For a manifest without an expiry time, that lease may have no end or an end the hub renews while it serves the derivation. If an object is reported absent, the hub stores it at that provider again under a new grant, or signs a new derivation without that location, and runs the steps again. An object that the hub itself wrote from an original it scanned, and stored at a provider it runs, which verified the bytes against the content id and size, counts as fetched, verified and scanned.
 
 A derivation verifies only while the hub media key that signed it is usable: while that key's certificate validity holds and the verifier has learned no revocation of it (section 12, directory section 6.4). The hub keeps the derivations of a retired media key verifiable by renewing the key's certificate or by signing them again with a current key.
 
@@ -936,7 +936,7 @@ The directory MUST meet these requirements:
 - Every answer is authenticated by signatures that a verifier checks, not by TLS.
 - Device keys are certified by the account's ML-DSA-87 root key. A verifier can check the chain itself, by section 8 of the identity protocol.
 - Viewers learn an account's root key in a way the hub cannot silently replace: for example key transparency, or pinning the root key of accounts a viewer follows. Without this, the hub can add a device key and sign manifests in a creator's name.
-- The hub keys are certified by a hub root key that ships with the app and with `ws-node`, so a key rotation needs no app update.
+- The hub keys are certified by a hub root key that ships with the app and that a `ws-node` learns by the key id its operator gives it, so a key rotation needs no app update and nothing from the operator.
 - Answers carry a time, so a verifier can bound how stale its knowledge of a revocation is.
 
 Rotation and revocation, as this protocol needs them:

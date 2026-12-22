@@ -35,6 +35,7 @@
 mod check;
 mod client;
 mod expect;
+pub mod hub;
 
 pub use check::{CheckResult, Outcome};
 

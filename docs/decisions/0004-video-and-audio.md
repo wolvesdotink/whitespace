@@ -69,9 +69,9 @@ The order for one video, which keeps a story's 300 seconds (storage section 8, "
 
 The task checks the account's standing before it stores anything, so a deletion during a scan leaves no new objects.
 
-**Delisting must reach the segments.** Today a removal delists the objects of the post's manifest (moderation protocol, section 5; `MediaDelisting` in `ws-core`). A derived segment is not in the manifest and has a content id of its own, so the provider would go on serving the video. From the derivations step on, delisting an original also delists every object of every derivation of it, on every manifest that names it.
+**Delisting must reach the segments.** A derived segment is not in the manifest and has a content id of its own, so a removal that delisted only the objects of the post's manifest would leave the provider serving the video. So delisting an original also delists every object of every derivation of it, on every manifest that names it (moderation protocol, section 5; `MediaDelisting` in `ws-core`).
 
-Signing: storage section 9 has the hub sign a derivation. Today only the posts, comments and stories modules may ask for the hub's record signer. The derivations step gives the media module a signer for derivation records only, and changes the test `only_the_modules_that_sign_records_ask_for_the_signer` and the row of `AGENTS.md` with it.
+Signing: storage section 9 has the hub sign a derivation. The posts, comments and stories modules ask for the hub's record signer, and the media module for a signer of derivation records only, which the test `only_the_modules_that_sign_records_ask_for_the_signer` holds.
 
 ### The transcoding service
 
@@ -143,7 +143,7 @@ Via LA administers patent pools for [H.264](https://www.via-la.com/licensing-pro
 
 **Moderation protocol.** Section 5: a removal with `delist_media` delists the derived objects too.
 
-**Media module.** The scan today reads at most 64 MiB and holds it in memory; a video does not fit that. Derivations (their storage, leases and signing) are not built yet and are a step of their own before repackaging can publish anything.
+**Media module.** The scan today reads at most 64 MiB and holds it in memory; a video does not fit that. Derivations (their storage, leases and signing) are a step of their own before repackaging can publish anything.
 
 ## Dependencies
 
@@ -163,8 +163,8 @@ Each step is one change. A step that depends on another says so.
 6. **Audio media types and playlist allowance.** Done. Storage section 7.1 has code 20 for `audio/mp4`. Section 9.3 takes it in `EXT-X-MAP` and in media segment URI lines, in place of the types of a video and only where the original has it.
 7. **Repackaging to fMP4 segments and an HLS playlist.** Done. `repackage` in `ws-video` writes fragmented MP4 segments that start at a sync sample, aimed at 6 seconds, with sound and picture in the same segment, an initialisation segment, a media playlist that names them by content id as storage section 9.3 requires, and a multivariant playlist. The caller stores each object and answers its content id. The edit list becomes part of the segments' times. `clean_copy` and `inspect` refuse a video that does not fit into segments. One rendition, no re-encoding. Not played in AVPlayer and ExoPlayer yet; step 15 must. Depends on steps 2 and 3.
 8. **Audio repackaging.** Done. The module `audio` of `ws-video` has the four entry points for AAC-LC in an MP4 file without pictures, through the reader, the writer and the segments of the video, with segments of up to 30 seconds. The clean copy also blanks what an encoder writes before the sound of a frame, such as its name, for the sound of a video too. No waveform yet. Not tried with files of real phones and tools, nor played in AVPlayer and ExoPlayer; step 14 must. Depends on steps 2, 3 and 6.
-9. **Derivations.** The storage, leases and signing of derived objects in the media module. The signer for derivation records, and delisting that reaches the derived objects. Depends on steps 7 and 8.
-10. **The video scan in the media module.** The recorded job, the background task and the route that tells the app the verdict ("The scan, the repackaging and signing"). Depends on steps 7, 8 and 9. `repackage` writes the content id of the original into every segment, so delisting one original takes no object from another.
+9. **Derivations.** Done: `store_derived` and `attach_derivation` of the media module store, lease and sign derived objects, `DerivationSigner` signs only their record, and delisting reaches them. The media README, "Derived objects", has the decisions. Depends on steps 7 and 8.
+10. **The video scan in the media module.** The recorded job, the background task and the route that tells the app the verdict ("The scan, the repackaging and signing"). The job keeps the list of the objects it stored, and the registration attaches the derivation before it answers, also when it is sent again. Depends on steps 7, 8 and 9. `repackage` writes the content id of the original into every segment, so delisting one original takes no object from another.
 11. **The poster from the device.** The app extracts a frame with the operating system's calls and uploads it as an image, a second original entry of the manifest. The image scan checks it. Depends on step 4.
 12. **The video block in the posts protocol.** Type 3 with its fields: original content id, aspect ratio between 9:16 and 16:9, duration, poster content id and optional alt text. The block names two originals. The hub checks the aspect ratio against the video's dimensions after rotation and `pasp`. Update `ws-protocol`, the reference tests and the vectors. Depends on step 10.
 13. **The audio block in the posts protocol.** A new block type for audio with fields for the original, duration, title, optional cover-image content id and optional alt text. The block may name two originals (the audio and the cover image). Update `ws-protocol`, the reference tests and the vectors. Depends on step 10.

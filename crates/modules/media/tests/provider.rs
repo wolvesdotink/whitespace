@@ -19,11 +19,14 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::Notify;
 use ws_media::{
-    Apply, Delister, Fetched, GrantKey, HostedMedia, HostedStorage, LeaseAnswer, Limits,
-    ProviderStorage, ScanSize, StorageFailure, StorageFuture,
+    Apply, Code, Delister, DerivationError, Fetched, GrantKey, HostedMedia, HostedStorage,
+    LeaseAnswer, Limits, ProviderStorage, ScanSize, StorageFailure, StorageFuture,
+    attach_derivation, store_derived,
 };
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, UPLOAD_HOLD_SECS};
-use ws_protocol::{ContentId, MediaType, ObjectRole, UnixTime};
+use ws_protocol::{
+    ContentId, MediaType, ObjectEntry, ObjectRole, SignedDerivation, SignedManifest, UnixTime,
+};
 use ws_storage::{
     FsBackend, HubKeys, ManualClock, PgStateStore, Provider, ProviderError, ProviderOptions,
     Refusal, UploadPolicy,
@@ -109,6 +112,14 @@ impl HostedStorage for GatedStorage {
 
     fn fetch_object(&self, id: ContentId, size: ScanSize) -> StorageFuture<'_, Fetched> {
         self.inner.fetch_object(id, size)
+    }
+
+    fn store_object(
+        &self,
+        grant: Vec<u8>,
+        bytes: tokio::sync::mpsc::Receiver<Vec<u8>>,
+    ) -> StorageFuture<'_, Result<(), &'static str>> {
+        self.inner.store_object(grant, bytes)
     }
 
     fn deliver_lease(&self, envelope: Vec<u8>, apply: Apply) -> StorageFuture<'_, LeaseAnswer> {
@@ -1339,7 +1350,7 @@ async fn two_decisions_that_list_a_shared_object_at_once_both_end(pool: PgPool) 
 
     let mut first = world.pool.begin().await.unwrap_or_else(|e| panic!("{e}"));
     Delister(TestPosts)
-        .delist_post_media(&mut first, &first_post)
+        .delist_media(&mut first, &first_post)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let second = {
@@ -1347,7 +1358,7 @@ async fn two_decisions_that_list_a_shared_object_at_once_both_end(pool: PgPool) 
         tokio::spawn(async move {
             let mut tx = pool.begin().await?;
             Delister(TestPosts)
-                .delist_post_media(&mut tx, &second_post)
+                .delist_media(&mut tx, &second_post)
                 .await
                 .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
             tx.commit().await
@@ -1776,4 +1787,347 @@ async fn a_verdict_holds_for_the_same_bytes_in_another_account(pool: PgPool) {
             &[ContentId::of(&photo)],
         );
     assert_eq!(verdicts(&world.pool).await, (3, 2));
+}
+
+// Derived objects.
+
+impl World {
+    /// Stores `bytes` as an object derived from `source` for `creator`, as
+    /// the job does.
+    async fn derive(
+        &self,
+        creator: &Creator,
+        source: ContentId,
+        bytes: &[u8],
+    ) -> Result<ObjectEntry, DerivationError> {
+        let (state, account, bytes) = (self.site.state.clone(), creator.account, bytes.to_vec());
+        tokio::task::spawn_blocking(move || {
+            store_derived(
+                &state,
+                account,
+                &source,
+                ObjectRole::HlsSegment,
+                MediaType::Mp4,
+                &|out| out.write_all(&bytes),
+            )
+        })
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// Stores each of `segments` for `creator` and attaches them to its
+    /// manifest `envelope` as derived from `source`.
+    async fn attach(
+        &self,
+        creator: &Creator,
+        envelope: &[u8],
+        source: ContentId,
+        segments: &[&[u8]],
+    ) {
+        let mut entries = Vec::new();
+        for segment in segments {
+            let entry = self.derive(creator, source, segment).await;
+            entries.push(entry.unwrap_or_else(|err| panic!("{err}")));
+        }
+        attach_derivation(&self.site.state, &ContentId::of(envelope), &source, entries)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// Uploads `original` as `creator` and registers a manifest of it that
+    /// was created `n` seconds before [`START`] and ends at `expires_at`.
+    async fn publish(
+        &self,
+        creator: &Creator,
+        original: &[u8],
+        n: u64,
+        expires_at: Option<u64>,
+    ) -> Vec<u8> {
+        self.upload(creator, original).await;
+        let envelope = creator.manifest_with(&[Item::of(original)], START - n, expires_at);
+        self.site
+            .register(creator, &envelope)
+            .await
+            .assert_status(StatusCode::CREATED);
+        envelope
+    }
+
+    /// The only derivation of the manifest `envelope`, as its creator reads
+    /// it.
+    async fn derivation(&self, envelope: &[u8]) -> Value {
+        let read = self.site.read(&manifest_id(envelope)).await;
+        let derivations = &read.assert_status(StatusCode::OK)["derivations"];
+        assert_eq!(derivations.as_array().map(Vec::len), Some(1));
+        derivations[0].clone()
+    }
+
+    /// Moves both clocks to `at`, then renews and sweeps, as the hub and
+    /// the provider do all the time.
+    async fn pass(&self, at: u64) {
+        self.set_clock(at).await;
+        self.site.renew().await;
+        self.sweep().await;
+    }
+}
+
+/// What `size` bytes of a segment look like, unlike every original.
+fn segment(seed: u8, size: usize) -> Vec<u8> {
+    object(100 + seed, size)
+}
+
+/// A derivation verifies with the hub media key and names the objects in
+/// their order. A job that ran twice leaves what one run leaves, and the
+/// poster pays for each object once. What it stored and never attached
+/// goes with the upload hold.
+#[sqlx::test(migrations = false)]
+async fn a_manifest_is_served_with_the_derivation_the_hub_signed(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let original = object(1, 2500);
+    let source = ContentId::of(&original);
+    let envelope = world.publish(&quill, &original, 0, None).await;
+    let read = world.site.read(&manifest_id(&envelope)).await;
+    assert_eq!(
+        read.assert_status(StatusCode::OK).get("derivations"),
+        None,
+        "a manifest without a derivation answers as it did before"
+    );
+
+    // Longer than several pieces on the way to the provider.
+    let (long, short, unused) = (segment(1, 200_000), segment(2, 700), segment(3, 900));
+    world
+        .derive(&quill, source, &unused)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    for _ in 0..2 {
+        world
+            .attach(&quill, &envelope, source, &[&long, &short])
+            .await;
+    }
+    assert_eq!(
+        world.usage(quill.account).await.stored_bytes,
+        2500 + 200_000 + 700 + 900
+    );
+
+    let served = world.derivation(&envelope).await;
+    assert_eq!(served["source"], source.to_text());
+    assert_eq!(served["locations"][0]["base_url"], BASE_URL);
+    assert_eq!(
+        (&served["lost"], &served["delisted"]),
+        (&json!([]), &json!([]))
+    );
+    let now = UnixTime::from_secs(START);
+    let manifest = SignedManifest::from_bytes(&envelope)
+        .and_then(|signed| signed.verify(quill.key.verifying_key(), now))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let signed = unb64(served["derivation"].as_str().unwrap_or_default());
+    let derivation = SignedDerivation::from_bytes(&signed)
+        .and_then(|signed| signed.verify(media_key().verifying_key(), &manifest, now))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let ids: Vec<ContentId> = derivation
+        .contents()
+        .objects()
+        .iter()
+        .map(ObjectEntry::id)
+        .collect();
+    assert_eq!(ids, [ContentId::of(&long), ContentId::of(&short)]);
+    assert_eq!(bytes_of(&world.provider, ids[0]).await, long);
+
+    world.pass(HOLD_ENDS).await;
+    assert!(world.served(ids[0]).await && world.served(ids[1]).await);
+    assert!(!world.served(ContentId::of(&unused)).await);
+}
+
+/// Renewal keeps derived objects while a manifest of the original names
+/// them. Each goes once the last lease of the last such manifest ended.
+#[sqlx::test(migrations = false)]
+async fn derived_objects_end_with_the_last_manifest_that_names_them(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let original = object(1, 2500);
+    let source = ContentId::of(&original);
+    let (shared, own) = (segment(1, 700), segment(2, 800));
+    let (shared_id, own_id) = (ContentId::of(&shared), ContentId::of(&own));
+    let first = world.publish(&quill, &original, 0, None).await;
+    let second = world.publish(&quill, &original, 1, None).await;
+    world.attach(&quill, &first, source, &[&shared, &own]).await;
+    world.attach(&quill, &second, source, &[&shared]).await;
+
+    world.pass(START + TERM / 2).await;
+    world
+        .site
+        .delete(quill.account, &manifest_id(&first))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let late = attach_derivation(&world.site.state, &ContentId::of(&first), &source, vec![]).await;
+    assert_eq!(late, Err(DerivationError::Refused(Code::ManifestNotFound)));
+    let first_ends = START + TERM / 2 + TERM + MAX_CLOCK_SKEW_SECS;
+    world.pass(START + TERM).await;
+    world.pass(first_ends - 1).await;
+    assert!(world.served(own_id).await);
+    world.pass(first_ends).await;
+    assert!(!world.served(own_id).await);
+    assert!(world.served(shared_id).await);
+
+    world
+        .site
+        .delete(quill.account, &manifest_id(&second))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    world.pass(first_ends + TERM + MAX_CLOCK_SKEW_SECS).await;
+    assert!(!world.served(shared_id).await);
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn derived_objects_of_a_story_end_with_the_story(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let original = object(1, 2500);
+    let expires = START + 86_400;
+    let envelope = world.publish(&quill, &original, 0, Some(expires)).await;
+    let clip = segment(1, 700);
+    world
+        .attach(&quill, &envelope, ContentId::of(&original), &[&clip])
+        .await;
+    world.pass(expires + MAX_CLOCK_SKEW_SECS - 1).await;
+    assert!(world.served(ContentId::of(&clip)).await);
+    world.pass(expires + MAX_CLOCK_SKEW_SECS).await;
+    assert!(!world.served(ContentId::of(&clip)).await);
+}
+
+/// A deleted account's derived objects are gone at once, apart from one
+/// that another account's manifest of the same original names, and the job
+/// stores nothing more for the account.
+#[sqlx::test(migrations = false)]
+async fn a_deleted_accounts_derived_objects_leave_with_it(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    let original = object(1, 2500);
+    let source = ContentId::of(&original);
+    let (shared, own) = (segment(1, 700), segment(2, 800));
+    let mine = world.publish(&quill, &original, 0, None).await;
+    let theirs = world.publish(&wren, &original, 0, None).await;
+    world.attach(&quill, &mine, source, &[&shared, &own]).await;
+    world.attach(&wren, &theirs, source, &[&shared]).await;
+
+    world.site.delete_account(quill.account).await;
+    assert_eq!(
+        world.derive(&quill, source, &segment(3, 900)).await,
+        Err(DerivationError::Refused(Code::AccountDeleted))
+    );
+    world.site.run_outbox().await;
+    assert!(!world.served(ContentId::of(&own)).await);
+    assert!(world.served(ContentId::of(&shared)).await);
+    assert_eq!(world.usage(wren.account).await.stored_bytes, 2500 + 700);
+}
+
+/// The hub signs no derivation that names an object it did not store as
+/// derived from this original or that the provider no longer holds, and the
+/// manifest keeps the one it had. A newer derivation of the
+/// original takes the place of the older, whose objects then go. An object
+/// over the poster's limit is not stored.
+#[sqlx::test(migrations = false)]
+async fn a_derivation_names_only_objects_the_provider_holds(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let original = object(1, 2500);
+    let (older, newer) = (segment(1, 700), segment(2, 800));
+    let source = ContentId::of(&original);
+    let envelope = world.publish(&quill, &original, 0, None).await;
+    world.attach(&quill, &envelope, source, &[&older]).await;
+    let before = world.derivation(&envelope).await;
+
+    let refused = async |object: &[u8]| {
+        let (manifest, objects) = (
+            ContentId::of(&envelope),
+            vec![Item::segment(object).entry()],
+        );
+        let attached = attach_derivation(&world.site.state, &manifest, &source, objects).await;
+        assert_eq!(
+            attached,
+            Err(DerivationError::Refused(Code::ObjectsMissing))
+        );
+    };
+    let of_another = segment(4, 600);
+    world
+        .derive(&quill, ContentId::of(b"another original"), &of_another)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    refused(&of_another).await;
+    assert_eq!(world.derivation(&envelope).await, before);
+
+    world.attach(&quill, &envelope, source, &[&newer]).await;
+    assert_ne!(world.derivation(&envelope).await, before);
+
+    assert_eq!(
+        world.derive(&quill, source, &segment(3, 1_000_000)).await,
+        Err(DerivationError::Refused(Code::StorageFull))
+    );
+
+    for at in [TERM / 2, TERM, TERM + MAX_CLOCK_SKEW_SECS] {
+        world.pass(START + at).await;
+    }
+    assert!(!world.served(ContentId::of(&older)).await);
+    refused(&older).await;
+    assert!(world.served(ContentId::of(&newer)).await);
+}
+
+/// Delisting an original takes everything the hub derived from it off the
+/// provider: what any manifest names, what a newer derivation replaced, and
+/// what no derivation names yet. Then the hub derives nothing from it.
+#[sqlx::test(migrations = false)]
+async fn delisting_an_original_reaches_what_was_derived_from_it(pool: PgPool) {
+    use ws_core::MediaDelisting as _;
+
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    let original = object(1, 2500);
+    let source = ContentId::of(&original);
+    let (mine, replaced, theirs) = (segment(1, 700), segment(2, 600), segment(3, 800));
+    let waiting = segment(4, 900);
+    let posted = world.publish(&quill, &original, 0, None).await;
+    let other = world.publish(&wren, &original, 0, None).await;
+    world.attach(&quill, &posted, source, &[&mine]).await;
+    for clip in [&replaced, &theirs] {
+        world.attach(&wren, &other, source, &[clip]).await;
+    }
+    let stored = world.derive(&wren, source, &waiting).await;
+    let stored = stored.unwrap_or_else(|err| panic!("{err}"));
+    let post = world
+        .site
+        .post_naming(b"a post", &ContentId::of(&posted))
+        .await;
+
+    removal(&world, post, true).await;
+    let mut decision = world.pool.begin().await.unwrap_or_else(|e| panic!("{e}"));
+    Delister(TestPosts)
+        .delist_media(&mut decision, &post)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    decision.commit().await.unwrap_or_else(|e| panic!("{e}"));
+
+    // Before the provider hears of it.
+    let delisted = Err(DerivationError::Refused(Code::Delisted));
+    let manifest = ContentId::of(&other);
+    let attached = attach_derivation(&world.site.state, &manifest, &source, vec![stored]).await;
+    assert_eq!(attached, delisted);
+    let late = world.derive(&wren, source, &segment(5, 500)).await;
+    assert_eq!(late.map(drop), delisted);
+    world
+        .site
+        .grant(wren.account, ContentId::of(&replaced), 600, 16, 5)
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "delisted");
+
+    world.site.run_outbox().await;
+    for clip in [&mine, &replaced, &theirs, &waiting] {
+        assert!(!world.served(ContentId::of(clip)).await);
+    }
+    assert_eq!(
+        world.derivation(&other).await["delisted"],
+        json!([ContentId::of(&theirs).to_text()])
+    );
 }

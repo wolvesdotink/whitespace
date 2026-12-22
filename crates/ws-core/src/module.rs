@@ -13,10 +13,11 @@ use crate::dispatch::Subscription;
 use crate::export::{AccountExport, ExportHeaderSigner};
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
-use crate::record_signer::HubRecordSigner;
+use crate::record_signer::{DerivationSigner, HubRecordSigner};
 use crate::records::{
     AccountStanding, BlockCheck, FollowGraph, HubDirectory, KeyDirectory, KeyRecords,
     ManifestRecords, ManifestUsers, MediaDelisting, PublishedComments, PublishedPosts,
+    PublishedStories, StoryCases,
 };
 use crate::review::CommentReviewer;
 use crate::staff::{StaffLog, StaffRequestVerifier};
@@ -47,10 +48,13 @@ pub struct AppState {
     account_exports: Arc<[Arc<dyn AccountExport>]>,
     export_signer: Option<Arc<dyn ExportHeaderSigner>>,
     record_signer: Option<Arc<dyn HubRecordSigner>>,
+    derivation_signer: Option<Arc<dyn DerivationSigner>>,
     manifest_records: Option<Arc<dyn ManifestRecords>>,
     manifest_users: Option<Arc<dyn ManifestUsers>>,
     published_posts: Option<Arc<dyn PublishedPosts>>,
     published_comments: Option<Arc<dyn PublishedComments>>,
+    published_stories: Option<Arc<dyn PublishedStories>>,
+    story_cases: Option<Arc<dyn StoryCases>>,
     media_delisting: Option<Arc<dyn MediaDelisting>>,
     hub_directory: Option<Arc<dyn HubDirectory>>,
     comment_reviewer: Option<Arc<dyn CommentReviewer>>,
@@ -74,10 +78,13 @@ impl AppState {
             account_exports: Arc::new([]),
             export_signer: None,
             record_signer: None,
+            derivation_signer: None,
             manifest_records: None,
             manifest_users: None,
             published_posts: None,
             published_comments: None,
+            published_stories: None,
+            story_cases: None,
             media_delisting: None,
             hub_directory: None,
             comment_reviewer: None,
@@ -154,6 +161,13 @@ impl AppState {
         self
     }
 
+    /// Sets the signer of derivation records, which holds the hub media
+    /// key. Without one, the media module attaches no derivation.
+    pub fn with_derivation_signer(mut self, signer: impl DerivationSigner) -> Self {
+        self.derivation_signer = Some(Arc::new(signer));
+        self
+    }
+
     /// Sets the records of media manifests.
     pub fn with_manifest_records(mut self, records: impl ManifestRecords) -> Self {
         self.manifest_records = Some(Arc::new(records));
@@ -175,6 +189,18 @@ impl AppState {
     /// Sets the source of published comments, their writers and posts.
     pub fn with_published_comments(mut self, comments: impl PublishedComments) -> Self {
         self.published_comments = Some(Arc::new(comments));
+        self
+    }
+
+    /// Sets the source of published stories and their accounts.
+    pub fn with_published_stories(mut self, stories: impl PublishedStories) -> Self {
+        self.published_stories = Some(Arc::new(stories));
+        self
+    }
+
+    /// Sets the source of which stories a moderation case still needs.
+    pub fn with_story_cases(mut self, cases: impl StoryCases) -> Self {
+        self.story_cases = Some(Arc::new(cases));
         self
     }
 
@@ -264,6 +290,11 @@ impl AppState {
         self.record_signer.as_deref()
     }
 
+    /// The signer of derivation records, if one is set.
+    pub fn derivation_signer(&self) -> Option<&dyn DerivationSigner> {
+        self.derivation_signer.as_deref()
+    }
+
     /// The records of media manifests, if they are set.
     pub fn manifest_records(&self) -> Option<&dyn ManifestRecords> {
         self.manifest_records.as_deref()
@@ -282,6 +313,16 @@ impl AppState {
     /// The source of published comments, if one is set.
     pub fn published_comments(&self) -> Option<&dyn PublishedComments> {
         self.published_comments.as_deref()
+    }
+
+    /// The source of published stories and their accounts, if one is set.
+    pub fn published_stories(&self) -> Option<&dyn PublishedStories> {
+        self.published_stories.as_deref()
+    }
+
+    /// The source of which stories a moderation case needs, if one is set.
+    pub fn story_cases(&self) -> Option<&dyn StoryCases> {
+        self.story_cases.as_deref()
     }
 
     /// The hub's delist list, if it is set.
@@ -324,6 +365,8 @@ impl fmt::Debug for AppState {
             .field("manifest_users", &self.manifest_users.is_some())
             .field("published_posts", &self.published_posts.is_some())
             .field("published_comments", &self.published_comments.is_some())
+            .field("published_stories", &self.published_stories.is_some())
+            .field("story_cases", &self.story_cases.is_some())
             .field("media_delisting", &self.media_delisting.is_some())
             .field("hub_directory", &self.hub_directory.is_some())
             .field("comment_reviewer", &self.comment_reviewer.is_some())

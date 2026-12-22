@@ -507,6 +507,15 @@ impl HostedStorage for FakeStorage {
         })
     }
 
+    /// The tests of derived objects upload to a real provider.
+    fn store_object(
+        &self,
+        _: Vec<u8>,
+        _: tokio::sync::mpsc::Receiver<Vec<u8>>,
+    ) -> StorageFuture<'_, Result<(), &'static str>> {
+        Box::pin(async { Err(StorageFailure::Unavailable) })
+    }
+
     fn deliver_lease(&self, envelope: Vec<u8>, apply: Apply) -> StorageFuture<'_, LeaseAnswer> {
         Box::pin(async move {
             let now = t(self.clock.load(Ordering::SeqCst));
@@ -583,6 +592,26 @@ impl Scanner for PassScanner {
     }
 }
 
+/// The stand-in for the hub media key.
+pub fn media_key() -> SigningKey {
+    SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[0x6d; 32])
+}
+
+struct TestMediaKey(SigningKey);
+
+impl ws_core::DerivationSigner for TestMediaKey {
+    fn check_signing(&self, _: UnixTime) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn sign_derivation(
+        &self,
+        record: &ws_protocol::Derivation,
+    ) -> Result<ws_protocol::SignedDerivation, ws_protocol::Error> {
+        record.sign(&self.0)
+    }
+}
+
 /// The display hints the test scanners give for every image they accept.
 pub fn test_hints() -> ws_imaging::DisplayHints {
     ws_imaging::DisplayHints {
@@ -617,7 +646,7 @@ impl ws_core::ManifestUsers for TestPosts {
         })
     }
 
-    fn post_manifest<'a>(
+    fn content_manifest<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         post_id: &'a ContentId,
@@ -664,6 +693,15 @@ impl Item {
             media_type: MediaType::Jpeg,
             role: ObjectRole::Original,
             locations: Vec::new(),
+        }
+    }
+
+    /// A segment of `bytes` that the hub derived.
+    pub fn segment(bytes: &[u8]) -> Self {
+        Self {
+            media_type: MediaType::Mp4,
+            role: ObjectRole::HlsSegment,
+            ..Self::of(bytes)
         }
     }
 
@@ -819,7 +857,8 @@ impl Site {
             .with_key_directory(TestDirectory)
             .with_account_standing(TestStanding)
             .with_manifest_records(MediaRecords)
-            .with_manifest_users(TestPosts);
+            .with_manifest_users(TestPosts)
+            .with_derivation_signer(TestMediaKey(media_key()));
         if let Some(hosted) = hosted {
             state = state.with_extension(hosted);
         }

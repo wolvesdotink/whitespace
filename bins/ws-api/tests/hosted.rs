@@ -923,10 +923,7 @@ fn assert_cutoffs_as_keyring(config: &HostedConfig, keys: &ws_directory::HubKeys
                 let at = UnixTime::from_secs(at);
                 let keyring =
                     keys.keyring().usable(HubKeyRole::Grant, old_id, at).is_ok() && at < cutoff;
-                let hosted = provider
-                    .hub_grant_key(old_id, structure, at)
-                    .until
-                    .is_some();
+                let hosted = provider.hub_grant_key(old_id, structure, at).is_some();
                 assert_eq!(hosted, keyring, "{structure:?} at {}", at.as_secs());
             }
         }

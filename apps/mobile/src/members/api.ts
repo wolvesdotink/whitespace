@@ -1,0 +1,178 @@
+// The requests of the organisations and of the projects module, which take
+// the same ones, each with roles of its own: one signed request a call
+// (crates/modules/organisations/README.md, crates/modules/projects/README.md).
+
+import type { ApiClient } from "@whitespace/api-client";
+import type { Outcome } from "../session/controller";
+import { type PageKind, problemOf } from "../session/problems";
+import type { Page } from "../state/pagedList";
+
+/** What the account is a member of, with the account's role. */
+export type Entry<R extends string> = {
+  readonly id: string;
+  readonly name: string;
+  readonly role: R;
+};
+/** An invitation the account received, to `to`. `invitedBy` is null once that account was deleted. */
+export type ReceivedInvitation<R extends string> = Entry<R> & {
+  readonly to: string;
+  readonly invitedBy: string | null;
+};
+export type Membership<R extends string> = { readonly account: string; readonly role: R };
+/** An open invitation as those who may withdraw it see it. */
+export type SentInvitation<R extends string> = Membership<R> & { readonly id: string };
+
+/** What a form asks for to make a new one. */
+export type Draft = {
+  readonly name: string;
+  readonly description: string;
+  /** 32 hex digits, drawn once per form: a repeat with the same key makes no second one. */
+  readonly creationKey: string;
+};
+
+/** One organisation or one project is a page `P`, and an entry `E` in the account's list. */
+export interface PagesApi<R extends string, E, P> {
+  /** Creates one, or answers with the one this creation key made. */
+  create(draft: Draft): Promise<Outcome<P>>;
+  /** Reads one. An id the hub cannot have gets the answer of one that is gone, without a request. */
+  read(id: string): Promise<Outcome<P>>;
+  /** One page of those the account is a member of, newest membership first. */
+  list(cursor: string | null): Promise<Outcome<Page<E>>>;
+  /** Ends the account's own membership. Doing it twice is safe. */
+  leave(id: string): Promise<Outcome<null>>;
+  /** One page of the open invitations the account received, newest first. */
+  readReceivedInvitations(cursor: string | null): Promise<Outcome<Page<ReceivedInvitation<R>>>>;
+  /** Accepts an invitation. Doing it twice is safe. */
+  acceptInvitation(id: string, invitation: string): Promise<Outcome<null>>;
+  /** Declines a received invitation, or withdraws a sent one. Doing it twice is safe. */
+  endInvitation(id: string, invitation: string): Promise<Outcome<null>>;
+  /** One page of the members, newest first. */
+  readMembers(id: string, cursor: string | null): Promise<Outcome<Page<Membership<R>>>>;
+  /** One page of the open invitations, newest first, for those who may withdraw them. */
+  readSentInvitations(id: string, cursor: string | null): Promise<Outcome<Page<SentInvitation<R>>>>;
+  /** Invites an account. The hub answers a repeat with the open invitation. */
+  invite(id: string, account: string, role: R): Promise<Outcome<null>>;
+  /** Sets a member's role. An account that is no member any more is `member_not_found`. */
+  setMemberRole(id: string, account: string, role: R): Promise<Outcome<null>>;
+  /** Removes a member. Doing it twice is safe. */
+  removeMember(id: string, account: string): Promise<Outcome<null>>;
+}
+
+type Answer<T> =
+  | { readonly ok: true; readonly data: T }
+  | { readonly ok: false; readonly error: Parameters<typeof problemOf>[0] };
+
+/** What the hub sends of one in a list, and of one alone. A module sends only its own members. */
+export type SentEntry = {
+  readonly id: string;
+  readonly name: string;
+  readonly role: string;
+  readonly archived_at?: number | null;
+};
+export type SentPage = SentEntry & { readonly description: string; readonly verified?: boolean };
+
+const UNEXPECTED = { ok: false, problem: { kind: "unexpected" } } as const;
+
+/**
+ * The requests of one module. A role this version does not know makes the
+ * whole answer `unexpected`, also in a list: which rights it holds is
+ * unknown, so the app could offer nothing right for it.
+ */
+export function pagesApi<R extends string, E, P>(
+  hub: ApiClient,
+  kind: PageKind,
+  roles: readonly R[],
+  entryOf: (sent: SentEntry, role: R) => E,
+  pageOf: (sent: SentPage, role: R) => P,
+): PagesApi<R, E, P> {
+  const root = `/${kind}s` as const;
+  const query = (cursor: string | null) => (cursor === null ? {} : { cursor });
+  const failed = (error: Parameters<typeof problemOf>[0]) =>
+    ({ ok: false, problem: problemOf(error, kind) }) as const;
+  const done = (answer: Answer<unknown>): Outcome<null> =>
+    answer.ok ? { ok: true, value: null } : failed(answer.error);
+  const one = (answer: Answer<SentPage>): Outcome<P> => {
+    if (!answer.ok) return failed(answer.error);
+    const role = roles.find((known) => known === answer.data.role);
+    return role === undefined ? UNEXPECTED : { ok: true, value: pageOf(answer.data, role) };
+  };
+  const many = <D extends { readonly next_cursor?: string | null }, T extends { role: string }, V>(
+    answer: Answer<D>,
+    entries: (data: D) => readonly T[],
+    make: (entry: T, role: R) => V,
+  ): Outcome<Page<V>> => {
+    if (!answer.ok) return failed(answer.error);
+    const items: V[] = [];
+    for (const entry of entries(answer.data)) {
+      const role = roles.find((known) => known === entry.role);
+      if (role === undefined) return UNEXPECTED;
+      items.push(make(entry, role));
+    }
+    return { ok: true, value: { items, nextCursor: answer.data.next_cursor ?? null } };
+  };
+  return {
+    create: async ({ name, description, creationKey }) =>
+      one(await hub.post(root, { body: { name, description, creation_key: creationKey } })),
+    read: async (id) =>
+      /^[0-9a-f]{32}$/.test(id)
+        ? one(await hub.get(`${root}/{id}`, { path: { id } }))
+        : { ok: false, problem: { kind, code: "not_found" } },
+    list: async (cursor) =>
+      many(
+        await hub.get(root, { query: query(cursor) }),
+        (data): readonly SentEntry[] => ("projects" in data ? data.projects : data.organisations),
+        entryOf,
+      ),
+    leave: async (id) => done(await hub.post(`${root}/{id}/leave`, { path: { id } })),
+    readReceivedInvitations: async (cursor) =>
+      many(
+        await hub.get(`${root}/invitations`, { query: query(cursor) }),
+        (data) => [...data.invitations],
+        (entry, role) => ({
+          id: entry.id,
+          to: "project" in entry ? entry.project : entry.organisation,
+          name: entry.name,
+          role,
+          invitedBy: entry.invited_by ?? null,
+        }),
+      ),
+    acceptInvitation: async (id, invitation_id) =>
+      done(
+        await hub.post(`${root}/{id}/invitations/{invitation_id}/accept`, {
+          path: { id, invitation_id },
+        }),
+      ),
+    endInvitation: async (id, invitation_id) =>
+      done(
+        await hub.delete(`${root}/{id}/invitations/{invitation_id}`, {
+          path: { id, invitation_id },
+        }),
+      ),
+    readMembers: async (id, cursor) =>
+      many(
+        await hub.get(`${root}/{id}/members`, { path: { id }, query: query(cursor) }),
+        (data) => data.members,
+        ({ account }, role) => ({ account, role }),
+      ),
+    readSentInvitations: async (id, cursor) =>
+      many(
+        await hub.get(`${root}/{id}/invitations`, { path: { id }, query: query(cursor) }),
+        (data) => data.invitations,
+        ({ id, account }, role) => ({ id, account, role }),
+      ),
+    invite: async (id, account, role) =>
+      done(await hub.post(`${root}/{id}/invitations`, { path: { id }, body: { account, role } })),
+    setMemberRole: async (id, account, role) => {
+      const answer = done(
+        await hub.put(`${root}/{id}/members/{account}`, { path: { id, account }, body: { role } }),
+      );
+      // The hub answers the same for a member who is gone and for a page
+      // that is. The screen reads the page next, which tells the second.
+      return !answer.ok && answer.problem.kind === kind && answer.problem.code === "not_found"
+        ? { ok: false, problem: { kind, code: "member_not_found" } }
+        : answer;
+    },
+    removeMember: async (id, account) =>
+      done(await hub.delete(`${root}/{id}/members/{account}`, { path: { id, account } })),
+  };
+}
