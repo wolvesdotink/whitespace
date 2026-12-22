@@ -11,6 +11,8 @@ use openmls::prelude::{
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_mls::{CIPHERSUITE, DeviceSigner, Provider, capabilities};
+use ws_protocol::post::KeyStatus;
+use ws_protocol::{AccountId, UnixTime};
 
 /// One device: its keys, its storage and its view of the group.
 pub struct Client {
@@ -153,6 +155,181 @@ impl Client {
 
     pub fn is_active(&self) -> bool {
         self.group().is_active()
+    }
+}
+
+/// A certified MLS client: a device key (ML-DSA-65) certifies the
+/// MLS key, and the leaf carries the certificate in extension 0xF001.
+pub struct CertifiedClient {
+    pub account: AccountId,
+    pub device_key: SigningKey,
+    pub identity: ws_mls::MlsIdentity,
+    pub provider: Provider,
+    pub group: Option<MlsGroup>,
+}
+
+impl CertifiedClient {
+    /// A new certified device for `account`.
+    pub fn new(account: AccountId) -> Self {
+        let device_key = SigningKey::generate(SignatureAlgorithm::MlDsa65).expect("random source");
+        let now = UnixTime::from_secs(1_700_000_000);
+        let identity = ws_mls::new_mls_identity(&device_key, account, now).expect("mls identity");
+        Self {
+            account,
+            device_key,
+            identity,
+            provider: ws_mls::provider().expect("provider"),
+            group: None,
+        }
+    }
+
+    /// A key package with the certified leaf.
+    pub fn key_package(&self) -> KeyPackage {
+        KeyPackage::builder()
+            .leaf_node_capabilities(capabilities())
+            .leaf_node_extensions(self.identity.leaf_extensions.clone())
+            .build(
+                CIPHERSUITE,
+                &self.provider,
+                &self.identity.signer,
+                self.identity.credential.clone(),
+            )
+            .expect("key package")
+            .key_package()
+            .clone()
+    }
+
+    /// Creates a new group with this client as its only member.
+    pub fn create_group(&mut self) {
+        let config = MlsGroupCreateConfig::builder()
+            .ciphersuite(CIPHERSUITE)
+            .capabilities(capabilities())
+            .with_leaf_node_extensions(self.identity.leaf_extensions.clone())
+            .expect("leaf extensions")
+            .use_ratchet_tree_extension(true)
+            .build();
+        let group = MlsGroup::new(
+            &self.provider,
+            &self.identity.signer,
+            &config,
+            self.identity.credential.clone(),
+        )
+        .expect("create group");
+        self.group = Some(group);
+    }
+
+    pub fn group(&self) -> &MlsGroup {
+        self.group.as_ref().expect("in a group")
+    }
+
+    /// Adds members and merges the commit.
+    pub fn add(&mut self, key_packages: &[KeyPackage]) -> (Vec<u8>, Vec<u8>) {
+        let provider = &self.provider;
+        let signer = &self.identity.signer;
+        let group = self.group.as_mut().expect("in a group");
+        let (commit, welcome, _group_info) = group
+            .add_members(provider, signer, key_packages)
+            .expect("add members");
+        group.merge_pending_commit(provider).expect("merge add");
+        (serialize(&commit), serialize(&welcome))
+    }
+
+    /// Removes the members at `leaves` and merges the commit.
+    pub fn remove(&mut self, leaves: &[LeafNodeIndex]) -> Vec<u8> {
+        let provider = &self.provider;
+        let signer = &self.identity.signer;
+        let group = self.group.as_mut().expect("in a group");
+        let (commit, welcome, _group_info) = group
+            .remove_members(provider, signer, leaves)
+            .expect("remove members");
+        assert!(welcome.is_none());
+        group.merge_pending_commit(provider).expect("merge remove");
+        serialize(&commit)
+    }
+
+    /// Joins a group from a serialized welcome.
+    pub fn join(&mut self, welcome: &[u8]) {
+        let message = MlsMessageIn::tls_deserialize_exact(welcome).expect("welcome encoding");
+        let MlsMessageBodyIn::Welcome(welcome) = message.extract() else {
+            panic!("not a welcome");
+        };
+        let config = MlsGroupJoinConfig::builder()
+            .use_ratchet_tree_extension(true)
+            .build();
+        let group = StagedWelcome::new_from_welcome(&self.provider, &config, welcome, None)
+            .expect("stage welcome")
+            .into_group(&self.provider)
+            .expect("join group");
+        self.group = Some(group);
+    }
+
+    /// Processes a serialized message. Returns the plaintext of an
+    /// application message, or `None` after merging a commit.
+    pub fn receive(&mut self, bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        let message = MlsMessageIn::tls_deserialize_exact(bytes).map_err(|e| e.to_string())?;
+        let protocol = message
+            .try_into_protocol_message()
+            .map_err(|e| e.to_string())?;
+        let provider = &self.provider;
+        let group = self.group.as_mut().ok_or("not in a group")?;
+        let processed = group
+            .process_message(provider, protocol)
+            .map_err(|e| e.to_string())?;
+        match processed.into_content() {
+            ProcessedMessageContent::ApplicationMessage(message) => Ok(Some(message.into_bytes())),
+            ProcessedMessageContent::StagedCommitMessage(commit) => {
+                group
+                    .merge_staged_commit(provider, *commit)
+                    .map_err(|e| e.to_string())?;
+                Ok(None)
+            }
+            _ => Err("unexpected message type".into()),
+        }
+    }
+
+    /// Encrypts an application message.
+    pub fn send(&mut self, plaintext: &[u8]) -> Vec<u8> {
+        let provider = &self.provider;
+        let signer = &self.identity.signer;
+        let message = self
+            .group
+            .as_mut()
+            .expect("in a group")
+            .create_message(provider, signer, plaintext)
+            .expect("create message");
+        serialize(&message)
+    }
+
+    pub fn leaf_index(&self) -> LeafNodeIndex {
+        self.group().own_leaf_index()
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.group().epoch().as_u64()
+    }
+
+    /// Returns the device key answer for this client.
+    pub fn device_key_answer(&self) -> ws_mls::DeviceKeyAnswer<'_> {
+        ws_mls::DeviceKeyAnswer {
+            key: self.device_key.verifying_key(),
+            account: self.account,
+            status: KeyStatus::Active,
+        }
+    }
+}
+
+/// Builds a lookup function from a list of certified clients.
+pub fn lookup_for<'a>(
+    clients: &'a [&'a CertifiedClient],
+) -> impl Fn(&ws_protocol::KeyId) -> Option<ws_mls::DeviceKeyAnswer<'a>> + 'a {
+    move |key_id| {
+        for client in clients {
+            let id = ws_protocol::KeyId::of(client.device_key.verifying_key());
+            if id == *key_id {
+                return Some(client.device_key_answer());
+            }
+        }
+        None
     }
 }
 
