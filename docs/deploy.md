@@ -216,7 +216,7 @@ If both were lost, start with the database. Switch the old database server off f
 
 `infra/` refuses to replace the database server or a volume, on purpose. For a lost server that still exists there, rebuild it in the console and set it up; for a volume that is gone, `tofu state rm` it and apply. The database server's rebuild protection refuses the rebuild at first: lift it in the console, and the next `tofu apply` sets it again. A new server or volume has a new address or id. Correct `DATABASE_IP`, `APP_IPS` and the volumes in the site file, pack again and carry both folders over before `setup.sh`, and correct the DNS if the hub's public address changed.
 
-Be back within three days. The hub keeps a photo as long as a lease it renews in time, and at any moment at least three days of every lease are left (`WS_MEDIA_LEASE_DAYS`, 7). A hub that starts later removes, before it renews anything, the photos whose leases ran out while it was away. No setting changes that today.
+The hub can be away for days or weeks: it keeps every photo whose post still exists and shows them again a few minutes after the start, while stories that ended and photos that were deleted go at the start.
 
 Rehearse this twice a year on two fresh servers with a Storage Box snapshot, and delete the servers afterwards. A backup nobody has restored is a guess.
 
