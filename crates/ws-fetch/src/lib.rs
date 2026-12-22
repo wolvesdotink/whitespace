@@ -16,7 +16,8 @@
 //! time, and [`confirm_provider`] the daily one after. The media module
 //! calls both. It will also fetch objects from a connected node and deliver
 //! leases with the fetcher. `ws-web-push` sends wake-ups through
-//! [`Fetcher::push`].
+//! [`Fetcher::push`], and `ws-phone-push` through [`Http2Client`], to the
+//! host of Apple that its code names.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -41,6 +42,7 @@
 )]
 
 mod address;
+mod http2;
 mod hub;
 mod node_check;
 mod ranges;
@@ -49,6 +51,7 @@ mod slots;
 mod trial;
 
 pub use address::{AddressError, CheckedAddress, check_address};
+pub use http2::Http2Client;
 pub use hub::HubClient;
 pub use node_check::{NODE_CHECK_TIME, NodeCheckError, Step, check_node, confirm_provider};
 pub use request::{Answer, FetchError, FetchRequest, Fetcher, deadline_for_size};

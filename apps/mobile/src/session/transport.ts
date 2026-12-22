@@ -1,4 +1,5 @@
 import type { FetchFunction } from "@whitespace/api-client";
+import { Platform } from "react-native";
 
 /** How long one request to the hub may take before the app gives up on it. */
 export const REQUEST_TIMEOUT_MS = 20_000;
@@ -100,4 +101,19 @@ export function timedFetch(
       outer?.removeEventListener("abort", forward);
     }
   };
+}
+
+/**
+ * A request that the cache on the way to the hub must not answer from its
+ * copy. A browser revalidates with `cache: "no-cache"` and sends
+ * `Cache-Control: max-age=0` by itself, which needs no preflight. React
+ * Native's fetch turns that option into a `_=<time>` query parameter, which
+ * the hub refuses, so iOS and Android send `Cache-Control: no-cache`, which
+ * their HTTP caches honour, and no `cache` option.
+ */
+export function pastCache(init: RequestInit): RequestInit {
+  if (Platform.OS === "web") return { ...init, cache: "no-cache" };
+  const headers = new Headers(init.headers);
+  headers.set("Cache-Control", "no-cache");
+  return { ...init, headers };
 }

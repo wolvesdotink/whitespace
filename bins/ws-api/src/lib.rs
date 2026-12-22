@@ -172,7 +172,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AppState, CancellationToken, KeyDirectory, LimitClass, ModuleRegistry, Problem,
-    SIGNATURE_SECURITY_SCHEME, limited,
+    READING_PASS_SECURITY_SCHEME, SIGNATURE_SECURITY_SCHEME, limited,
 };
 use ws_crypto::VerifyingKey;
 use ws_directory::{
@@ -207,14 +207,14 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
                        allows credentials. A CORS preflight, `OPTIONS` with \
                        `Access-Control-Request-Method`, for a method of a path gets 204 with the \
                        path's methods, `Access-Control-Allow-Headers: whitespace-signature, \
-                       content-type, x-request-id` and `Access-Control-Max-Age: 7200`; for another \
+                       content-type, whitespace-reading-pass, x-request-id` and `Access-Control-Max-Age: 7200`; for another \
                        method it gets 405, and for an unknown path 404. A preflight for a route's \
                        path counts in the rate limit class `preflight`, one for an unknown path \
                        in `other`.",
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only"),
     ),
     components(schemas(Problem, legal::LegalDocument)),
-    modifiers(&SignatureScheme),
+    modifiers(&SecuritySchemes),
     tags(
         (name = "health", description = "Liveness and readiness probes."),
         (
@@ -282,10 +282,11 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 )]
 struct ApiDoc;
 
-/// Adds the security scheme that routes taking a signed request name.
-struct SignatureScheme;
+/// Adds the security schemes that routes taking a signed request or a
+/// reading pass name.
+struct SecuritySchemes;
 
-impl Modify for SignatureScheme {
+impl Modify for SecuritySchemes {
     fn modify(&self, openapi: &mut OpenApiDocument) {
         let components = openapi.components.get_or_insert_with(Default::default);
         components.add_security_scheme(
@@ -300,6 +301,15 @@ impl Modify for SignatureScheme {
                  suspension of the account runs, a request that publishes, follows, \
                  uploads or otherwise reaches other people gets 403 `account_suspended` with \
                  its end in `until`.",
+            ))),
+        );
+        components.add_security_scheme(
+            READING_PASS_SECURITY_SCHEME,
+            SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
+                "Whitespace-Reading-Pass",
+                "The pass that a signed `GET /identity/reading-pass` answers, on a public read. \
+                 With it the read returns what accounts keep for people who are signed in. It is \
+                 the same for everybody in the same hour and names no account.",
             ))),
         );
     }
@@ -396,6 +406,7 @@ pub fn state(
         .with_key_directory(IdentityDirectory::new())
         .with_key_records(IdentityDirectory::new())
         .with_account_standing(IdentityDirectory::new())
+        .with_reading_access(IdentityDirectory::new())
         .with_account_suspension(IdentityDirectory::new())
         .with_follow_graph(SocialGraph::new())
         .with_block_check(SocialBlockCheck::new())
@@ -1040,14 +1051,12 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         state = with_hosted_media(state, hosted.media.clone());
     }
     state = with_nodes(state, &config.root_key);
-    match config.web_push {
-        Some(web_push) => state = state.with_push_provider(web_push),
-        None => info!("web push is off: WS_WEB_PUSH_KEY is not set, so no browser can register"),
-    }
+    state = config.push.install(state);
     match config.legal_texts {
-        Some(texts) => state = state.with_extension(texts),
+        Some(texts) => state = texts.publish(state),
         None => warn!(
-            "this hub publishes no legal texts: set {} before it opens to people",
+            "this hub publishes no legal texts and records no acceptance: set {} before it opens \
+             to people",
             legal::LEGAL_TEXTS_DIR
         ),
     }

@@ -38,7 +38,7 @@ use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use utoipa::openapi::OpenApi as OpenApiDocument;
-use ws_core::{Problem, SIGNED_REQUEST_HEADERS};
+use ws_core::{Problem, READING_PASS_HEADER, SIGNED_REQUEST_HEADERS};
 
 use crate::middleware::REQUEST_ID;
 
@@ -72,10 +72,11 @@ pub const MAX_AGE_SECS: u32 = 7200;
 
 /// The request headers a preflight allows: those a signed request carries
 /// beyond the ones a page may always send ([`SIGNED_REQUEST_HEADERS`]),
-/// and `X-Request-Id`, which the hub keeps when it is valid.
+/// the reading pass of a public read ([`READING_PASS_HEADER`]), and `X-Request-Id`, which the hub keeps when it is valid.
 pub fn allow_headers() -> String {
     let request_id = REQUEST_ID;
     let mut names: Vec<&str> = SIGNED_REQUEST_HEADERS.to_vec();
+    names.push(READING_PASS_HEADER);
     names.push(request_id.as_str());
     names.join(", ")
 }
@@ -258,10 +259,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn allowed_headers_are_the_signed_ones_and_the_request_id() {
+    fn allowed_headers_are_the_signed_ones_the_pass_and_the_request_id() {
         assert_eq!(
             allow_headers(),
-            "whitespace-signature, content-type, x-request-id"
+            "whitespace-signature, content-type, whitespace-reading-pass, x-request-id"
         );
     }
 
