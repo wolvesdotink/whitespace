@@ -8,7 +8,7 @@ use ws_core::{
     AccountStatus, BalanceOwner, BalanceTransactionKind, BasisPoints, ChargeId, ConnectedAccountId,
     CreateCheckout, CreateTransfer, Currency, DisputeId, DisputeStatus, FixedRate, ModuleRegistry,
     Money, PaymentProvider, PayoutId, PayoutStatus, RefundId, RefundStatus, Transfer, TransferId,
-    WebhookEventId,
+    TransferReversal, TransferReversalId, WebhookEventId,
 };
 use ws_payments::{
     INTENT_METADATA, Outcome, Payments, Recipient, Seen, apply, apply_balance_transaction,
@@ -63,7 +63,7 @@ enum Op {
 }
 
 /// Stories that chance seldom tells.
-const STORIES: [&[Op]; 4] = {
+const STORIES: [&[Op]; 5] = {
     use Op::{
         Deliver, Dispute, HearLater, Lose, PayOut, Refund, RefundFails, RefundSettled, Reverse,
         Transfer, TransferUnmarked, Win,
@@ -104,6 +104,17 @@ const STORIES: [&[Op]; 4] = {
             Dispute(1000),
             Deliver,
             Win,
+        ],
+        // Staff refund again after they paid a failed refund, and that
+        // refund fails too.
+        &[
+            Refund,
+            RefundFails,
+            Deliver,
+            RefundSettled,
+            Refund,
+            Deliver,
+            RefundFails,
         ],
     ]
 };
@@ -275,6 +286,10 @@ struct Story<'a> {
 impl<'a> Story<'a> {
     /// A paid payment, whose charge the hub has not seen.
     async fn begin(site: &'a mut Site, seed: u64, person: bool) -> Self {
+        Self::with_fee(site, seed, person, FEE).await
+    }
+
+    async fn with_fee(site: &'a mut Site, seed: u64, person: bool, fee: u64) -> Self {
         let id = Uuid::now_v7();
         let recipient = if person {
             Recipient::Account(AccountId::from_bytes([1; 16]))
@@ -282,11 +297,8 @@ impl<'a> Story<'a> {
             Recipient::Platform
         };
         let mut conn = site.pool.acquire().await.unwrap();
-        // A repeat is the same payment, another amount is not.
-        for (amount, same) in [(1000, true), (1000, true), (999, false)] {
-            let opened = open_payment(&mut conn, id, recipient, eur(amount), site.time());
-            assert_eq!(opened.await.unwrap(), same);
-        }
+        let opened = open_payment(&mut conn, id, recipient, eur(1000), site.time());
+        assert!(opened.await.unwrap());
         drop(conn);
         let params = CreateCheckout {
             amount: eur(1000),
@@ -315,7 +327,7 @@ impl<'a> Story<'a> {
             log: Vec::new(),
         };
         story.read_charge().await;
-        let settled = story.site.provider.settle_charge(&story.charge, eur(FEE));
+        let settled = story.site.provider.settle_charge(&story.charge, eur(fee));
         settled.unwrap();
         story.read_charge().await;
         story
@@ -381,6 +393,14 @@ impl<'a> Story<'a> {
         {
             let owed = self.site.sum("refunds_owed", Some(self.id)).await;
             assert!(owed <= 0, "{owed} owed after {story}");
+        }
+    }
+
+    /// Applies what the hub has not seen, and compares no balance: the hub
+    /// lacks the object that a case left to staff.
+    async fn catch_up(&mut self) {
+        while let Some((event, seen)) = self.unseen.pop() {
+            self.site.apply(Some(&event), &seen).await;
         }
     }
 
@@ -625,6 +645,11 @@ impl<'a> Story<'a> {
     /// the payee kept of a charge given back, and what the supporter got
     /// back above the charge.
     async fn check_end(&self) {
+        assert!(
+            self.settled <= 1000,
+            "staff paid twice after {:?}",
+            self.log
+        );
         let mut supporter = self.settled - 1000;
         for id in &self.refunds {
             let refund = self.site.provider.read_refund(id).await.unwrap();
@@ -665,8 +690,8 @@ impl<'a> Story<'a> {
 #[sqlx::test(migrations = false)]
 async fn every_order_of_events_leads_to_a_ledger_that_agrees_with_the_provider(pool: PgPool) {
     let mut site = Site::start(pool).await;
+    site.platform_payout_fails().await;
     for seed in 0..150 {
-        site.platform_payout_fails().await;
         let mut story = Story::begin(&mut site, seed, seed % 5 != 0).await;
         let told = STORIES.get(usize::try_from(seed % 23).unwrap());
         for op in told.copied().unwrap_or_default() {
@@ -778,6 +803,133 @@ async fn what_only_staff_can_decide_holds_the_money(pool: PgPool) {
         }
         assert!(story.staff.is_some(), "{ops:?}");
         assert!(story.intent("held").await.is_some(), "{ops:?}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_payee_keeps_one_of_two_transfers(pool: PgPool) {
+    let mut site = Site::start(pool).await;
+    // The fee leaves 400, so the provider takes two transfers.
+    let mut story = Story::with_fee(&mut site, 1, true, 500).await;
+    story.run(Op::Deliver).await;
+    for op in STORIES[0].iter().chain([&Op::Transfer]) {
+        story.run(*op).await;
+    }
+    story.unseen.append(&mut story.later);
+    story.run(Op::Deliver).await;
+    assert_eq!(story.transfers().await.len(), 2);
+    story.run(Op::Reverse).await;
+    story.run(Op::Deliver).await;
+    let kept = story.transfers().await.into_iter();
+    assert_eq!(kept.filter(|t| t.reversal.is_none()).count(), 1);
+    for account in ["payable:%", "losses"] {
+        assert_eq!(story.site.sum(account, Some(story.id)).await, 0);
+    }
+}
+
+/// What the provider would only say of an object the hub did not ask for, or
+/// one somebody changed by hand. The hub enters nothing of it.
+#[sqlx::test(migrations = false)]
+async fn an_object_that_does_not_fit_is_left_to_staff(pool: PgPool) {
+    let mut site = Site::start(pool).await;
+    let mut story = Story::begin(&mut site, 1, true).await;
+    let mut conn = story.site.pool.acquire().await.unwrap();
+    for (amount, same) in [(1000, true), (999, false)] {
+        let recipient = Recipient::Account(AccountId::from_bytes([1; 16]));
+        let now = story.site.time();
+        let opened = open_payment(&mut conn, story.id, recipient, eur(amount), now);
+        assert_eq!(opened.await.unwrap(), same);
+    }
+    drop(conn);
+    let (id, charge) = (story.charge.clone(), Seen::Charge);
+    let good = story.site.provider.read_charge(&id).await.unwrap();
+    let mut large = good.clone();
+    large.amount = eur(1001);
+    let mut costly = good.clone();
+    costly.settled.as_mut().unwrap().fee = eur(1001);
+    refused(&story, [charge(large), charge(costly)], None).await;
+    story.run(Op::Deliver).await;
+    let (mut second, mut unknown) = (good.clone(), good);
+    second.id = ChargeId::new("another".into());
+    unknown.transfer_group = Some(Uuid::now_v7().to_string());
+    refused(&story, [charge(second), charge(unknown)], Some("scheduled")).await;
+
+    story.run(Op::Transfer).await;
+    let (_, Seen::Transfer(sent)) = story.unseen.pop().unwrap() else {
+        panic!("a transfer");
+    };
+    let (mut unnamed, mut less) = (sent.clone(), sent.clone());
+    unnamed.metadata.clear();
+    less.amount = eur(844);
+    let wrong = [Seen::Transfer(unnamed), Seen::Transfer(less)];
+    refused(&story, wrong, Some("sent")).await;
+    story.tell(Seen::Transfer(sent.clone()));
+    story.run(Op::Deliver).await;
+    let part = |transfer_id, amount| {
+        let mut sent = sent.clone();
+        let id = TransferReversalId::new("part".into());
+        sent.reversal = Some(TransferReversal {
+            id,
+            transfer_id,
+            amount,
+        });
+        Seen::Transfer(sent)
+    };
+    let other = TransferId::new("another".into());
+    let wrong = [part(sent.id.clone(), eur(400)), part(other, eur(845))];
+    refused(&story, wrong, Some("confirmed")).await;
+
+    // A refund and a dispute may have the money, so no transfer leaves.
+    for case in 0..5 {
+        let mut story = Story::begin(&mut site, 1, true).await;
+        story.catch_up().await;
+        let wrong = if case == 0 {
+            assert!(story.refund().await);
+            let Some((_, Seen::Refund(mut refund))) = story.unseen.pop() else {
+                panic!("a refund");
+            };
+            refund.amount = eur(500);
+            Seen::Refund(refund)
+        } else {
+            story.run(Op::Dispute(1000)).await;
+            // The hub never saw the money leave in case 3.
+            if case == 4 {
+                story.catch_up().await;
+            }
+            if case > 2 {
+                story.run(Op::Win).await;
+            }
+            let Some((_, Seen::Dispute(mut dispute))) = story.unseen.pop() else {
+                panic!("a dispute");
+            };
+            let moved = &mut dispute.balance_transactions;
+            match case {
+                1 => dispute.amount = Money::new(1000, Currency::Usd),
+                2 => moved[0].currency = Currency::Usd,
+                3 => moved.clear(),
+                _ => (moved[0].amount, moved[1].amount) = (-600, 600),
+            }
+            Seen::Dispute(dispute)
+        };
+        refused(&story, [wrong], Some("held")).await;
+    }
+}
+
+/// Applies each of `wrong` and asserts that staff are told, that no entry
+/// follows and that the payment's intent is then in `state`.
+async fn refused<const N: usize>(story: &Story<'_>, wrong: [Seen; N], state: Option<&str>) {
+    let count = "SELECT count(*) FROM payments.entries";
+    for seen in wrong {
+        let entries = || sqlx::query_scalar::<_, i64>(count).fetch_one(&story.site.pool);
+        let before = entries().await.unwrap();
+        let outcome = story.site.apply(None, &seen).await;
+        let told = matches!(outcome, Outcome::Applied { staff: Some(_), .. });
+        assert!(told, "{outcome:?} for {seen:?}");
+        assert_eq!(entries().await.unwrap(), before, "{seen:?}");
+        for possible in ["scheduled", "held", "sent", "confirmed"] {
+            let found = story.intent(possible).await.is_some();
+            assert_eq!(found, state == Some(possible), "{possible} after {seen:?}");
+        }
     }
 }
 

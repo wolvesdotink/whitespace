@@ -16,7 +16,7 @@ It has no route, no job and no staff action yet, and it never calls the provider
 The caller keeps to this:
 
 - **Read first, then apply.** Read the object from the provider outside any transaction, and pass it. `apply` runs its own short transaction, so none is open during a call to the provider.
-- **Pass the event's id** when an event led to the read. The hub stores it with the entries, and a second delivery answers `Repeated`.
+- **Pass the event's id** when an event led to the read. The hub stores it with the entries, and a second delivery answers `Repeated`. The event of a charge for no payment of the hub is not stored: staff hear of it at each delivery.
 - **`Waits`** means the hub has no entered charge for the object yet. Nothing is stored, so the same event counts when it comes again. Let the provider repeat it.
 - **`Applied`** names the transfers that must be reversed at the provider now, and why staff must look at the payment, if they must. After a reversal, pass the transfer again; after a refusal, pass `ReversalRefused`.
 - **A transfer carries its intent's id** in its metadata, under `INTENT_METADATA`.
@@ -47,6 +47,6 @@ A dispute counts as won once its money is back, not when its status says so.
 | A refund that fails after staff refunded again | The supporter is owed nothing while the other refund has their money: the failure goes to the losses | Owing each failed refund, which counts the debt twice when the hub hears of the two out of order |
 | A refund beside an open dispute | It debits the losses and still gives the charge back, so a later win goes to the losses too | Waiting for the dispute's end, while the balance has moved already |
 | A reversal refused again after a late win undid the first refusal | The undo is undone | A second `reversal_failed`, which the unique index keeps out |
-| A transfer of a cancelled intent, seen after a late win | The payee keeps it, and the new intent is cancelled unless the worker has sent it | Reversing it and paying again, while the provider refuses a second transfer above the charge |
+| A transfer of a cancelled intent, seen after a late win | The payee keeps it, and the new intent is cancelled unless the worker has sent it | Reversing it and paying again, while the provider refuses a second transfer above the charge. If the second one goes through all the same, that one is reversed |
 | A new intent after a late win | Due at once | Another seven days, which the payee has waited already |
-| Unclear cases | The money waits as `held` and staff are told: a dispute below the charge, a status the hub does not know, a refund that failed before it took money | A guess that moves money |
+| Unclear cases | The money waits as `held` and staff are told: a dispute below the charge or in another currency, a status the hub does not know, a refund of a part of the charge, a refund that failed before it took money | A guess that moves money |
