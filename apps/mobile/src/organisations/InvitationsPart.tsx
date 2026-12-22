@@ -13,13 +13,15 @@ import { nameOf } from "../people/PeopleList";
 import { handleOf } from "../people/resolvePage";
 import { checkHandle } from "../profile/rules";
 import type { AccountApi, Outcome } from "../session/controller";
-import { storesFor } from "../state/accountStores";
+import { type Byline, storesFor } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
-import type { Organisation, Role } from "./api";
-import type { Named } from "./OrganisationScreen";
+import type { Organisation, Role, SentInvitation } from "./api";
 import { roleName, upTo } from "./roles";
 import { Section } from "./Section";
 import { type Change, HANDLE_REFUSALS, useRefusedField } from "./useChange";
+
+/** An invited account, or a member under its account id, with what names it. */
+export type Named = SentInvitation & { readonly byline: Byline };
 
 const WORDS = {
   loading: "organisations.loadingInvitations",

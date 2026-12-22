@@ -22,13 +22,9 @@ export type ReceivedInvitation = OrganisationEntry & {
   readonly organisation: string;
   readonly invitedBy: string | null;
 };
-/** An open invitation as the organisation's admins and owners see it. */
-export type SentInvitation = {
-  readonly id: string;
-  readonly account: string;
-  readonly role: Role;
-};
 export type Membership = { readonly account: string; readonly role: Role };
+/** An open invitation as the organisation's admins and owners see it. */
+export type SentInvitation = Membership & { readonly id: string };
 
 export type NewOrganisation = {
   readonly name: string;
@@ -81,31 +77,31 @@ function isRole(value: string): value is Role {
 }
 
 /**
- * What `make` makes of an answer that holds a role. A role this version
- * does not know makes the whole answer `unexpected`: which rights it holds
- * is unknown, so the app could offer nothing right for it.
+ * An organisation from the hub's answer. A role this version does not know
+ * makes the whole answer `unexpected`, here and in a page: which rights it
+ * holds is unknown, so the app could offer nothing right for it.
  */
-function withRole<T extends { readonly role: string }, R>(
-  answer: Answer<T>,
-  make: (data: T, role: Role) => R,
-): Outcome<R> {
+function organisationOf(
+  answer: Answer<Omit<Organisation, "role"> & { readonly role: string }>,
+): Outcome<Organisation> {
   if (!answer.ok) return failed(answer);
-  const { data } = answer;
-  return isRole(data.role) ? { ok: true, value: make(data, data.role) } : UNEXPECTED;
+  const { id, name, description, verified, role } = answer.data;
+  return isRole(role) ? { ok: true, value: { id, name, description, verified, role } } : UNEXPECTED;
 }
 
 /** A page of entries that each hold a role. */
-function pageOf<T extends { readonly role: string }, R>(
-  entries: readonly T[],
-  nextCursor: string | null | undefined,
+function pageOf<D extends { readonly next_cursor?: string | null }, T extends { role: string }, R>(
+  answer: Answer<D>,
+  entries: (data: D) => readonly T[],
   make: (entry: T, role: Role) => R,
 ): Outcome<Page<R>> {
+  if (!answer.ok) return failed(answer);
   const items: R[] = [];
-  for (const entry of entries) {
+  for (const entry of entries(answer.data)) {
     if (!isRole(entry.role)) return UNEXPECTED;
     items.push(make(entry, entry.role));
   }
-  return { ok: true, value: { items, nextCursor: nextCursor ?? null } };
+  return { ok: true, value: { items, nextCursor: answer.data.next_cursor ?? null } };
 }
 
 function failed(answer: { readonly error: Parameters<typeof problemOf>[0] }): {
@@ -120,45 +116,35 @@ const done = (answer: Answer<unknown>): Outcome<null> =>
 
 export function organisationsApi(hub: ApiClient): OrganisationsApi {
   const query = (cursor: string | null) => (cursor === null ? {} : { cursor });
-  const organisationOf = (data: Omit<Organisation, "role">, role: Role): Organisation => ({
-    id: data.id,
-    name: data.name,
-    description: data.description,
-    verified: data.verified,
-    role,
-  });
   return {
     createOrganisation: async ({ name, description, creationKey }) =>
-      withRole(
+      organisationOf(
         await hub.post("/organisations", {
           body: { name, description, creation_key: creationKey },
         }),
-        organisationOf,
       ),
     readOrganisation: async (id) =>
       /^[0-9a-f]{32}$/.test(id)
-        ? withRole(await hub.get("/organisations/{id}", { path: { id } }), organisationOf)
+        ? organisationOf(await hub.get("/organisations/{id}", { path: { id } }))
         : { ok: false, problem: { kind: "organisation", code: "not_found" } },
-    readOrganisations: async (cursor) => {
-      const answer = await hub.get("/organisations", { query: query(cursor) });
-      if (!answer.ok) return failed(answer);
-      return pageOf(answer.data.organisations, answer.data.next_cursor, ({ id, name }, role) => ({
-        id,
-        name,
-        role,
-      }));
-    },
-    readReceivedInvitations: async (cursor) => {
-      const answer = await hub.get("/organisations/invitations", { query: query(cursor) });
-      if (!answer.ok) return failed(answer);
-      return pageOf(answer.data.invitations, answer.data.next_cursor, (entry, role) => ({
-        id: entry.id,
-        organisation: entry.organisation,
-        name: entry.name,
-        role,
-        invitedBy: entry.invited_by ?? null,
-      }));
-    },
+    readOrganisations: async (cursor) =>
+      pageOf(
+        await hub.get("/organisations", { query: query(cursor) }),
+        (data) => data.organisations,
+        ({ id, name }, role) => ({ id, name, role }),
+      ),
+    readReceivedInvitations: async (cursor) =>
+      pageOf(
+        await hub.get("/organisations/invitations", { query: query(cursor) }),
+        (data) => data.invitations,
+        ({ id, organisation, name, invited_by }, role) => ({
+          id,
+          organisation,
+          name,
+          role,
+          invitedBy: invited_by ?? null,
+        }),
+      ),
     acceptInvitation: async (id, invitation_id) =>
       done(
         await hub.post("/organisations/{id}/invitations/{invitation_id}/accept", {
@@ -171,29 +157,18 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
           path: { id, invitation_id },
         }),
       ),
-    readMembers: async (id, cursor) => {
-      const answer = await hub.get("/organisations/{id}/members", {
-        path: { id },
-        query: query(cursor),
-      });
-      if (!answer.ok) return failed(answer);
-      return pageOf(answer.data.members, answer.data.next_cursor, ({ account }, role) => ({
-        account,
-        role,
-      }));
-    },
-    readSentInvitations: async (id, cursor) => {
-      const answer = await hub.get("/organisations/{id}/invitations", {
-        path: { id },
-        query: query(cursor),
-      });
-      if (!answer.ok) return failed(answer);
-      return pageOf(answer.data.invitations, answer.data.next_cursor, (entry, role) => ({
-        id: entry.id,
-        account: entry.account,
-        role,
-      }));
-    },
+    readMembers: async (id, cursor) =>
+      pageOf(
+        await hub.get("/organisations/{id}/members", { path: { id }, query: query(cursor) }),
+        (data) => data.members,
+        ({ account }, role) => ({ account, role }),
+      ),
+    readSentInvitations: async (id, cursor) =>
+      pageOf(
+        await hub.get("/organisations/{id}/invitations", { path: { id }, query: query(cursor) }),
+        (data) => data.invitations,
+        ({ id, account }, role) => ({ id, account, role }),
+      ),
     invite: async (id, account, role) =>
       done(
         await hub.post("/organisations/{id}/invitations", {

@@ -14,19 +14,14 @@ import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi, Outcome } from "../session/controller";
-import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
+import { bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { type ListSnapshot, type Page, PagedList } from "../state/pagedList";
 import type { Membership, Organisation, Role } from "./api";
-import { InvitationsPart } from "./InvitationsPart";
+import { InvitationsPart, type Named } from "./InvitationsPart";
 import { MemberPanel } from "./MemberPanel";
 import { manages, roleName } from "./roles";
 import { Section } from "./Section";
 import { ChangeNotice, useChange } from "./useChange";
-
-/** A member, or an invited account, with what names it. */
-export type Named = { readonly id: string; readonly account: string; readonly role: Role } & {
-  readonly byline: Byline;
-};
 
 const WORDS = {
   loading: "people.loading",
@@ -57,8 +52,7 @@ async function withNames(
 /**
  * One organisation as its members see it: what it is, the account's own
  * role, the members, and what that role may do. Everything is read when
- * the page opens and again after a refusal, since the hub then knows
- * something the page does not, such as a role lost meanwhile.
+ * the page opens and again after a change that failed.
  */
 export function OrganisationScreen({ api, id }: { api: AccountApi; id: string }) {
   const intl = useIntl();
@@ -108,7 +102,8 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
   const back = (
     <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
   );
-  const failedRead = first.kind === "error" && (
+  // While a change stands as failed, its notice says why.
+  const failedRead = first.kind === "error" && failed === null && (
     <ProblemNotice
       problem={first.problem}
       action={{ label: intl.formatMessage({ id: "common.tryAgain" }), onPress: () => void read() }}

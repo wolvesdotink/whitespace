@@ -42,10 +42,11 @@ export type Change = ReturnType<typeof useChange>;
 
 /**
  * The changes a screen sends, one at a time, and why the last one failed.
- * After a lost answer the person can send the same again, which the hub
- * answers as the first time. After a refusal the hub knows something the
- * screen does not, so `read` reads the screen again. `run` answers whether
- * the change went through.
+ * After a failure the hub knows something the screen does not: a role lost
+ * meanwhile, or a change whose answer was lost. So `read` reads the screen
+ * again. The app repeats nothing by itself; after a lost answer the person
+ * can send the same again, which the hub answers as the first time. `run`
+ * answers whether the change went through.
  */
 export function useChange(read: () => void) {
   const [busy, setBusy] = useState(false);
@@ -66,9 +67,8 @@ export function useChange(read: () => void) {
         return true;
       }
       const { problem } = answer;
-      const lost = mayHaveArrived(problem);
-      setFailed({ problem, again: lost ? () => void run(send, done) : null });
-      if (!lost) read();
+      setFailed({ problem, again: mayHaveArrived(problem) ? () => void run(send, done) : null });
+      read();
       return false;
     },
     [read],

@@ -5,9 +5,7 @@ import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { isolate } from "../i18n/isolate";
 import { useLeave } from "../people/useLeave";
-import { checkBio, checkName } from "../profile/rules";
 import type { AccountApi } from "../session/controller";
-import type { OrganisationRefusal } from "../session/problems";
 import { storesFor } from "../state/accountStores";
 import { organisationHref } from "./routes";
 import {
@@ -24,31 +22,12 @@ function newCreationKey(): string {
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** The first rule the form breaks: the hub's, which are those of a profile's name and bio. */
-function brokenRule(name: string, description: string): OrganisationRefusal | null {
-  switch (checkName(name)) {
-    case null:
-      break;
-    case "too_short":
-      return "name_too_short";
-    default:
-      return "name_too_long";
-  }
-  switch (checkBio(description)) {
-    case null:
-      return null;
-    case "too_long":
-      return "description_too_long";
-    default:
-      return "too_many_line_breaks";
-  }
-}
-
 /**
  * The form that makes an organisation. It draws one creation key, so that
  * sending again after a lost answer makes no second one. The hub then
  * answers with what it stored and compares nothing, so the fields stay
- * locked until an answer says that nothing was made.
+ * locked until an answer says that nothing was made. The hub alone checks
+ * the name and the description; its refusal shows under the field.
  */
 export function NewOrganisationScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
@@ -74,12 +53,7 @@ export function NewOrganisationScreen({ api }: { api: AccountApi }) {
   const lost = failed !== null && failed.again !== null;
   const create = () =>
     change.run(
-      async () => {
-        const code = brokenRule(name, description);
-        return code === null
-          ? api.createOrganisation({ name, description, creationKey })
-          : { ok: false, problem: { kind: "organisation", code } };
-      },
+      () => api.createOrganisation({ name, description, creationKey }),
       (made) => {
         void organisations.refresh();
         announcer.say("newOrganisation.created", { name: isolate(made.name) });
