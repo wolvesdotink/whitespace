@@ -93,8 +93,8 @@
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, CommentStanding, DeviceKeyRecord, HeldComment, HubDirectory, HubRecordSigner,
-    KeyDirectory, PublishedPosts, ReviewReason, Standing, Verdict,
+    AccountStanding, AppealableComment, CommentStanding, DeviceKeyRecord, HeldComment,
+    HubDirectory, HubRecordSigner, KeyDirectory, PublishedPosts, ReviewReason, Standing, Verdict,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::comment::{CommentRecord, SignedComment};
@@ -169,6 +169,9 @@ pub(crate) struct Own {
     pub(crate) envelope: Vec<u8>,
     /// The record, only once the comment is published.
     pub(crate) record: Option<Vec<u8>>,
+    /// The appeal state: `open` or `rejected`, or `None` when no appeal
+    /// was lodged.
+    pub(crate) appeal: Option<String>,
 }
 
 /// What [`send`] did.
@@ -289,7 +292,7 @@ fn comment_not_found() -> Failure {
 /// reads them, as a literal that `concat!` can join into a query.
 macro_rules! own_columns {
     () => {
-        "comment_id, post_id, state, reason, received_at, published_at, replaces, envelope, record"
+        "comment_id, post_id, state, reason, received_at, published_at, replaces, envelope, record, appeal"
     };
 }
 
@@ -303,12 +306,13 @@ type OwnRow = (
     Option<Vec<u8>>,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
+    Option<String>,
 );
 
 /// The writer's view of a row read with `own_columns!`. A deleted row
 /// has no view.
 fn own(row: OwnRow) -> Result<Option<Own>, Failure> {
-    let (comment_id, post_id, state, reason, received_at, published_at, replaces, envelope, record) =
+    let (comment_id, post_id, state, reason, received_at, published_at, replaces, envelope, record, appeal) =
         row;
     let state = State::from_db(&state)?;
     let Some(envelope) = envelope else {
@@ -332,6 +336,7 @@ fn own(row: OwnRow) -> Result<Option<Own>, Failure> {
         replaces: replaces.map(|id| text::id_from_db(&id)).transpose()?,
         envelope,
         record: record.filter(|_| state == State::Published),
+        appeal,
     }))
 }
 
@@ -1715,6 +1720,143 @@ pub(crate) async fn lift(
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// The comment `id` if it is `held` or `rephrase` and belongs to
+/// `account`, locked for the rest of the caller's transaction. `None` for
+/// every other case. See [`ws_core::PublishedComments::appealable_comment`].
+pub(crate) async fn appealable(
+    conn: &mut PgConnection,
+    id: &ContentId,
+    account: &AccountId,
+) -> Result<Option<AppealableComment>, Failure> {
+    let row: Option<(String, Vec<u8>)> = sqlx::query_as(
+        "SELECT state, post_id FROM comments.comments
+         WHERE comment_id = $1 AND account = $2 AND state IN ('held', 'rephrase')
+         FOR UPDATE",
+    )
+    .bind(&id.to_bytes()[..])
+    .bind(&account.as_bytes()[..])
+    .fetch_optional(conn)
+    .await?;
+    let Some((state, post_id)) = row else {
+        return Ok(None);
+    };
+    Ok(Some(AppealableComment {
+        post_id: text::id_from_db(&post_id)?,
+        held: State::from_db(&state)? == State::Held,
+    }))
+}
+
+/// Publishes the comment `id` on a moderator's upheld appeal, exactly as
+/// a pass of the review would. The caller checked post and standings.
+/// See [`ws_core::PublishedComments::publish_on_appeal`].
+pub(crate) async fn publish_appealed(
+    conn: &mut PgConnection,
+    id: &ContentId,
+    published_at: i64,
+) -> Result<bool, Failure> {
+    let row: Option<(Vec<u8>, String)> = sqlx::query_as(
+        "SELECT post_id, state FROM comments.comments
+         WHERE comment_id = $1 FOR UPDATE",
+    )
+    .bind(&id.to_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((post_id_bytes, state)) = row else {
+        return Ok(false);
+    };
+    let state = State::from_db(&state)?;
+    if state != State::Held && state != State::Rephrase {
+        return Ok(false);
+    }
+    let post_id = text::id_from_db(&post_id_bytes)?;
+    lock_switch_shared(&mut *conn, &post_id).await?;
+    if is_closed(&mut *conn, &post_id).await? {
+        return Ok(false);
+    }
+    let position: i64 = sqlx::query_scalar(
+        "INSERT INTO comments.commented_posts (post_id, post_account, last_position)
+         SELECT post_id, post_account, 1 FROM comments.comments WHERE comment_id = $1
+         ON CONFLICT (post_id)
+         DO UPDATE SET last_position = comments.commented_posts.last_position + 1
+         RETURNING last_position",
+    )
+    .bind(&id.to_bytes()[..])
+    .fetch_one(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE comments.comments
+         SET state = 'published', position = $2, published_at = $3, appeal = NULL
+         WHERE comment_id = $1",
+    )
+    .bind(&id.to_bytes()[..])
+    .bind(position)
+    .bind(published_at)
+    .execute(conn)
+    .await?;
+    Ok(true)
+}
+
+/// Marks the comment `id` as having an open appeal.
+pub(crate) async fn set_appeal(
+    conn: &mut PgConnection,
+    id: &ContentId,
+    appeal: &str,
+) -> Result<(), Failure> {
+    sqlx::query("UPDATE comments.comments SET appeal = $2 WHERE comment_id = $1")
+        .bind(&id.to_bytes()[..])
+        .bind(appeal)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// The comment `id` in `held` or `rephrase` state, with its envelope,
+/// record, reason and keys, for a moderator who reads the appeal case
+/// that names it. `None` when the writer deleted or replaced it.
+pub(crate) async fn comment_for_appeal(
+    conn: &mut PgConnection,
+    id: &ContentId,
+) -> Result<Option<AppealedComment>, Failure> {
+    type Row = (String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, Option<String>);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT state, envelope, record, signer_key_id, media_key_id, reason
+         FROM comments.comments
+         WHERE comment_id = $1 AND state IN ('held', 'rephrase')",
+    )
+    .bind(&id.to_bytes()[..])
+    .fetch_optional(conn)
+    .await?;
+    let Some((state, envelope, record, signer, media, reason)) = row else {
+        return Ok(None);
+    };
+    Ok(Some(AppealedComment {
+        held: State::from_db(&state)? == State::Held,
+        reason,
+        envelope,
+        record,
+        signer_key_id: text::key_id_from_db(&signer)?,
+        media_key_id: text::key_id_from_db(&media)?,
+    }))
+}
+
+/// A comment in `held` or `rephrase` state as the appeal case's comment
+/// read answers it.
+#[derive(Debug, Clone)]
+pub struct AppealedComment {
+    /// True for `held`, false for `rephrase`.
+    pub held: bool,
+    /// The reviewer's reason code, if any.
+    pub reason: Option<String>,
+    /// The comment envelope as received.
+    pub envelope: Vec<u8>,
+    /// The comment record the hub media key signed.
+    pub record: Vec<u8>,
+    /// The device key that signed the envelope.
+    pub signer_key_id: KeyId,
+    /// The hub media key that signed the record.
+    pub media_key_id: KeyId,
 }
 
 /// Removes every comment of `account`, in every state, its deleted ones

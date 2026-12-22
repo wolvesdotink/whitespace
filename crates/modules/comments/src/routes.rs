@@ -180,6 +180,12 @@ pub struct OwnComment {
     /// base64url without padding, for `published`. Null otherwise: the hub
     /// serves a record only with a published comment.
     pub record: Option<String>,
+    /// Whether the writer lodged an appeal against the reviewer's verdict:
+    /// `open` while a moderator has not decided, `rejected` after
+    /// `appeal_rejected`. Null when no appeal was lodged, and absent once
+    /// the comment is published (after `appeal_upheld`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appeal: Option<String>,
 }
 
 /// One of the caller's comments that a moderator removed, as only its
@@ -445,6 +451,7 @@ fn own_view(own: &Own) -> Result<OwnComment, Failure> {
         replaces: own.replaces.map(|id| id.to_text()),
         comment: text::base64(&own.envelope),
         record: own.record.as_deref().map(text::base64),
+        appeal: own.appeal.clone(),
     })
 }
 

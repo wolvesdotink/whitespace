@@ -29,8 +29,9 @@
 //! - [`PublishedComments`]: whether a comment id names a published
 //!   comment, who wrote it and under which post, from the comments module,
 //!   which also withholds a comment for a moderation decision through it,
-//!   lifts that again on a reversal, and gives a moderator the comment a
-//!   case names.
+//!   lifts that again on a reversal, gives a moderator the comment a case
+//!   names, checks whether a comment can be appealed, and publishes it on
+//!   a moderator's upheld appeal.
 //! - [`HubDirectory`]: the signed answers of the key directory
 //!   (`docs/protocol/directory.md`), from the directory module. Unlike the
 //!   others it runs its own transactions, see its docs.
@@ -572,14 +573,48 @@ pub struct HeldComment {
     pub published_at: UnixTime,
 }
 
+/// A comment the writer can appeal: in `held` or `rephrase` state, with
+/// the post it stands under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppealableComment {
+    /// The post the comment stands under.
+    pub post_id: ContentId,
+    /// Whether the reviewer held the comment or sent it back.
+    pub held: bool,
+}
+
+/// A comment in `held` or `rephrase` state, as a moderator reads it for
+/// an appeal case: the signed bytes, the reviewer's reason, and the keys
+/// a viewer needs directory answers for. `None` from
+/// [`PublishedComments::comment_for_appeal`] when the writer deleted or
+/// replaced it since the appeal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppealCaseComment {
+    /// True for `held`, false for `rephrase`.
+    pub held: bool,
+    /// The reviewer's reason code, if any.
+    pub reason: Option<String>,
+    /// The comment envelope, as received.
+    pub envelope: Vec<u8>,
+    /// The comment record the hub media key signed.
+    pub record: Vec<u8>,
+    /// The device key that signed the envelope.
+    pub signer_key_id: KeyId,
+    /// The hub media key that signed the record.
+    pub media_key_id: KeyId,
+}
+
 /// The comments the hub published, for modules that keep records about a
 /// comment, such as the reports of the moderation module: whether a
 /// comment id names a comment in the state `published`, who wrote it and
-/// under which post it stands.
+/// under which post it stands, and the appeal of a comment the reviewer
+/// held or sent back.
 ///
 /// The comments module implements it. Every method runs on the caller's
 /// connection, inside the caller's transaction, and only
-/// [`withhold`](Self::withhold) and [`lift`](Self::lift) lock anything. Whether
+/// [`withhold`](Self::withhold), [`lift`](Self::lift),
+/// [`appealable_comment`](Self::appealable_comment) and
+/// [`publish_on_appeal`](Self::publish_on_appeal) lock anything. Whether
 /// the post is published is a question for [`PublishedPosts`], and whether
 /// the writer's or the post's account was deleted one for
 /// [`AccountStanding`]: the comments module removes their comments in its
@@ -644,6 +679,64 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
         comment_id: &'a ContentId,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()>;
+
+    /// Whether `comment_id` is a comment of `account` in a state the writer
+    /// can appeal: `held` or `rephrase`. Locks the comment's row until the
+    /// caller's transaction ends, so a deletion or a replacement waits for
+    /// it. `None` for every other case: another account's comment, one the
+    /// hub never received, one that waits, is published, unreviewable,
+    /// hidden, withheld or deleted, so the route tells nothing about
+    /// comments that are not the caller's own held ones.
+    fn appealable_comment<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<AppealableComment>>;
+
+    /// Publishes `comment_id` on a moderator's `appeal_upheld` decision,
+    /// exactly as a pass of the review would: takes the next position of
+    /// its post and sets the comment to `published` with the given time.
+    /// The caller checked that the post, the writer and the post's account
+    /// exist and that comments are not closed for the post. Returns whether
+    /// the comment was published; false when the comment left its state
+    /// another way (the writer deleted or replaced it).
+    ///
+    /// Locks the comment's row, the switch lock shared and the post's
+    /// position row, as a pass does.
+    fn publish_on_appeal<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+        published_at: i64,
+    ) -> LookupFuture<'a, bool>;
+
+    /// Marks `comment_id` as having an open appeal, so the writer's view
+    /// says so. The caller holds the comment's row locked from
+    /// [`appealable_comment`](Self::appealable_comment).
+    fn set_appeal_open<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, ()>;
+
+    /// Marks `comment_id` as having a rejected appeal, so the writer's
+    /// view says so.
+    fn set_appeal_rejected<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, ()>;
+
+    /// The comment `comment_id` in `held` or `rephrase` state, with its
+    /// envelope, record, reason and keys, for a moderator who reads the
+    /// appeal case that names it. `None` when the writer deleted or
+    /// replaced it since the appeal. Locks nothing.
+    fn comment_for_appeal<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<AppealCaseComment>>;
 }
 
 /// A revocation or sign-out the hub recorded for a device key, exactly as
