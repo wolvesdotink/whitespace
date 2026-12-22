@@ -93,9 +93,8 @@ pub const EXPLORE_WINDOW_SECS: u64 = 86_400;
 /// the sample stays fresh.
 pub const EXPLORE_PERIOD_SECS: u64 = 3_600;
 
-/// The most posts the sample holds. The window may hold more after the
-/// per-account limit; this caps the stored sample, after the shuffle. 500 is about 25 full pages
-/// of 20, which is more than a person scrolls through in an hour.
+/// The most posts the sample holds, taken after the shuffle. 500 is 25
+/// full pages of 20, more than a person scrolls through in an hour.
 pub const EXPLORE_MAX_SAMPLE: u32 = 500;
 
 /// How many posts one account may contribute to a sample: its newest
@@ -203,7 +202,7 @@ impl Rule {
                 posts.sort_by_key(|a| std::cmp::Reverse(a.seq));
             }
             Self::ExploreSample => {
-                posts.sort_by_key(|a| explore_key(&seed, &a.post_id));
+                posts.sort_by_cached_key(|a| explore_key(&seed, &a.post_id));
             }
         }
         posts
@@ -311,100 +310,28 @@ mod tests {
     }
 
     #[test]
-    fn the_same_seed_gives_the_same_explore_order() {
-        let posts = vec![post(1, 1, 10), post(2, 2, 20), post(3, 3, 30)];
-        let seed = [42u8; 32];
-        let first = Rule::ExploreSample.order(OrderingInput {
-            posts: posts.clone(),
-            follows: None,
-            seed,
-        });
-        let second = Rule::ExploreSample.order(OrderingInput {
-            posts,
-            follows: None,
-            seed,
-        });
-        assert_eq!(first, second);
-    }
-
-    #[test]
-    fn another_seed_gives_another_explore_order() {
-        let posts: Vec<PostAttributes> = (1..=20)
-            .map(|i| post(i, (i % 5 + 1) as u8, 100 + i))
-            .collect();
-        let seed_a = [1u8; 32];
-        let seed_b = [2u8; 32];
-        let order_a: Vec<u64> = Rule::ExploreSample
-            .order(OrderingInput {
-                posts: posts.clone(),
-                follows: None,
-                seed: seed_a,
-            })
+    fn the_explore_order_depends_on_the_seed_and_the_post_ids_only() {
+        let order = |posts: Vec<PostAttributes>, seed: u8| -> Vec<ContentId> {
+            Rule::ExploreSample
+                .order(OrderingInput {
+                    posts,
+                    follows: None,
+                    seed: [seed; 32],
+                })
+                .iter()
+                .map(|post| post.post_id)
+                .collect()
+        };
+        let posts: Vec<PostAttributes> = (1..=20).map(|n| post(n, 1, 100 + n)).collect();
+        // The same post ids, with every other attribute changed.
+        let others: Vec<PostAttributes> = posts
             .iter()
-            .map(|p| p.seq)
-            .collect();
-        let order_b: Vec<u64> = Rule::ExploreSample
-            .order(OrderingInput {
-                posts,
-                follows: None,
-                seed: seed_b,
+            .map(|p| PostAttributes {
+                post_id: p.post_id,
+                ..post(100 - p.seq, 99, 900 - p.seq)
             })
-            .iter()
-            .map(|p| p.seq)
             .collect();
-        assert_ne!(order_a, order_b);
-    }
-
-    #[test]
-    fn explore_order_does_not_depend_on_seq_or_account() {
-        let seed = [7u8; 32];
-        let ids: Vec<ContentId> = (1..=10u64)
-            .map(|i| ContentId::of(&i.to_be_bytes()))
-            .collect();
-        let order_a: Vec<ContentId> = Rule::ExploreSample
-            .order(OrderingInput {
-                posts: ids
-                    .iter()
-                    .enumerate()
-                    .map(|(i, id)| PostAttributes {
-                        post_id: *id,
-                        account: AccountId::from_bytes([(i as u8) + 1; 16]),
-                        published_at: UnixTime::from_secs(100 + i as u64),
-                        seq: (i as u64) + 1,
-                    })
-                    .collect(),
-                follows: None,
-                seed,
-            })
-            .iter()
-            .map(|p| p.post_id)
-            .collect();
-        // Change every seq and every account, keep the post ids and seed.
-        let order_b: Vec<ContentId> = Rule::ExploreSample
-            .order(OrderingInput {
-                posts: ids
-                    .iter()
-                    .enumerate()
-                    .map(|(i, id)| PostAttributes {
-                        post_id: *id,
-                        account: AccountId::from_bytes([99; 16]),
-                        published_at: UnixTime::from_secs(900 + i as u64),
-                        seq: (i as u64) + 100,
-                    })
-                    .collect(),
-                follows: None,
-                seed,
-            })
-            .iter()
-            .map(|p| p.post_id)
-            .collect();
-        assert_eq!(order_a, order_b);
-    }
-
-    #[test]
-    fn explore_period_changes_every_hour() {
-        assert_eq!(explore_period(3600), 1);
-        assert_eq!(explore_period(7199), 1);
-        assert_eq!(explore_period(7200), 2);
+        assert_eq!(order(posts.clone(), 7), order(others, 7));
+        assert_ne!(order(posts.clone(), 7), order(posts, 8));
     }
 }

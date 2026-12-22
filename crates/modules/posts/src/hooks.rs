@@ -62,6 +62,8 @@ mod points {
         /// A deletion holds the lock of its post id and has read nothing
         /// yet.
         DeleteLocked,
+        /// The explore draw chose its posts and has stored none of them.
+        ExploreChosen,
     }
 
     /// Receives the points the code reaches.

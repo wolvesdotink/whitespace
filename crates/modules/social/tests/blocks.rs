@@ -7,8 +7,6 @@ use axum::http::StatusCode;
 use common::*;
 use sqlx::PgPool;
 
-// --- Cases in a list ---
-
 #[sqlx::test(migrations = false)]
 async fn a_block_ends_both_follows_and_moves_the_counts(pool: PgPool) {
     let site = Site::start(pool).await;
@@ -125,34 +123,23 @@ async fn lifting_a_block_restores_no_follow(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn blocking_twice_converges(pool: PgPool) {
+async fn blocking_and_lifting_twice_converge(pool: PgPool) {
     let site = Site::start(pool).await;
     let (quill, moss) = (account(1), account(2));
-    site.block(quill, moss)
-        .await
-        .assert_status(StatusCode::CREATED);
-    let events_before = site.events("social.blocked").await;
-    let reply = site.block(quill, moss).await;
-    assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(site.walk_blocks(quill, 50).await, [id(moss)]);
-    assert_eq!(site.events("social.blocked").await, events_before);
-}
-
-#[sqlx::test(migrations = false)]
-async fn lifting_twice_converges(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let (quill, moss) = (account(1), account(2));
-    site.block(quill, moss)
-        .await
-        .assert_status(StatusCode::CREATED);
-    site.unblock(quill, moss)
-        .await
-        .assert_status(StatusCode::NO_CONTENT);
-    let events_before = site.events("social.unblocked").await;
-    let reply = site.unblock(quill, moss).await;
-    assert_eq!(reply.status, StatusCode::NO_CONTENT);
-    assert!(site.walk_blocks(quill, 50).await.is_empty());
-    assert_eq!(site.events("social.unblocked").await, events_before);
+    for status in [StatusCode::CREATED, StatusCode::OK] {
+        site.block(quill, moss).await.assert_status(status);
+        assert_eq!(site.walk_blocks(quill, 50).await, [id(moss)]);
+        assert_eq!(site.events("social.blocked").await, 1);
+        site.assert_counts_match_rows().await;
+    }
+    for _ in 0..2 {
+        site.unblock(quill, moss)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        assert!(site.walk_blocks(quill, 50).await.is_empty());
+        assert_eq!(site.events("social.unblocked").await, 1);
+        site.assert_counts_match_rows().await;
+    }
 }
 
 #[sqlx::test(migrations = false)]
@@ -193,39 +180,28 @@ async fn a_deleted_account_cannot_be_blocked(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn deletion_of_the_blocker_erases_its_blocks(pool: PgPool) {
+async fn a_deletion_erases_the_blocks_of_and_naming_the_account(pool: PgPool) {
     let site = Site::start(pool).await;
-    let (quill, moss) = (account(1), account(2));
+    let (quill, moss, fern) = (account(1), account(2), account(3));
     TestStanding::add(&site.pool, quill).await;
-    site.block(quill, moss)
-        .await
-        .assert_status(StatusCode::CREATED);
+    for (blocker, blocked) in [(quill, moss), (moss, quill), (moss, fern)] {
+        site.block(blocker, blocked)
+            .await
+            .assert_status(StatusCode::CREATED);
+    }
 
     TestStanding::delete(&site.pool, quill).await;
-    // The deleted blocker's own read is refused before the handler ran.
+    // Before the handler ran, the deleted account reads nothing and no
+    // read shows it.
     assert_eq!(site.is_blocked(quill, moss).await.status, StatusCode::GONE);
+    assert_eq!(site.is_blocked(moss, quill).await.body["blocked"], false);
+    assert_eq!(site.walk_blocks(moss, 1).await, [id(fern)]);
     site.run_outbox().await;
 
     assert_eq!(site.block_rows_naming(quill).await, 0);
     assert_eq!(site.rows_naming(quill).await, (0, 0));
-}
-
-#[sqlx::test(migrations = false)]
-async fn deletion_of_the_blocked_erases_the_block(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let (quill, moss) = (account(1), account(2));
-    TestStanding::add(&site.pool, moss).await;
-    site.block(quill, moss)
-        .await
-        .assert_status(StatusCode::CREATED);
-
-    TestStanding::delete(&site.pool, moss).await;
-    // A deleted account reads as not blocked before the handler ran.
-    assert_eq!(site.is_blocked(quill, moss).await.body["blocked"], false);
-    site.run_outbox().await;
-
-    assert_eq!(site.block_rows_naming(moss).await, 0);
-    assert!(site.walk_blocks(quill, 50).await.is_empty());
+    assert_eq!(site.walk_blocks(moss, 1).await, [id(fern)]);
+    site.assert_counts_match_rows().await;
 }
 
 #[sqlx::test(migrations = false)]

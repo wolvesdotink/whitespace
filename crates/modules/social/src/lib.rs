@@ -39,9 +39,10 @@
 //! to and to nobody else, and so are the two lists: an account that could
 //! page through another's list could count it. So every route answers
 //! about the caller's own graph only. About another account X the caller
-//! learns exactly two facts: whether the caller follows X, and, through
-//! its own followers list, whether X follows the caller. Every answer is
-//! the same whether or not an account has the id X, apart from timing.
+//! learns exactly three facts: whether the caller follows X, whether the
+//! caller blocks X, and, through its own followers list, whether X follows
+//! the caller. Every answer is the same whether or not an account has the
+//! id X, apart from timing.
 //!
 //! A like is a statement the liker makes to the post's author. The liker
 //! sees its own like, and the author sees the total and who liked. For any
@@ -64,7 +65,7 @@
 //! well-formed cursor of the right list is accepted, also one the caller
 //! made up, and it can only move the caller through its own list. A cursor
 //! is refused with `invalid_cursor` only if it is malformed or belongs to
-//! the other list. Clients must still treat a cursor as opaque, because
+//! another list. Clients must still treat a cursor as opaque, because
 //! its format may change.
 //!
 //! # Answers
