@@ -4,22 +4,27 @@
 import { createApiClient } from "@whitespace/api-client";
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { Linking, Share } from "react-native";
 import { organisationsApi, type Role } from "../organisations/api";
 import { NewOrganisationScreen } from "../organisations/NewOrganisationScreen";
 import { OrganisationScreen } from "../organisations/OrganisationScreen";
 import { OrganisationsScreen } from "../organisations/OrganisationsScreen";
+import { PublicPageScreen } from "../organisations/PublicPageScreen";
 import { inSentence } from "../testing/fixtures";
 import { memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
+import type { StoredOrganisation } from "../testing/memoryPages";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
 const ID = "1".repeat(32);
 const MIRA = "b".repeat(32);
 const NOA = "c".repeat(32);
+const SITE = "https://north.example";
+const NOTICE = { entity: "Mira North", address: "1 Quay Street\nBremen", contact: "+49 421 555" };
 const LOST = { ok: false, problem: { kind: "unreachable" } } as const;
 
 /** A hub with one organisation, in which the own account has `role` and Mira is a member. */
-function hubWith(role: Role, mira: Role = "member") {
+function hubWith(role: Role, mira: Role = "member", more: Partial<StoredOrganisation> = {}) {
   return memoryApi({
     profiles: new Map([
       [OWN, profileOf(OWN, "quill", "Quill")],
@@ -37,11 +42,21 @@ function hubWith(role: Role, mira: Role = "member") {
             { account: OWN, role },
           ],
           invitations: [],
+          ...more,
         },
       ],
     ]),
   });
 }
+
+/** A client whose hub answers every request with `body`. */
+const answering = (body: object) =>
+  createApiClient({
+    baseUrl: "https://hub.test",
+    fetch: async () =>
+      new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }),
+    signer: () => "AAAA",
+  });
 
 /** The organisation as the hub holds it. */
 function stored(memory: ReturnType<typeof memoryApi>) {
@@ -74,6 +89,18 @@ async function makeEditor() {
   await press(menuOf("Mira"));
   await press(en["organisations.role.editor"]);
   await confirm(en["organisation.changeRole"]);
+}
+async function setNotice() {
+  await press(en["organisation.setNotice"]);
+  await fireEvent.changeText(screen.getByTestId("notice-entity"), NOTICE.entity);
+  await fireEvent.changeText(screen.getByTestId("notice-address"), NOTICE.address);
+  await fireEvent.changeText(screen.getByTestId("notice-contact"), NOTICE.contact);
+  await press(en["organisation.saveNotice"]);
+}
+async function nameWebsite(website: string, open: string = en["organisation.nameWebsite"]) {
+  await press(open);
+  await fireEvent.changeText(screen.getByTestId("website-address"), website);
+  await press(en["organisation.nameWebsite"]);
 }
 async function inviteNoa() {
   await press(en["organisation.invite"]);
@@ -135,8 +162,15 @@ describe("after a lost answer, the page shows what the hub holds and sends nothi
       () => screen.getByText(en["organisations.error.gone"]),
       `POST /organisations/${ID}/leave`,
     ],
+    [
+      "check of the website",
+      "checkWebsite",
+      () => press(en["organisation.check"]),
+      () => screen.getByText(en["organisation.isPublic"]),
+      `POST /organisations/${ID}/website/check`,
+    ],
   ] as const)("%s", async (_name, method, act, truth, request) => {
-    const memory = hubWith("owner", "owner");
+    const memory = hubWith("owner", "owner", { legalNotice: NOTICE, website: SITE });
     memory.queue(method, LOST);
     await openOrganisation(memory);
     await act();
@@ -215,15 +249,134 @@ describe("a refusal", () => {
 });
 
 it("reads the public page of a verified organisation as gone for a person who is no member", async () => {
-  const page = { id: ID, name: "Studio North", description: "", verified: true };
-  const hub = createApiClient({
-    baseUrl: "https://hub.test",
-    fetch: async () =>
-      new Response(JSON.stringify(page), { headers: { "Content-Type": "application/json" } }),
-    signer: () => "AAAA",
-  });
+  const page = { id: ID, name: "Studio North", description: "", verified: true, verified_at: 1 };
   const gone = { kind: "organisation", code: "not_found" };
-  expect(await organisationsApi(hub).read(ID)).toEqual({ ok: false, problem: gone });
+  expect(await organisationsApi(answering(page)).read(ID)).toEqual({ ok: false, problem: gone });
+});
+
+describe("making the page public", () => {
+  const missing = () => within(screen.getByTestId("organisation-missing"));
+
+  it("leads an owner from the notice over the code to the check, and says what is missing", async () => {
+    const memory = hubWith("owner");
+    const shared = jest.spyOn(Share, "share").mockResolvedValue({ action: Share.sharedAction });
+    await openOrganisation(memory);
+    missing().getByText(en["organisation.missingNotice"]);
+    missing().getByText(en["organisation.missingWebsite"]);
+    await press(en["organisation.setNotice"]);
+    expect(screen.getByTestId("notice-warning")).toHaveTextContent(
+      en["organisation.noticeWillShow"],
+    );
+    await press(en["common.cancel"]);
+    await setNotice();
+    expect(await screen.findByText(NOTICE.address)).toBeOnTheScreen();
+    expect(missing().queryByText(en["organisation.missingNotice"])).toBeNull();
+
+    await nameWebsite(SITE);
+    const proof = within(await screen.findByTestId("website-code"));
+    proof.getByText(`${SITE}/.well-known/file.txt`);
+    await press(en["organisation.shareCode"]);
+    expect(shared).toHaveBeenCalledWith({ message: "c0de".repeat(8) });
+    expect(missing().queryByText(en["organisation.missingWebsite"])).toBeNull();
+
+    memory.queue("checkWebsite", refused({ kind: "organisation", code: "website_file_missing" }));
+    await press(en["organisation.check"]);
+    expect(await screen.findByText(en["organisations.error.fileMissing"])).toBeOnTheScreen();
+    missing().getByText(en["organisation.missingCheck"]);
+    // Trying again needs no new code.
+    screen.getByTestId("website-code");
+    await press(en["organisation.check"]);
+    expect(await screen.findByText(en["organisation.isPublic"])).toBeOnTheScreen();
+    expect(screen.queryByTestId("change-failed")).toBeNull();
+    expect(screen.queryByTestId("organisation-missing")).toBeNull();
+  });
+
+  it("warns an owner of a public page before a notice shows and before another website takes it down", async () => {
+    const memory = hubWith("owner", "member", {
+      legalNotice: NOTICE,
+      website: SITE,
+      verifiedAt: 1,
+    });
+    await openOrganisation(memory);
+    await press(en["organisation.changeNotice"]);
+    expect(screen.getByTestId("notice-warning")).toHaveTextContent(en["organisation.noticeShows"]);
+    await press(en["common.cancel"]);
+    await press(en["organisation.changeWebsite"]);
+    expect(screen.getByText(en["organisation.websiteTakesDown"])).toBeOnTheScreen();
+    await press(en["common.cancel"]);
+    await nameWebsite("https://new.example", en["organisation.changeWebsite"]);
+    expect(await screen.findByTestId("organisation-missing")).toBeOnTheScreen();
+    expect(screen.queryByText(en["organisation.isPublic"])).toBeNull();
+  });
+
+  it("takes down no page that another owner made public since it was read", async () => {
+    const memory = hubWith("owner", "owner", { legalNotice: NOTICE, website: SITE });
+    await openOrganisation(memory);
+    Object.assign(stored(memory), { website: "https://new.example", verifiedAt: 1 });
+    // To show the code, the app names the website the page had.
+    await press(en["organisation.showCode"]);
+    expect(await screen.findByText(en["organisations.error.websiteChanged"])).toBeOnTheScreen();
+    expect(await screen.findByText(en["organisation.isPublic"])).toBeOnTheScreen();
+    expect(memory.count(`PUT /organisations/${ID}/website`)).toBe(0);
+  });
+
+  it("offers an admin only the way to a page that is public", async () => {
+    const memory = hubWith("admin", "owner", { legalNotice: NOTICE, website: SITE, verifiedAt: 1 });
+    await openOrganisation(memory);
+    expect(screen.getByRole("link", { name: en["organisation.seePublicPage"] })).toBeOnTheScreen();
+    expect(screen.queryByTestId("legal-notice")).toBeNull();
+    expect(screen.queryByTestId("organisation-website")).toBeNull();
+  });
+});
+
+describe("the public page", () => {
+  const open = (memory: ReturnType<typeof memoryApi>) =>
+    renderScreens(memory.api, {
+      index: () => <PublicPageScreen api={memory.api} id={ID} />,
+    });
+
+  it("shows a member what others see, and opens the website only when it is pressed", async () => {
+    const opened = jest.spyOn(Linking, "openURL").mockResolvedValue(true);
+    await open(hubWith("owner", "member", { legalNotice: NOTICE, website: SITE, verifiedAt: 1 }));
+    for (const line of Object.values(NOTICE)) await screen.findByText(line);
+    screen.getByText(en["organisationPage.verified"]);
+    expect(screen.queryByText("Mira")).toBeNull();
+    expect(screen.queryByText(/role/i)).toBeNull();
+    expect(opened).not.toHaveBeenCalled();
+    await fireEvent.press(
+      screen.getByRole("link", { name: `Open ${inSentence(SITE)} in the browser` }),
+    );
+    expect(opened).toHaveBeenCalledWith(SITE);
+  });
+
+  const verified = {
+    id: ID,
+    name: "Studio North",
+    description: "",
+    verified: true,
+    verified_at: 1,
+    website: SITE,
+    legal_notice: NOTICE,
+  };
+  const gone = { kind: "organisation", code: "not_found" };
+  it.each([
+    ["not verified, also for a member", { ...verified, verified_at: null, role: "owner" }, gone],
+    [
+      "a website in letters that can pass for others",
+      { ...verified, website: "https://nоrth.example" },
+      { kind: "unexpected" },
+    ],
+    [
+      "a website that is no address of a host",
+      { ...verified, website: "javascript://north.example" },
+      { kind: "unexpected" },
+    ],
+  ])("shows nothing of one with: %s", async (_name, sent, problem) => {
+    expect(await organisationsApi(answering(sent)).readPublicPage(ID)).toEqual({
+      ok: false,
+      problem,
+    });
+  });
 });
 
 describe("what a role is offered", () => {
