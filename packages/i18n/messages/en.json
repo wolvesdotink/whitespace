@@ -297,8 +297,6 @@
   "explore.rule": "A random sample of recent posts, the same for everyone. Drawn again every hour, with at most three posts per account. Nothing about you or about likes decides what appears.",
   "explore.label": "Recent posts from across the platform",
   "explore.empty": "No recent posts to show right now.",
-  "explore.loading": "Loading posts…",
-  "explore.loadingMore": "Loading more posts…",
   "explore.loadMore": "Show more posts",
   "explore.refresh": "Refresh recent posts",
   "image.failed.unreachable": "This image could not be loaded.",

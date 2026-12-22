@@ -14,13 +14,20 @@ import { pageHref } from "../people/routes";
 import { SearchPeople } from "../people/SearchPeople";
 import { ReportLink } from "../report/ReportLink";
 import type { AccountApi, Outcome } from "../session/controller";
-import { type FeedEntry, storesFor, useSnapshot, withPostBylines } from "../state/accountStores";
+import {
+  authorOf,
+  type Byline,
+  type FeedEntry,
+  storesFor,
+  useSnapshot,
+  withPostBylines,
+} from "../state/accountStores";
 import type { Page } from "../state/pagedList";
 import { PagedList } from "../state/pagedList";
 
 const EXPLORE_LABELS = {
-  loading: "explore.loading" as const,
-  loadingMore: "explore.loadingMore" as const,
+  loading: "timeline.loading" as const,
+  loadingMore: "timeline.loadingMore" as const,
   loadMore: "explore.loadMore" as const,
 };
 
@@ -39,10 +46,10 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
   const start = useRef<FocusTarget>(null);
   const [searching, setSearching] = useState(false);
 
-  const [list] = useMemo(
-    () => [new PagedList<FeedEntry>((cursor) => readExplorePage(api, cursor))],
-    [api],
-  );
+  const [list] = useState(() => {
+    const l: PagedList<FeedEntry> = new PagedList((cursor) => readExplorePage(api, l, cursor));
+    return l;
+  });
   const snapshot = useSnapshot(list);
 
   useEffect(() => {
@@ -50,17 +57,23 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
   }, [list]);
 
   const likeable = useMemo(
-    () => snapshot.items.filter((entry) => entry.post.kind === "text").map((entry) => entry.id),
-    [snapshot.items],
+    () =>
+      snapshot.items
+        .filter((entry) => entry.post.kind === "text" && entry.post.author !== api.account)
+        .map((entry) => entry.id),
+    [snapshot.items, api.account],
   );
   useShownPosts(likes, likeable);
   const inView = useLatest(focused);
+  const searchingRef = useRef(searching);
+  searchingRef.current = searching;
   useEffect(
     () =>
-      likes.onGone(() => {
-        if (inView.current) focus(start.current);
+      likes.onGone((postId) => {
+        list.filter((entry) => entry.id !== postId);
+        if (inView.current && !searchingRef.current) focus(start.current);
       }),
-    [likes, inView],
+    [likes, list, inView],
   );
 
   const items = useMemo(
@@ -74,7 +87,7 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
           byline,
           menu: (
             <>
-              <LikeControl store={likes} postId={entry.id} />
+              {!own && <LikeControl store={likes} postId={entry.id} />}
               <CommentsLink
                 postId={entry.id}
                 {...(entry.post.kind !== "unverified" && {
@@ -122,22 +135,30 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
       })}
       status={searching ? { kind: "ready" } : listStatus(snapshot, list, intl, EXPLORE_LABELS)}
       more={searching ? { kind: "end" } : listMore(snapshot, list, intl, EXPLORE_LABELS)}
-      {...(!searching && {
-        refresh: {
-          refreshing: snapshot.refreshing,
-          onRefresh: () => void list.refresh(),
+      refresh={{
+        refreshing: !searching && snapshot.refreshing,
+        onRefresh: () => {
+          if (!searching) void list.refresh();
         },
-      })}
+      }}
     />
   );
 }
 
 async function readExplorePage(
   api: AccountApi,
+  list: PagedList<FeedEntry>,
   cursor: string | null,
 ): Promise<Outcome<Page<FeedEntry>>> {
   const answer = await api.readExplore(cursor);
   if (!answer.ok) return answer;
-  const items = await withPostBylines(api, answer.value.posts);
+  const known = new Map<string, Byline>();
+  if (cursor !== null) {
+    for (const entry of list.getSnapshot().items) {
+      const author = authorOf(entry.post);
+      if (author !== null && entry.byline.kind !== "unknown") known.set(author, entry.byline);
+    }
+  }
+  const items = await withPostBylines(api, answer.value.posts, known);
   return { ok: true, value: { items, nextCursor: answer.value.nextCursor } };
 }

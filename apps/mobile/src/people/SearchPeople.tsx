@@ -235,6 +235,11 @@ export function SearchPeople({
           onChangeText={(text) => {
             setValue(text);
             setFieldError(undefined);
+            if (text.trim() === "") {
+              cancel();
+              setList({ kind: "idle" });
+              setActiveQuery("");
+            }
           }}
           autoCapitalize="none"
           autoCorrect={false}

@@ -1867,8 +1867,7 @@ export class SessionController {
         );
       },
       readExplore: async (cursor) => {
-        const unsigned = createApiClient({ baseUrl: env.hub.baseUrl, fetch: env.fetch });
-        const answer = await unsigned.get("/posts/explore", {
+        const answer = await hub.get("/posts/explore", {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };

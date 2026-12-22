@@ -346,9 +346,11 @@ export function Timeline({
     <View style={{ gap: theme.space.lg, paddingBottom: theme.space.sm }}>
       {header}
       <View ref={startRef} tabIndex={-1} testID="timeline-start">
-        <Text variant="caption" tone="muted">
-          {rule}
-        </Text>
+        {rule !== "" && (
+          <Text variant="caption" tone="muted">
+            {rule}
+          </Text>
+        )}
       </View>
       {/* A refresh that failed keeps the posts on screen and says why above them. */}
       {status.kind === "error" && items.length > 0 && (

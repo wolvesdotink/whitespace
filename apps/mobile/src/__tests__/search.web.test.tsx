@@ -9,8 +9,9 @@ import { getMockContext } from "expo-router/build/testing-library/mock-config";
 import { act, type ReactNode } from "react";
 import { IntlProvider } from "react-intl";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { ExploreScreen } from "../explore/ExploreScreen";
 import { SearchPeople } from "../people/SearchPeople";
-import { deferred, memoryApi, profileOf } from "../testing/memoryApi";
+import { deferred, memoryApi, profileOf, textPost } from "../testing/memoryApi";
 import { PHONE } from "../testing/screens";
 
 // The package has no @types/react-dom, so this names the two calls it uses.
@@ -108,12 +109,13 @@ it("moves focus to the first new row after Show more, and to the last row when a
   expect(focused()).toEqual([rows()[2]]);
 });
 
-it("keeps focus on the Search button while the search runs", async () => {
+const B = "b".repeat(32);
+
+it("the search field and button are the same DOM elements before, during, with results, and after clearing", async () => {
   const memory = memoryApi(
     {
-      profiles: new Map([
-        ["b".repeat(32), profileOf("b".repeat(32), "ada.example", "Ada Example")],
-      ]),
+      profiles: new Map([[B, profileOf(B, "ada.example", "Ada Example")]]),
+      posts: new Map([[B, [textPost("01" + "b".repeat(64), B, "Post by Ada", 1_800_000_100)]]]),
     },
     { pageSize: 2 },
   );
@@ -131,37 +133,68 @@ it("keeps focus on the Search button while the search runs", async () => {
       <SafeAreaProvider initialMetrics={PHONE}>
         <IntlProvider locale="en" messages={en}>
           <ThemeProvider>
-            <SearchPeople api={memory.api} />
+            <ExploreScreen api={memory.api} />
           </ThemeProvider>
         </IntlProvider>
       </SafeAreaProvider>
     ),
   };
   await act(async () => root?.render(<ExpoRoot context={getMockContext(routes)} location="/" />));
+  for (let settle = 0; settle < 20; settle += 1) await act(async () => {});
   const field = document.querySelector<HTMLInputElement>("input");
-  if (field === null) throw new Error("no field");
+  const button = [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+    (element) => element.textContent === en["search.go"],
+  );
+  if (field === null || button === undefined) throw new Error("no field or button");
+  // Before the search: the sample is visible.
+  expect(document.querySelector('[data-testid="explore-sample"]')).not.toBeNull();
+  expect(field).toBe(document.querySelector("input"));
+  // Type and press Search.
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "ada");
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  // Press the Search button via keyboard focus + click.
-  await press(en["search.go"]);
-  // While the search runs, focus stays on the Search button.
-  const searchButton = [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
-    (element) => element.textContent === en["search.go"],
-  );
-  expect(document.activeElement).toBe(searchButton);
+  await act(async () => {
+    button.focus();
+    button.click();
+  });
+  for (let settle = 0; settle < 5; settle += 1) await act(async () => {});
+  // While the search runs: same elements, focus on the button.
+  expect(document.querySelector("input")).toBe(field);
+  expect(
+    [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+      (element) => element.textContent === en["search.go"],
+    ),
+  ).toBe(button);
+  expect(document.activeElement).toBe(button);
   // Resolve the search.
   await act(async () =>
     slow.resolve({
       ok: true,
-      value: {
-        profiles: [profileOf("b".repeat(32), "ada.example", "Ada Example")],
-        nextCursor: null,
-      },
+      value: { profiles: [profileOf(B, "ada.example", "Ada Example")], nextCursor: null },
     }),
   );
   for (let settle = 0; settle < 10; settle += 1) await act(async () => {});
-  // After results arrive, focus is still on the Search button.
-  expect(document.activeElement).toBe(searchButton);
+  // With results: same elements, focus still on the button.
+  expect(document.querySelector("input")).toBe(field);
+  expect(
+    [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+      (element) => element.textContent === en["search.go"],
+    ),
+  ).toBe(button);
+  expect(document.activeElement).toBe(button);
+  // Clear the field: the sample returns without a new request.
+  const before = memory.requests.filter((r) => r.startsWith("GET /posts/explore")).length;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  for (let settle = 0; settle < 10; settle += 1) await act(async () => {});
+  expect(document.querySelector("input")).toBe(field);
+  expect(
+    [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+      (element) => element.textContent === en["search.go"],
+    ),
+  ).toBe(button);
+  expect(memory.requests.filter((r) => r.startsWith("GET /posts/explore")).length).toBe(before);
 });

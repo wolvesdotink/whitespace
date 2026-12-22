@@ -41,6 +41,8 @@ test("following an account found on the Explore tab brings its posts into the fe
   await expect(
     page.getByRole("heading", { name: text("explore.heading"), exact: true }),
   ).toBeVisible();
+  await expect(page.getByText(text("explore.empty"))).toBeVisible();
+  await walkScreen(page, "explore");
   // Typing sends nothing; searching then opening the result sends the reads it shows.
   const sent = recordHubRequests(page);
   await page.getByTestId("search-field").fill(`@${author.profile.handle}`);

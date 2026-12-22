@@ -80,33 +80,49 @@ describe("explore sample", () => {
     expect(screen.queryByText("Post by Bob")).toBeNull();
   });
 
-  it("sends GET /posts/explore when the tab is shown and the request is unsigned", async () => {
+  it("deduplicates when a later page repeats a post id", async () => {
+    const D = "d".repeat(32);
+    const w: Partial<World> = {
+      profiles: new Map([
+        [B, profileOf(B, "ada.example", "Ada Example")],
+        [C, profileOf(C, "bob.test", "Bob Test")],
+        [D, profileOf(D, "cora.test", "Cora Test")],
+      ]),
+      posts: new Map([
+        [B, [textPost("01" + "b".repeat(64), B, "Post by Ada", 1_800_000_100)]],
+        [C, [textPost("01" + "c".repeat(64), C, "Post by Bob", 1_800_000_200)]],
+        [D, [textPost("01" + "d".repeat(64), D, "Post by Cora", 1_800_000_300)]],
+      ]),
+    };
+    const memory = await renderExplore(w, 2);
+    await screen.findByText("Post by Cora");
+    expect(screen.getByText("Post by Bob")).toBeOnTheScreen();
+    // The second page repeats Bob's post and adds Ada's.
+    memory.queue("readExplore", {
+      ok: true,
+      value: {
+        posts: [
+          textPost("01" + "c".repeat(64), C, "Post by Bob", 1_800_000_200),
+          textPost("01" + "b".repeat(64), B, "Post by Ada", 1_800_000_100),
+        ],
+        nextCursor: null,
+      },
+    });
+    await fireEvent.press(screen.getByRole("button", { name: en["explore.loadMore"] }));
+    await screen.findByText("Post by Ada");
+    expect(screen.getAllByText(/Post by/).length).toBe(3);
+  });
+
+  it("clears the search when the field is emptied, restoring the sample without a new request", async () => {
     const memory = await renderExplore();
     await screen.findByText("Post by Bob");
-    const exploreRequests = memory.requests.filter((r) => r.startsWith("GET /posts/explore"));
-    expect(exploreRequests.length).toBeGreaterThanOrEqual(1);
-    expect(exploreRequests[0]).toBe("GET /posts/explore");
-  });
-
-  it("shows each post at most once after the sample changes", async () => {
-    await renderExplore(world());
-    await screen.findByText("Post by Bob");
-    expect(screen.getByText("Post by Ada")).toBeOnTheScreen();
-    expect(screen.getAllByText(/Post by/).length).toBe(2);
-  });
-
-  it("keeps the search form mounted when a search starts", async () => {
-    await renderExplore();
-    await screen.findByText("Post by Bob");
-    const field = screen.getByLabelText(en["search.label"]);
-    const button = screen.getByRole("button", { name: en["search.go"] });
-    expect(field).toBeOnTheScreen();
-    expect(button).toBeOnTheScreen();
-    await fireEvent.changeText(field, "ada");
-    await fireEvent.press(button);
+    const before = memory.requests.filter((r) => r.startsWith("GET /posts/explore")).length;
+    await fireEvent.changeText(screen.getByLabelText(en["search.label"]), "ada");
+    await fireEvent.press(screen.getByRole("button", { name: en["search.go"] }));
     await screen.findByTestId("search-results");
-    // The same form elements are still there (not remounted).
-    expect(screen.getByLabelText(en["search.label"])).toBeOnTheScreen();
-    expect(screen.getByRole("button", { name: en["search.go"] })).toBeOnTheScreen();
+    expect(screen.queryByText("Post by Bob")).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText(en["search.label"]), "");
+    expect(screen.getByText("Post by Bob")).toBeOnTheScreen();
+    expect(memory.requests.filter((r) => r.startsWith("GET /posts/explore")).length).toBe(before);
   });
 });
