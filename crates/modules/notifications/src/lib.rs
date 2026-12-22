@@ -25,12 +25,17 @@
 //! The account reads its own at `GET /notifications/mine`, newest first,
 //! in pages, or only those newer than the newest its device has shown.
 //! The hub keeps no record of what an account has read, and reading
-//! writes nothing. Nothing here sends anything to a device or counts.
+//! writes nothing. Nothing here counts.
+//!
+//! A device registers at `PUT /notifications/push` where the hub wakes it.
+//! `identity.account_keys_changed` ([`ws_core::AccountKeysChanged`]) marks
+//! the other devices of the account, and a task in the worker sends each a
+//! push without content through a [`ws_core::PushProvider`].
 //!
 //! The module asks [`ws_core::AccountStanding`] whether the account
 //! exists before it writes. It depends on no other module crate and reads
-//! no other module's tables. The README holds the route, the kinds, the
-//! bound and the decisions.
+//! no other module's tables. The README holds the routes, the kinds, the
+//! bounds and the decisions.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -56,6 +61,7 @@
 
 mod error;
 mod events;
+mod push;
 mod routes;
 mod store;
 
@@ -64,9 +70,10 @@ use std::sync::Arc;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AppState, CommentRemoved, ComplaintDecided, Migration, Module, PostRemoved,
-    ProfileRemoved, ReportDecided, StoryRemoved, Subscription,
+    ProfileRemoved, ReportDecided, StoryRemoved, Subscription, Task,
 };
 
+pub use push::{NewPushTarget, PushSettings, wake_due};
 pub use routes::{About, Notification, NotificationList};
 pub use store::{KEPT, PAGE};
 
@@ -118,6 +125,11 @@ impl Module for Notifications {
                 "profile_removed",
                 include_str!("../migrations/0006_profile_removed.sql"),
             ),
+            Migration::new(
+                8,
+                "push_targets",
+                include_str!("../migrations/0008_push_targets.sql"),
+            ),
         ]
     }
 
@@ -133,8 +145,14 @@ impl Module for Notifications {
             events::notify::<ComplaintDecided>("notify_complaint_decided"),
             events::notify::<StoryRemoved>("notify_story_removed"),
             events::notify::<ProfileRemoved>("notify_profile_removed"),
+            events::wake_on_changed_keys(),
+            events::end_target_on_revocation(),
             events::erase_on_deletion(),
         ]
+    }
+
+    fn tasks(&self) -> Vec<Task> {
+        vec![Task::new("wake_devices", push::wake_devices)]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {

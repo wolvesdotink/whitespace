@@ -2,17 +2,21 @@
 
 The notifications module: for each account, a list of things that happened which the account should know of, in the Postgres schema `notifications`. It builds the first steps of the module `notifications` in [docs/PLAN.md](../../../docs/PLAN.md): six kinds, one of your posts was removed, one of your comments was removed, one of your stories was removed, your profile was removed, one of your reports was decided, and one of your complaints was decided. Article 17 of the Digital Services Act asks that the author of removed content gets the statement of reasons at the latest when the removal takes effect, article 16(5) that a person who reported content is told of the decision on the report without undue delay, and article 20(5) that a complainant is informed of the reasoned decision; the hub held each for the person to read and told no one. Now the person's device can learn of them from the hub.
 
-The module depends on no other module crate and reads no other module's tables. It asks `ws_core::AccountStanding` whether an account exists before it writes, and handles `moderation.post_removed` (`ws_core::PostRemoved`), `moderation.comment_removed` (`ws_core::CommentRemoved`), `moderation.story_removed` (`ws_core::StoryRemoved`), `moderation.profile_removed` (`ws_core::ProfileRemoved`), `moderation.report_decided` (`ws_core::ReportDecided`), `moderation.complaint_decided` (`ws_core::ComplaintDecided`) and `identity.account_deleted`. It publishes no events.
+It also wakes the devices of an account. When somebody signs in on a new device, every other device gets a push that carries nothing; its app then asks the hub what changed, so an owner can stop a device that is not theirs in time. See "Waking a device".
+
+The module depends on no other module crate and reads no other module's tables. It asks `ws_core::AccountStanding` whether an account exists before it writes, and handles `moderation.post_removed` (`ws_core::PostRemoved`), `moderation.comment_removed` (`ws_core::CommentRemoved`), `moderation.story_removed` (`ws_core::StoryRemoved`), `moderation.profile_removed` (`ws_core::ProfileRemoved`), `moderation.report_decided` (`ws_core::ReportDecided`), `moderation.complaint_decided` (`ws_core::ComplaintDecided`), `identity.account_keys_changed` (`ws_core::AccountKeysChanged`), `identity.device_revoked` (`ws_core::DeviceRevoked`) and `identity.account_deleted`. It publishes no events.
 
 ## Routes
 
 | Route | Signed | Does | Answers |
 |---|---|---|---|
 | `GET /notifications/mine` | by an account | The caller's notifications, newest first, 50 a page | 200, 400, 401 |
+| `GET /notifications/push` | by an account | What the hub can wake, and whether it wakes the device that signed | 200, 400, 401 |
+| `PUT /notifications/push` | by an account | Register where the hub wakes the device that signed | 204, 400, 401, 409, 422 |
 
-Rate limit class of `ws-api`: `account_read`, like every signed read of the caller's own records. See "Rate limits" in the [root README](../../../README.md#rate-limits).
+Rate limit classes of `ws-api`: `account_read` for the reads, like every signed read of the caller's own records, and `push_target` for the registration. See "Rate limits" in the [root README](../../../README.md#rate-limits).
 
-The query takes `cursor`, the `next_cursor` of the page before, and `newer_than`, the highest `id` the device has shown; both are optional and combine. The route names no account: it reads the notifications of the account that signed the request, by a key of one of its devices. A request of a deleted account's key is refused as section 10 of the [identity protocol](../../../docs/protocol/identity.md) says.
+The query of `/mine` takes `cursor`, the `next_cursor` of the page before, and `newer_than`, the highest `id` the device has shown; both are optional and combine. It names no account: it reads the notifications of the account that signed the request, by a key of one of its devices. A request of a deleted account's key is refused as section 10 of the [identity protocol](../../../docs/protocol/identity.md) says.
 
 ```
 GET /notifications/mine?newer_than=4   (signed)
@@ -25,8 +29,11 @@ GET /notifications/mine?newer_than=4   (signed)
 
 | Code | Status | When |
 |---|---|---|
-| `malformed` | 400 | The query names `cursor` or `newer_than` more than once |
+| `malformed` | 400 | The query names `cursor` or `newer_than` more than once, or the body is not a push target |
 | `invalid_cursor` | 400 | `cursor` or `newer_than` is not an id: decimal digits, at most 18 |
+| `revoked` | 409 | The device was signed out or revoked while the request ran |
+| `push_kind_unavailable` | 422 | This hub sends no push of this kind |
+| `push_address_refused` | 422 | The address is not one of a push service this hub sends to, or is longer than 2048 bytes |
 
 ## The kinds
 
@@ -58,7 +65,26 @@ The handler `notifications.notify_complaint_decided` writes it. The moderation m
 
 The table holds one row per thing that happened: a unique key on the account, the kind and the id it points to. So the same event delivered again adds nothing. The handler locks the account's standing first and writes nothing for a deleted or unknown account. A payload that does not parse is logged by its event id and dropped, so its delivery ends at once instead of failing every attempt. Each event names one account, so it holds only that account's erasure, and only until its delivery ends: a reporter who deleted their account before the delivery gets nothing, and the other reporters' events go on.
 
+## Waking a device
+
+```
+GET /notifications/push   (signed)
+200 {"kinds": ["web"], "application_server_key": "BPx...", "registered": null}
+
+PUT /notifications/push   (signed)
+{"kind": "web", "endpoint": "https://updates.push.services.mozilla.com/wpush/v2/..."}
+204
+```
+
+A device registers one target, for itself alone: the key that signed names it. `kind` is `web` with the `endpoint` of the browser's subscription, or `apple` or `google` with a `token`. The hub takes a kind that it has a `ws_core::PushProvider` for, which today is at most `web`. A second registration replaces the first, and an address that another device had moves to the one that registers it. A target ends when its device signs out or is revoked, when the account is deleted, and when the push service says that it reaches nobody. So an app asks `GET /notifications/push` when it opens, and registers again when `registered` is null or the key it subscribed with is no longer the `application_server_key`.
+
+The handler `notifications.wake_devices` of `identity.account_keys_changed` marks every target of the account but that of the new device, also when the new device registered before the handler ran. The task `notifications.wake_devices` of the worker looks for marked targets every 5 seconds and sends, up to 32 at once and each for at most 30 seconds. A push that fails is tried again after a pause that doubles from 2 minutes to 6 hours, 30 times in less than six days. After a push that was taken, the device gets no other for an hour; the sign-ins of that hour share one push at its end. So however often somebody signs in, a device gets at most one push an hour, and one after the last sign-in. A redelivered event or a worker that stops during a send can make one push too many, which says nothing false: the app asks and finds what there is.
+
 ## Who learns what
+
+The push service of Apple, Google or the browser's maker carries each push and learns that this installation got one and when, which hub sent it, by its public key, and the contact in `WS_WEB_PUSH_CONTACT`. It does not learn why: the push has no content, and is the same whatever happened. It can guess that installations woken in the same second belong to one account. What else it knows of the installation, such as its network address or the person's account there, it knows without the hub.
+
+The hub keeps the address of each target with the device and account it belongs to, answers no request with it and writes it to no log. Whoever knows an address can register it for a device of their own and so end the push to its owner, which is one more reason to show it to nobody.
 
 Only the account reads its own notifications. No answer counts them for anyone else, and no public answer names them. Reading writes nothing: no read mark, no time of reading. The request log records what it records for every route, and the rate limiter keeps the caller's account in its `account_read` budget, in memory.
 
@@ -66,15 +92,15 @@ Only the account reads its own notifications. No answer counts them for anyone e
 
 The hub keeps the newest 500 notifications of an account (`KEPT`) and removes older ones in the transaction that adds a new one. A notification is a pointer, and what it points to has its own retention: the statement stays at `GET /moderation/statements` whether or not its notification does.
 
-An account deletion removes every notification of the account: the handler `notifications.erase_account` of `identity.account_deleted` deletes its rows, at most 500, in one statement, so a second run finds nothing.
+An account deletion removes every notification of the account and the push targets of its devices: the handler `notifications.erase_account` of `identity.account_deleted` deletes its rows, at most 500 notifications, so a second run finds nothing.
 
 ## Account export
 
-The module adds the section `notifications` to the account export (bundle format in `crates/modules/identity/README.md`): one record of kind `notification` for each notification the hub keeps, oldest first, with the members of the route's answer (`id`, `made_at`, `about`).
+The module adds the section `notifications` to the account export (bundle format in `crates/modules/identity/README.md`): one record of kind `notification` for each notification the hub keeps, oldest first, with the members of the route's answer (`id`, `made_at`, `about`), and one of kind `push_target` for each device the hub wakes, with `device_key_id` and `kind`. It leaves the address out, because a reader of the file must not be able to wake the device.
 
 ## What the rule of the plan means here
 
-The plan's principle "No pull-back mechanics" limits what this module may ever hold: things done to the account or decided about it, such as a decision about its content, its report or its complaint, a comment, a like or a follow, and messages. Never a reminder to come back, a suggestion, a summary of other people's activity or anything that exists to bring a person back to the app. A notification never asks a person to return. Nothing in this module sends anything to a device, counts or ranks.
+The plan's principle "No pull-back mechanics" limits what this module may ever hold: things done to the account or decided about it, such as a decision about its content, its report or its complaint, a comment, a like or a follow, and messages. Never a reminder to come back, a suggestion, a summary of other people's activity or anything that exists to bring a person back to the app. A notification never asks a person to return. A push goes out only for a change of the account's keys, which its owner may have to act on. Nothing in this module counts or ranks.
 
 ## Decisions
 
@@ -88,8 +114,12 @@ The plan's principle "No pull-back mechanics" limits what this module may ever h
 - **A decided report points to the report, not to the decision.** The reporter reads the decision on their report, and the report id is what their list and their export name. The notification says nothing of the outcome, so a later reversal does not make it false. Rejected: the outcome in the notification, which a reversal would contradict, and the case id, which no answer to a reporter names.
 - **A decided complaint points to the complaint id.** The complaint id is what the confirmation gave every complainant, and the person's reads (statements or reports) each show the complaint by its id. Rejected: the case id for the author or writer and the report id for a reporter, which would need two notification kinds for one event and two code paths for the same behaviour.
 - **When the reporter who complained also has a report in the case the reversal decides, they get both `complaint_decided` and `report_decided`.** Each points to `GET /moderation/reports`, where the person reads both decisions, and dropping either would leave a gap in what article 20(5) or article 16(5) asks. Rejected: suppressing either, which would need the notifications handler to read the moderation module's data to match the two events.
+- **A handler marks, a task sends.** The marks cost one statement, so a push service that is down holds up neither the outbox nor an account's erasure. Rejected: sending in the handler, where a round of the outbox waits for its slowest delivery.
+- **One push an hour per device, 30 tries, kept by the service for 14 days, for the owner to confirm.** The first sign-in is told of at once. Rejected: a push per sign-in, which lets somebody with the 24 words fill the owner's screen until they turn the pushes off; and dropping the sign-ins within the hour, which would hide the second one.
+- **An address belongs to the device that registered it last.** One installation holds one account at a time, and a former one whose sign-out never arrived must not keep it. Rejected: several devices per address, which would wake an installation for an account it no longer holds.
+- **A device reads whether it has a target.** Rejected: telling nobody that a target ended, after which a device would stay silent for good without its owner knowing.
 - **One event per report, not per case.** The moderation module's README gives the reason: an event holds the erasure of every account it names until its deliveries end.
 
 ## Not here
 
-Each is a later change: push to a device; a mark for something new outside the app's account page; email; a daily digest; settings per kind; a notification of a reversal to the author, the writer and the reporters, which needs an event of the moderation module that does not exist yet; filling in the decisions made before `report_decided` existed; likes, comments, follows and messages.
+Each is a later change: the senders for Apple and Google; a push for anything but a new device; quiet hours; a mark for something new outside the app's account page; email; a daily digest; settings per kind; a notification of a reversal to the author, the writer and the reporters, which needs an event of the moderation module that does not exist yet; filling in the decisions made before `report_decided` existed; likes, comments, follows and messages.

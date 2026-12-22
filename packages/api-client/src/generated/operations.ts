@@ -503,6 +503,20 @@ export const operationTable = {
       }
     }
   },
+  "/notifications/push": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/organisations": {
     "get": {
       "signed": true,

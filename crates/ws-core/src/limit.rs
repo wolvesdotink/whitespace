@@ -116,6 +116,8 @@ classes! {
     ProfileWrite = "profile_write",
     /// Signed reads of the caller's own records.
     AccountRead = "account_read",
+    /// Registering where the hub wakes the caller's device.
+    PushTarget = "push_target",
     /// Following, unfollowing and removing followers.
     Follow = "follow",
     /// Liking a post and taking a like back.
@@ -200,6 +202,7 @@ impl LimitClass {
             | LimitClass::AccountExport
             | LimitClass::ProfileWrite
             | LimitClass::AccountRead
+            | LimitClass::PushTarget
             | LimitClass::Follow
             | LimitClass::Like
             | LimitClass::PostWrite

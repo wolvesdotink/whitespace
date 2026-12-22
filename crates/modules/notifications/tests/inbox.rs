@@ -1,10 +1,14 @@
 //! The notifications of an account on a real database: the events of a
-//! removal of a post or a comment and of a decided report through the outbox, the account's read, the bound, and the deletion.
+//! removal of a post or a comment and of a decided report through the outbox, the account's read, the bound, and the deletion. And the wake-ups of its
+//! devices, by a push service of the test.
 //!
 //! This crate may not depend on the identity or moderation module, so a
-//! request signed `test <account>` is that account's, and the deleted
-//! accounts are the rows of `test_identity.deleted`. The tests in
+//! request signed `test <account> <device>` is that device's, the device 9 is
+//! signed out, and the deleted accounts are the rows of
+//! `test_identity.deleted`. The tests in
 //! `bins/ws-api` run the module with the real collaborators.
+
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -12,27 +16,34 @@ use axum::http::{Request, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
+use tokio::sync::Mutex as Gate;
 use tower::ServiceExt;
 use ws_core::{
-    AccountDeleted, AccountStanding, AppState, Caller, CommentRemoved, ComplaintDecided,
-    Dispatcher, DispatcherConfig, Event, LookupFuture, ModuleRegistry, PostRemoved, Problem,
-    ProfileRemoved, ReportDecided, RequestVerifier, Standing, StoryRemoved, UnverifiedRequest,
-    VerifyFuture,
+    AccountDeleted, AccountKeysChanged, AccountStanding, AppState, Caller, CommentRemoved,
+    ComplaintDecided, DeviceKeyRecord, DeviceRevoked, Dispatcher, DispatcherConfig, Event,
+    ExportSink, KeyDirectory, LookupFuture, Module, ModuleRegistry, PostRemoved, Problem,
+    ProfileRemoved, PushError, PushKind, PushProvider, ReportDecided, RequestVerifier, Standing,
+    StoryRemoved, UnverifiedRequest, VerifyFuture, Wake, WakeFuture,
 };
-use ws_notifications::Notifications;
-use ws_protocol::{AccountId, KeyId};
+use ws_notifications::{Notifications, wake_due};
+use ws_protocol::{AccountId, KeyId, UnixTime};
 
 struct Accounts;
 
 impl RequestVerifier for Accounts {
     fn verify<'a>(&'a self, _pool: &'a PgPool, request: UnverifiedRequest<'a>) -> VerifyFuture<'a> {
-        let seed = request
-            .headers
-            .get("whitespace-signature")
-            .and_then(|value| value.to_str().ok()?.strip_prefix("test ")?.parse().ok());
+        let header = request.headers.get("whitespace-signature");
+        let seeds = header.and_then(|value| {
+            let (account, device) = value
+                .to_str()
+                .ok()?
+                .strip_prefix("test ")?
+                .split_once(' ')?;
+            Some((account.parse().ok()?, device.parse().ok()?))
+        });
         Box::pin(async move {
-            let seed: u8 = seed.ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED))?;
-            Ok(Caller::new(account(seed), KeyId::from_bytes([1; 32])))
+            let (a, d) = seeds.ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED))?;
+            Ok(Caller::new(account(a), device(d)))
         })
     }
 }
@@ -79,6 +90,82 @@ impl AccountStanding for Standings {
     }
 }
 
+impl KeyDirectory for Accounts {
+    fn lock_device_key<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        key_id: &'a KeyId,
+    ) -> LookupFuture<'a, Option<DeviceKeyRecord>> {
+        Box::pin(async move {
+            Ok(Some(DeviceKeyRecord {
+                account: account(1),
+                key: Vec::new(),
+                revoked_at: (*key_id == device(9)).then(|| UnixTime::from_secs(1)),
+            }))
+        })
+    }
+
+    fn device_keys<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _key_ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<(KeyId, DeviceKeyRecord)>> {
+        not_needed()
+    }
+
+    fn hub_clock<'a>(&'a self, _conn: &'a mut PgConnection) -> LookupFuture<'a, UnixTime> {
+        not_needed()
+    }
+
+    fn peek_hub_clock<'a>(&'a self, _conn: &'a mut PgConnection) -> LookupFuture<'a, UnixTime> {
+        not_needed()
+    }
+
+    fn hub_clock_at_least<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _floor: UnixTime,
+    ) -> LookupFuture<'a, UnixTime> {
+        not_needed()
+    }
+}
+
+fn not_needed<'a, T>() -> LookupFuture<'a, T> {
+    Box::pin(async { Err(ws_core::LookupError::Internal("no push needs this lookup")) })
+}
+
+/// A push service that keeps whom it was asked to wake, and answers with
+/// `answer`. A push waits for `gate`.
+#[derive(Clone)]
+struct Service {
+    woken: Arc<Mutex<Vec<String>>>,
+    answer: Arc<Mutex<Result<Wake, PushError>>>,
+    gate: Arc<Gate<()>>,
+}
+
+impl PushProvider for Service {
+    fn kind(&self) -> PushKind {
+        PushKind::Web
+    }
+
+    fn public_key(&self) -> Option<&str> {
+        Some("the-key")
+    }
+
+    fn accepts(&self, address: &str) -> bool {
+        address.starts_with("https://push.example/")
+    }
+
+    fn wake<'a>(&'a self, address: &'a str) -> WakeFuture<'a> {
+        Box::pin(async move {
+            let name = address.trim_start_matches("https://push.example/");
+            self.woken.lock().expect("no panic").push(name.to_owned());
+            let _open = self.gate.lock().await;
+            self.answer.lock().expect("no panic").clone()
+        })
+    }
+}
+
 /// A payload under the removal's topic that is not a removal.
 #[derive(Serialize, Deserialize)]
 struct Junk {
@@ -95,6 +182,10 @@ impl Event for Junk {
 
 fn account(seed: u8) -> AccountId {
     AccountId::from_bytes([seed; 16])
+}
+
+fn device(seed: u8) -> KeyId {
+    KeyId::from_bytes([seed; 32])
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -164,10 +255,20 @@ fn complaint(seed: u8, n: u32) -> ComplaintDecided {
     }
 }
 
+fn sign_in(new: u8) -> AccountKeysChanged {
+    AccountKeysChanged::new(&account(1), &device(new))
+}
+
+fn web(name: &str) -> Value {
+    json!({"kind": "web", "endpoint": format!("https://push.example/{name}")})
+}
+
 struct Site {
     router: Router,
     pool: PgPool,
     dispatcher: Dispatcher,
+    state: AppState,
+    service: Service,
 }
 
 impl Site {
@@ -184,16 +285,25 @@ impl Site {
             .execute(&pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
+        let service = Service {
+            woken: Arc::default(),
+            answer: Arc::new(Mutex::new(Ok(Wake::Taken))),
+            gate: Arc::default(),
+        };
         let state = AppState::new(pool.clone())
             .with_request_verifier(Accounts)
+            .with_key_directory(Accounts)
+            .with_push_provider(service.clone())
             .with_account_standing(Standings);
         let dispatcher = Dispatcher::new(state.clone(), &registry, DispatcherConfig::default())
             .unwrap_or_else(|err| panic!("{err}"));
         let (router, _) = registry.router().split_for_parts();
         Self {
-            router: router.with_state(state),
+            router: router.with_state(state.clone()),
             pool,
             dispatcher,
+            state,
+            service,
         }
     }
 
@@ -225,10 +335,25 @@ impl Site {
     }
 
     async fn read(&self, seed: u8, query: &str) -> (StatusCode, Value) {
+        let path = format!("mine{query}");
+        self.call("GET", &path, (seed, 1), Body::empty()).await
+    }
+
+    async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        signer: (u8, u8),
+        body: Body,
+    ) -> (StatusCode, Value) {
         let request = Request::builder()
-            .uri(format!("/notifications/mine{query}"))
-            .header("whitespace-signature", format!("test {seed}"))
-            .body(Body::empty())
+            .method(method)
+            .uri(format!("/notifications/{path}"))
+            .header(
+                "whitespace-signature",
+                format!("test {} {}", signer.0, signer.1),
+            )
+            .body(body)
             .unwrap_or_else(|err| panic!("{err}"));
         let response = self
             .router
@@ -263,6 +388,45 @@ impl Site {
                 None => return ids,
             }
         }
+    }
+
+    async fn register(&self, signer: (u8, u8), target: Value) -> (StatusCode, Value) {
+        self.call("PUT", "push", signer, Body::from(target.to_string()))
+            .await
+    }
+
+    /// Registers the devices by their number as the name of the address.
+    async fn devices(&self, signers: &[(u8, u8)]) {
+        for signer in signers {
+            let (status, body) = self.register(*signer, web(&signer.1.to_string())).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        }
+    }
+
+    async fn has_target(&self, signer: (u8, u8)) -> bool {
+        let (status, body) = self.call("GET", "push", signer, Body::empty()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["registered"] == "web"
+    }
+
+    /// Runs one round, and returns the addresses it sent to.
+    async fn round(&self) -> Vec<String> {
+        wake_due(&self.state).await.expect("a round");
+        let mut woken = std::mem::take(&mut *self.service.woken.lock().expect("no panic"));
+        woken.sort();
+        woken
+    }
+
+    /// Lets every pause end.
+    async fn pauses_end(&self) {
+        sqlx::query("UPDATE notifications.push_targets SET not_before = now()")
+            .execute(&self.pool)
+            .await
+            .expect("updates");
+    }
+
+    fn answers(&self, answer: Result<Wake, PushError>) {
+        *self.service.answer.lock().expect("no panic") = answer;
     }
 
     async fn rows(&self) -> i64 {
@@ -446,4 +610,168 @@ async fn an_account_deletion_erases_its_notifications(pool: PgPool) {
     site.deliver([AccountDeleted::new(&account(1))]).await;
     assert_eq!(site.ids(1, 0).await, Vec::<i64>::new());
     assert_eq!(site.ids(2, 0).await, vec![1]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_sign_in_wakes_every_other_device_of_the_account_once(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1), (1, 2), (2, 4)]).await;
+    site.publish([sign_in(3)]).await;
+    // The new device registers before the event is delivered.
+    site.devices(&[(1, 3)]).await;
+    site.run().await;
+    assert_eq!(site.round().await, ["1", "2"]);
+    site.pauses_end().await;
+    assert_eq!(site.round().await, [""; 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn sign_ins_within_an_hour_share_one_later_wake_up(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1)]).await;
+    site.deliver([sign_in(2)]).await;
+    assert_eq!(site.round().await, ["1"]);
+    site.deliver([sign_in(3)]).await;
+    site.deliver([sign_in(4)]).await;
+    assert_eq!(site.round().await, [""; 0]);
+    site.pauses_end().await;
+    assert_eq!(site.round().await, ["1"]);
+    site.pauses_end().await;
+    assert_eq!(site.round().await, [""; 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_slow_push_holds_up_no_event_and_misses_no_sign_in(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1)]).await;
+    site.deliver([sign_in(2)]).await;
+    let gate = site.service.gate.clone();
+    let closed = gate.lock().await;
+    let (round, ()) = tokio::join!(site.round(), async {
+        while site.service.woken.lock().expect("no panic").is_empty() {
+            tokio::task::yield_now().await;
+        }
+        site.deliver([sign_in(3)]).await;
+        drop(closed);
+    });
+    assert_eq!(round, ["1"]);
+    site.pauses_end().await;
+    assert_eq!(site.round().await, ["1"]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_device_has_one_target_and_an_address_one_device(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1), (1, 2)]).await;
+    site.register((1, 1), web("new")).await;
+    site.deliver([sign_in(3)]).await;
+    assert_eq!(site.round().await, ["2", "new"]);
+    // Another account signs in on the installation of device 1.
+    site.register((2, 4), web("new")).await;
+    assert!(!site.has_target((1, 1)).await);
+    assert!(site.has_target((2, 4)).await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_target_ends_with_its_device_its_account_and_its_address(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1), (1, 2), (2, 4)]).await;
+    site.deliver([DeviceRevoked::new(&account(1), &device(1))])
+        .await;
+    assert!(!site.has_target((1, 1)).await);
+    let (status, body) = site.register((1, 9), web("9")).await;
+    assert_eq!(
+        (status, &body["code"]),
+        (StatusCode::CONFLICT, &json!("revoked"))
+    );
+
+    site.deliver([sign_in(3)]).await;
+    site.answers(Ok(Wake::Gone));
+    assert_eq!(site.round().await, ["2"]);
+    assert!(!site.has_target((1, 2)).await);
+
+    site.deliver([AccountDeleted::new(&account(2))]).await;
+    assert!(!site.has_target((2, 4)).await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_failed_push_is_tried_again_after_a_pause_and_not_for_ever(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1)]).await;
+    site.deliver([sign_in(2)]).await;
+    site.answers(Err(PushError("busy".to_owned())));
+    let mut tries = 0;
+    while !site.round().await.is_empty() {
+        tries += 1;
+        assert_eq!(site.round().await, [""; 0], "no pause after try {tries}");
+        site.pauses_end().await;
+    }
+    assert_eq!(tries, 30);
+    // The target stays, and the next sign-in is told of.
+    site.answers(Ok(Wake::Taken));
+    site.deliver([sign_in(3)]).await;
+    assert_eq!(site.round().await, ["1"]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_target_the_hub_cannot_wake_is_refused(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (_, settings) = site.call("GET", "push", (1, 1), Body::empty()).await;
+    assert_eq!(
+        settings,
+        json!({"kinds": ["web"], "application_server_key": "the-key", "registered": null})
+    );
+    let long = "a".repeat(2048);
+    for (target, status, code) in [
+        (json!({"kind": "web"}), 400, "malformed"),
+        (
+            json!({"kind": "apple", "token": "a"}),
+            422,
+            "push_kind_unavailable",
+        ),
+        (
+            json!({"kind": "web", "endpoint": "https://a.example/"}),
+            422,
+            "push_address_refused",
+        ),
+        (web(&long), 422, "push_address_refused"),
+    ] {
+        let (got, body) = site.register((1, 1), target).await;
+        assert_eq!((got.as_u16(), &body["code"]), (status, &json!(code)));
+    }
+    assert!(!site.has_target((1, 1)).await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_export_names_the_device_and_the_kind_but_not_the_address(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1), (2, 4)]).await;
+    let (mut sink, mut chunks) = ExportSink::channel(8, 1 << 16);
+    let header = ws_core::BundleHeader {
+        account: String::new(),
+        hub: String::new(),
+        exported_at: 0,
+    };
+    let mut conn = site.pool.acquire().await.expect("a connection");
+    let exports = [Notifications::new().account_export().expect("a section")];
+    ws_core::write_bundle(
+        &mut conn,
+        &Standings,
+        None,
+        &exports,
+        &account(1),
+        &header,
+        &mut sink,
+    )
+    .await
+    .expect("exports");
+    let bundle = chunks.recv().await.expect("a chunk").bytes;
+    let lines: Vec<Value> = bundle
+        .split(|b| *b == b'\n')
+        .filter_map(|line| serde_json::from_slice(line).ok())
+        .filter(|line: &Value| line["type"] == "record")
+        .collect();
+    let target = json!({"device_key_id": "01".repeat(32), "kind": "web"});
+    let record = json!({"type": "record", "section": "notifications", "kind": "push_target", "data": target});
+    assert_eq!(lines, [record]);
 }
