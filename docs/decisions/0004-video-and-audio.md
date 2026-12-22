@@ -156,7 +156,7 @@ Via LA administers patent pools for [H.264](https://www.via-la.com/licensing-pro
 Each step is one change. A step that depends on another says so.
 
 1. **Read the box tree and judge the file.** Done. `crates/ws-video` reads an MP4 or QuickTime file through a `VideoInput` trait and answers a description or a refusal. It accepts the subset of "What step 1 accepts" and reports boxes outside the allowlist. Two entry points: `describe` for the client core and `inspect` for the hub. The moov is read into memory (bounded at 4 MiB). Synthetic fixtures from ffmpeg; real phone recordings are not here yet.
-2. **Write the clean copy from the allowlist.** In `ws-video`: write a new file from the boxes and fields the parser knows, with fixed fields zeroed. Depends on step 1.
+2. **Write the clean copy from the allowlist.** Done. `clean_copy` in `ws-video` writes a new file from the boxes and fields the parser knows, with fixed values in all others, and leaves out what an edit list cuts away. What a decoder needs before the start of the edit stays, at most one second. `inspect` accepts only what `clean_copy` writes: it compares the bytes before the samples with those of the copy it would write. Depends on step 1.
 3. **Walk and filter the units of the samples.** In `ws-video`: apply the allowlists of NAL unit types and SEI payload types, rewrite emulation prevention bytes, adjust NAL lengths and sample sizes. Depends on step 2.
 4. **The parser in the client core.** `crates/ws-ffi` uses `ws-video` to write a clean copy before upload: a new file from the allowlist, the subset enforced. Depends on steps 2 and 3.
 5. **The app's export.** The export of "What step 1 accepts" on iOS and Android, and the refusal message. Depends on step 4.

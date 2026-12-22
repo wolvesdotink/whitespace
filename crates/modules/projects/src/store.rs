@@ -21,6 +21,9 @@ pub const OWNER_LIMIT: u32 = 25;
 /// The first key of every advisory lock of this module, "proj" in ASCII.
 const LOCK_CLASS: i32 = 0x7072_6f6a;
 
+/// The role integer for an admin.
+pub(crate) const ROLE_ADMIN: i16 = 1;
+
 /// The role integer for an owner.
 pub(crate) const ROLE_OWNER: i16 = 2;
 
@@ -31,6 +34,16 @@ pub(crate) fn role_name(role: i16) -> &'static str {
         1 => "admin",
         2 => "owner",
         _ => "unknown",
+    }
+}
+
+/// The role integer for a name, or `None`.
+pub(crate) fn parse_role(name: &str) -> Option<i16> {
+    match name {
+        "contributor" => Some(0),
+        "admin" => Some(ROLE_ADMIN),
+        "owner" => Some(ROLE_OWNER),
+        _ => None,
     }
 }
 
@@ -68,11 +81,11 @@ pub(crate) struct MembershipPage {
     pub(crate) next: Option<String>,
 }
 
-fn id(account: &AccountId) -> &[u8] {
+pub(crate) fn id(account: &AccountId) -> &[u8] {
     &account.as_bytes()[..]
 }
 
-fn lookup_failure(error: ws_core::LookupError) -> Failure {
+pub(crate) fn lookup_failure(error: ws_core::LookupError) -> Failure {
     match error {
         ws_core::LookupError::Database(err) => Failure::Database(err),
         ws_core::LookupError::Internal(what) => Failure::Internal(what),
@@ -83,12 +96,12 @@ fn lookup_failure(error: ws_core::LookupError) -> Failure {
     }
 }
 
-fn deleted() -> Failure {
+pub(crate) fn deleted() -> Failure {
     Failure::refuse(Code::AccountDeleted, "The hub deleted this account.")
 }
 
 /// Refuses a read by a deleted `caller`.
-async fn refuse_deleted_caller(
+pub(crate) async fn refuse_deleted_caller(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
     caller: &AccountId,
@@ -105,7 +118,7 @@ async fn refuse_deleted_caller(
 }
 
 /// Begins a writing transaction at `READ COMMITTED`.
-async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
+pub(crate) async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         .execute(&mut *tx)
@@ -114,7 +127,7 @@ async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure>
 }
 
 /// Begins a reading transaction: one snapshot for every query in it.
-async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
+pub(crate) async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)
@@ -123,7 +136,7 @@ async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Fai
 }
 
 /// 16 random bytes from the operating system.
-fn random_id() -> Result<[u8; 16], Failure> {
+pub(crate) fn random_id() -> Result<[u8; 16], Failure> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| Failure::Internal("the random source failed"))?;
     Ok(bytes)
@@ -300,20 +313,24 @@ pub(crate) struct ProjectView {
     pub(crate) role: i16,
 }
 
-/// Encodes a cursor from joined_at and project id.
-pub(crate) fn encode_cursor(joined_at: time::OffsetDateTime, project_id: &[u8; 16]) -> String {
-    let micros = joined_at
-        .unix_timestamp_nanos()
-        .checked_div(1_000)
-        .unwrap_or(0);
-    format!("{}:{}", micros, text::hex(project_id))
+/// The cursor prefix of the caller's projects.
+pub(crate) const CURSOR_PROJECTS: char = 'p';
+
+/// Encodes a cursor from the prefix of its list and the time and id of a
+/// row.
+pub(crate) fn encode_cursor(prefix: char, at: time::OffsetDateTime, key: &[u8; 16]) -> String {
+    let micros = at.unix_timestamp_nanos().checked_div(1_000).unwrap_or(0);
+    format!("{prefix}{micros}:{}", text::hex(key))
 }
 
-/// Decodes a cursor into (OffsetDateTime, project_id). The first part is
-/// one or more ASCII digits with no sign or space, and the microseconds
-/// must convert to a valid `OffsetDateTime`.
-pub(crate) fn decode_cursor(value: &[u8]) -> Option<(time::OffsetDateTime, [u8; 16])> {
-    let text = std::str::from_utf8(value).ok()?;
+/// Decodes a cursor of the list with this `prefix` into its time and id.
+/// The time is one or more ASCII digits with no sign or space, and the
+/// microseconds must convert to a valid `OffsetDateTime`.
+pub(crate) fn decode_cursor(
+    prefix: char,
+    value: &[u8],
+) -> Option<(time::OffsetDateTime, [u8; 16])> {
+    let text = std::str::from_utf8(value).ok()?.strip_prefix(prefix)?;
     let (micros_str, hex_str) = text.split_once(':')?;
     if micros_str.is_empty() || !micros_str.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -321,8 +338,8 @@ pub(crate) fn decode_cursor(value: &[u8]) -> Option<(time::OffsetDateTime, [u8; 
     let micros: i64 = micros_str.parse().ok()?;
     let nanos = i128::from(micros).checked_mul(1_000)?;
     let ts = time::OffsetDateTime::from_unix_timestamp_nanos(nanos).ok()?;
-    let project_id = text::parse_hex::<16>(hex_str.as_bytes())?;
-    Some((ts, project_id))
+    let key = text::parse_hex::<16>(hex_str.as_bytes())?;
+    Some((ts, key))
 }
 
 /// Lists the projects the caller is a member of, newest
@@ -379,7 +396,7 @@ pub(crate) async fn list(
     let mut last_cursor = None;
     for (proj_id_bytes, name, role, joined_at) in rows.into_iter().take(limit_usize) {
         let proj_id = text::project_from_db(&proj_id_bytes)?;
-        last_cursor = Some(encode_cursor(joined_at, &proj_id));
+        last_cursor = Some(encode_cursor(CURSOR_PROJECTS, joined_at, &proj_id));
         memberships.push(Membership {
             project_id: proj_id,
             name,
@@ -396,10 +413,9 @@ pub(crate) async fn list(
 pub(crate) const ERASE_BATCH: i64 = 100;
 
 /// Removes the memberships of a deleted account. When a project has
-/// no members left, its rows go. The later step that adds admins and
-/// other roles changes the rule here: if no owner remains and admins
-/// exist, promote the longest-serving admin; with no admin, archive
-/// the project.
+/// no members left, its rows go. When the owner goes and others remain,
+/// the longest-serving admin becomes the owner; with no admin the project
+/// stays without an owner.
 ///
 /// Works in batches, in `ORDER BY project` to avoid deadlocks with
 /// another concurrent erasure. Locks project rows `FOR UPDATE` before
@@ -441,19 +457,31 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
 
         for project_id in &projects {
             // Remove this account's membership.
-            sqlx::query(
+            let role: Option<i16> = sqlx::query_scalar(
                 "DELETE FROM projects.members
-                 WHERE project = $1 AND member = $2 AND member_kind = 0",
+                 WHERE project = $1 AND member = $2 AND member_kind = 0
+                 RETURNING role",
             )
             .bind(project_id)
             .bind(me)
-            .execute(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await?;
+            if role == Some(ROLE_OWNER) {
+                sqlx::query(
+                    "UPDATE projects.members SET role = $2
+                     WHERE project = $1 AND member_kind = 0 AND member = (
+                         SELECT member FROM projects.members
+                         WHERE project = $1 AND member_kind = 0 AND role = $3
+                         ORDER BY joined_at, member
+                         LIMIT 1)",
+                )
+                .bind(project_id)
+                .bind(ROLE_OWNER)
+                .bind(ROLE_ADMIN)
+                .execute(&mut *tx)
+                .await?;
+            }
 
-            // Check whether any member remains. Today the owner is the
-            // only member, so this is 0 when the owner leaves. The later
-            // step changes this branch: check for owners, then admins,
-            // then archive.
             let remaining: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM projects.members
                  WHERE project = $1",

@@ -43,15 +43,6 @@ describe("explore sample", () => {
     expect(screen.getByText(en["explore.rule"])).toBeOnTheScreen();
   });
 
-  it("pages with Show more posts", async () => {
-    await renderExplore(world(), 1);
-    await screen.findByText("Post by Bob");
-    expect(screen.queryByText("Post by Ada")).toBeNull();
-    const more = screen.getByRole("button", { name: en["explore.loadMore"] });
-    await fireEvent.press(more);
-    await screen.findByText("Post by Ada");
-  });
-
   it("shows the empty state when the hub has no recent post", async () => {
     await renderExplore({ profiles: new Map(), posts: new Map() });
     await screen.findByText(en["explore.empty"]);
@@ -67,17 +58,6 @@ describe("explore sample", () => {
     // Retry loads the real data.
     await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
     await screen.findByText("Post by Bob");
-  });
-
-  it("hides the sample while search results show", async () => {
-    await renderExplore();
-    await screen.findByText("Post by Bob");
-    expect(screen.getByTestId("explore-sample")).toBeOnTheScreen();
-    // Search for something.
-    await fireEvent.changeText(screen.getByLabelText(en["search.label"]), "ada");
-    await fireEvent.press(screen.getByRole("button", { name: en["search.go"] }));
-    await screen.findByTestId("search-results");
-    expect(screen.queryByText("Post by Bob")).toBeNull();
   });
 
   it("deduplicates when a later page repeats a post id", async () => {

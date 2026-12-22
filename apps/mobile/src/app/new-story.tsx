@@ -8,5 +8,5 @@ export default function NewStoryRoute() {
   const api = useAccountApi();
   const leave = useLeave();
   if (api === null) return <AccountNeeded icon="user" leave={leave} />;
-  return <StoryWriter api={api} />;
+  return <StoryWriter key={api.account} api={api} />;
 }

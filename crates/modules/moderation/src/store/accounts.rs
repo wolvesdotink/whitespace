@@ -73,6 +73,41 @@ pub(crate) async fn export_complaints(
     .await?)
 }
 
+/// The columns of an appeal as its writer exports it: the case id, the
+/// time of the appeal, the comment id, the post id, and the outcome, the
+/// explanation and the time of its decision.
+pub(crate) type AppealRow = (
+    Vec<u8>,
+    i64,
+    Vec<u8>,
+    Vec<u8>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+);
+
+/// The appeals of `account` after the case id `after`, by case id, at
+/// most [`BATCH`]. Only a comment's writer can appeal, so an appeal case's
+/// author is who appealed.
+pub(crate) async fn export_appeals(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: &[u8],
+) -> Result<Vec<AppealRow>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT c.case_id, c.opened_at, c.content_id, c.post_id,
+                d.outcome, d.explanation, d.decided_at
+         FROM moderation.cases c LEFT JOIN moderation.decisions d USING (case_id)
+         WHERE c.author = $1 AND c.started_by = 'appeal' AND c.case_id > $2
+         ORDER BY c.case_id LIMIT $3",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(after)
+    .bind(BATCH)
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
 /// Takes the account off its reports and its complaints, in batches, each
 /// its own transaction. They stay with their cases. A second run finds
 /// nothing to change.
