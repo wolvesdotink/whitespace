@@ -1024,8 +1024,8 @@ const FfiConverterTypeDraftBlock = (() => {
 })();
 
 /**
- * What a person means to publish: blocks in order and the language of
- * the text.
+ * What a person means to publish: blocks in order, the language of the
+ * text and the label.
  */
 export type PostDraft = {
     /**
@@ -1035,7 +1035,11 @@ export type PostDraft = {
     /**
      * A BCP 47 tag in lowercase, or `None`.
      */
-    language?: string
+    language?: string,
+    /**
+     * Whether the post carries the paid-partnership label (posts section 13).
+     */
+    paidPartnership: boolean
 }
 
 /**
@@ -1060,16 +1064,19 @@ const FfiConverterTypePostDraft = (() => {
         readFromCursor(c: UniffiCursor): TypeName {
             return {
                 blocks: FfiConverterSequenceTypeDraftBlock.readFromCursor(c), 
-                language: FfiConverterOptionalString.readFromCursor(c)
+                language: FfiConverterOptionalString.readFromCursor(c), 
+                paidPartnership: FfiConverterBool.readFromCursor(c)
             };
         }
         writeIntoCursor(value: TypeName, c: UniffiCursor): void {
             FfiConverterSequenceTypeDraftBlock.writeIntoCursor(value.blocks, c);
             FfiConverterOptionalString.writeIntoCursor(value.language, c);
+            FfiConverterBool.writeIntoCursor(value.paidPartnership, c);
         }
         allocationSize(value: TypeName): number {
             return FfiConverterSequenceTypeDraftBlock.allocationSize(value.blocks) +
-             FfiConverterOptionalString.allocationSize(value.language);
+             FfiConverterOptionalString.allocationSize(value.language) +
+             FfiConverterBool.allocationSize(value.paidPartnership);
             
         }
     };

@@ -94,6 +94,7 @@ test("the export downloads one checked file and keeps nothing in the browser @de
     text("statements.accountTitle"),
     text("account.deviceTitle"),
     text("costs.accountTitle"),
+    text("legal.accountTitle"),
   ]);
   await check(page, shoot, "account");
   const before = await stored(page);

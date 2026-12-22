@@ -10,7 +10,7 @@ name: iOS
 # runner was dropped. So it runs only for a change that
 # can reach the native build: the app's and the packages' files outside their
 # sources, tests, messages and documents (app.json, each package.json, the
-# assets prebuild reads), the Rust crates, the lockfiles and this file. The Debug build below
+# assets prebuild reads), the lockfile and this file. The Debug build below
 # skips the JavaScript bundle, so a change of TypeScript sources, tests,
 # messages or documents alone cannot change what this job compiles. The lists
 # leave folders out, they do not name what is in: a new folder or file starts
@@ -26,14 +26,22 @@ on:
       - "!packages/*/src/**"
       - "!packages/*/test/**"
       - "!packages/i18n/messages/**"
-      - crates/**
       - "!**/*.md"
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
+      # ws-native and the crates it is built from (`cargo tree -p ws-native
+      # --target all`), so a change of the hub alone starts no build.
+      - crates/ws-native/**
+      - crates/ws-ffi/**
+      - crates/ws-crypto/**
+      - crates/ws-protocol/**
+      - crates/ws-video/**
+      - "!crates/*/tests/**"
+      - "!crates/**/*.md"
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
       - .github/workflows/ios.yml
   push:
     branches: [main]
@@ -45,14 +53,22 @@ on:
       - "!packages/*/src/**"
       - "!packages/*/test/**"
       - "!packages/i18n/messages/**"
-      - crates/**
       - "!**/*.md"
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
+      # ws-native and the crates it is built from (`cargo tree -p ws-native
+      # --target all`), so a change of the hub alone starts no build.
+      - crates/ws-native/**
+      - crates/ws-ffi/**
+      - crates/ws-crypto/**
+      - crates/ws-protocol/**
+      - crates/ws-video/**
+      - "!crates/*/tests/**"
+      - "!crates/**/*.md"
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
       - .github/workflows/ios.yml
 
 permissions:

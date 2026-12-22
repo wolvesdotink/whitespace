@@ -26,7 +26,7 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | `GET /social/post-likes` | Whether the caller likes each post of `post_ids` | 200, 400, 401, 410, 413 |
 | `GET /social/post-likes/{post_id}/likers` | For the post's author: the total and the accounts that like it, in pages | 200, 400, 401, 404, 410, 413 |
 
-Rate limit classes of `ws-api`: the five routes that change the graph (`PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}`, `PUT` and `DELETE /social/blocks/{account}`) are `follow`, the two that change likes (`PUT` and `DELETE /social/post-likes/{post_id}`) are `like`, and the eight reads are `account_read`. All are limited per client and per account. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: the three routes that change follows (`PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}`) are `follow`, the two that change blocks (`PUT` and `DELETE /social/blocks/{account}`) are `block`, the two that change likes (`PUT` and `DELETE /social/post-likes/{post_id}`) are `like`, and the eight reads are `account_read`. All are limited per client and per account. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies:
 
@@ -134,7 +134,7 @@ These are the rules and defaults of the first version. The project owner may cha
 | What a blocked follow answers | 409 `follow_not_allowed` with "This account cannot follow that account.", the same for both directions: it does not say who blocked whom, or that a block is the reason | The limit's code (`following_limit_reached`): hides nothing and makes a client say something false. A code that names the block: tells a hostile person more than the refusal has to |
 | Whether the blocker can follow the blocked | Neither side can follow while the block stands. A block means "I do not want this account near me", and a follow from the blocker would contradict that | Allowing the blocker to follow: it surprises because the blocker asked for distance |
 | Block limit | 5,000 blocks per account, the same as the follow limit, `block_limit_reached` (409) above it | No limit: one account could store as many rows as it likes |
-| Rate limit class of blocks | `follow`: the two block routes change the graph, send events and take the same locks as follows | A class of its own: a separate budget is a separate setting to explain, for a pair of routes that work the same way |
+| Rate limit class of blocks | `block`, a class of its own: the class says what a suspended account may do, and it may protect itself but not follow | `follow`, which would close blocking to a suspended account |
 
 ## Concurrency
 

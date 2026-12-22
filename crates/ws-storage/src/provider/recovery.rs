@@ -84,7 +84,9 @@ where
     /// 3. Deletes the bytes of every generation on the list, and of every
     ///    generation that nothing names (section 10.4 "Restart").
     /// 4. Runs the deletion decision for every object whose retain until
-    ///    has passed, and deletes the bytes it detached.
+    ///    has passed, and deletes the bytes it detached. Objects that wait
+    ///    for a hub in the same process to renew them stay, see
+    ///    [`PgStateStore::renewed_by`](crate::PgStateStore::renewed_by).
     ///
     /// A failure stops no step. A generation on the list whose bytes
     /// cannot be deleted, whichever step listed it, stays on the list, and

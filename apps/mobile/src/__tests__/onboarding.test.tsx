@@ -23,6 +23,11 @@ jest.mock("expo-localization", () => ({
   useLocales: () => mockLanguageTags.map((languageTag) => ({ languageTag })),
 }));
 
+// The welcome screen reads the operator's terms, which `legal.test.tsx` covers.
+jest.mock("../legal/useLegalText", () => ({
+  useLegalText: () => ({ state: { kind: "none" }, retry: () => {} }),
+}));
+
 let crypto: WhitespaceCrypto;
 let hubRootKey: Uint8Array;
 
@@ -100,6 +105,7 @@ it("creates an account, sets up the profile, shows it and signs out", async () =
 
   await fireEvent.press(await button(en["ownProfile.account"]));
   await heading(en["account.title"]);
+  expect(screen.getByRole("link", { name: en["legal.contact"] })).toBeOnTheScreen();
   await fireEvent.press(await button(en["account.signOut"]));
   // The confirmation asks first; its own button signs out.
   await screen.findByText(en["account.confirm"]);

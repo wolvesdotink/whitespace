@@ -2,7 +2,7 @@
 // as the account is signed in on this tab, so leaving the writer keeps it; a
 // reload loses it (see the app README, "Decisions"). This store is the one
 // owner of the text, the photo's copy and its address, the description, the
-// language, what a retry needs, and the requests that publish the story.
+// language, the advertising label, what a retry needs, and the requests that publish the story.
 
 import type { ImageStoryResumable, SignedStory } from "@whitespace/crypto";
 import type { PhotoPrep, PickedPhoto, PreparedPhoto } from "../photos/prepare";
@@ -32,6 +32,8 @@ type Shared = {
    * the person chooses: the writer then offers the device's language.
    */
   readonly language: string | null | undefined;
+  /** Whether the story says it is advertising. The person says so anew for each story. */
+  readonly paidPartnership: boolean;
   /**
    * The last story sent may be published: a send of it ended without an
    * answer, and no answer since said the hub does not hold it. With a
@@ -45,7 +47,7 @@ export type TextStory = Shared & {
   readonly kind: "text";
   readonly status: Open | Sending;
   /**
-   * The story signed for the text and language, held after a send that did
+   * The story signed for the text, language and label, held after a send that did
    * not end in the hub's yes: the hub may hold it, so the next press sends
    * the same bytes, which name the same story.
    */
@@ -74,6 +76,7 @@ const EMPTY: TextStory = {
   kind: "text",
   text: "",
   language: undefined,
+  paidPartnership: false,
   status: OPEN,
   kept: null,
   unanswered: false,
@@ -89,8 +92,8 @@ export function holdsSigned(draft: StoryDraft): boolean {
 }
 
 /** The draft with its photo gone: the text as the person left it. */
-function withoutPhoto({ text, language, unanswered }: PhotoStory): TextStory {
-  return { ...EMPTY, text, language, unanswered };
+function withoutPhoto({ text, language, paidPartnership, unanswered }: PhotoStory): TextStory {
+  return { ...EMPTY, text, language, paidPartnership, unanswered };
 }
 
 /**
@@ -209,6 +212,10 @@ export class StoryDraftStore {
     if (this.#open()) this.#edit({ ...this.#draft, language });
   }
 
+  setPaidPartnership(paidPartnership: boolean): void {
+    if (this.#open()) this.#edit({ ...this.#draft, paidPartnership });
+  }
+
   setAltText(altText: string): void {
     if (this.#open() && this.#draft.kind === "photo") this.#edit({ ...this.#draft, altText });
   }
@@ -276,7 +283,7 @@ export class StoryDraftStore {
     let story = draft.kept;
     let mayHold = draft.unanswered;
     if (story === null) {
-      const signed = this.#api.signStory(draft.text, language);
+      const signed = this.#api.signStory(draft.text, language, draft.paidPartnership);
       if (!signed.ok) {
         return this.#fail({ ...draft, kept: null, unanswered: mayHold }, signed.problem);
       }
@@ -308,15 +315,16 @@ export class StoryDraftStore {
       const draft = this.#draft;
       if (draft.kind !== "photo") return false;
       this.#set({ ...draft, status: SENDING });
-      const { photo, altText, resumable } = draft;
-      const run = { photo, altText, language, resumable, signal: this.#stop.signal };
+      const { photo, altText, paidPartnership, resumable } = draft;
+      const signal = this.#stop.signal;
+      const run = { photo, altText, language, paidPartnership, resumable, signal };
       const answer = await this.#api.publishImageStory(run);
       if (this.#stop.signal.aborted || answer.kind === "aborted") return false;
       switch (answer.kind) {
         case "published":
           photo.release();
-          // The text was not published, so it stays.
-          this.#set({ ...withoutPhoto(draft), unanswered: false });
+          // The text was not published, so it stays. The label was the photo's.
+          this.#set({ ...withoutPhoto(draft), paidPartnership: false, unanswered: false });
           return true;
         case "refused": {
           const { problem } = answer;

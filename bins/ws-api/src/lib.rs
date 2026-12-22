@@ -140,6 +140,7 @@ pub mod cors;
 mod franking_keys;
 mod health;
 pub mod hosted;
+pub mod legal;
 mod media_key;
 pub mod metering;
 pub mod middleware;
@@ -212,10 +213,15 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
                        in `other`.",
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only"),
     ),
-    components(schemas(Problem)),
+    components(schemas(Problem, legal::LegalDocument)),
     modifiers(&SignatureScheme),
     tags(
         (name = "health", description = "Liveness and readiness probes."),
+        (
+            name = "legal",
+            description = "The operator's legal texts: legal notice, privacy statement, terms, \
+                           community guidelines and contact points.",
+        ),
         (
             name = "identity",
             description = "Accounts, device keys and revocations. See docs/protocol/identity.md.",
@@ -290,7 +296,10 @@ impl Modify for SignatureScheme {
                  defines: base64url without padding of the signature block. The signature \
                  covers the method, the path, the canonical query, the BLAKE3 hash of the body, \
                  the account, the key id, the time, a nonce and the hub's audience. A refused \
-                 signature gets 401 with a problem whose code says why.",
+                 signature gets 401 with a problem whose code says why. While a moderator's \
+                 suspension of the account runs, a request that publishes, follows, \
+                 uploads or otherwise reaches other people gets 403 `account_suspended` with \
+                 its end in `until`.",
             ))),
         );
     }
@@ -303,7 +312,7 @@ const OPENAPI_PATH: &str = "/openapi.json";
 /// `/{name}`, so a module with one of these names would collide with a
 /// built-in route. Keep this list in step with [`documented_routes`] and
 /// [`OPENAPI_PATH`]. A unit test checks that it is.
-const RESERVED_NAMES: [&str; 3] = ["healthz", "readyz", "openapi.json"];
+const RESERVED_NAMES: [&str; 4] = ["healthz", "readyz", "legal", "openapi.json"];
 
 /// A module whose name is the first path segment of a built-in route.
 #[derive(Debug, thiserror::Error)]
@@ -321,7 +330,8 @@ pub enum RouteError {
     Unclassified(#[from] UnclassifiedRoute),
 }
 
-/// All documented routes: the health endpoints and every module's routes.
+/// All documented routes: the health endpoints, the legal texts and every
+/// module's routes.
 ///
 /// Fails if a module name collides with a built-in route. axum would panic
 /// on such a router.
@@ -337,6 +347,7 @@ fn documented_routes(
     Ok(OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(limited(LimitClass::Health, routes!(health::healthz)))
         .routes(limited(LimitClass::Health, routes!(health::readyz)))
+        .routes(limited(LimitClass::LegalRead, routes!(legal::legal_text)))
         .merge(registry.router()))
 }
 
@@ -385,6 +396,7 @@ pub fn state(
         .with_key_directory(IdentityDirectory::new())
         .with_key_records(IdentityDirectory::new())
         .with_account_standing(IdentityDirectory::new())
+        .with_account_suspension(IdentityDirectory::new())
         .with_follow_graph(SocialGraph::new())
         .with_block_check(SocialBlockCheck::new())
         .with_account_exports(registry.account_exports())
@@ -1028,6 +1040,13 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         state = with_hosted_media(state, hosted.media.clone());
     }
     state = with_nodes(state, &config.root_key);
+    match config.legal_texts {
+        Some(texts) => state = state.with_extension(texts),
+        None => warn!(
+            "this hub publishes no legal texts: set {} before it opens to people",
+            legal::LEGAL_TEXTS_DIR
+        ),
+    }
     let mut router = app(&registry, state.clone(), config.limits)?;
     let connection_limits = match &hosted {
         Some(hosted) => {
@@ -1191,7 +1210,7 @@ mod tests {
             .paths
             .paths
             .keys()
-            .map(|path| path.trim_start_matches('/').to_owned())
+            .filter_map(|path| path.split('/').nth(1).map(str::to_owned))
             .chain([OPENAPI_PATH.trim_start_matches('/').to_owned()])
             .collect();
         segments.sort_unstable();

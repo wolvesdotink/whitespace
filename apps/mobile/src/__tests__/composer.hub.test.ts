@@ -129,6 +129,7 @@ it("refuses the picked file with GPS data as it is, and takes the composer's cop
     {
       text: "",
       language: null,
+      paidPartnership: false,
       photos: [
         {
           contentId: crypto.contentIdText(WITH_LOCATION),
@@ -152,6 +153,7 @@ it("refuses the picked file with GPS data as it is, and takes the composer's cop
   draft.setAltText("photo-1", "A test card in red and green.");
   draft.setAltText("photo-2", "Green hills under a pale sun.");
   draft.setText("Two pictures, no location.");
+  draft.setPaidPartnership(true);
   // What the real core reports while it runs, which the memory API repeats.
   const seen: string[] = [];
   const unsubscribe = draft.subscribe(() => {
@@ -170,9 +172,13 @@ it("refuses the picked file with GPS data as it is, and takes the composer's cop
     expect(contains(copy, WITH_LOCATION)).toBe(false);
   }
 
-  // Another account follows the author and sees both, verified.
+  // Another account follows the author and sees both, verified, and that
+  // the post is advertising.
   const { api: readerApi } = await newAccount();
   expect(await readerApi.setFollow(author.api.account, true)).toEqual({ ok: true, value: null });
+  expect(await readerApi.readFeed(null)).toMatchObject({
+    value: { posts: [{ paidPartnership: true }] },
+  });
   const images = await feedImages(readerApi);
   expect(images.map(({ altText, mediaType, ratio }) => ({ altText, mediaType, ratio }))).toEqual([
     { altText: "A test card in red and green.", mediaType: "image/jpeg", ratio: 4 / 3 },

@@ -100,9 +100,9 @@ function fromPhrase(phrase: string): wasm.RootKey {
 class PostDraft extends Owned implements wasm.PostDraft {
   readonly draft: native.PostDraft;
 
-  constructor(language?: string | null) {
+  constructor(language: string | null | undefined, paidPartnership: boolean) {
     super();
-    this.draft = { blocks: [], ...(language != null && { language }) };
+    this.draft = { blocks: [], paidPartnership, ...(language != null && { language }) };
   }
 
   addText(text: string): void {
