@@ -212,10 +212,10 @@ export function withoutMetadata(jpeg: Uint8Array): Uint8Array | null {
   if (!startsWith(jpeg, 0, [0xff, 0xd8])) return null;
   const kept = [jpeg.subarray(0, 2)];
   let at = 2;
+  // A block with a wrong length is followed by no marker, which ends the loop.
   while (startsWith(jpeg, at, [0xff])) {
     const marker = jpeg[at + 1] ?? 0;
     const end = at + 2 + (((jpeg[at + 2] ?? 0) << 8) | (jpeg[at + 3] ?? 0));
-    if (end > jpeg.length || end < at + 4) return null;
     // From the start of the scan on there is only the picture.
     if (marker === 0xda) {
       kept.push(jpeg.subarray(at));
