@@ -4,9 +4,10 @@
 //! [`open_payment`] stores a payment before the supporter pays, [`apply`]
 //! brings it to what the provider says of one of its objects, and two more
 //! functions enter what moves the platform's balance beside the payments.
+//! `POST /payments/support` is how a person gives money to another,
 //! `POST /payments/webhook` hears from the provider what changed, and a task
-//! of the worker sends the transfers. [`LedgerTotals`] answers what the cost
-//! page may show. See the README.
+//! of the worker sends the transfers and closes what a deletion left open.
+//! [`LedgerTotals`] answers what the cost page may show. See the README.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -31,10 +32,12 @@
 )]
 
 mod book;
+mod closing;
 mod error;
 mod onboarding;
 mod payees;
 mod store;
+mod support;
 mod totals;
 mod transfers;
 mod webhook;
@@ -49,6 +52,7 @@ use ws_core::{
 };
 
 pub use book::INTENT_METADATA;
+pub use closing::closing_step;
 pub use store::{
     Error, Outcome, Recipient, Seen, apply, apply_balance_transaction, apply_platform_payout,
     needs_staff, open_payment,
@@ -68,8 +72,16 @@ pub struct PaymentService {
     /// What says which commission a charge carries: the costs module's
     /// `StoredRate`.
     pub rates: Arc<dyn CommissionRate>,
-    /// Where the provider sends the browser back, the same for everybody.
+    /// Where the provider sends the browser back from setting up to receive
+    /// money, the same for everybody.
     pub onboarding_page: String,
+    /// The same after a payment, made or not.
+    pub support_page: String,
+    /// How many euro cents an account can give in 24 hours.
+    pub giver_cap: u32,
+    /// How many euro cents an account can get in 24 hours. Open sessions
+    /// count, so one giver can use up a cap that is not well above theirs.
+    pub recipient_cap: u32,
 }
 
 /// The payments module.
@@ -96,6 +108,7 @@ impl Module for Payments {
             Migration::new(2, "transfers", transfers),
             Migration::new(3, "onboarding", onboarding),
             Migration::new(4, "totals", include_str!("../migrations/0004_totals.sql")),
+            Migration::new(5, "support", include_str!("../migrations/0005_support.sql")),
         ]
     }
 

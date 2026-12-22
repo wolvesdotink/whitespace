@@ -40,6 +40,9 @@ impl Hub {
             provider: provider.clone(),
             rates: Arc::new(FixedRate::new(BasisPoints::ZERO)),
             onboarding_page: "https://app.example/money".to_owned(),
+            support_page: String::new(),
+            giver_cap: 0,
+            recipient_cap: 0,
         };
         let with = |state: ws_core::AppState| state.with_extension(service);
         let site = Site::with_state(pool, Payments::new(), with).await;
