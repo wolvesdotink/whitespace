@@ -75,10 +75,9 @@ async fn a_change_that_commits_first_refuses_what_the_old_root_key_signed(pool: 
         id,
     );
     let deleted = deletion(&account.root, id, &hub.audience, T0);
-    let deleted = json!({"deletion": b64(&deleted)}).to_string();
     let mut refused: Vec<_> = [
         enrolment,
-        post_request(&format!("{path}/deletion"), &deleted),
+        hub.deletion_request(&account, &deleted, &account.device),
     ]
     .into_iter()
     .map(|request| {

@@ -16,7 +16,9 @@ use ws_api::config::HostedConfig;
 use ws_api::config::Limits;
 use ws_api::hosted::Hosted;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::identity::{Audience, DeviceCertificate, HttpRequest, RequestSignature, SignOut};
+use ws_protocol::identity::{
+    AccountDeletion, Audience, DeviceCertificate, HttpRequest, RequestSignature, SignOut,
+};
 use ws_protocol::{AccountId, UnixTime};
 
 use ws_api::HubKeySettings;
@@ -486,6 +488,19 @@ impl Setup {
         );
         let body = json!({"sign_out": URL_SAFE_NO_PAD.encode(signed.as_bytes())}).to_string();
         request("POST", &path, body, None)
+    }
+
+    /// The request of `device`, which created its account, that deletes it.
+    pub fn deletion(&self, device: &Device) -> Request<Body> {
+        let deletion = AccountDeletion::new(device.account, self.audience, self.now())
+            .sign(&device.root)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let path = format!(
+            "/identity/accounts/{}/deletion",
+            hex(device.account.as_bytes())
+        );
+        let body = json!({"deletion": URL_SAFE_NO_PAD.encode(deletion.as_bytes())}).to_string();
+        self.signed(device, "POST", &path, &body)
     }
 
     /// Ends `device`'s key with its sign-out, and returns R.

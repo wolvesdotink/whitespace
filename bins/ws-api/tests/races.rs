@@ -592,15 +592,29 @@ async fn a_read_never_serves_a_post_whose_signer_an_accepted_start_certified_dur
     assert_eq!(problem["code"], "post_not_found", "{problem}");
 }
 
-/// How many sessions of the test database wait for a lock.
-async fn lock_waiters(pool: &PgPool) -> i64 {
-    sqlx::query_scalar(
-        "SELECT count(*) FROM pg_stat_activity
-         WHERE datname = current_database() AND wait_event_type = 'Lock'",
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap_or_else(|err| panic!("{err}"))
+/// Waits until the deletion `task` waits for a lock in a statement on `table`.
+async fn deletion_waits_for(pool: &PgPool, table: &str, task: &tokio::task::JoinHandle<Reply>) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let waiters: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'
+               AND strpos(query, $1) > 0",
+        )
+        .bind(table)
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        if waiters > 0 {
+            return;
+        }
+        assert!(!task.is_finished(), "the deletion ended without waiting");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the deletion never waited"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
 }
 
 /// A key standing lookup of an account holds the configuration row and
@@ -638,16 +652,20 @@ async fn a_deletion_waits_for_a_key_standing_lookup_and_neither_deadlocks(pool: 
     let reply = gated.send(get(&path)).await;
     assert_eq!(common::hub::list(&reply.json()["answers"]).len(), 1);
 
-    let envelope =
-        ws_protocol::identity::AccountDeletion::new(quill.account, plain.audience, plain.now())
-            .sign(&quill.root)
-            .unwrap_or_else(|err| panic!("{err}"));
-    let body = json!({"deletion": URL_SAFE_NO_PAD.encode(envelope.as_bytes())}).to_string();
-    let deletion_path = format!("/identity/accounts/{account}/deletion");
-    let deletion = common::devices::request("POST", &deletion_path, body, None);
+    // The hub accepted the request of the deletion, which takes the lock of
+    // its device key, before the lookup starts.
+    let deletion = plain.deletion(&quill);
+    let app = plain.app.clone();
+    let mut held = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("SELECT 1 FROM identity.accounts WHERE account = $1 FOR SHARE")
+        .bind(&quill.account.as_bytes()[..])
+        .execute(&mut *held)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let task = tokio::spawn(async move { send(&app, deletion).await });
+    deletion_waits_for(&pool, "identity.accounts", &task).await;
     let started: Arc<Mutex<Option<tokio::task::JoinHandle<Reply>>>> = Arc::default();
     {
-        let app = plain.app.clone();
         let started = Arc::clone(&started);
         let pool = pool.clone();
         let clock = clock.clone();
@@ -655,18 +673,10 @@ async fn a_deletion_waits_for_a_key_standing_lookup_and_neither_deadlocks(pool: 
             // A second later, so the lookup moves the stored clock forward
             // and takes the clock row after the deletion started waiting.
             clock.advance(1);
-            let task = tokio::spawn(async move { send(&app, deletion).await });
+            held.commit().await.unwrap_or_else(|err| panic!("{err}"));
             // The deletion holds the account row and waits for the device
             // key row the lookup holds.
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-            while lock_waiters(&pool).await < 1 {
-                assert!(!task.is_finished(), "the deletion ended without waiting");
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "the deletion never waited"
-                );
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            }
+            deletion_waits_for(&pool, "identity.device_keys", &task).await;
             *started.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
         });
     }

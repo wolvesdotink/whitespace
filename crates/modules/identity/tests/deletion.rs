@@ -11,6 +11,7 @@ use ws_core::{AppState, Dispatcher, DispatcherConfig, ModuleRegistry};
 use ws_identity::Identity;
 use ws_protocol::StructureType;
 use ws_protocol::identity::Audience;
+use ws_protocol::limits::NEW_DEVICE_SECS;
 
 /// Works off the outbox once, so that a finished erasure is finished.
 async fn run_outbox(pool: &PgPool) {
@@ -141,18 +142,10 @@ async fn a_deletion_removes_the_account_and_refuses_everything_after(pool: PgPoo
         &json!({"account": account.hex(), "deleted_at": T0, "complete": true})
     );
 
-    // A retry is answered without verification, the same way each time.
-    hub.clock.advance(3600);
-    for envelope in [
-        deletion(&account.root, account.id, &hub.audience, T0),
-        deletion(&root_key(), account.id, &hub.audience, hub.now()),
-    ] {
-        let reply = hub.delete(account.id, &envelope).await;
-        assert_eq!(
-            reply.assert_status(StatusCode::OK),
-            &json!({"account": account.hex(), "deleted_at": T0, "complete": true})
-        );
-    }
+    // The hub knows none of its keys any more, so a retry reads the status.
+    hub.delete_account(&account)
+        .await
+        .assert_refused(StatusCode::UNAUTHORIZED, "wrong_signer");
     hub.send(get_request(&format!(
         "/identity/accounts/{}/deletion",
         other.hex()
@@ -249,32 +242,33 @@ async fn only_a_valid_deletion_by_the_root_key_for_this_hub_is_recorded(pool: Pg
         ),
     ];
     for (envelope, status, code) in cases {
-        hub.delete(account.id, &envelope)
+        hub.delete(&account, &envelope)
             .await
             .assert_refused(status, code);
         hub.read_keys(&account, &account.device)
             .await
             .assert_status(StatusCode::OK);
     }
-    hub.delete(
-        ws_protocol::AccountId::from_bytes([7; 16]),
-        &deletion(&account.root, account.id, &hub.audience, T0),
-    )
-    .await
-    .assert_refused(StatusCode::NOT_FOUND, "unknown_account");
+    // The root key signed it, and the device that sends it is new.
+    let new = device_key();
+    hub.add_device(&account, &new).await;
+    let valid = deletion(&account.root, account.id, &hub.audience, T0);
+    hub.send(hub.deletion_request(&account, &valid, &new))
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "device_too_new");
     let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.deleted_accounts")
         .fetch_one(&pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(recorded, 0, "no refused deletion recorded anything");
 
-    // Exactly 300 seconds old by the system clock is still valid.
-    hub.delete(
-        account.id,
-        &deletion(&account.root, account.id, &hub.audience, T0 - 300),
-    )
-    .await
-    .assert_status(StatusCode::ACCEPTED);
+    // Once the device is not new, and exactly 300 seconds old by the system
+    // clock, it is valid.
+    hub.clock.advance(NEW_DEVICE_SECS);
+    let valid = deletion(&account.root, account.id, &hub.audience, hub.now() - 300);
+    hub.send(hub.deletion_request(&account, &valid, &new))
+        .await
+        .assert_status(StatusCode::ACCEPTED);
 }
 
 #[sqlx::test(migrations = false)]
@@ -282,9 +276,9 @@ async fn the_hub_clock_decides_expiry_when_it_is_ahead(pool: PgPool) {
     let hub = Hub::start(pool.clone()).await;
     let account = hub.create_account().await;
     let envelope = deletion(&account.root, account.id, &hub.audience, T0);
-    // The system clock says T0, so the deletion verifies. The hub clock
-    // stored a later reading before, and the step that records the
-    // deletion compares with it.
+    // By the system clock the deletion verifies. The hub clock stored a later
+    // reading before, and the step that records the deletion compares with it.
+    hub.clock.advance(150);
     let set_clock = |value: u64| {
         let pool = pool.clone();
         async move {
@@ -296,7 +290,7 @@ async fn the_hub_clock_decides_expiry_when_it_is_ahead(pool: PgPool) {
         }
     };
     set_clock(T0 + 301).await;
-    hub.delete(account.id, &envelope)
+    hub.delete(&account, &envelope)
         .await
         .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "expired");
     assert_eq!(stored_clock(&pool).await, T0 + 301);
@@ -304,7 +298,7 @@ async fn the_hub_clock_decides_expiry_when_it_is_ahead(pool: PgPool) {
     hub.read_keys(&account, &account.device)
         .await
         .assert_status(StatusCode::OK);
-    let reply = hub.delete(account.id, &envelope).await;
+    let reply = hub.delete(&account, &envelope).await;
     assert_eq!(
         reply.assert_status(StatusCode::ACCEPTED)["deleted_at"],
         T0 + 300
@@ -448,7 +442,7 @@ async fn the_export_holds_every_key_record_of_the_account(pool: PgPool) {
         member_of(&paused, "waiting_revocation"),
         json!({
             "envelope": b64(&waiting),
-            "due_at": T0 + ws_protocol::limits::NEW_DEVICE_SECS,
+            "due_at": T0 + NEW_DEVICE_SECS,
         })
     );
     let changes = of_kind("root_key_change");
@@ -504,17 +498,11 @@ async fn a_deletion_needs_one_connection_of_the_pool(pool: PgPool) {
 
     // Signed too long ago: refused, with its clock reading stored.
     let old = deletion(&account.root, account.id, &hub.audience, hub.now() - 400);
-    bounded("an expired deletion", hub.delete(account.id, &old))
+    bounded("an expired deletion", hub.delete(&account, &old))
         .await
         .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "expired");
     let first = bounded("a deletion", hub.delete_account(&account)).await;
-    let deleted_at = first.assert_status(StatusCode::ACCEPTED)["deleted_at"].clone();
-    // The retry reads the tombstone on the same single connection.
-    let retry = bounded("a retried deletion", hub.delete_account(&account)).await;
-    assert_eq!(
-        retry.assert_status(StatusCode::OK)["deleted_at"],
-        deleted_at
-    );
+    first.assert_status(StatusCode::ACCEPTED);
     let status_path = format!("/identity/accounts/{}/deletion", account.hex());
     bounded("the deletion status", hub.send(get_request(&status_path)))
         .await

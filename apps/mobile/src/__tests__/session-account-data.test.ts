@@ -121,25 +121,19 @@ describe("deleting the account", () => {
     expect(again.getState()).toMatchObject({ status: "signed_out", gone: "deletion_accepted" });
   });
 
-  it("sends the root key's signature in the body and no device signature", async () => {
-    const { hub, controller } = await signedInDevice();
-    await controller.deleteAccount();
-    // A device the hub no longer accepts can still delete its account.
-    expect(hub.requests.filter((r) => r.path.endsWith("/deletion"))).toEqual([
-      expect.objectContaining({ method: "POST", signed: false }),
-    ]);
-  });
-
-  it("stays signed in when the answer is lost, and a retry ends where the first one would have", async () => {
-    let lose = true;
+  it.each([
+    ["ends as if it had arrived when the answer is lost", 1],
+    ["stays signed in when the status is lost too, and a retry ends as the first one would", 2],
+  ])("%s", async (_, lost) => {
+    let lose = lost;
     const hubFetch: { current: FetchFunction | undefined } = { current: undefined };
     // The hub records the deletion, and its answer never arrives.
     const losing: FetchFunction = async (input, init) => {
       const fetch = hubFetch.current;
       if (fetch === undefined) throw new Error("no hub");
       const response = await fetch(input, init);
-      if (lose && input.endsWith("/deletion")) {
-        lose = false;
+      if (lose > 0 && input.endsWith("/deletion")) {
+        lose -= 1;
         throw new TypeError("connection reset");
       }
       return response;
@@ -152,22 +146,22 @@ describe("deleting the account", () => {
     const state = signedIn(controller.getState());
 
     await controller.deleteAccount();
-    expect(controller.getState()).toMatchObject({
-      status: "signed_in",
-      busy: null,
-      problem: { kind: "unreachable" },
-    });
     expect(hub.deleted.has(state.account)).toBe(true);
-    expect((await readAccountRecord(device.store))?.state).toBe("finalized");
-
-    // The second deletion is signed anew; the hub answers 200 with the
-    // deletion it recorded.
-    await controller.deleteAccount();
+    if (lost === 2) {
+      expect(controller.getState()).toMatchObject({
+        status: "signed_in",
+        busy: null,
+        problem: { kind: "unreachable" },
+      });
+      expect((await readAccountRecord(device.store))?.state).toBe("finalized");
+      // The hub refuses the retry, because it knows no key of the account.
+      await controller.deleteAccount();
+    }
     expect(controller.getState()).toMatchObject({
       status: "signed_out",
       gone: "deletion_accepted",
     });
-    expect(hub.count(DELETION)).toBe(2);
+    expect(hub.count(DELETION)).toBe(lost);
   });
 
   it("sends one deletion for two taps", async () => {
@@ -180,15 +174,10 @@ describe("deleting the account", () => {
     });
   });
 
-  it("ends signed out when the hub does not know the account", async () => {
-    const { hub, controller } = await signedInDevice();
-    hub.queue(DELETION, problem(404, "unknown_account"));
-    await controller.deleteAccount();
-    expect(controller.getState()).toMatchObject({ status: "signed_out", gone: "deletion_unknown" });
-  });
-
   it.each([
     ["the account is locked", problem(409, "account_busy"), { kind: "account_busy" }],
+    ["the device is new", problem(403, "device_too_new"), { kind: "device_too_new" }],
+    ["the device was blocked", problem(401, "wrong_signer"), { kind: "device_not_accepted" }],
     ["too many deletions came", problem(429, "rate_limited"), { kind: "rate_limited" }],
     ["the clock is off", problem(422, "expired"), { kind: "clock" }],
     ["the deletion names another hub", problem(403, "wrong_audience"), { kind: "refused" }],

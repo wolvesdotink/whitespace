@@ -353,19 +353,32 @@ impl Hub {
         (parts.status, parts.headers, bytes.to_vec())
     }
 
-    /// Sends the deletion `envelope` for `account`.
-    pub async fn delete(&self, account: AccountId, envelope: &[u8]) -> Reply {
-        self.post(
-            &format!("/identity/accounts/{}/deletion", hex(account.as_bytes())),
-            json!({"deletion": b64(envelope)}),
+    /// The deletion `envelope` of `account`, in a request signed by `signer`.
+    pub fn deletion_request(
+        &self,
+        account: &Account,
+        envelope: &[u8],
+        signer: &SigningKey,
+    ) -> Request<Body> {
+        self.signed_post(
+            &format!("/identity/accounts/{}/deletion", account.hex()),
+            &json!({"deletion": b64(envelope)}),
+            signer,
+            account.id,
         )
-        .await
+    }
+
+    /// Sends the deletion `envelope` from the device that created the
+    /// account, which is never new.
+    pub async fn delete(&self, account: &Account, envelope: &[u8]) -> Reply {
+        let request = self.deletion_request(account, envelope, &account.device);
+        self.send(request).await
     }
 
     /// Deletes `account` with a deletion signed now by its root key.
     pub async fn delete_account(&self, account: &Account) -> Reply {
         let envelope = deletion(&account.root, account.id, &self.audience, self.now());
-        self.delete(account.id, &envelope).await
+        self.delete(account, &envelope).await
     }
 
     /// The signed export request of `account`'s data, signed by `device` of

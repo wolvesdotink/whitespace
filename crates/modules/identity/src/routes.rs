@@ -24,9 +24,7 @@ use ws_protocol::{AccountId, KeyId, StructureType};
 
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
-use crate::store::{
-    self, Creation, Deletion, Device, NewDevice, NewRevocationRecord, RevocationKind,
-};
+use crate::store::{self, Creation, Device, NewDevice, NewRevocationRecord, RevocationKind};
 use crate::text;
 use crate::verifier::{IdentityVerifier, parse_signature};
 
@@ -56,9 +54,10 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::DeviceKeys, routes!(add_certificate)))
         .routes(limited(LimitClass::OwnKeys, routes!(revoke)))
         .routes(limited(LimitClass::DeviceKeys, routes!(sign_out)))
+        .routes(limited(LimitClass::OwnKeys, routes!(delete_account)))
         .routes(limited(
             LimitClass::AccountDeletion,
-            routes!(delete_account, deletion_status),
+            routes!(deletion_status),
         ))
         .routes(limited(
             LimitClass::AccountExport,
@@ -1293,28 +1292,37 @@ async fn replace_root_key(
 /// for that lock, the hub returns 409 `account_busy` and records no
 /// deletion.
 ///
-/// Not signed: the deletion, signed by the root key, is the authority. A
-/// device key cannot delete an account. A user who lost every device still
-/// holds the root key and can delete.
+/// Signed by a device key of the account that is not new (section 9.7). A
+/// device key alone cannot delete an account: only the root key signs the
+/// deletion in the body.
 ///
-/// A deletion for an account the hub has already deleted is not verified,
-/// because the hub no longer keeps the root key. The hub answers 200 with
-/// where the deletion stands, however often it is asked.
+/// Once the hub deleted the account it knows none of its keys and refuses
+/// the repeated request with 401 `wrong_signer`. A device that got this
+/// answer or none reads the deletion status instead.
 #[utoipa::path(
     post,
     path = "/accounts/{account}/deletion",
     tag = "identity",
     params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
     request_body = NewAccountDeletion,
+    security(("whitespace_signature" = [])),
     responses(
         (status = 202, description = "The deletion was recorded. Modules now remove the account's data.", body = DeletionView),
-        (status = 200, description = "The hub deleted the account before.", body = DeletionView),
         (
             status = 400,
-            description = "The account id, the body or the deletion does not parse: \
-                           `malformed`, `over_limit`, `unknown_version`, \
+            description = "The account id, the body, the deletion or the signature header does \
+                           not parse: `malformed`, `over_limit`, `unknown_version`, \
                            `unknown_critical_extension`, `unsupported_algorithm`, \
                            `wrong_structure_type`.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request signature was refused: `missing_signature`, \
+                           `wrong_signer` (also for a device key that was revoked and for every \
+                           key of a deleted account), `wrong_account`, `bad_signature`, \
+                           `not_yet_valid`, `expired` or `replayed`.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1322,13 +1330,10 @@ async fn replace_root_key(
             status = 403,
             description = "The deletion is not signed by the account's root key \
                            (`wrong_signer`, `bad_signature`), names another account \
-                           (`wrong_account`), or names another hub (`wrong_audience`).",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-        (
-            status = 404,
-            description = "`unknown_account`: no account has this id.",
+                           (`wrong_account`, also if the request acts for another account), or \
+                           names another hub (`wrong_audience`). `device_too_new`: the device \
+                           key that signed the request is new. `device_paused`: a revocation of \
+                           it waits.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1337,6 +1342,12 @@ async fn replace_root_key(
             description = "`account_busy` means the deletion could not acquire a required lock \
                            within the lock timeout; retry with a newly signed deletion if the \
                            original has expired.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: another deletion came first.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1353,34 +1364,43 @@ async fn delete_account(
     State(state): State<AppState>,
     Extension(shared): Extension<Shared>,
     Path(account): Path<String>,
-    body: Bytes,
-) -> Result<(StatusCode, Json<DeletionView>), Problem> {
-    let verifier = IdentityVerifier::of(&state)?;
-    let account = account_id(&account)?;
-    let request: NewAccountDeletion = json(&body)?;
+    signed: SignedRequest,
+) -> Result<(StatusCode, Json<DeletionView>), Response> {
+    record_deletion(&state, &shared, &account, &signed)
+        .await
+        .map_err(refused)
+}
+
+async fn record_deletion(
+    state: &AppState,
+    shared: &Shared,
+    account: &str,
+    signed: &SignedRequest,
+) -> Result<(StatusCode, Json<DeletionView>), Failure> {
+    let account = own_account(account, signed)?;
+    let request: NewAccountDeletion = json(signed.body())?;
     let bytes = envelope(&request.deletion, "account deletion")?;
-    let signed = SignedAccountDeletion::from_bytes(&bytes)
+    let deletion = SignedAccountDeletion::from_bytes(&bytes)
         .map_err(|err| Failure::protocol(err, Place::Content, "account deletion"))?;
-    let outcome = store::delete_account(
+    let signer = signed.caller().key_id();
+    store::refuse_new_signer(state.pool(), &signer, &shared.env).await?;
+    let audience = IdentityVerifier::of(state)?.audience();
+    let deleted_at = store::delete_account(
         state.pool(),
         &account,
-        &signed,
-        &verifier.audience(),
+        &deletion,
+        &audience,
+        &signer,
         &shared.env,
     )
     .await?;
-    let (status, deleted_at) = match outcome {
-        Deletion::Recorded(at) => (StatusCode::ACCEPTED, at),
-        Deletion::Before(at) => (StatusCode::OK, at),
-        Deletion::Unknown => return Err(store::unknown_account().into()),
-    };
-    let complete = !erasure_pending(&state, &account).await?;
     Ok((
-        status,
+        StatusCode::ACCEPTED,
         Json(DeletionView {
             account: text::hex(account.as_bytes()),
             deleted_at,
-            complete,
+            // The event of the deletion waits for the worker.
+            complete: false,
         }),
     ))
 }

@@ -165,6 +165,9 @@ async fn a_suspension_waits_for_a_publication_and_shows_to_no_stranger(pool: PgP
     assert!(matches!(seen.await, Ok(Some(_))));
     drop(later);
 
+    // The hub lets a suspended account delete itself, by a layer that this
+    // module does not have.
+    hub.clock.advance(86_400);
     let deleted = hub.delete_account(&account).await;
     deleted.assert_status(StatusCode::ACCEPTED);
 }

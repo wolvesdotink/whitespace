@@ -53,6 +53,9 @@ mod points {
         /// A root key change was recorded and is about to commit. It holds
         /// the locks on the account and its device keys.
         ChangeRecorded,
+        /// An account deletion passed its verification and is about to
+        /// start its atomic step. It holds no lock.
+        DeletionVerified,
         /// An account deletion holds the locks on the account and on its
         /// device keys, and is about to read the hub clock.
         DeletionLocked,

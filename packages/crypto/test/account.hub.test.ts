@@ -498,7 +498,7 @@ test("a sign-in to an account deleted in the meantime says so and leaves no reco
 
   const { account, accountText } = first.session;
   const deletion = rootKey.deleteAccount(account, running().rootKey, systemClock());
-  const deleted = await connect().post("/identity/accounts/{account}/deletion", {
+  const deleted = await first.client.post("/identity/accounts/{account}/deletion", {
     path: { account: accountText },
     body: deletion.body,
   });

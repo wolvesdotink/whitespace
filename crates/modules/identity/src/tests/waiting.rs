@@ -98,7 +98,10 @@ async fn a_paused_device_reads_its_list_signs_out_and_lifts_the_pause_and_nothin
 
     let certificate = certificate(&account.root, account.id, &phone, hub.now());
     let (export, _) = hub.begin_export(account.id, &phone, account.id);
+    let deleted = deletion(&account.root, account.id, &hub.audience, hub.now());
     for refused in [
+        hub.send(hub.deletion_request(&account, &deleted, &phone))
+            .await,
         block(&hub, &account, &phone, &tablet).await,
         hub.add_certificate(&account, &certificate, &phone).await,
         hub.send(export).await,
@@ -186,17 +189,26 @@ async fn a_due_revocation_counts_in_every_step_without_the_worker(pool: PgPool) 
 /// The hub accepted the request of the phone when another device blocks the
 /// phone, and the revocation is due or not when the phone's step runs.
 #[sqlx::test(migrations = false)]
-async fn a_device_paused_meanwhile_revokes_no_other(pool: PgPool) {
+async fn a_device_paused_meanwhile_revokes_and_deletes_nothing(pool: PgPool) {
     let (hub, gates) = gated_hub(pool).await;
-    for (passed, status, code) in [
-        (0, FORBIDDEN, "device_paused"),
-        (NEW_DEVICE_SECS, UNAUTHORIZED, "wrong_signer"),
+    let revokes = Point::RevocationVerified;
+    let deletes = Point::DeletionVerified;
+    for (step, passed, status, code) in [
+        (revokes, 0, FORBIDDEN, "device_paused"),
+        (revokes, NEW_DEVICE_SECS, UNAUTHORIZED, "wrong_signer"),
+        (deletes, 0, FORBIDDEN, "device_paused"),
+        (deletes, NEW_DEVICE_SECS, UNAUTHORIZED, "wrong_signer"),
     ] {
         let (account, phone, laptop) = phone_and_laptop(&hub).await;
-        let first = key_id(&account.device);
-        let envelope = revocation(&account.root, account.id, first, hub.now());
-        let request = hub.revocation_request(&account, &envelope, &phone);
-        let verified = gates.arm(Point::RevocationVerified);
+        let request = if step == revokes {
+            let first = key_id(&account.device);
+            let envelope = revocation(&account.root, account.id, first, hub.now());
+            hub.revocation_request(&account, &envelope, &phone)
+        } else {
+            let envelope = deletion(&account.root, account.id, &hub.audience, hub.now());
+            hub.deletion_request(&account, &envelope, &phone)
+        };
+        let verified = gates.arm(step);
         let reply = tokio::spawn({
             let hub = hub.clone();
             async move { hub.send(request).await }

@@ -194,9 +194,8 @@ export const operationTable = {
       }
     },
     "post": {
-      "signed": false,
+      "signed": true,
       "success": {
-        "200": "json",
         "202": "json"
       }
     }

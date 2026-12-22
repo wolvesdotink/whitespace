@@ -17,6 +17,8 @@ export type Device = {
   readonly own: boolean;
   /** When the hub recorded it, in seconds since the Unix epoch. */
   readonly signedInAt: number;
+  /** Until when the hub counts it as new (identity protocol section 9.7), or null. */
+  readonly newUntil: number | null;
   /** When it stopped acting for the account, or null while it acts. */
   readonly endedAt: number | null;
 };

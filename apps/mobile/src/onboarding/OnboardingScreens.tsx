@@ -105,7 +105,6 @@ function endedMessage(ended: Ended): MessageId {
     case "deletion_accepted":
       return "welcome.deleted";
     case "unknown_account":
-    case "deletion_unknown":
       return "welcome.gone";
   }
 }
@@ -487,7 +486,6 @@ export function ProfileSetup({ api, onDone }: { api: AccountApi; onDone: () => v
 function signedOutTitle(gone: GoneReason | null): MessageId {
   switch (gone) {
     case "deletion_accepted":
-    case "deletion_unknown":
       return "signedOut.deletionTitle";
     case "account_deleted":
     case "unknown_account":
@@ -504,7 +502,6 @@ function signedOutBody(gone: GoneReason | null): MessageId {
     case "account_deleted":
       return "signedOut.deletedBody";
     case "unknown_account":
-    case "deletion_unknown":
       return "signedOut.goneBody";
     case null:
       return "signedOut.body";

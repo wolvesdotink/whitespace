@@ -44,9 +44,9 @@
 //! A revocation that waits (section 9.7) counts from the second it is due, by
 //! the clock reading of the step that asks, whether or not
 //! [`write_due_revocations`] ran. [`key_state`] compares the two for a
-//! request, an enrolment and the key that asks for a revocation. A revocation,
-//! a sign-out and a root key change first write down the due ones among the
-//! keys they lock, with [`write_due`]. A deletion asks about no device key.
+//! request, an enrolment and the key that asks for a revocation or a deletion.
+//! A revocation, a sign-out and a root key change first write down the due ones
+//! among the keys they lock, with [`write_due`].
 //! Lookups of other modules go by what is written: the hub accepts nothing
 //! from a paused key, so nothing they date by a later R was signed after the
 //! pause.
@@ -1400,25 +1400,18 @@ pub(crate) async fn recorded_change<'e>(
     at.map(from_db).transpose()
 }
 
-fn too_new_to_change() -> Failure {
+fn signer_too_new() -> Failure {
     Failure::refuse(
         Code::DeviceTooNew,
         Place::Content,
-        "The device key that signed the request is new. A new device cannot replace the root key.",
+        "The device key that signed the request is new. A new device can neither replace the root \
+         key nor delete the account.",
     )
 }
 
-/// Refuses with `device_too_new` a root key change that the new device key
-/// `signer` asks for, without a lock: whoever holds the recovery phrase can
-/// send many, and [`record_root_key_change`] locks every key of the account
-/// before it checks the same.
-pub(crate) async fn refuse_new_signer(
-    pool: &PgPool,
-    signer: &KeyId,
-    env: &Env,
-) -> Result<(), Failure> {
-    let mut conn = pool.acquire().await?;
-    let clock = peek_hub_clock(&mut conn, env).await?;
+/// Whether `signer` is a device key that is new at `clock` (section 9.7).
+/// `false` if the hub holds no such key.
+async fn is_new(conn: &mut PgConnection, signer: &KeyId, clock: UnixTime) -> Result<bool, Failure> {
     let row: Option<(i64, bool)> = sqlx::query_as(
         "SELECT d.recorded_at, d.key_id = a.creation_key_id
          FROM identity.device_keys d JOIN identity.accounts a ON a.account = d.account
@@ -1427,12 +1420,27 @@ pub(crate) async fn refuse_new_signer(
     .bind(&signer.as_bytes()[..])
     .fetch_optional(&mut *conn)
     .await?;
-    match row {
-        Some((at, created)) if new_until(from_db(at)?, created, clock).is_some() => {
-            Err(too_new_to_change())
-        }
-        _ => Ok(()),
+    Ok(match row {
+        Some((at, created)) => new_until(from_db(at)?, created, clock).is_some(),
+        None => false,
+    })
+}
+
+/// Refuses with `device_too_new` a root key change or an account deletion
+/// that the new device key `signer` asks for, without a lock: whoever holds
+/// the recovery phrase can send many, and [`record_root_key_change`] and
+/// [`delete_account`] lock every key of the account before they check the same.
+pub(crate) async fn refuse_new_signer(
+    pool: &PgPool,
+    signer: &KeyId,
+    env: &Env,
+) -> Result<(), Failure> {
+    let mut conn = pool.acquire().await?;
+    let clock = peek_hub_clock(&mut conn, env).await?;
+    if is_new(&mut conn, signer, clock).await? {
+        return Err(signer_too_new());
     }
+    Ok(())
 }
 
 /// Records `change`, which arrived in a request signed by the device key
@@ -1623,7 +1631,7 @@ async fn check_change(
         );
     }
     if new_until(recorded_at, signer == creation_key, clock).is_some() {
-        return Ok(Err(too_new_to_change()));
+        return Ok(Err(signer_too_new()));
     }
     let mut devices = fields.devices.iter();
     if !devices.all(|(key, _)| keys.contains_key(key)) {
@@ -1957,18 +1965,10 @@ pub(crate) async fn deleted_at(
     at.map(from_db).transpose()
 }
 
-/// The result of [`delete_account`].
-pub(crate) enum Deletion {
-    /// This call recorded the deletion at the given hub clock reading.
-    Recorded(u64),
-    /// The hub deleted the account before, at the given reading.
-    Before(u64),
-    /// The hub has no account with this id.
-    Unknown,
-}
-
 /// Deletes `account` if `deletion` verifies with its root key, for
-/// `audience`, and is not expired by the hub clock.
+/// `audience`, is not expired by the hub clock, and arrived in a request
+/// signed by `signer`, a device key of the account that acts and is not new.
+/// Returns the reading the deletion is recorded with.
 ///
 /// First, without any lock: read the account's root key and a hub clock
 /// reading with plain reads, and verify the deletion with them. A deletion
@@ -1981,7 +1981,7 @@ pub(crate) enum Deletion {
 /// Then, in one transaction at `READ COMMITTED`: lock the account row and
 /// check that it still holds the root key the deletion verified with, then
 /// lock every device key row of the account in key id order, then read the
-/// hub clock. Then record the deletion, retire the key ids, delete the
+/// hub clock and check `signer` and the expiry with it. Then record the deletion, retire the key ids, delete the
 /// account's replay records, revocations, waiting ones, root key changes, device keys and
 /// account row, and call [`ws_core::erase_account`], which publishes the
 /// deletion event.
@@ -2001,9 +2001,10 @@ pub(crate) async fn delete_account(
     account: &AccountId,
     deletion: &ws_protocol::identity::SignedAccountDeletion,
     audience: &ws_protocol::identity::Audience,
+    signer: &KeyId,
     env: &Env,
-) -> Result<Deletion, Failure> {
-    delete_locked(pool, account, deletion, audience, env)
+) -> Result<u64, Failure> {
+    delete_locked(pool, account, deletion, audience, signer, env)
         .await
         .map_err(|failure| match failure {
             Failure::Database(error) => busy_or_database(error),
@@ -2016,18 +2017,16 @@ async fn delete_locked(
     account: &AccountId,
     deletion: &ws_protocol::identity::SignedAccountDeletion,
     audience: &ws_protocol::identity::Audience,
+    signer: &KeyId,
     env: &Env,
-) -> Result<Deletion, Failure> {
+) -> Result<u64, Failure> {
     let bytes = &account.as_bytes()[..];
     // Plain reads, no lock: each sees what committed before it started.
     // All on one connection, which goes back to the pool before the
     // signature is verified. The deletion never holds two connections.
     let mut conn = pool.acquire().await?;
     let Some(stored_root) = root_key(&mut *conn, account).await? else {
-        return Ok(match deleted_at(&mut conn, account).await? {
-            Some(at) => Deletion::Before(at),
-            None => Deletion::Unknown,
-        });
+        return Err(missing_account(&mut conn, account).await?);
     };
     let peeked = peek_hub_clock(&mut conn, env).await?;
     drop(conn);
@@ -2048,6 +2047,7 @@ async fn delete_locked(
         Err(err) => return Err(Failure::protocol(err, Place::Content, "account deletion")),
     };
 
+    hook!(env, DeletionVerified);
     let mut tx = begin(pool).await?;
     set_deletion_lock_timeout(&mut tx, env).await?;
     let locked_root: Option<Vec<u8>> =
@@ -2061,10 +2061,7 @@ async fn delete_locked(
         None => {
             // A statement of its own, after the wait: a deletion that held
             // the row has committed by now.
-            return Ok(match deleted_at(&mut tx, account).await? {
-                Some(at) => Deletion::Before(at),
-                None => Deletion::Unknown,
-            });
+            return Err(missing_account(&mut tx, account).await?);
         }
     }
     let keys: Vec<Vec<u8>> = sqlx::query_scalar(
@@ -2075,10 +2072,19 @@ async fn delete_locked(
     .await?;
     hook!(env, DeletionLocked);
     let clock = hub_clock_at_least(&mut tx, env, peeked).await?;
-    if verified.contents().check_not_expired(clock).is_err() {
+    let refusal = match key_state(&mut tx, signer, clock).await? {
+        KeyState::Revoked => Some(signer_ended()),
+        KeyState::Paused => Some(device_paused()),
+        KeyState::Acts if is_new(&mut tx, signer, clock).await? => Some(signer_too_new()),
+        KeyState::Acts => {
+            let expired = verified.contents().check_not_expired(clock).is_err();
+            expired.then(deletion_expired)
+        }
+    };
+    if let Some(refusal) = refusal {
         // The reading this refusal acted on is stored, as for requests.
         tx.commit().await?;
-        return Err(deletion_expired());
+        return Err(refusal);
     }
 
     let at = to_db(clock.as_secs())?;
@@ -2118,7 +2124,7 @@ async fn delete_locked(
         .map_err(unpublished)?;
     hook!(env, DeletionRecorded);
     tx.commit().await?;
-    Ok(Deletion::Recorded(clock.as_secs()))
+    Ok(clock.as_secs())
 }
 
 /// Sets the deletion's lock timeout for the rest of the transaction: its

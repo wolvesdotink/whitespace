@@ -109,7 +109,7 @@ The device that created the account is the exception until the account holder ha
 
 ### A stolen recovery phrase
 
-Whoever holds the phrase holds the account: they can sign in on a device of their own, revoke every device of the holder and delete the account. They need the account's handle or id as well, which is public. A revocation ends one device key, and the phrase certifies the next one. The holder takes the account back by replacing the phrase, if they do it in time: section 6.4 says who wins when. Until that is built, all the holder can do is delete the account. The holder sees the thief's device in the hub's list of the account's keys, unless the hub hides it.
+Whoever holds the phrase holds the account: they can sign in on a device of their own, revoke every device of the holder and, once their own is no longer new (section 9.7), delete the account. They need the account's handle or id as well, which is public. A revocation ends one device key, and the phrase certifies the next one. The holder takes the account back by replacing the phrase, if they do it in time: section 6.4 says who wins when. Until the app offers that, all the holder can do is delete the account first. The holder sees the thief's device in the hub's list of the account's keys, unless the hub hides it.
 
 ### A malicious hub
 
@@ -520,7 +520,7 @@ Parsing: version other than 1 gives `unknown_version`, then the fields, the exte
 
 Verifying, with the account's root key and the verifier's own audience: storage section 6.2 as structure type 21 (the key and signature must be ML-DSA-87), then parsing, then `wrong_account` if the account differs from the expected one, then `wrong_audience` if the audience is not the verifier's own, then `not_yet_valid` if signed at is more than 300 seconds after the current time, then `expired` if the current time is more than 300 seconds after signed at. Each bound is inclusive, as for requests (section 13).
 
-Why the root key signs it, and never a device key: a deletion cannot be undone. A thief who holds only a device key must not be able to end the owner's account, for the reason section 9.3 gives for revocations. And a holder who lost every device can still delete the account, because their recovery phrase holds the root key.
+Why the root key signs it, and never a device key: a deletion cannot be undone. A thief who holds only a device key must not be able to end the owner's account, for the reason section 9.3 gives for revocations. A holder who lost every device can still delete the account, because their recovery phrase holds the root key: from a new device, once it is no longer new (section 9.7).
 
 Why the deletion names its hub: the holder may use the same root key with another hub. A deletion sent to one hub, or seen in flight by a network attacker, must not delete an account elsewhere. The audience is the one of signed requests, so the app already knows it.
 
@@ -533,7 +533,7 @@ What the hub does. The hub takes the root key from its record of the account (se
 - The hub MUST NOT assign the account id again (section 5.1).
 - The hub MUST stop serving the account's root key, its device keys and everything they signed, and serves no directory answer for them: a verifier gets "no such key" (directory section 7.1). An answer the hub signed before D stays usable by a verifier until it is no longer fresh (directory section 10).
 
-Once section 9.7 is built, the hub accepts a deletion only from a device that is not new. It then records the deletion at once. There is no delay in which the holder can cancel it, for three reasons: only the root key signs it, which a thief of a device key does not hold; a delay would keep data that the holder asked to delete; and a cancel would need another statement of the root key, with its own rules, for little gain.
+The hub accepts a deletion only in a request signed by a device key of the account that is not new (section 9.7). It then records the deletion at once. There is no delay in which the holder can cancel it, for three reasons: only the root key signs it, which a thief of a device key does not hold; a delay would keep data that the holder asked to delete; and a cancel would need another statement of the root key, with its own rules, for little gain.
 
 What the hub keeps after D, and nothing more:
 
@@ -546,7 +546,7 @@ The encrypted groups the account was in name it until their other members remove
 
 Of what else it held, such as the account's posts, the hub keeps nothing that names the account. It need not keep the account's deleted post ids (posts section 12.1): it accepts no request of the account any more, so no post of the account can be published again.
 
-A well-formed deletion envelope for an already deleted account returns the recorded deletion time and the current cleanup status without signature verification. The hub cannot verify it, because it no longer keeps the root key, and it answers every such envelope the same way. Once section 9.7 is built, a deletion travels in a signed request, and the hub refuses its repeat with `wrong_signer`, because it no longer keeps the device keys either. A device that got no answer, or this one, reads the deletion status instead, which takes no signature.
+The hub refuses the repeat of a deletion with `wrong_signer`, because it no longer keeps the device keys of the account. A device that got no answer, or this one, reads the deletion status instead, which takes no signature.
 
 ### 9.6 Root key change
 

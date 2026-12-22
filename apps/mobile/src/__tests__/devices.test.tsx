@@ -23,6 +23,7 @@ const device = (id: string, signedInAt: number, more: Partial<Device> = {}): Dev
   id,
   own: false,
   signedInAt,
+  newUntil: null,
   endedAt: null,
   ...more,
 });

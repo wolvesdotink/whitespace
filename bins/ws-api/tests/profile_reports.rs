@@ -4,10 +4,8 @@
 mod common;
 
 use axum::http::StatusCode;
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::Reply;
-use common::devices::{Device, Setup, hex, request};
+use common::devices::{Device, Setup, hex};
 use common::staff::{enrolled_owner, staff_call};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -15,7 +13,6 @@ use sqlx::PgPool;
 use ws_api::config::{Limits, RateLimits};
 use ws_core::{Dispatcher, DispatcherConfig};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::identity::AccountDeletion;
 
 /// A hub with a moderator, the owner of a profile and a reporter.
 struct Site {
@@ -170,12 +167,7 @@ impl Site {
     }
 
     async fn delete_account(&self, device: &Device) {
-        let deletion = AccountDeletion::new(device.account, self.setup.audience, self.setup.now())
-            .sign(&device.root)
-            .unwrap_or_else(|err| panic!("{err}"));
-        let body = json!({ "deletion": URL_SAFE_NO_PAD.encode(deletion.as_bytes()) }).to_string();
-        let path = format!("/identity/accounts/{}/deletion", id(device));
-        let reply = self.setup.send(request("POST", &path, body, None)).await;
+        let reply = self.setup.send(self.setup.deletion(device)).await;
         assert!(reply.status.is_success(), "{:?}", reply.body);
     }
 }

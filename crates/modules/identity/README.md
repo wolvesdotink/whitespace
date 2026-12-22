@@ -9,13 +9,13 @@ The crate docs (`cargo doc -p ws-identity --open`) hold the full rules, the erro
 <!-- check-allow(route-table): only the deletion and export routes; the root README lists the others. -->
 | Route | Signed | Answers |
 |---|---|---|
-| `POST /identity/accounts/{account}/deletion` | no, the body holds a deletion signed by the root key | 202 recorded, 200 deleted before, 400, 403, 404, 409, 422 |
+| `POST /identity/accounts/{account}/deletion` | yes, by a device key of this account that is not new; the body holds a deletion signed by the root key | 202 recorded, 400, 401, 403, 409, 410, 422 |
 | `GET /identity/accounts/{account}/deletion` | no | 200 deleted, 400, 404 `not_deleted` |
 | `POST /identity/accounts/{account}/export` | yes, by a device key of this account | 200 sealed export, 400, 401, 403, 409, 410, 429, 503 |
 
-Rate limit classes of `ws-api`: reservations and account creation are `account_creation`, limited per client only, since no account exists yet. Certificates and sign-outs are `device_keys`; an enrolment spends the account budget once its own signature check passed, and only for a device key the account does not have yet, so a replayed enrolment costs nothing of it, and sign-outs, which the device key signs in the body, have only the client budget, so no budget can delay them. Both deletion routes are `account_deletion`, limited per client only, so no budget can delay a deletion; the export is `account_export`, and `GET /identity/accounts/{account}/keys`, `POST /identity/accounts/{account}/root-key-changes` and `POST /identity/accounts/{account}/revocations` are `own_keys`, which counts each device key for itself, so a stranger who signed in with the recovery phrase cannot use up what the owner needs. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: reservations and account creation are `account_creation`, limited per client only, since no account exists yet. Certificates and sign-outs are `device_keys`; an enrolment spends the account budget once its own signature check passed, and only for a device key the account does not have yet, so a replayed enrolment costs nothing of it, and sign-outs, which the device key signs in the body, have only the client budget, so no budget can delay them. The deletion status is `account_deletion`, limited per client only; the export is `account_export`, and `GET /identity/accounts/{account}/keys`, `POST /identity/accounts/{account}/root-key-changes`, `POST /identity/accounts/{account}/revocations` and `POST /identity/accounts/{account}/deletion` are `own_keys`, which counts each device key for itself, so a stranger who signed in with the recovery phrase cannot use up what the owner needs. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
-The routes for certificates, revocations, sign-outs and root key changes answer 410 `account_deleted` for a deleted account. A request signed by a key of a deleted account gets 401 `wrong_signer`, like a key the hub never knew.
+The routes for certificates, revocations, sign-outs, root key changes and deletions answer 410 `account_deleted` for a deleted account. A request signed by a key of a deleted account gets 401 `wrong_signer`, like a key the hub never knew.
 
 ## The list of an account's device keys
 
@@ -48,13 +48,13 @@ When the hub adds a device to an account that exists, it publishes `identity.acc
 
 ## Account deletion
 
-**Who.** The account's root key signs an account deletion, structure type 21 (section 9.5 of the identity protocol). It names the account and this hub, and is valid for 300 seconds on each side of its signing time. A device key cannot delete an account, so a stolen phone cannot end its owner's account. A person who lost every device still holds the root key and can delete.
+**Who.** The account's root key signs an account deletion, structure type 21 (section 9.5 of the identity protocol). It names the account and this hub, and is valid for 300 seconds on each side of its signing time. A device key that is not new signs the request (section 9.7). So a stolen phone cannot end its owner's account, and somebody who only has the recovery phrase cannot end it before the owner had 14 days to notice. A person who lost every device signs in on a new one and can delete from the fifteenth day; until then that device can export the data, delete single posts and block the lost devices. Rejected: the root key alone, with which a thief of the phrase ends the account at once.
 
 **When.** At once. There is no delay and no way to cancel. Only the root key can ask, a delay would keep data the person asked to remove, and a cancel would need another root-key statement for little gain.
 
-**A retry.** A deletion for an account the hub already deleted answers 200 with the same `deleted_at`, whoever signed it, because the hub no longer has the root key to check it. The body says whether the cleanup is `complete`.
+**A retry.** The hub no longer knows the keys of an account it deleted, so it refuses the repeated request with 401 `wrong_signer`. A device that got this answer or none reads `GET /identity/accounts/{account}/deletion`, which gives `deleted_at` and whether the cleanup is `complete`.
 
-**What happens.** The hub reads the root key and clock without taking row locks, then verifies the deletion. An invalid signature is refused before the hub attempts to lock the account. A correctly signed but expired deletion records the clock reading used to refuse it. Then one transaction, under a lock timeout of 5 seconds, or a shorter one the session inherits, locks the account, confirms that the root key is still the one it verified with and answers 403 `wrong_signer` if a root key change replaced it, locks the device keys, reads the hub clock, and:
+**What happens.** The hub reads the root key and clock without taking row locks, then verifies the deletion. An invalid signature is refused before the hub attempts to lock the account. A correctly signed but expired deletion records the clock reading used to refuse it. Then one transaction, under a lock timeout of 5 seconds, or a shorter one the session inherits, locks the account, confirms that the root key is still the one it verified with and answers 403 `wrong_signer` if a root key change replaced it, locks the device keys, reads the hub clock, checks again that the asking device acts and is not new, and:
 
 1. records the account in `deleted_accounts` with the clock reading;
 2. copies the key ids into `retired_keys`, without the account;
@@ -68,7 +68,7 @@ The export reflects the snapshot of its successful export transaction. Once dele
 | What | Where | Why | How long |
 |---|---|---|---|
 | The account id | `identity.account_ids`, `identity.deleted_accounts` | The hub must never hand the id out again (section 5.1), and answers 410 and the deletion status from it | For good |
-| When the hub deleted it | `identity.deleted_accounts` | The deletion status and its retry answer | For good |
+| When the hub deleted it | `identity.deleted_accounts` | The deletion status | For good |
 | The key ids of its device keys, without the account | `identity.retired_keys` | A key id is never certified again (section 6) | For good |
 | The ids of its upload grants, without the account | `storage.revoked_grants`, the hub's storage provider | No upload under such a grant completes after the deletion | Until the provider clock passes the grant's expiry plus 300 seconds; the provider's sweep then removes them |
 | The account id | `storage.ended_accounts`, the hub's storage provider | A lease or upload grant the hub signed before the deletion and that arrives after it is refused and leaves no hold | Until the provider's sweep reads a time 4200 seconds after the reading of the first sweep that finds the entry: 70 to 80 minutes with the default sweep interval, longer while the provider does not sweep |

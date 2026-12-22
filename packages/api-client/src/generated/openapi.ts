@@ -619,13 +619,13 @@ export interface paths {
          *     for that lock, the hub returns 409 `account_busy` and records no
          *     deletion.
          *
-         *     Not signed: the deletion, signed by the root key, is the authority. A
-         *     device key cannot delete an account. A user who lost every device still
-         *     holds the root key and can delete.
+         *     Signed by a device key of the account that is not new (section 9.7). A
+         *     device key alone cannot delete an account: only the root key signs the
+         *     deletion in the body.
          *
-         *     A deletion for an account the hub has already deleted is not verified,
-         *     because the hub no longer keeps the root key. The hub answers 200 with
-         *     where the deletion stands, however often it is asked.
+         *     Once the hub deleted the account it knows none of its keys and refuses
+         *     the repeated request with 401 `wrong_signer`. A device that got this
+         *     answer or none reads the deletion status instead.
          */
         post: operations["delete_account"];
         delete?: never;
@@ -8532,15 +8532,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The hub deleted the account before. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeletionView"];
-                };
-            };
             /** @description The deletion was recorded. Modules now remove the account's data. */
             202: {
                 headers: {
@@ -8550,7 +8541,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeletionView"];
                 };
             };
-            /** @description The account id, the body or the deletion does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
+            /** @description The account id, the body, the deletion or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8559,8 +8550,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The deletion is not signed by the account's root key (`wrong_signer`, `bad_signature`), names another account (`wrong_account`), or names another hub (`wrong_audience`). */
-            403: {
+            /** @description The request signature was refused: `missing_signature`, `wrong_signer` (also for a device key that was revoked and for every key of a deleted account), `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`. */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8568,8 +8559,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `unknown_account`: no account has this id. */
-            404: {
+            /** @description The deletion is not signed by the account's root key (`wrong_signer`, `bad_signature`), names another account (`wrong_account`, also if the request acts for another account), or names another hub (`wrong_audience`). `device_too_new`: the device key that signed the request is new. `device_paused`: a revocation of it waits. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8586,6 +8577,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`: another deletion came first. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `not_yet_valid`: the deletion is dated more than 300 seconds ahead. `expired`: it is dated more than 300 seconds back. */
             422: {
                 headers: {
@@ -8595,7 +8595,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_deletion`. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

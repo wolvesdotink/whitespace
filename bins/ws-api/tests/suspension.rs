@@ -240,6 +240,7 @@ async fn a_suspended_account_publishes_nothing_and_keeps_its_reads_and_its_right
             format!("/identity/accounts/{author}/revocations"),
             400,
         ),
+        ("POST", format!("/identity/accounts/{author}/deletion"), 400),
     ] {
         let reply = site.setup.call(&site.author, method, &path).await;
         assert_eq!(reply.status, status, "{method} {path}: {:?}", reply.body);

@@ -248,7 +248,7 @@ impl RootKey {
     /// Signs an account deletion (identity section 9.5): this root key asks
     /// the hub whose root key is `hub_root_key` to delete `account`.
     /// Returns the envelope and the JSON body of `POST
-    /// /identity/accounts/{account}/deletion`, which is not signed.
+    /// /identity/accounts/{account}/deletion`. A device key signs it.
     ///
     /// `signed_at` is the device's clock. The hub accepts the deletion only
     /// while its clock is within 300 seconds of `signed_at`, so a retry

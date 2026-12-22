@@ -254,7 +254,7 @@ describe("localStorageProgress", () => {
     expect(localStorageProgress(backing).get("a1")).toBeNull();
   });
 
-  it.each(["account_deleted", "unknown_account", "deletion_accepted", "deletion_unknown"] as const)(
+  it.each(["account_deleted", "unknown_account", "deletion_accepted"] as const)(
     "keeps why the device is signed out (%s) across a reload, in place of the step",
     (reason) => {
       const backing = storage();
