@@ -44,7 +44,7 @@ An app belongs to the hub it was built for. `release.sh ios-unsigned` needs only
 Everything else stays in the browser:
 
 - **Legal texts and the cost page.** Anyone may read them, and the stores and authorities link to them. A browser shows them to a person without an account, as the app would.
-- **The report without an account.** It is for people who have none, and the app would ask them to sign in first.
+- **The report without an account.** Anyone may send one, and who has no account needs nothing of the app for it.
 - **The pages about the own account.** Nobody sends a link to them, and a link that opens a deletion or an export in the app would help a trickster.
 
 The phones trust only a file that the web app's own host serves over HTTPS, with status 200, without a redirect, as `application/json`. Today `deploy/files/Caddyfile` answers both addresses with the web app's page, which the phones refuse. It needs this in the block of `{$APP_HOST}`, before `import web app`:
@@ -93,11 +93,11 @@ Collected means that it reaches the hub and stays there. Everything is linked to
 ## Age rating
 
 - The terms ask for 16 years. **Apple:** answer the questions, then choose the higher rating 16+. **Google:** target groups 16 to 17 and 18 and over.
-- **User-generated content:** yes, and anybody can read posts and profiles. **Messages between people:** no, in this version. **Advertising, gambling, purchases, loot boxes, open web access, location shared with others:** no.
+- **User-generated content:** yes, and anybody can read posts and profiles, unless their owner shows them only to people who are signed in. **Messages between people:** no, in this version. **Advertising, gambling, purchases, loot boxes, open web access, location shared with others:** no.
 - **Age check:** none; the person confirms the age by creating the account.
 - **Violence, sexual content, drugs, strong language:** the app itself shows none. **Owner:** what the community guidelines allow people to post decides these answers.
-- **What the stores ask of an app with user content** is there: terms before the account, a report on posts, comments and stories, blocking, a review of each comment before others see it, and contact points.
-- **What the reviewers may miss:** the app cannot report a profile yet, only what the person published, and nobody reviews posts and stories before they show. Apple's rule 1.2 asks for a way to filter objectionable material and to report users. **Owner:** decide whether the report of a profile has to come before the first public version, and say in the notes how fast a report is looked at.
+- **What the stores ask of an app with user content** is there: terms before the account, a report on posts, comments, stories and profiles, blocking, a review of each comment before others see it, and contact points.
+- **What the reviewers may miss:** nobody reviews posts and stories before they show, and Apple's rule 1.2 asks for a way to filter objectionable material. **Owner:** say in the notes how fast a report is looked at.
 
 ## Permission texts
 
@@ -141,7 +141,7 @@ and for `contact.de.md`:
 In der App oder in der Web-App: Öffne dein Profil, dann „Dein Konto“, dann „Dein Konto löschen“. Du brauchst deinen Handle und, wenn dieses Gerät sie nicht mehr hat, deine 24 Wörter. Die Löschung wirkt sofort und lässt sich nicht rückgängig machen. Die Seite sagt, was gelöscht wird und was bleibt. Wenn du dich nicht mehr anmelden kannst, schreib uns an die Adresse oben.
 ```
 
-**Owner:** what happens with a request from somebody who lost the 24 words. The hub takes a deletion only with the account's own key.
+Somebody who lost the 24 words cannot sign the deletion. The operator then acts for them, with a command on the hub. **Owner:** how the operator makes sure that the person asking is the one the account belongs to.
 
 ## The reviewers' account
 
@@ -151,7 +151,7 @@ Notes for the reviewers, in English for both stores:
 
 ```text
 Sign in: on the first screen choose "I already have an account", then enter the handle as user name and the 24 words as recovery phrase. There is no password.
-Report: at a post, a comment or a story. Block: an account's page.
+Report: at a post, a comment, a story or an account's page. Block: an account's page.
 Delete the account: profile, "Your account", "Delete your account".
 Notifications: the app offers them after the sign-in. They tell a person that another device signed in to their account.
 The app sells nothing and shows no advertising. Its source code is public under the AGPL-3.0.
@@ -208,6 +208,7 @@ Du musst mindestens 16 Jahre alt sein. Der Quellcode ist öffentlich.
 
 ## Before the first public version
 
+- The report of a profile from an account's page, and the operator's command for people who lost their 24 words, have to be in it: the texts above speak of both.
 - **Owner:** code of other contributors may go to the App Store only with their agreement ([plan](PLAN.md), licence). Its text is not written yet.
 - **Owner:** the operator's five legal texts have to be on the hub, or the links above lead to a page that says there are none.
 - **Owner:** whether the operator is a trader under the EU's Digital Services Act. Both stores ask.
