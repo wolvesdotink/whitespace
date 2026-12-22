@@ -92,11 +92,13 @@ export function OwnComments({
   retry,
   onDelete,
   mode,
+  closed = false,
 }: {
   state: OwnCommentsState;
   retry: () => void;
   onDelete: (id: string) => Promise<{ ok: true } | { ok: false; problem: Problem }>;
   mode: CommentMode;
+  closed?: boolean;
 }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -128,7 +130,9 @@ export function OwnComments({
           {state.comments.map((comment) => {
             const isReplacing = mode.replacing?.id === comment.id;
             const canReplace =
-              !isReplacing && (comment.state === "rephrase" || comment.state === "unreviewable");
+              !closed &&
+              !isReplacing &&
+              (comment.state === "rephrase" || comment.state === "unreviewable");
             return (
               <Panel key={comment.id} gap="sm" testID="own-comment">
                 <View
@@ -141,7 +145,9 @@ export function OwnComments({
                 >
                   <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
                     <Text variant="caption" tone="muted">
-                      {intl.formatMessage({ id: STATES[comment.state] })}
+                      {closed && comment.state === "waiting"
+                        ? intl.formatMessage({ id: "comments.closedWaiting" })
+                        : intl.formatMessage({ id: STATES[comment.state] })}
                     </Text>
                   </View>
                   {isReplacing && (
