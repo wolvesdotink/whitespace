@@ -41,6 +41,7 @@ A message whose answer was lost is encrypted again, so the hub cannot tell it fr
 | `not_reachable` | 403 | A block lies between two accounts that the commit would bring together, or between the two of the direct chat that a message is for, or the hub knows no such account. The detail names the account and not why |
 | `welcome_not_found` | 404 | No welcome with this number waits in the queue: the device acknowledged it, or a later commit overtook it. The device reads its queue again |
 | `direct_chat_full` | 409 | The commit brings a third account into a group created with two |
+| `fell_behind` | 409 | The device sends a message to a group of which it missed entries, and among them may be the notice of a revoked device. Another member has to add it again |
 
 A route that takes MLS messages also answers with the codes of `ws_mls::HubError::code`: 400 for `malformed` and `over_limit`, 403 for `not_a_member`, also when there is no such group, 409 for `epoch_conflict`, `stale_epoch`, `future_epoch` and `group_full`, and 422 for the rest.
 
@@ -87,7 +88,7 @@ The handlers of a deletion and of a revocation run after it committed. They take
 
 - **Two commits, two leaves, or one of each.** The second waits for the row of the group and finds another revision. A leave keeps the epoch, so the epoch alone would let a commit undo it.
 - **A message and a commit or a leave.** The row of the group orders them. A message that comes second finds the next epoch, or that its account left or its device was removed. So a queue never holds a message after the commit that ended its epoch.
-- **Two messages.** The row of the group orders them too, so every queue has them in the same order. Rejected: a shared lock, with which a flood of messages can keep the commit that removes its sender waiting.
+- **Two messages.** The row of the group orders them too, so every queue has them in the same order. Rejected: a shared lock, with which a flood of messages can keep the commit that removes its sender waiting. Each waits with a connection to the database, so a process works on three messages at once and lets the others wait without one: a flood into one group leaves the rest of the hub its connections.
 - **A commit and a block.** The check for blocks runs in the transaction of the commit and locks nothing. It either sees the block and refuses, or the commit came first, and a later block changes nothing for a member (section 7.2). A message in a direct chat runs the same check. The block reads nothing here, so no third outcome exists.
 - **A commit and the deletion of an account in it, or the revocation of a device.** The deletion waits for step 1 and the revocation for step 2. After either, a commit that the account or the device sends, or that adds it, is refused. So when a handler runs, no commit can bring the account or the device back, and it finds every group that has it.
 - **A handler and a commit that removes the account.** The first to get the row of the group goes first. If that is the commit, the handler finds nobody to take off and sends no notice. Two members who both remove the account are two commits.
@@ -119,7 +120,7 @@ The hub stores that a package was consumed, not who fetched it.
 
 Revoking a device deletes nothing here. From then on its packages are not handed out or counted, and the account's next publish deletes them. A fetch that is running when the revocation commits can still hand one out. The handler of the revocation puts a notice into the queues of the other members of the device's groups, marks its membership and removes its queue.
 
-When an account is deleted, the handler of the deletion event removes its key packages, its memberships and its queues, takes it out of the two of a direct chat, and puts a notice into the queues of the other members. What still names the account then is the stored state of each group, until a member commits its removal, and what waits in other devices' queues: the notice, commits that add it or that it sent, and the trees of welcomes.
+When an account is deleted, the handler of the deletion event removes its key packages, its memberships and its queues, takes it out of the two of a direct chat, and puts a notice into the queues of the other members. What still names the account then is the stored state of each group, until a member commits its removal, and what waits in other devices' queues: the notice, messages it sent, commits that add it or that it sent, and the trees of welcomes.
 
 A group in which no device is left that can commit, because each is revoked or its account left, goes with its state. Entries of it that wait in the queue of a former member stay their 30 days. A device that fell behind still counts, so a group of such devices stays with every name in its state (section 17, question 11).
 

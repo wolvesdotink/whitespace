@@ -2,14 +2,17 @@
 //!
 //! Every MLS message travels in JSON as base64url without padding.
 
+use std::sync::Arc;
+
 use axum::Json;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, Extension, Path, State};
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use tokio::sync::Semaphore;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -40,6 +43,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .layer(DefaultBodyLimit::max(GROUP_BODY_LIMIT));
     let messages = OpenApiRouter::default()
         .routes(limited(LimitClass::MessageSend, routes!(send_message)))
+        .layer(Extension(Arc::new(Semaphore::new(messages::AT_ONCE))))
         .layer(DefaultBodyLimit::max(MESSAGE_BODY_LIMIT));
     let queue = OpenApiRouter::default()
         .routes(limited(LimitClass::MessageQueue, routes!(read_queue)))
@@ -339,7 +343,7 @@ async fn leave_group(
             body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`not_a_member`, also when the account left or there is no such group. In a direct chat `not_reachable`, when one of the two blocks the other.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`stale_epoch` or `future_epoch`.",
+        (status = 409, description = "`stale_epoch` or `future_epoch`, or `fell_behind`, when the device missed entries of the group and has to be added again.",
             body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.",
             body = Problem, content_type = "application/problem+json"),
@@ -349,12 +353,13 @@ async fn leave_group(
 )]
 async fn send_message(
     State(state): State<AppState>,
+    Extension(turns): Extension<Arc<Semaphore>>,
     path: PathText,
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
     let group = group_id(path)?;
     let message = decode(&body::<MessageInput>(&signed)?.message)?;
-    messages::send(&state, signed.caller(), group, &message).await?;
+    messages::send(&state, &turns, signed.caller(), group, &message).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

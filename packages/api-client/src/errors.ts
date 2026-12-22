@@ -726,6 +726,7 @@ export const messagingProblemCodes = [
   "device_package_limit_reached",
   "too_many_devices",
   "direct_chat_full",
+  "fell_behind",
   "not_reachable",
   "welcome_not_found",
   "over_limit",
