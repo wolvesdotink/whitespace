@@ -100,7 +100,7 @@ test("a text story is published, read back verified and once, refused when tampe
   const through = (edit: (list: Listed) => void) =>
     createApiClient({ baseUrl: hub.url, fetch: editing(edit) });
   const tampered = await readAccountStories({ client: through(tamper), viewer, account });
-  expect(tampered).toEqual({ ok: true, stories: [], failed: 1, delisted: 0 });
+  expect(tampered).toEqual({ ok: true, stories: [], failed: 1, delisted: 0, unsupported: 0 });
   // A story served again, under its own id and under another, shows once;
   // both repeats fail.
   const twice = await readAccountStories({
@@ -123,6 +123,7 @@ test("a text story is published, read back verified and once, refused when tampe
     stories: [],
     failed: 0,
     delisted: 0,
+    unsupported: 0,
   });
 
   expect(await deleteStory({ client, storyId: story.storyIdText })).toEqual({ ok: true });
@@ -131,6 +132,7 @@ test("a text story is published, read back verified and once, refused when tampe
     stories: [],
     failed: 0,
     delisted: 0,
+    unsupported: 0,
   });
 });
 

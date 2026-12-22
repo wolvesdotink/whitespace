@@ -259,6 +259,11 @@ impl Module for Identity {
                 include_str!("../migrations/0002_deletion.sql"),
             ),
             Migration::new(
+                3,
+                "suspensions of accounts",
+                include_str!("../migrations/0003_suspensions.sql"),
+            ),
+            Migration::new(
                 5,
                 "accepted terms",
                 include_str!("../migrations/0005_terms.sql"),

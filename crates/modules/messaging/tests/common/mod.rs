@@ -43,6 +43,7 @@ pub struct Others(Arc<Mutex<World>>);
 #[derive(Default)]
 pub struct World {
     pub deleted: HashSet<AccountId>,
+    pub suspended: HashMap<AccountId, UnixTime>,
     pub devices: HashMap<KeyId, DeviceKeyRecord>,
     pub blocks: HashSet<(AccountId, AccountId)>,
     /// The hub clock, in seconds since the Unix epoch.
@@ -81,7 +82,10 @@ impl RequestVerifier for Others {
         let mut devices = world.devices.iter();
         let caller = devices
             .find(|(id, _)| *signer == hex(id.as_bytes()))
-            .map(|(id, record)| Caller::new(record.account, *id))
+            .map(|(id, record)| {
+                let until = world.suspended.get(&record.account).copied();
+                Caller::new(record.account, *id).with_suspension(until)
+            })
             .ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED));
         Box::pin(ready(caller))
     }

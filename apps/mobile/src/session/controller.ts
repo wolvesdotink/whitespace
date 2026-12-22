@@ -102,6 +102,8 @@ export type Post =
       /** All of its blocks, in order. */
       readonly parts: readonly PostPart[];
       readonly language: string | null;
+      /** Whether its author signed it as advertising (posts protocol section 13). */
+      readonly paidPartnership: boolean;
       /** When the hub published it, in seconds since the Unix epoch. */
       readonly publishedAt: number;
     }
@@ -319,6 +321,8 @@ export type Story = {
   readonly account: string;
   readonly content: StoryContent;
   readonly language: string | null;
+  /** Whether its author signed it as advertising (posts protocol section 13). */
+  readonly paidPartnership: boolean;
   /** When the hub published it, from its signed record, in seconds since the Unix epoch. */
   readonly publishedAt: number;
   /** When it ends: `publishedAt` plus 86400 seconds (section 8.1). */
@@ -329,6 +333,8 @@ export type Story = {
 export type AccountStories = {
   readonly stories: readonly Story[];
   readonly failed: boolean;
+  /** Whether any is of a kind this version cannot show, which its author's key signed. */
+  readonly unsupported: boolean;
 };
 
 /**
@@ -366,6 +372,7 @@ export type ComposedPost = {
   /** As the person typed it. */
   readonly text: string;
   readonly language: string | null;
+  readonly paidPartnership: boolean;
   readonly photos: readonly ComposedPhoto[];
 };
 
@@ -392,6 +399,7 @@ export type ImageStoryRun = {
   /** As the person typed it, as in `ComposedPhoto`. */
   readonly altText: string;
   readonly language: string | null;
+  readonly paidPartnership: boolean;
   /** What the run before of the same story returned, or null for a new story. */
   readonly resumable: ImageStoryResumable | null;
   readonly signal: AbortSignal;
@@ -630,7 +638,7 @@ export interface AccountApi {
    * protocol first, and the client core runs the hub's publish rule before
    * it signs.
    */
-  signStory(text: string, language: string | null): Outcome<SignedStory>;
+  signStory(text: string, language: string | null, paidPartnership: boolean): Outcome<SignedStory>;
   /**
    * Sends a signed story. Sending the same signed story again converges at
    * the hub, so a retry after a lost answer makes no second story. A story
@@ -2323,7 +2331,7 @@ export class SessionController {
         const floor = (live() ? this.#othersPins?.clockFloor : undefined) ?? time;
         return Math.max(time, floor);
       },
-      signStory: (text, language) => {
+      signStory: (text, language, paidPartnership) => {
         const session = this.#session;
         if (!live() || session === undefined || session.accountText !== account) {
           return { ok: false, problem: { kind: "unexpected" } };
@@ -2336,6 +2344,7 @@ export class SessionController {
         try {
           const story = session.signStory(constructed, {
             ...(language !== null && { language }),
+            paidPartnership,
             createdAt: this.#clock(env)(),
           });
           return { ok: true, value: story };
@@ -2353,7 +2362,14 @@ export class SessionController {
           ? { ok: true, value: null }
           : { ok: false, problem: problemOf(answer.error, "story") };
       },
-      publishImageStory: async ({ photo, altText, language, resumable, signal }) => {
+      publishImageStory: async ({
+        photo,
+        altText,
+        language,
+        paidPartnership,
+        resumable,
+        signal,
+      }) => {
         const session = this.#session;
         if (!live() || session === undefined || session.accountText !== account) {
           return { kind: "aborted" };
@@ -2372,6 +2388,7 @@ export class SessionController {
             image,
             bytes: async () => photo.blob,
             ...(language !== null && { language }),
+            paidPartnership,
             ...(resumable !== null && { resumable }),
             signal,
           });
@@ -2571,7 +2588,11 @@ export class SessionController {
           return { ok: false, fault: { code: "too_long", block: blocks.length } };
         }
         if (text !== "") blocks.push({ kind: "text", text });
-        const draft = { blocks, ...(post.language !== null && { language: post.language }) };
+        const draft = {
+          blocks,
+          paidPartnership: post.paidPartnership,
+          ...(post.language !== null && { language: post.language }),
+        };
         try {
           const prepared =
             from === null
@@ -2824,9 +2845,6 @@ export class SessionController {
       if (!live() || this.#othersPins !== viewer) return unexpected;
       const addresses = lookupOf(viewer);
       const stories = list.stories
-        .filter(
-          (shown) => shown.story.content.kind === "text" || shown.story.content.kind === "image",
-        )
         .map((shown): Story => {
           const { content } = shown.story;
           let storyContent: StoryContent;
@@ -2852,13 +2870,17 @@ export class SessionController {
             account: shown.story.accountText,
             content: storyContent,
             language: shown.story.language,
+            paidPartnership: shown.story.paidPartnership,
             publishedAt: shown.story.publishedAt,
             expiresAt: shown.story.expiresAt,
           };
         })
         // The hub lists them newest first; a person reads them as they came.
         .reverse();
-      return { ok: true, value: { stories, failed: list.failed > 0 } };
+      return {
+        ok: true,
+        value: { stories, failed: list.failed > 0, unsupported: list.unsupported > 0 },
+      };
     } catch {
       return unexpected;
     }
@@ -3251,6 +3273,7 @@ function verifyPage(
           (part, i) => part.kind !== "unsupported" || parts[i - 1]?.kind !== "unsupported",
         ),
         language: post.language,
+        paidPartnership: post.paidPartnership,
         publishedAt: post.publishedAt,
       };
     } catch {

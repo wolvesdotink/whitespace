@@ -554,6 +554,16 @@
             "type": "string",
             "description": "A URI that identifies the problem type. `about:blank` means the\nproblem is described by its status alone.",
             "default": "about:blank"
+          },
+          "until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the suspension ends, in seconds since the Unix epoch. An\nextension member, set with the code `account_suspended`.",
+            "example": 1767225600,
+            "minimum": 0
           }
         },
         "example": {

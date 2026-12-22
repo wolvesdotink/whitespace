@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use tracing::error;
 
-use crate::{ExportError, HandlerError, LookupError, Problem, loggable_database_error};
+use crate::{ExportError, HandlerError, LookupError, Problem, Suspended, loggable_database_error};
 
 /// The refusal codes of one module, as they appear in the `code` member of
 /// a problem.
@@ -37,6 +37,8 @@ pub enum Failure<C> {
         /// The sentence that explains it.
         detail: &'static str,
     },
+    /// The caller's account is suspended.
+    Suspended(Suspended),
     /// The database failed. The client gets a 503.
     Database(sqlx::Error),
     /// The module's own records are inconsistent. The client gets a 500.
@@ -54,7 +56,7 @@ impl<C> Failure<C> {
         match self {
             Self::Database(err) => loggable_database_error(&err).into(),
             Self::Internal(what) => what.into(),
-            Self::Refused { .. } => "a refusal".into(),
+            Self::Refused { .. } | Self::Suspended(_) => "a refusal".into(),
         }
     }
 }
@@ -62,6 +64,12 @@ impl<C> Failure<C> {
 impl<C> From<sqlx::Error> for Failure<C> {
     fn from(error: sqlx::Error) -> Self {
         Self::Database(error)
+    }
+}
+
+impl<C> From<Suspended> for Failure<C> {
+    fn from(suspended: Suspended) -> Self {
+        Self::Suspended(suspended)
     }
 }
 
@@ -83,7 +91,7 @@ impl<C> From<Failure<C>> for ExportError {
         match failure {
             Failure::Database(err) => Self::Database(err),
             Failure::Internal(what) => Self::Internal(what),
-            Failure::Refused { .. } => Self::Internal("a read was refused"),
+            Failure::Refused { .. } | Failure::Suspended(_) => Self::Internal("a read was refused"),
         }
     }
 }
@@ -95,6 +103,7 @@ impl<C: RefusalCode> IntoResponse for Failure<C> {
                 .with_code(code.as_str())
                 .with_detail(detail)
                 .into_response(),
+            Self::Suspended(suspended) => Problem::from(suspended).into_response(),
             Self::Database(err) => {
                 error!(error = %loggable_database_error(&err), "{}: database error", C::MODULE);
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)
