@@ -23,15 +23,9 @@ async fn search_matches_handle_prefix_and_name_words(pool: PgPool) {
         // v2.0 stays one token in the simple parser.
         (9, "version2", "User v2.0"),
         (10, "urluser", "User http://example.com"),
+        (11, "cafe", "Caf\u{00e9}"),
     ];
-    for &(seed, handle, name) in &cases {
-        site.put(
-            account(seed),
-            &serde_json::json!({"handle": handle, "display_name": name}),
-        )
-        .await
-        .assert_status(StatusCode::CREATED);
-    }
+    put_all(&site, &cases).await;
 
     let search_cases: Vec<(&str, Vec<&str>, &str)> = vec![
         (
@@ -66,8 +60,6 @@ async fn search_matches_handle_prefix_and_name_words(pool: PgPool) {
             "apostrophe in query finds name with apostrophe",
         ),
         ("v2.0", vec!["version2"], "dot in query finds dotted name"),
-        // URL-like queries answer 200 and find the profile whose name
-        // holds that text (finding 1).
         (
             "http://example.com",
             vec!["urluser"],
@@ -78,174 +70,74 @@ async fn search_matches_handle_prefix_and_name_words(pool: PgPool) {
         ("http://example.com/a!b", vec![], "URL with a path"),
         ("foo.bar:8080", vec![], "host with a port"),
         ("!!!", vec![], "punctuation-only query"),
+        (
+            "Caf%65%CC%81",
+            vec!["cafe"],
+            "decomposed accent finds NFC name",
+        ),
+        ("%25%25", vec![], "percent signs are no wildcards"),
+        ("__", vec![], "underscores are no wildcards"),
+        ("r!", vec![], "a word of one character is no name search"),
         ("zzz", vec![], "no match"),
     ];
 
-    for (query, expected_handles, label) in &search_cases {
+    for (query, mut expected, label) in search_cases {
         let reply = site
             .get(&format!("/profiles/search?q={query}&sort=handle"))
             .await;
-        let body = reply.assert_status(StatusCode::OK);
+        expected.sort_unstable();
+        assert_eq!(handles(&reply), expected, "{label}");
         // Every answer, the empty ones too, may be cached as a profile is.
         assert_eq!(reply.header("cache-control"), Some(PROFILE_CACHE));
-        let handles: Vec<String> = body["profiles"]
-            .as_array()
-            .unwrap_or(&vec![])
-            .iter()
-            .map(|p| p["handle"].as_str().unwrap_or_default().to_owned())
-            .collect();
-        for expected in expected_handles {
-            assert!(
-                handles.contains(&expected.to_string()),
-                "{label}: expected {expected} in {handles:?}"
-            );
-        }
-        for handle in &handles {
-            assert!(
-                expected_handles.contains(&handle.as_str()),
-                "{label}: unexpected {handle} in results, expected {expected_handles:?}"
-            );
-        }
     }
-
-    let reply = site.get("/profiles/search?q=r!&sort=handle").await;
-    let body = reply.assert_status(StatusCode::OK);
-    assert!(
-        body["profiles"].as_array().unwrap().is_empty(),
-        "q=r! must find nothing by name"
-    );
-}
-
-#[sqlx::test(migrations = false)]
-async fn search_wildcards_are_literal(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let cases: Vec<(u8, &str, &str)> = vec![(1, "alder", "Alder Tree"), (2, "abc", "Abc Def")];
-    for &(seed, handle, name) in &cases {
-        site.put(
-            account(seed),
-            &serde_json::json!({"handle": handle, "display_name": name}),
-        )
-        .await
-        .assert_status(StatusCode::CREATED);
-    }
-
-    // `%25%25` decodes to `%%` which must not match everything.
-    let reply = site.get("/profiles/search?q=%25%25&sort=handle").await;
-    let body = reply.assert_status(StatusCode::OK);
-    assert!(
-        body["profiles"].as_array().unwrap().is_empty(),
-        "percent wildcards must not match"
-    );
-
-    // `__` (two underscores) must not match handles of length 2+ as a
-    // LIKE wildcard would.
-    let reply = site.get("/profiles/search?q=__&sort=handle").await;
-    let body = reply.assert_status(StatusCode::OK);
-    let handles: Vec<&str> = body["profiles"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|p| p["handle"].as_str())
-        .collect();
-    assert!(
-        handles.is_empty(),
-        "underscore wildcards must not match: {handles:?}"
-    );
 }
 
 #[sqlx::test(migrations = false)]
 async fn search_deleted_inside_a_page(pool: PgPool) {
     let site = Site::start(pool).await;
-
-    let quill = account(99);
-    site.put(
-        quill,
-        &serde_json::json!({"handle": "quill.fern", "display_name": "Quill Fern"}),
-    )
-    .await
-    .assert_status(StatusCode::CREATED);
-    TestStanding::add(&site.pool, quill).await;
-
-    let reply = site.get("/profiles/search?q=quill").await;
-    assert_eq!(
-        reply.assert_status(StatusCode::OK)["profiles"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-
-    TestStanding::delete(&site.pool, quill).await;
-    let reply = site.get("/profiles/search?q=quill").await;
-    assert!(
-        reply.assert_status(StatusCode::OK)["profiles"]
-            .as_array()
-            .unwrap()
-            .is_empty(),
-        "deleted account appears before erase"
-    );
-    site.run_outbox().await;
-    let reply = site.get("/profiles/search?q=quill").await;
-    assert!(
-        reply.assert_status(StatusCode::OK)["profiles"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
-
-    // Create 45 profiles of which 40 in a row are deleted: a walk with
-    // limit=1 must find all 5 live profiles with cursors that advance
-    // past the deleted ones (finding 2).
+    // 45 profiles of which 40 in a row are deleted: a walk finds the 5
+    // live ones.
     for i in 1u8..=45 {
-        site.clock.advance(10);
-        let acct = account(i);
-        TestStanding::add(&site.pool, acct).await;
-        site.put(
-            acct,
-            &serde_json::json!({
-                "handle": format!("srch{i:03}"),
-                "display_name": format!("Searchable User {i}")
-            }),
-        )
-        .await
-        .assert_status(StatusCode::CREATED);
+        TestStanding::add(&site.pool, account(i)).await;
+        let handle = format!("srch{i:03}");
+        put_all(&site, &[(i, handle.as_str(), "Searchable User")]).await;
     }
-
-    // Delete accounts 2 through 41 (40 in a row).
     for i in 2u8..=41 {
         TestStanding::delete(&site.pool, account(i)).await;
     }
+    let live = ["srch045", "srch044", "srch043", "srch042", "srch001"];
+    let first = "/profiles/search?q=Searchable&sort=newest&limit=1";
+    assert_eq!(walk(&site, first).await, live);
 
-    let found = walk(&site, "/profiles/search?q=Searchable&sort=newest&limit=1").await;
-    assert_eq!(found.len(), 5, "must find all 5 live profiles: {found:?}");
-
-    // With the 44 newest deleted, the ten rounds of a request with
-    // limit=1 read 20 rows and find nobody: the first page is empty and
-    // its cursor goes on to the one live profile.
+    // With the 44 newest deleted and none erased yet, the first page holds the one live
+    // profile and no cursor: an empty page with a cursor would tell that
+    // accounts were deleted, and which one it stopped at.
     for i in 42u8..=45 {
         TestStanding::delete(&site.pool, account(i)).await;
     }
-    let reply = site
-        .get("/profiles/search?q=Searchable&sort=newest&limit=1")
-        .await;
-    let body = reply.assert_status(StatusCode::OK);
-    assert!(body["profiles"].as_array().unwrap().is_empty());
-    assert!(body["next_cursor"].is_string());
-    let found = walk(&site, "/profiles/search?q=Searchable&sort=newest&limit=1").await;
-    assert_eq!(found, ["srch001"]);
+    for sort in ["newest", "handle"] {
+        let reply = site
+            .get(&format!(
+                "/profiles/search?q=Searchable&sort={sort}&limit=1"
+            ))
+            .await;
+        assert_eq!(handles(&reply), ["srch001"], "sort={sort}");
+        assert!(reply.body["next_cursor"].is_null(), "sort={sort}");
+    }
+    site.run_outbox().await;
+    assert_eq!(walk(&site, first).await, ["srch001"]);
 
     // A deleted account with live ones after it, where the last fetch
     // reaches the end of the matches and holds more than the page: the
     // walk still shows every live profile.
-    for i in 46u8..=49 {
-        site.clock.advance(10);
+    for (i, handle) in [
+        (46, "edge046"),
+        (47, "edge047"),
+        (48, "edge048"),
+        (49, "edge049"),
+    ] {
         TestStanding::add(&site.pool, account(i)).await;
-        site.put(
-            account(i),
-            &serde_json::json!({"handle": format!("edge{i:03}"), "display_name": "Edge Case"}),
-        )
-        .await
-        .assert_status(StatusCode::CREATED);
+        put_all(&site, &[(i, handle, "Edge Case")]).await;
     }
     TestStanding::delete(&site.pool, account(47)).await;
     for sort in ["newest", "handle"] {
@@ -259,6 +151,29 @@ async fn search_deleted_inside_a_page(pool: PgPool) {
     }
 }
 
+/// Puts a profile for each `(seed, handle, name)`, ten seconds apart.
+async fn put_all(site: &Site, profiles: &[(u8, &str, &str)]) {
+    for &(seed, handle, name) in profiles {
+        site.clock.advance(10);
+        site.put(
+            account(seed),
+            &serde_json::json!({"handle": handle, "display_name": name}),
+        )
+        .await
+        .assert_status(StatusCode::CREATED);
+    }
+}
+
+/// The handles of one answer.
+fn handles(reply: &Reply) -> Vec<String> {
+    reply.assert_status(StatusCode::OK)["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["handle"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
 /// The handles of every page of a search, walked by cursor to its end.
 async fn walk(site: &Site, first: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
@@ -269,42 +184,13 @@ async fn walk(site: &Site, first: &str) -> Vec<String> {
             None => first.to_owned(),
         };
         let reply = site.get(&url).await;
-        let body = reply.assert_status(StatusCode::OK);
-        for p in body["profiles"].as_array().unwrap() {
-            found.push(p["handle"].as_str().unwrap_or_default().to_owned());
-        }
-        match body["next_cursor"].as_str() {
+        found.extend(handles(&reply));
+        match reply.body["next_cursor"].as_str() {
             Some(c) => cursor = Some(c.to_owned()),
             None => return found,
         }
     }
     panic!("the walk of {first} did not end");
-}
-
-#[sqlx::test(migrations = false)]
-async fn search_decomposed_accent_finds_nfc_name(pool: PgPool) {
-    let site = Site::start(pool).await;
-    site.put(
-        account(1),
-        &serde_json::json!({"handle": "cafe", "display_name": "Caf\u{00e9}"}),
-    )
-    .await
-    .assert_status(StatusCode::CREATED);
-
-    let reply = site
-        .get("/profiles/search?q=Caf%65%CC%81&sort=handle")
-        .await;
-    let body = reply.assert_status(StatusCode::OK);
-    let handles: Vec<&str> = body["profiles"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|p| p["handle"].as_str())
-        .collect();
-    assert!(
-        handles.contains(&"cafe"),
-        "decomposed accent must find NFC name: {handles:?}"
-    );
 }
 
 #[sqlx::test(migrations = false)]
@@ -319,7 +205,6 @@ async fn search_refuses_bad_input(pool: PgPool) {
     .assert_status(StatusCode::CREATED);
 
     let table: Vec<(&str, &str, &str)> = vec![
-        // Bad input (finding 4).
         ("/profiles/search?q=ab%00cd", "malformed", "NUL in q"),
         ("/profiles/search?q=ab%ZZcd", "malformed", "bad percent"),
         (
@@ -332,9 +217,9 @@ async fn search_refuses_bad_input(pool: PgPool) {
             "invalid_cursor",
             "invalid UTF-8 in cursor",
         ),
-        // DEL (U+007F) is a control character (finding 5).
+        // DEL (U+007F) is a control character.
         ("/profiles/search?q=ab%7Fcd", "malformed", "DEL in q"),
-        // A ninth lexeme answers 400 (finding 4).
+        // A ninth lexeme answers 400.
         (
             "/profiles/search?q=aa+bb+cc+dd+ee+ff+gg+hh+ii",
             "malformed",
@@ -410,94 +295,39 @@ async fn search_refuses_bad_input(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn search_newest_order_with_pagination(pool: PgPool) {
+async fn both_orders_hold_over_the_pages(pool: PgPool) {
     let site = Site::start(pool).await;
-    for i in 1u8..=5 {
-        site.clock.advance(10);
-        site.put(
-            account(i),
-            &serde_json::json!({
-                "handle": format!("user{i}"),
-                "display_name": format!("User {i}")
-            }),
-        )
-        .await
-        .assert_status(StatusCode::CREATED);
+    put_all(
+        &site,
+        &[
+            (3, "charlie", "Test Person"),
+            (1, "a_ice", "Test Person"),
+            (4, "alice", "Test Person"),
+            (2, "a.ice", "Test Person"),
+            (5, "a1ice", "Test Person"),
+        ],
+    )
+    .await;
+    for (sort, rule, expected) in [
+        (
+            "newest",
+            "Newest profile first.",
+            ["a1ice", "a.ice", "alice", "a_ice", "charlie"],
+        ),
+        (
+            "handle",
+            "By handle, A to Z.",
+            ["a.ice", "a1ice", "a_ice", "alice", "charlie"],
+        ),
+    ] {
+        for limit in [2, 5] {
+            let first = format!("/profiles/search?q=test&sort={sort}&limit={limit}");
+            let reply = site.get(&first).await;
+            assert_eq!(handles(&reply), expected[..limit], "{sort}");
+            assert_eq!(reply.body["rule"], rule);
+            assert_eq!(walk(&site, &first).await, expected, "{sort}");
+        }
     }
-
-    let reply = site
-        .get("/profiles/search?q=user&sort=newest&limit=2")
-        .await;
-    let body = reply.assert_status(StatusCode::OK);
-    assert_eq!(body["rule"], "Newest profile first.");
-    let profiles = body["profiles"].as_array().unwrap();
-    assert_eq!(profiles.len(), 2);
-    assert_eq!(profiles[0]["handle"], "user5");
-    assert_eq!(profiles[1]["handle"], "user4");
-    assert!(body["next_cursor"].is_string());
-    assert_eq!(reply.header("cache-control"), Some(PROFILE_CACHE));
-
-    let cursor = body["next_cursor"].as_str().unwrap();
-    let reply = site
-        .get(&format!(
-            "/profiles/search?q=user&sort=newest&limit=2&cursor={cursor}"
-        ))
-        .await;
-    let body = reply.assert_status(StatusCode::OK);
-    let profiles = body["profiles"].as_array().unwrap();
-    assert_eq!(profiles.len(), 2);
-    assert_eq!(profiles[0]["handle"], "user3");
-    assert_eq!(profiles[1]["handle"], "user2");
-
-    let cursor = body["next_cursor"].as_str().unwrap();
-    let reply = site
-        .get(&format!(
-            "/profiles/search?q=user&sort=newest&limit=2&cursor={cursor}"
-        ))
-        .await;
-    let body = reply.assert_status(StatusCode::OK);
-    let profiles = body["profiles"].as_array().unwrap();
-    assert_eq!(profiles.len(), 1);
-    assert_eq!(profiles[0]["handle"], "user1");
-    assert!(body["next_cursor"].is_null());
-}
-
-#[sqlx::test(migrations = false)]
-async fn search_handle_order_with_pagination(pool: PgPool) {
-    let site = Site::start(pool).await;
-    for (seed, handle) in [(3, "charlie"), (1, "alice"), (2, "bob")] {
-        site.put(
-            account(seed),
-            &serde_json::json!({
-                "handle": handle,
-                "display_name": "Test Person"
-            }),
-        )
-        .await
-        .assert_status(StatusCode::CREATED);
-    }
-
-    let reply = site
-        .get("/profiles/search?q=Test&sort=handle&limit=2")
-        .await;
-    let body = reply.assert_status(StatusCode::OK);
-    assert_eq!(body["rule"], "By handle, A to Z.");
-    let profiles = body["profiles"].as_array().unwrap();
-    assert_eq!(profiles.len(), 2);
-    assert_eq!(profiles[0]["handle"], "alice");
-    assert_eq!(profiles[1]["handle"], "bob");
-
-    let cursor = body["next_cursor"].as_str().unwrap();
-    let reply = site
-        .get(&format!(
-            "/profiles/search?q=Test&sort=handle&limit=2&cursor={cursor}"
-        ))
-        .await;
-    let body = reply.assert_status(StatusCode::OK);
-    let profiles = body["profiles"].as_array().unwrap();
-    assert_eq!(profiles.len(), 1);
-    assert_eq!(profiles[0]["handle"], "charlie");
-    assert!(body["next_cursor"].is_null());
 }
 
 #[sqlx::test(migrations = false)]

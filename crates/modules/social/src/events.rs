@@ -28,6 +28,13 @@ use ws_protocol::AccountId;
 
 use crate::text::parse_account;
 
+fn parsed(accounts: [&String; 2]) -> Vec<AccountId> {
+    accounts
+        .into_iter()
+        .filter_map(|account| parse_account(account))
+        .collect()
+}
+
 /// `social.followed`: `follower` began to follow `followee`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Followed {
@@ -41,10 +48,7 @@ impl Event for Followed {
     const TOPIC: &'static str = "social.followed";
 
     fn accounts(&self) -> Vec<AccountId> {
-        [&self.follower, &self.followee]
-            .into_iter()
-            .filter_map(|a| parse_account(a))
-            .collect()
+        parsed([&self.follower, &self.followee])
     }
 }
 
@@ -61,10 +65,7 @@ impl Event for Unfollowed {
     const TOPIC: &'static str = "social.unfollowed";
 
     fn accounts(&self) -> Vec<AccountId> {
-        [&self.follower, &self.followee]
-            .into_iter()
-            .filter_map(|a| parse_account(a))
-            .collect()
+        parsed([&self.follower, &self.followee])
     }
 }
 
@@ -82,10 +83,7 @@ impl Event for FollowerRemoved {
     const TOPIC: &'static str = "social.follower_removed";
 
     fn accounts(&self) -> Vec<AccountId> {
-        [&self.follower, &self.followee]
-            .into_iter()
-            .filter_map(|a| parse_account(a))
-            .collect()
+        parsed([&self.follower, &self.followee])
     }
 }
 
@@ -102,10 +100,7 @@ impl Event for Blocked {
     const TOPIC: &'static str = "social.blocked";
 
     fn accounts(&self) -> Vec<AccountId> {
-        [&self.blocker, &self.blocked]
-            .into_iter()
-            .filter_map(|a| parse_account(a))
-            .collect()
+        parsed([&self.blocker, &self.blocked])
     }
 }
 
@@ -122,10 +117,7 @@ impl Event for Unblocked {
     const TOPIC: &'static str = "social.unblocked";
 
     fn accounts(&self) -> Vec<AccountId> {
-        [&self.blocker, &self.blocked]
-            .into_iter()
-            .filter_map(|a| parse_account(a))
-            .collect()
+        parsed([&self.blocker, &self.blocked])
     }
 }
 
@@ -145,33 +137,20 @@ mod tests {
             assert!(ws_core::validate_topic(topic).is_ok(), "{topic}");
         }
         let (a, b) = ("ab".repeat(16), "cd".repeat(16));
-        let expected = serde_json::json!({"follower": a, "followee": b});
-        let json = |value: serde_json::Result<serde_json::Value>| value.unwrap_or_default();
-        let (follower, followee) = (a.clone(), b.clone());
-        assert_eq!(
-            json(serde_json::to_value(Followed { follower, followee })),
-            expected
-        );
-        let (follower, followee) = (a.clone(), b.clone());
-        assert_eq!(
-            json(serde_json::to_value(Unfollowed { follower, followee })),
-            expected
-        );
-        let (follower, followee) = (a.clone(), b.clone());
-        assert_eq!(
-            json(serde_json::to_value(FollowerRemoved { follower, followee })),
-            expected
-        );
-        let expected_block = serde_json::json!({"blocker": a, "blocked": b});
-        let (blocker, blocked) = (a.clone(), b.clone());
-        assert_eq!(
-            json(serde_json::to_value(Blocked { blocker, blocked })),
-            expected_block
-        );
-        let (blocker, blocked) = (a, b);
-        assert_eq!(
-            json(serde_json::to_value(Unblocked { blocker, blocked })),
-            expected_block
-        );
+        // Each event reads the payload with these two names and writes the
+        // same again, so it holds no other field.
+        fn round_trip<E: Event + serde::de::DeserializeOwned>(payload: &serde_json::Value) {
+            let event = serde_json::from_value::<E>(payload.clone()).ok();
+            assert_eq!(event.as_ref().map(|e| e.accounts().len()), Some(2));
+            let written = event.and_then(|e| serde_json::to_value(e).ok());
+            assert_eq!(written.as_ref(), Some(payload));
+        }
+        let follow = serde_json::json!({"follower": a, "followee": b});
+        round_trip::<Followed>(&follow);
+        round_trip::<Unfollowed>(&follow);
+        round_trip::<FollowerRemoved>(&follow);
+        let block = serde_json::json!({"blocker": a, "blocked": b});
+        round_trip::<Blocked>(&block);
+        round_trip::<Unblocked>(&block);
     }
 }

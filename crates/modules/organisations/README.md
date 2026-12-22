@@ -17,7 +17,7 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | `GET /organisations/{id}/invitations` | The open invitations of the organisation (admin or owner) | 200, 400, 401, 403, 404, 410, 413 |
 | `DELETE /organisations/{id}/invitations/{invitation_id}` | The invited person declines, or an admin or owner withdraws. A non-member always gets 204, a member below admin 403 | 204, 400, 401, 403, 410, 413 |
 | `GET /organisations/{id}/members` | The members of the organisation (any member) | 200, 400, 401, 404, 410, 413 |
-| `GET /organisations/invitations` | The caller's own open invitations, in pages. Invitations whose inviter blocks the caller or vice versa are left out; a page may hold fewer than `limit` entries or none, with a cursor when older rows may exist | 200, 400, 401, 410, 413 |
+| `GET /organisations/invitations` | The caller's own open invitations, in pages. Invitations whose inviter blocks the caller or vice versa are left out before the page is chosen, so neither a short page nor a cursor tells of one | 200, 400, 401, 410, 413 |
 | `POST /organisations/{id}/invitations/{invitation_id}/accept` | The caller accepts an invitation and becomes a member. A repeat of an accept that already held answers 200 with the membership | 200, 400, 401, 404, 410, 413 |
 | `PUT /organisations/{id}/members/{account}` | An admin or owner sets a member's role, or a member lowers their own. Setting the role they already have returns the membership unchanged | 200, 400, 401, 403, 404, 409, 410, 413, 422 |
 | `DELETE /organisations/{id}/members/{account}` | An admin or owner removes a member. A non-member caller always gets 204, a member below admin 403 | 204, 400, 401, 403, 409, 410, 413 |

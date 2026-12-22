@@ -37,6 +37,7 @@ async fn write(
     for (list, kind) in [
         (List::Following, "following"),
         (List::Followers, "follower"),
+        (List::Blocks, "block"),
     ] {
         let mut before = None;
         loop {
@@ -51,20 +52,6 @@ async fn write(
                 Some(position) => before = Some(position),
                 None => break,
             }
-        }
-    }
-    let mut before_block = None;
-    loop {
-        let (blocked, next) = store::export_blocks(conn, standing, account, before_block)
-            .await
-            .map_err(export_error)?;
-        for other in &blocked {
-            sink.record("block", &json!({ "account": text::hex(other.as_bytes()) }))
-                .await?;
-        }
-        match next {
-            Some(position) => before_block = Some(position),
-            None => break,
         }
     }
     let mut after = None;

@@ -193,11 +193,9 @@ pub struct InvitationView {
 /// One page of the caller's open invitations.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct InvitationPage {
-    /// The invitations of this page, newest first. A page may hold fewer
-    /// than `limit` entries when blocked invitations were left out.
+    /// The invitations of this page, newest first.
     pub invitations: Vec<InvitationView>,
-    /// The cursor of the next page, or null on the last page. A page
-    /// with a cursor may hold fewer than `limit` entries or none.
+    /// The cursor of the next page, or null on the last page.
     pub next_cursor: Option<String>,
 }
 
