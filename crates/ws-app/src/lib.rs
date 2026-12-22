@@ -77,7 +77,7 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
 /// It holds no comment reviewer: the worker adds the one its settings name
 /// ([`config::comment_reviewer`]). Without one, the review of comments
 /// does nothing and comments wait. It holds no `ws_core::PushProvider`: both
-/// binaries add the one of [`config::web_push`]. It holds no
+/// binaries add those of [`config::PushSenders`]. It holds no
 /// `ws_payments::PaymentService` either, since no live payment provider
 /// exists yet: no transfer is sent.
 pub fn handler_state(pool: PgPool) -> AppState {
