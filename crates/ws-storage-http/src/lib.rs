@@ -132,7 +132,7 @@ pub use range::parse_range;
 pub use serve::{
     ConnectionAbort, ConnectionAborted, ConnectionAdmission, ConnectionPermit,
     MAX_CONNECTION_BUFFER, TrackedIo, serve, serve_connection, serve_connection_from,
-    serve_connection_until,
+    serve_connection_until, serve_draining,
 };
 
 /// The protocol versions the adapter speaks.
@@ -258,6 +258,24 @@ where
     /// the API. See [`serve`](crate::serve()).
     pub async fn serve(&self, listener: TcpListener, shutdown: impl Future<Output = ()> + Send) {
         serve::serve(listener, self.router(), self.config.limits, shutdown).await;
+    }
+
+    /// Like [`serve`](Self::serve), and once `shutdown` ends, waits at most
+    /// `drain_timeout` for the connections in progress.
+    pub async fn serve_draining(
+        &self,
+        listener: TcpListener,
+        shutdown: impl Future<Output = ()> + Send,
+        drain_timeout: Duration,
+    ) {
+        serve::serve_draining(
+            listener,
+            self.router(),
+            self.config.limits,
+            shutdown,
+            drain_timeout,
+        )
+        .await;
     }
 
     /// The provider.

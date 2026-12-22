@@ -4,10 +4,11 @@
 //! worker both build their [`ModuleRegistry`] from it, so the two processes
 //! always agree on which modules, migrations and subscriptions exist.
 //!
-//! The crate also holds the process setup both binaries share:
-//! configuration from environment variables ([`config`]), logging
-//! ([`init_logging`]), the database pool ([`connect`]) and shutdown on
-//! SIGTERM or Ctrl-C ([`listen_for_shutdown`]).
+//! The process setup that every binary shares lives in [`ws_process`] and
+//! is re-exported here: configuration from environment variables
+//! ([`config`]), logging ([`init_logging`]), the database pool
+//! ([`connect`]) and shutdown on SIGTERM or Ctrl-C
+//! ([`listen_for_shutdown`]).
 //!
 //! # Migrations
 //!
@@ -19,21 +20,10 @@
 
 pub mod config;
 
-use std::io::{self, IsTerminal};
-use std::time::Duration;
+pub use ws_process::{connect, init_logging, listen_for_shutdown};
 
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
-use tracing::info;
-use tracing_subscriber::EnvFilter;
-use ws_core::{AppState, CancellationToken, ModuleRegistry};
-
-use crate::config::{CommonConfig, LogFormat};
-
-/// How long a caller waits for a free pool connection before it gets an
-/// error. Short, so a database outage shows up as fast errors and failed
-/// readiness checks rather than requests that hang.
-const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+use ws_core::{AppState, ModuleRegistry};
 
 /// Builds the registry with every module of the product.
 ///
@@ -89,74 +79,4 @@ pub fn handler_state(pool: PgPool) -> AppState {
         .with_key_directory(ws_identity::IdentityDirectory::new())
         .with_published_posts(ws_posts::PostsRecords)
         .with_manifest_users(ws_posts::PostsManifests)
-}
-
-/// Sets up the global `tracing` subscriber that writes to standard output.
-///
-/// Text output uses colours only when standard output is a terminal. Fails
-/// if the filter is invalid or a global subscriber is already set.
-pub fn init_logging(
-    format: LogFormat,
-    filter: &str,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let filter = EnvFilter::try_new(filter)?;
-    let builder = tracing_subscriber::fmt().with_env_filter(filter);
-    match format {
-        LogFormat::Text => builder.with_ansi(io::stdout().is_terminal()).try_init()?,
-        LogFormat::Json => builder.json().try_init()?,
-    }
-    Ok(())
-}
-
-/// Opens the Postgres pool described by `config`.
-///
-/// Connects once before it returns, so a wrong URL or an unreachable
-/// database fails at startup. `application_name` shows up in
-/// `pg_stat_activity` and tells the processes apart.
-pub async fn connect(config: &CommonConfig, application_name: &str) -> Result<PgPool, sqlx::Error> {
-    let options = config
-        .database_url
-        .connect_options()
-        .application_name(application_name);
-    PgPoolOptions::new()
-        .max_connections(config.pool_size)
-        .acquire_timeout(ACQUIRE_TIMEOUT)
-        .connect_with(options)
-        .await
-}
-
-/// Returns a token that is cancelled when the process receives SIGTERM or
-/// Ctrl-C (SIGINT).
-///
-/// On Unix the signal handlers are in place when this returns, so a signal
-/// that arrives afterwards is never lost. Must be called inside a Tokio
-/// runtime. Fails if a handler cannot be installed.
-pub fn listen_for_shutdown() -> io::Result<CancellationToken> {
-    let token = CancellationToken::new();
-    let cancel = token.clone();
-
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        let mut terminate = signal(SignalKind::terminate())?;
-        let mut interrupt = signal(SignalKind::interrupt())?;
-        tokio::spawn(async move {
-            let name = tokio::select! {
-                _ = terminate.recv() => "SIGTERM",
-                _ = interrupt.recv() => "SIGINT",
-            };
-            info!(signal = name, "shutdown signal received");
-            cancel.cancel();
-        });
-    }
-
-    #[cfg(not(unix))]
-    tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            info!(signal = "Ctrl-C", "shutdown signal received");
-            cancel.cancel();
-        }
-    });
-
-    Ok(token)
 }
