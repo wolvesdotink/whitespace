@@ -580,6 +580,19 @@ pub fn with_hosted_media(state: AppState, media: HostedMedia) -> AppState {
     state.with_extension(media)
 }
 
+/// `state` with the way to people's storage nodes. A system that cannot set
+/// up HTTPS keeps the hub running: it logs the error, and nobody can
+/// connect a node.
+fn with_nodes(state: AppState, hub_root: &VerifyingKey) -> AppState {
+    match ws_media::Nodes::new(hub_root) {
+        Ok(nodes) => state.with_extension(nodes),
+        Err(error) => {
+            error!(%error, "the hub cannot reach storage nodes");
+            state
+        }
+    }
+}
+
 /// Mounts the hosted provider's router under `/hosted-storage` of `app`.
 ///
 /// The router comes after the API's middleware, so none of it applies:
@@ -937,7 +950,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     }
 
     let settings = HubKeySettings {
-        root_key: config.root_key,
+        root_key: config.root_key.clone(),
         certificates: config.certificates,
         media_key: config.media_key,
         directory_key: config.directory_key,
@@ -1005,6 +1018,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     if let Some(hosted) = &hosted {
         state = with_hosted_media(state, hosted.media.clone());
     }
+    state = with_nodes(state, &config.root_key);
     let mut router = app(&registry, state.clone(), config.limits)?;
     let connection_limits = match &hosted {
         Some(hosted) => {
@@ -1046,7 +1060,8 @@ pub async fn run(config: Config) -> Result<(), RunError> {
 
 /// Renews the media module's leases every
 /// [`ws_media::RENEW_INTERVAL_SECS`], the first time at once, and removes
-/// expired grants, also while hosted storage is off. Runs until aborted. A renewal that the abort cuts off rolls back; at worst the
+/// expired grants and the records of storage nodes nothing needs any more,
+/// also while hosted storage is off. Runs until aborted. A renewal that the abort cuts off rolls back; at worst the
 /// provider accepted its lease, which keeps the objects no longer than
 /// the lease the hub would have recorded.
 async fn renew_leases(state: AppState) {
@@ -1058,6 +1073,9 @@ async fn renew_leases(state: AppState) {
             Ok(report) if report == ws_media::RenewReport::default() => {}
             Ok(report) => info!(?report, "media leases renewed"),
             Err(error) => warn!(%error, "renewing media leases failed"),
+        }
+        if let Err(error) = ws_media::drop_unused_nodes(&state).await {
+            warn!(%error, "removing unused storage nodes failed");
         }
     }
 }

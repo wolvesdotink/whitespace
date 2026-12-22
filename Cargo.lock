@@ -4570,6 +4570,7 @@ dependencies = [
  "utoipa-axum",
  "ws-core",
  "ws-crypto",
+ "ws-fetch",
  "ws-imaging",
  "ws-protocol",
  "ws-storage",

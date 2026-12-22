@@ -1,6 +1,6 @@
 # 0005: Connecting a storage node to an account
 
-Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`), the node's HTTPS client and its reads of the hub's keys, the upload check (`check_node` in `crates/ws-fetch`), and the delist list of each provider with its route.
+Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`), the node's HTTPS client and its reads of the hub's keys, the upload check (`check_node` in `crates/ws-fetch`), the delist list of each provider with its route, and the connection record with `/media/nodes` (`crates/modules/media/README.md`, "Storage nodes").
 
 ## Decision
 
@@ -159,9 +159,9 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 4. **The fetcher.** Done.
 5. **`infra/` egress** for the fetcher (question 4).
 6. **The upload check as a library** over HTTPS and for a named account. Done: `check_node` in `crates/ws-fetch`. `ws-conformance` signs the same grant and lease and sends them over plain HTTP for a fixed account.
-7. **The delist feed per provider.** Done. No node has a list before step 9.
+7. **The delist feed per provider.** Done. A node gets its list when it connects.
 8. **The preview store.**
-9. **The connection record**, `POST` and `DELETE /media/nodes`, the daily check, deletion and export. It gives the node a delist list before the first grant, and records there what the hub stores at the node itself, such as the segments of a video: today only the grant a person asks for does. Needs 4 to 6.
+9. **The connection record.** Built but for the daily check, and but for the egress of the fetcher (step 5): `POST`, `GET` and `DELETE /media/nodes`, deletion and export. The node's delist list opens in the transaction that writes the record, and every grant the hub signs, also for what it derives itself, is recorded there. A connected node gets no upload before step 11.
 10. **The directory's read of connected nodes.** Needs 9.
 11. **Grants, location check, fetch, leases and renewals at half the term for the node**, behind one switch so that publishing never half works. Needs 2, 3, 5 and 7 to 10, and 16.
 12. **The app's connect screen.** Needs 9 and 16.
@@ -194,7 +194,7 @@ Rejected: entering only the base URL (nothing would prove that the operator agre
 - One node per account. A person changes nodes at most once per hour. Rejected: no limit, which lets one account exhaust the fetch slots.
 - At most 3 failed connect attempts per account per day. The hub counts an attempt when it starts, before it contacts anyone, and takes the count back on success, so attempts at the same time or cut off by a restart count too. Rejected: no limit, which makes the hub a probe tool.
 - Lease deliveries back off as they do for the hosted provider.
-- **Daily check.** The hub resolves each connected node's name again. When the name gives an address that is not global, it suspends the node: it makes no request to it, signs no grant for it, and the directory serves no entry for it, until a later check passes. Ending the upload target alone would not help, since old posts would still send viewers there. Rejected: a check at connect time only.
+- **Daily check.** The hub resolves each connected node's name again. It also asks for the provider description, so the owner sees when the node last answered; a node that does not answer stays connected. When the name gives an address that is not global, it suspends the node: it makes no request to it, signs no grant for it, and the directory serves no entry for it, until a later check passes. Ending the upload target alone would not help, since old posts would still send viewers there. Rejected: a check at connect time only.
 - A node can serve some viewers slowly or not at all. The viewer sees the placeholder.
 
 ## Metering and money

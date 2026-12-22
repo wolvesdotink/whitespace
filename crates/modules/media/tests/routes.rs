@@ -694,6 +694,7 @@ async fn every_route_is_described(pool: PgPool) {
         vec![
             "/media/grants",
             "/media/manifests/{manifest_id}",
+            "/media/nodes",
             "/storage/v1/providers/{provider_id}/delistings",
         ],
         "{paths:?}"

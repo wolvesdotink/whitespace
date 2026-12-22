@@ -21,6 +21,8 @@ utoipa.workspace = true
 utoipa-axum.workspace = true
 ws-core.workspace = true
 ws-crypto.workspace = true
+# The check of a storage node, over the hub's guarded fetcher.
+ws-fetch.workspace = true
 ws-imaging.workspace = true
 ws-protocol.workspace = true
 ws-storage.workspace = true

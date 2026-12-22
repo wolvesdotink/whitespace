@@ -43,6 +43,8 @@ pub enum Code {
     WrongSigner,
     /// `bad_signature`: the manifest's signature does not verify.
     BadSignature,
+    /// `wrong_audience`: a connect code names another hub.
+    WrongAudience,
     /// `wrong_account`: the manifest names another account than the one
     /// the request acts for.
     WrongAccount,
@@ -128,11 +130,29 @@ pub enum Code {
     /// identify a person or device, or a block the hub does not read. With
     /// `objects`.
     ImagePersonalMetadata,
+    /// `address_not_allowed`: a connect code names an address that is not
+    /// HTTPS with a public DNS name on port 443.
+    AddressNotAllowed,
+    /// `node_unreachable`: the hub reached nothing it can use at the node's
+    /// address. The answer never says why, since that can tell about the
+    /// hub's own network.
+    NodeUnreachable,
+    /// `node_mismatch`: what answers at the address is not the node that
+    /// signed the connect code.
+    NodeMismatch,
+    /// `node_refused`: the node does not serve the account for this hub.
+    NodeRefused,
+    /// `node_check_failed`: the node did not take, keep or return a test
+    /// object.
+    NodeCheckFailed,
+    /// `node_conflict`: another node is connected, or the account's node
+    /// changed while the hub checked this one.
+    NodeConflict,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 43] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -142,6 +162,7 @@ impl Code {
         Self::UnknownMediaType,
         Self::WrongSigner,
         Self::BadSignature,
+        Self::WrongAudience,
         Self::WrongAccount,
         Self::NotYetValid,
         Self::Expired,
@@ -169,6 +190,12 @@ impl Code {
         Self::ImageUnsupportedOrientation,
         Self::ImageLocationMetadata,
         Self::ImagePersonalMetadata,
+        Self::AddressNotAllowed,
+        Self::NodeUnreachable,
+        Self::NodeMismatch,
+        Self::NodeRefused,
+        Self::NodeCheckFailed,
+        Self::NodeConflict,
     ];
 
     /// The codes of a scan's refusal, which the store keeps as verdicts:
@@ -213,6 +240,7 @@ impl Code {
             Self::UnknownMediaType => "unknown_media_type",
             Self::WrongSigner => "wrong_signer",
             Self::BadSignature => "bad_signature",
+            Self::WrongAudience => "wrong_audience",
             Self::WrongAccount => "wrong_account",
             Self::NotYetValid => "not_yet_valid",
             Self::Expired => "expired",
@@ -240,6 +268,12 @@ impl Code {
             Self::ImageUnsupportedOrientation => "image_unsupported_orientation",
             Self::ImageLocationMetadata => "image_location_metadata",
             Self::ImagePersonalMetadata => "image_personal_metadata",
+            Self::AddressNotAllowed => "address_not_allowed",
+            Self::NodeUnreachable => "node_unreachable",
+            Self::NodeMismatch => "node_mismatch",
+            Self::NodeRefused => "node_refused",
+            Self::NodeCheckFailed => "node_check_failed",
+            Self::NodeConflict => "node_conflict",
         }
     }
 
@@ -250,7 +284,8 @@ impl Code {
     /// delisted content id. A manifest that verifies but
     /// that the hub may not accept, by its clock or by what the hosted
     /// provider holds, is 422, and so are objects that do not match their
-    /// entries or that the scan refuses. Objects the provider does not hold, a full account and a
+    /// entries or that the scan refuses, and a node that does not pass its
+    /// check. Objects the provider does not hold, a full account and a
     /// deleted manifest id are 409: the hub's records rule them out until
     /// something changes. Too many uploads at once is 429, an unknown
     /// manifest or delist list 404, a hub without hosted storage or a provider that is not
@@ -265,9 +300,11 @@ impl Code {
             | Self::WrongStructureType
             | Self::UnknownMediaType
             | Self::ManifestIdMismatch => StatusCode::BAD_REQUEST,
-            Self::WrongSigner | Self::BadSignature | Self::WrongAccount | Self::Delisted => {
-                StatusCode::FORBIDDEN
-            }
+            Self::WrongSigner
+            | Self::BadSignature
+            | Self::WrongAudience
+            | Self::WrongAccount
+            | Self::Delisted => StatusCode::FORBIDDEN,
             Self::NotYetValid
             | Self::Expired
             | Self::SizeMismatch
@@ -281,11 +318,17 @@ impl Code {
             | Self::ImageMalformed
             | Self::ImageUnsupportedOrientation
             | Self::ImageLocationMetadata
-            | Self::ImagePersonalMetadata => StatusCode::UNPROCESSABLE_ENTITY,
+            | Self::ImagePersonalMetadata
+            | Self::AddressNotAllowed
+            | Self::NodeUnreachable
+            | Self::NodeMismatch
+            | Self::NodeRefused
+            | Self::NodeCheckFailed => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ObjectsMissing
             | Self::StorageFull
             | Self::ManifestDeleted
-            | Self::ManifestInUse => StatusCode::CONFLICT,
+            | Self::ManifestInUse
+            | Self::NodeConflict => StatusCode::CONFLICT,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::ManifestNotFound | Self::NotFound => StatusCode::NOT_FOUND,
             Self::HostedStorageOff | Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
@@ -294,7 +337,8 @@ impl Code {
     }
 
     /// The code of a protocol error the hub can meet when it parses and
-    /// verifies a manifest or builds a grant, or `None` for one it cannot.
+    /// verifies a manifest or a connect code or builds a grant, or `None`
+    /// for one it cannot.
     pub(crate) const fn from_protocol(error: ws_protocol::Error) -> Option<Self> {
         use ws_protocol::Error as E;
         Some(match error {
@@ -307,6 +351,8 @@ impl Code {
             E::UnknownMediaType => Self::UnknownMediaType,
             E::WrongSigner => Self::WrongSigner,
             E::BadSignature => Self::BadSignature,
+            E::WrongAccount => Self::WrongAccount,
+            E::WrongAudience => Self::WrongAudience,
             E::NotYetValid => Self::NotYetValid,
             E::Expired => Self::Expired,
             E::SizeMismatch => Self::SizeMismatch,
@@ -320,11 +366,13 @@ impl Code {
 #[derive(Debug)]
 pub(crate) enum Failure {
     /// The request breaks a rule. The client gets the code, the detail and
-    /// the objects at fault, if any.
+    /// the objects at fault, if any, and with a code that sending again
+    /// later can fix, how many seconds to wait.
     Refused {
         code: Code,
         detail: &'static str,
         objects: Vec<ContentId>,
+        retry_after: u64,
     },
     /// The database failed.
     Database(sqlx::Error),
@@ -342,6 +390,7 @@ impl Failure {
             code,
             detail,
             objects: Vec::new(),
+            retry_after: RETRY_AFTER_SECS,
         }
     }
 
@@ -351,6 +400,17 @@ impl Failure {
             code,
             detail,
             objects,
+            retry_after: RETRY_AFTER_SECS,
+        }
+    }
+
+    /// `rate_limited` by a limit that ends in `secs` seconds.
+    pub(crate) const fn wait(detail: &'static str, secs: u64) -> Self {
+        Self::Refused {
+            code: Code::RateLimited,
+            detail,
+            objects: Vec::new(),
+            retry_after: secs,
         }
     }
 
@@ -360,6 +420,14 @@ impl Failure {
         match Code::from_protocol(error) {
             Some(code) => Self::refuse(code, "The manifest does not verify."),
             None => Self::Internal("a protocol error the hub cannot meet"),
+        }
+    }
+
+    /// A refusal for a protocol error met while reading a connect code.
+    pub(crate) fn connect_code(error: ws_protocol::Error) -> Self {
+        match Code::from_protocol(error) {
+            Some(code) => Self::refuse(code, "The connect code does not verify."),
+            None => Self::Internal("a protocol error a connect code cannot give"),
         }
     }
 }
@@ -384,10 +452,10 @@ impl From<LookupError> for Failure {
     }
 }
 
-fn with_retry_after(mut response: Response) -> Response {
+fn with_retry_after(mut response: Response, secs: u64) -> Response {
     response
         .headers_mut()
-        .insert(header::RETRY_AFTER, HeaderValue::from(RETRY_AFTER_SECS));
+        .insert(header::RETRY_AFTER, HeaderValue::from(secs));
     response
 }
 
@@ -398,6 +466,7 @@ impl IntoResponse for Failure {
                 code,
                 detail,
                 objects,
+                retry_after,
             } => {
                 let mut problem = Problem::new(code.status())
                     .with_code(code.as_str())
@@ -408,7 +477,9 @@ impl IntoResponse for Failure {
                 }
                 let response = problem.into_response();
                 match code {
-                    Code::RateLimited | Code::Unavailable => with_retry_after(response),
+                    Code::RateLimited | Code::Unavailable => {
+                        with_retry_after(response, retry_after)
+                    }
                     _ => response,
                 }
             }
@@ -418,6 +489,7 @@ impl IntoResponse for Failure {
                     Problem::new(StatusCode::SERVICE_UNAVAILABLE)
                         .with_detail("The database did not answer.")
                         .into_response(),
+                    RETRY_AFTER_SECS,
                 )
             }
             Self::Storage(what) => {

@@ -26,6 +26,9 @@
 //! | `PUT /media/manifests/{manifest_id}` | yes | Registers a manifest of the caller |
 //! | `GET /media/manifests/{manifest_id}` | yes | Reads a manifest of the caller, its receipt and its objects |
 //! | `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller |
+//! | `POST /media/nodes` | yes | Connects the caller's storage node |
+//! | `GET /media/nodes` | yes | Reads the caller's storage node |
+//! | `DELETE /media/nodes` | yes | Disconnects the caller's storage node |
 //! | `GET /storage/v1/providers/{provider_id}/delistings` | no | A signed page of a storage provider's delist list |
 //!
 //! The hub authorizes `GET /media/manifests/{manifest_id}` only for the
@@ -39,7 +42,7 @@
 //! # Hosted storage off
 //!
 //! Without a [`HostedMedia`] in the app state, which holds the hub grant
-//! key too, every route answers
+//! key too, every route but `GET` and `DELETE /media/nodes` answers
 //! `hosted_storage_off` (503) for otherwise valid requests, and the renewal
 //! renews nothing. The background task periodically removes grants that
 //! have expired by the hub clock plus the allowed skew, including while
@@ -70,10 +73,16 @@
 //! manifest, and [`attach_derivation`] records that the hub made it, in a
 //! derivation the hub media key signed, and leases it with the manifest.
 //!
+//! # Storage nodes
+//!
+//! A person connects a node of their own with the code it printed, see
+//! [`Nodes`]. Uploads do not go to a node yet.
+//!
 //! # Account deletion
 //!
 //! The module handles `identity.account_deleted`: the handler removes the
-//! account's manifests, their objects and leases, and its grants, and
+//! account's manifests, their objects and leases, its grants and its
+//! connection to a node, and
 //! ends the account at the hosted provider with
 //! [`ws_storage::end_account`]. That revokes its grants, ends its holds,
 //! stops serving at once every object no other account holds, and leaves
@@ -85,9 +94,10 @@
 //!
 //! # Account export
 //!
-//! The module adds the section `media` to the account export: every
-//! manifest of the account with its envelope as received, and the ids and
-//! times of the manifests it deleted. The crate README has the format.
+//! The module adds the section `media` to the account export: the storage
+//! node of the account, every manifest of the account with its envelope as
+//! received, and the ids and times of the manifests it deleted. The crate
+//! README has the format.
 //!
 //! # Not done yet
 //!
@@ -140,6 +150,7 @@ mod export;
 mod hooks;
 mod hosted;
 mod keys;
+mod nodes;
 mod records;
 mod routes;
 mod scan;
@@ -168,10 +179,11 @@ pub use hosted::{
     MIN_LEASE_TERM_SECS, ProviderStorage, ScanSize, SettingsError, StorageFailure, StorageFuture,
 };
 pub use keys::{GrantKey, parse_grant_verifying_key};
+pub use nodes::{NodeAccess, NodeFuture, Nodes, drop_unused_nodes};
 pub use records::{Delister, MediaRecords};
 pub use routes::{
-    BODY_LIMIT_BYTES, GrantBody, GrantView, LocationView, ManifestView, NO_STORE, NewManifest,
-    ObjectView, ReceiptView,
+    BODY_LIMIT_BYTES, ConnectBody, GrantBody, GrantView, LocationView, ManifestView, NO_STORE,
+    NewManifest, NodeView, ObjectView, OwnNodeView, ReceiptView,
 };
 pub use scan::{ImageScanner, SCAN_SLOTS, SCANNER_REVISION, Scanner, scans};
 pub use store::{
@@ -179,7 +191,8 @@ pub use store::{
     RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport, grant_lifetime,
 };
 
-/// How often the binary should call [`renew_leases`]: every ten minutes.
+/// How often the binary should call [`renew_leases`] and [`drop_unused_nodes`]:
+/// every ten minutes.
 /// The renewal worker starts attempting renewal before the current lease
 /// ends, with scheduling margin for polling, backlog and failed attempts:
 /// a lease is due [`RENEW_MARGIN_SECS`] before half its term remains, and
@@ -254,6 +267,11 @@ impl Module for Media {
                 "the delist list of each provider",
                 include_str!("../migrations/0008_delist_feeds.sql"),
             ),
+            Migration::new(
+                9,
+                "connected storage nodes",
+                include_str!("../migrations/0009_nodes.sql"),
+            ),
         ]
     }
 
@@ -278,7 +296,7 @@ impl Module for Media {
     }
 }
 
-/// Why [`renew_leases`] failed.
+/// Why [`renew_leases`] or [`drop_unused_nodes`] failed.
 #[derive(Debug)]
 pub struct RenewError(String);
 
