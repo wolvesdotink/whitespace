@@ -45,6 +45,10 @@ pub(crate) const MAX_NOTE_CHARS: usize = 500;
 /// The longest entry id, in bytes.
 pub(crate) const MAX_ID_BYTES: usize = 64;
 
+/// The most refusals one take-in lists. The rest of the source is still
+/// checked, but an operator who sees 50 needs to look at the file anyway.
+pub(crate) const MAX_REFUSALS: usize = 50;
+
 /// A calendar month, from 0001-01 to 9999-12.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Month {

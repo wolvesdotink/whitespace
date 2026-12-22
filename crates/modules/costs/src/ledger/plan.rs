@@ -22,8 +22,8 @@ use std::collections::{BTreeMap, btree_map};
 use time::Date;
 
 use super::{
-    Category, Change, Currency, Entry, EntryId, Month, Note, Refusal, RefusalKind, Sourced,
-    format_amount,
+    Category, Change, Currency, Entry, EntryId, MAX_REFUSALS, Month, Note, Refusal, RefusalKind,
+    Sourced, format_amount,
 };
 
 /// An entry as the ledger holds it.
@@ -111,6 +111,7 @@ impl Stored {
 /// Checks `entries` against `stored`, what the ledger holds of the same
 /// source, and `currency`, the ledger's currency if it has one. `today` is
 /// the UTC day of the take-in; its month is the latest a cost may be for.
+/// The refusals are the first [`MAX_REFUSALS`] in the order of the source.
 pub(crate) fn plan(
     stored: &Stored,
     currency: Option<Currency>,
@@ -293,6 +294,7 @@ pub(crate) fn plan(
     if !refusals.is_empty() {
         let place_of = |place: &str| entries.iter().position(|s| s.place == place);
         refusals.sort_by_key(|refusal| place_of(&refusal.place));
+        refusals.truncate(MAX_REFUSALS);
         return Err(refusals);
     }
     let new = new_costs
@@ -513,5 +515,14 @@ mod tests {
             places(super::plan(&Stored::default(), None, &[], day(TODAY))),
             ["source"]
         );
+    }
+
+    #[test]
+    fn at_most_50_refusals_are_named_the_first_ones_of_the_source() {
+        let file: Vec<Sourced> = (1..=51)
+            .map(|n| cost(&format!("line {n}"), &format!("c{n}"), "2027-01", 1))
+            .collect();
+        let first: Vec<String> = (1..=50).map(|n| format!("line {n}")).collect();
+        assert_eq!(places(run(&[], &file)), first);
     }
 }

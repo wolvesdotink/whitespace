@@ -8,7 +8,9 @@ import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { Notice, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
 import { type ComponentRef, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { type Pressable, View } from "react-native";
+import { useDevice } from "../device/DeviceProvider";
 import { useText } from "../i18n";
+import { readsMeAgain } from "../staff/refusal";
 import type { Sent } from "./decision";
 
 /**
@@ -50,6 +52,7 @@ export function useSending<B, F, D>(
     readonly field: (field: F) => void;
   },
 ): Sending<B> {
+  const { readMe } = useDevice();
   const [stage, setStage] = useState<Stage<B>>({ kind: "editing", refusal: null });
   const question = useRef<ComponentRef<typeof View>>(null);
   const button = useRef<ComponentRef<typeof Pressable>>(null);
@@ -80,6 +83,7 @@ export function useSending<B, F, D>(
         on.field(sent.field);
         return setStage({ kind: "editing", refusal: null });
       case "refused":
+        if (readsMeAgain(sent.refusal)) void readMe();
         // A retry after a lost answer keeps the body: the first try may stand.
         // A refusal that proves the case is still open (`certain`) returns to
         // editing even on a retry, so the moderator can choose another outcome.

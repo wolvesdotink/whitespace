@@ -485,6 +485,22 @@ async fn volumes_share_the_paging_errors_of_servers() {
             Error::Malformed,
         ),
         (
+            "no assignee member",
+            vol_page(|v| drop(v.as_object_mut().unwrap().remove("assignee"))),
+            Error::Malformed,
+        ),
+        (
+            "no next_page member",
+            vec![answer(
+                200,
+                "",
+                json!({"volumes": [vol_id(1)], "meta": {"pagination": {"page": 1}}})
+                    .to_string()
+                    .as_bytes(),
+            )],
+            Error::Malformed,
+        ),
+        (
             "assignee id zero",
             vol_page(|v| v["assignee"] = json!({"id": 0, "type": "server"})),
             Error::Malformed,

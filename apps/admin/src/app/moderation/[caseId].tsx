@@ -60,7 +60,7 @@ import {
   wordFor,
 } from "../../moderation/words";
 import { Heading } from "../../screens/Heading";
-import { type Refusal, refusalOf } from "../../staff/refusal";
+import { type Refusal, readsMeAgain, refusalOf } from "../../staff/refusal";
 
 /** The screen of one case. Each case id gets a screen of its own, so nothing of one case shows under another's address. */
 export default function Case() {
@@ -70,7 +70,7 @@ export default function Case() {
 
 function CaseScreen({ caseId }: { caseId: string }) {
   const t = useText();
-  const { step, announce } = useDevice();
+  const { step, announce, readMe } = useDevice();
   const { leave, drop } = useQueue();
   const [read, setRead] = useState<CaseView | Refusal | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -90,10 +90,13 @@ function CaseScreen({ caseId }: { caseId: string }) {
     const abort = new AbortController();
     setRead(null);
     void client.readCase(caseId, abort.signal).then((answer) => {
-      if (!abort.signal.aborted) setRead(answer.ok ? answer.data : refusalOf(answer.error));
+      if (abort.signal.aborted) return;
+      const next = answer.ok ? answer.data : refusalOf(answer.error);
+      setRead(next);
+      if (typeof next === "string" && readsMeAgain(next)) void readMe();
     });
     return () => abort.abort();
-  }, [client, caseId, attempt]);
+  }, [client, caseId, attempt, readMe]);
   if (step.kind !== "signed_in") return null;
   // A second logged read that keeps the screen and its forms, for a refusal
   // that may not fit the read; `null` when it fails, which keeps the first.

@@ -982,6 +982,17 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   if (!costsLog.ok) throw new Error(costsLog.error.message);
   const costsEntry = costsLog.data.entries.find(({ action }) => action === "costs_enter");
   expect(costsEntry).toBeDefined();
+  // The owner takes the role while an entry is typed: the hub refuses it, and
+  // the section and its link go, without a reload.
+  await costsId.fill(`${costRunId}-late`);
+  await costsMonth.fill("2026-11");
+  await costsAmount.fill("1.00");
+  const demoted = await admin.owner.setRoles(staffId, ["moderator"]);
+  if (!demoted.ok) throw new Error(demoted.error.message);
+  await page.getByRole("button", { name: en["costs.submit"] }).click();
+  await page.getByRole("button", { name: en["costs.confirm"] }).click();
+  await expect(page.getByText(en["costs.not_in_role"])).toBeVisible();
+  await expect(costsLink).toHaveCount(0);
 
   // A key the hub no longer accepts leads back to the staff id, with the reason.
   const revoked = await admin.owner.revokeMember(staffId);

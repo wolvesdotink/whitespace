@@ -32,7 +32,7 @@ What still slips through, with more than one page: a server deleted and another 
 
 The provider's id, the name, the status, the size in GB, the location's name and country, when it was created, the server it is attached to if it is attached to one, whether it is protected against deletion, and the labels. Nothing else is parsed: no device path, no file system format. The status is a closed set with `Unrecognised` for a status this version does not know, as for servers.
 
-The attachment comes from the `assignee` field, where the type is `server`. An assignee of a type the code does not know, such as a future resource, is treated as not attached. The deprecated `server` field is not read: `assignee` is its replacement, as the reference states.
+The attachment comes from the `assignee` field, where the type is `server`. An assignee of a type the code does not know, such as a future resource, is treated as not attached. The deprecated `server` field is not read: `assignee` is its replacement, as the reference states. An answer without the member `assignee` is `Malformed`, as one without `next_page` is for either list: read as null, it would show every volume as detached, or end a list early.
 
 What the code assumes of `GET /v1/volumes`, from the API reference (`cloud.spec.json`, `info.version` 1.0.0, read on 2026-12-21), that no test against the provider shows:
 

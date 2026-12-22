@@ -22,8 +22,8 @@
 use serde::Deserialize;
 
 use super::{
-    Category, CostSource, Currency, Entry, EntryId, Month, Note, Refusal, Source, SourceFuture,
-    Sourced, parse_amount,
+    Category, CostSource, Currency, Entry, EntryId, MAX_REFUSALS, Month, Note, Refusal, Source,
+    SourceFuture, Sourced, parse_amount,
 };
 
 /// The largest file, in bytes: 4 MiB. A line is about 150 bytes, so this
@@ -37,10 +37,6 @@ pub(crate) const MAX_LINES: usize = 10_000;
 /// a file. JSON does not allow it, so the file is refused with a message
 /// that names it, not with a parse error at line 1.
 const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
-
-/// The most refusals one take-in lists. The rest of the file is still
-/// checked, but an operator who sees 50 needs to look at the file anyway.
-const MAX_REFUSALS: usize = 50;
 
 /// A file of manual entries, read into memory.
 #[derive(Debug, Clone)]

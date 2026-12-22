@@ -703,6 +703,10 @@ fn connector() -> Result<TlsConnector, SetupError> {
 }
 
 /// Pagination, shared by every paged list of the API.
+///
+/// Where the reference requires a member and lets it be null, as here and in
+/// [`WireVolume`], `deserialize_with` refuses an answer without it: serde
+/// alone would read a missing member as null.
 #[derive(Deserialize)]
 struct Meta {
     pagination: Pagination,
@@ -711,6 +715,7 @@ struct Meta {
 #[derive(Deserialize)]
 struct Pagination {
     page: u32,
+    #[serde(deserialize_with = "Option::deserialize")]
     next_page: Option<u32>,
     total_entries: Option<u64>,
 }
@@ -842,6 +847,7 @@ struct WireVolume {
     size: serde_json::Number,
     created: String,
     location: WireLocation,
+    #[serde(deserialize_with = "Option::deserialize")]
     assignee: Option<WireAssignee>,
     protection: WireProtection,
     labels: BTreeMap<String, String>,
