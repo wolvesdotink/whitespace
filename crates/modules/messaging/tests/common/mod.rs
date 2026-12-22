@@ -153,6 +153,15 @@ impl BlockCheck for Others {
             |b: &&AccountId| blocks.contains(&(*account, **b)) || blocks.contains(&(**b, *account));
         answer(others.iter().filter(blocked).copied().collect())
     }
+
+    fn lock_blocked_between<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+        _: &'a AccountId,
+    ) -> LookupFuture<'a, [bool; 2]> {
+        not_asked()
+    }
 }
 
 impl KeyDirectory for Others {

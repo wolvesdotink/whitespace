@@ -56,7 +56,8 @@ use sqlx::{PgConnection, Postgres, Transaction};
 use utoipa::ToSchema;
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
-use crate::AppState;
+use crate::usage::parse_account;
+use crate::{AppState, Event};
 
 /// Why a call into another module's records failed.
 #[derive(Debug, thiserror::Error)]
@@ -314,8 +315,9 @@ pub trait AccountSuspension: Any + Send + Sync + 'static {
 /// organisations module does before an invitation.
 ///
 /// The social module implements it. The methods run on the caller's
-/// connection, inside the caller's transaction, and lock nothing: a block
-/// can commit between the check and the caller's own write.
+/// connection, inside the caller's transaction. Only
+/// [`lock_blocked_between`](Self::lock_blocked_between) locks: after any
+/// other, a block can commit between the check and the caller's own write.
 pub trait BlockCheck: Any + Send + Sync + 'static {
     /// The accounts of `others` that `account` blocks or that block
     /// `account`, in no particular order. A page of rows asks once for all
@@ -338,6 +340,45 @@ pub trait BlockCheck: Any + Send + Sync + 'static {
             let blocked = self.blocked_among(conn, a, std::slice::from_ref(b)).await?;
             Ok(!blocked.is_empty())
         })
+    }
+
+    /// Whether `a` blocks `b`, and whether `b` blocks `a`. The answer holds
+    /// until the caller's transaction ends: it waits for a block or a lift
+    /// in progress between the two, and a later one waits for the caller.
+    ///
+    /// Call it at `READ COMMITTED`, right after
+    /// [`AccountStanding::lock_standing`] of both accounts, and only if the
+    /// hub deleted neither: it may add a row for each.
+    fn lock_blocked_between<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        a: &'a AccountId,
+        b: &'a AccountId,
+    ) -> LookupFuture<'a, [bool; 2]>;
+}
+
+/// `social.blocked`: `blocker` blocked `blocked`. The block may be lifted
+/// when a handler runs: ask [`BlockCheck`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountBlocked {
+    /// The account that blocked, as 32 lowercase hex digits.
+    pub blocker: String,
+    /// The account that was blocked, as 32 lowercase hex digits.
+    pub blocked: String,
+}
+
+impl AccountBlocked {
+    /// The two accounts, or `None` if the payload does not hold their ids.
+    pub fn both(&self) -> Option<(AccountId, AccountId)> {
+        Some((parse_account(&self.blocker)?, parse_account(&self.blocked)?))
+    }
+}
+
+impl Event for AccountBlocked {
+    const TOPIC: &'static str = "social.blocked";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        self.both().map(|(a, b)| vec![a, b]).unwrap_or_default()
     }
 }
 

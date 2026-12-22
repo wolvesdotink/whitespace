@@ -233,18 +233,21 @@ it("reads the first page and the story row again on the button and on pull to re
   expect(memory.count("GET /posts/feed")).toBe(3);
   // Authors the feed already showed are read again on a first page: a name
   // may have changed. Likes are read once per post while the feed shows it,
-  // so a refresh reads only those of the new post. The story row is read
-  // with each first page.
+  // so a refresh reads only those of the new post. The story row and the
+  // blocked accounts are read with each first page.
   expect(
     memory.requests.filter(
       (r) => !r.startsWith("GET /posts/feed") && !r.startsWith("GET /profiles/by-account/"),
     ),
   ).toEqual([
     "GET /stories/following",
+    "GET /social/blocks",
     "GET /social/post-likes?post_ids=b1,c1,d1",
     "GET /stories/following",
+    "GET /social/blocks",
     "GET /social/post-likes?post_ids=b2",
     "GET /stories/following",
+    "GET /social/blocks",
   ]);
 });
 

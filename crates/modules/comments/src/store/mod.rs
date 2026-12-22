@@ -1,8 +1,8 @@
 //! The module's records: comments in their states and the positions of
 //! the published comments of each post. Every query of the module's
 //! schema lives here. Another module's records are read only through the
-//! [`KeyDirectory`], [`ws_core::PublishedPosts`], [`AccountStanding`] and
-//! [`ws_core::HubDirectory`] of `ws-core`, on the same connection.
+//! [`KeyDirectory`], [`ws_core::PublishedPosts`], [`AccountStanding`],
+//! [`ws_core::BlockCheck`] and [`ws_core::HubDirectory`] of `ws-core`, on the same connection.
 //!
 //! # Isolation
 //!
@@ -23,6 +23,9 @@
 //! 2. the standing of the accounts it acts for, shared, through
 //!    [`AccountStanding::lock_standing`], which an account deletion takes
 //!    exclusively;
+//!    2b. whether a block stands between the writer and the post's account,
+//!    through [`ws_core::BlockCheck::lock_blocked_between`], which a block
+//!    or a lift between them waits for;
 //! 3. the switch lock of the post, an advisory lock of class
 //!    [`SWITCH_LOCK_CLASS`]: exclusive for a close or open, shared for a
 //!    send or a verdict, so that after a close answers 204 no send or
@@ -42,15 +45,16 @@
 //!
 //! | Transaction | Locks |
 //! |---|---|
-//! | [`send`] | 1; 2 writer and post's account; 3 shared; 4; 5; 6 the comment it replaces, then its own row by inserting it; 7; 9 |
-//! | [`apply`] of a verdict | 1; 2 writer and post's account; 3 shared; 6; 8 for a pass; 9 for a pass |
+//! | [`send`] | 1; 2 writer and post's account; 2b; 3 shared; 4; 5; 6 the comment it replaces, then its own row by inserting it; 7; 9 |
+//! | [`apply`] of a verdict | 1; 2 writer and post's account; 2b; 3 shared; 6; 8 for a pass; 9 for a pass |
 //! | [`set_closed`] | 1; 2 the author; 3 exclusive |
 //! | [`claim`], [`fail`], [`defer`] in the review | 6, with `SKIP LOCKED` for a claim |
 //! | [`record_health`] in the review | the row of its minute, by inserting or updating it |
 //! | [`delete`] | 2 the writer; 6 |
 //! | [`set_hidden`] | 2 the post's author; 6 |
+//! | [`hide_blocked`] in the handler of a block, one batch | 2 both accounts; 2b; 6, in the order of their ids |
 //! | [`appealable`], in a writer's appeal | 6, after the appeal took 2 |
-//! | [`publish_appealed`], in the decision of an appeal | 3 shared; 6; 8; 9, after the decision took 1 and 2 |
+//! | [`publish_appealed`], in the decision of an appeal | 3 shared; 6; 8; 9, after the decision took 1, 2 and 2b |
 //! | [`withhold`], [`lift`] and [`set_appeal`], in a moderation decision | 6 |
 //! | [`held`], in a moderator's read of a case | nothing |
 //! | [`erase`], [`remove_post`], one batch | the rows they delete, nothing else |
@@ -123,7 +127,7 @@ pub(crate) use queue::{
 pub(crate) use read::{
     Listed, MinePlace, Page, Readers, Shown, may_serve, mine, page, read_own, read_withheld,
 };
-pub(crate) use write::{Collaborators, Sent, delete, send, set_closed, set_hidden};
+pub(crate) use write::{Collaborators, Sent, delete, hide_blocked, send, set_closed, set_hidden};
 
 /// The state of a comment. Section 11 of `docs/protocol/comments.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,7 +137,8 @@ pub(crate) enum State {
     Rephrase,
     Held,
     Unreviewable,
-    /// Published, then taken out of the post's list by the post's author.
+    /// Published, then taken out of the post's list by the post's author,
+    /// one by one or by blocking the writer.
     /// It keeps its position and publication time.
     Hidden,
     /// Withheld by a moderator's removal. It keeps its position and

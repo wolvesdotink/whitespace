@@ -266,10 +266,13 @@ async fn the_pass_is_the_same_for_everybody_and_ends(pool: PgPool) {
     refused().await;
 }
 
-/// Also to people who are signed in, and with everything back after a reversal.
+/// Also to people who are signed in, and with everything back after a
+/// reversal. The account shows its content only to them, which the hub says
+/// of an open account and not of a closed one.
 #[sqlx::test(migrations = false)]
 async fn what_a_closed_account_published_is_shown_to_nobody(pool: PgPool) {
     let site = Site::start(&pool).await;
+    site.set("signed_in").await;
     let pass = site.pass(&site.setup, 0).await;
     let closed = hex(site.people[1].account.as_bytes());
     let answer = comment(&site.people[0], &site.posts[1], "An answer.");
@@ -290,11 +293,12 @@ async fn what_a_closed_account_published_is_shown_to_nobody(pool: PgPool) {
         }
         tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
         for pass in [None, Some(pass.as_str())] {
+            let open = shown && pass.is_some();
             for (route, names, member) in site.lists() {
                 let items = site.walk(&target(route, &names), member, pass).await;
                 assert_eq!(
                     items,
-                    if shown { (3, 1) } else { (2, 0) },
+                    if open { (3, 1) } else { (2, 0) },
                     "{route} {pass:?}"
                 );
             }
@@ -304,7 +308,7 @@ async fn what_a_closed_account_published_is_shown_to_nobody(pool: PgPool) {
                 let empty = answer.json()[member] == json!([]);
                 let found = answer.status == StatusCode::OK && !empty;
                 assert!(shown || empty || answer.status == StatusCode::NOT_FOUND);
-                assert_eq!(found, shown, "{route} {pass:?}: {:?}", answer.body);
+                assert_eq!(found, open, "{route} {pass:?}: {:?}", answer.body);
             }
         }
         for (path, member) in [("/posts/feed", "posts"), ("/stories/following", "accounts")] {
@@ -319,6 +323,7 @@ async fn what_a_closed_account_published_is_shown_to_nobody(pool: PgPool) {
 }
 
 /// A report without an account goes the same way, so one of a post shows it.
+/// A block between the two changes no answer.
 #[sqlx::test(migrations = false)]
 async fn nobody_acts_anew_on_what_a_closed_account_published(pool: PgPool) {
     let site = Site::start(&pool).await;
@@ -389,9 +394,15 @@ async fn nobody_acts_anew_on_what_a_closed_account_published(pool: PgPool) {
             }
         }
         let new = comment(third, post, "A new one.");
-        answers.push(("post_not_found", send(setup, third, &new).await));
-        answers.push(("post_not_found", setup.call(third, "PUT", &like).await));
-        answers.push(("account_deleted", setup.call(third, "PUT", &follow).await));
+        let block = format!("/social/blocks/{account}");
+        for blocked in if open { &[false][..] } else { &[true, false] } {
+            let method = if *blocked { "PUT" } else { "DELETE" };
+            let done = setup.call(third, method, &block).await;
+            assert!(done.status.is_success(), "{method}: {:?}", done.body);
+            answers.push(("post_not_found", send(setup, third, &new).await));
+            answers.push(("post_not_found", setup.call(third, "PUT", &like).await));
+            answers.push(("account_deleted", setup.call(third, "PUT", &follow).await));
+        }
         for (code, answer) in answers {
             if open {
                 assert!(answer.status.is_success(), "{code}: {:?}", answer.body);

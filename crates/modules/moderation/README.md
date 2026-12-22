@@ -2,7 +2,7 @@
 
 The moderation module: reports of posts, comments, stories and profiles, the cases moderators decide, appeals against the reviewer's verdict on a comment, and complaints against decisions, in the Postgres schema `moderation`. It builds the first cut of "Moderation" in [docs/PLAN.md](../../../docs/PLAN.md).
 
-It depends on no other module crate and reads no other module's tables. It reaches them through ws-core, on its own transaction: `PublishedPosts`, `PublishedComments`, `PublishedStories` and `PublishedProfiles` to find, withhold and lift content and to publish the comment of an upheld appeal, `AccountStanding` for deleted accounts, `MediaDelisting` for a removed post's media, and `StaffLog` for each case read and each decision. It answers the stories module which ended stories its cases still need (`StoryCases`). It publishes six events, each in the transaction of the decision that caused it:
+It depends on no other module crate and reads no other module's tables. It reaches them through ws-core, on its own transaction: `PublishedPosts`, `PublishedComments`, `PublishedStories` and `PublishedProfiles` to find, withhold and lift content and to publish the comment of an upheld appeal, `AccountStanding` for deleted accounts, `BlockCheck` before the comment of an upheld appeal is published, `MediaDelisting` for a removed post's media, and `StaffLog` for each case read and each decision. It answers the stories module which ended stories its cases still need (`StoryCases`). It publishes six events, each in the transaction of the decision that caused it:
 
 | Event | When | Handled by |
 |---|---|---|
@@ -103,7 +103,7 @@ From the decision's commit on, a withheld post answers as a deleted one on every
 
 A removal of content that was gone before the decision stands as the decision of the case, made on what the moderator saw, and says `withheld: false`: nothing is withheld or listed, the author gets no event and, unless the content is a profile, no statement, and the staff log gets `case_decide` alone. The content of a deleted account that its module has not erased yet is still there, and the decision withholds it, delists its media if it says so, and tells its author nothing.
 
-An upheld appeal publishes the comment as a pass of the review does. When the comment, its post or an account is gone, or comments are closed for the post, it is refused with 409 `cannot_publish`, the case stays open, and the moderator rejects the appeal.
+An upheld appeal publishes the comment as a pass of the review does. When the comment, its post or an account is gone, a block stands between the writer and the post's author, or comments are closed for the post, it is refused with 409 `cannot_publish`, the case stays open, and the moderator rejects the appeal. The refusal does not name a block, because only the account that made a block may know of it; a detail that names it would show a moderator that one stands.
 
 What a withheld post's neighbours do:
 

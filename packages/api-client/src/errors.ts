@@ -526,6 +526,7 @@ export const commentProblemCodes = [
   "not_replaceable",
   "too_many_waiting",
   "comments_closed",
+  "comment_not_allowed",
   "comment_not_found",
   "post_not_found",
   "invalid_cursor",
