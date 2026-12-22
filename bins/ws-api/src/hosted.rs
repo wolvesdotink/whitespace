@@ -27,6 +27,12 @@
 //!    stop the start: the hub logs the error and starts, and the downtime
 //!    is charged by the next step that succeeds, after recovery.
 //!
+//! Recovery and the sweep delete no object whose lease the media module
+//! still renews: [`claim`] gives the state store
+//! [`ws_media::renewed_objects`] to ask. So the start needs no renewal
+//! first, however long the hub was away. "Hosted storage" in the root
+//! README has the decision.
+//!
 //! # Why the sweep runs here and not in the worker
 //!
 //! The sweep deletes the bytes of objects that ended, through the backend
@@ -368,7 +374,7 @@ pub async fn claim(config: &HostedConfig, pool: PgPool) -> Result<Claimed, Hoste
         .map_err(|err| storage(&err))?;
     Ok(Claimed {
         pool,
-        state,
+        state: state.renewed_by(config.provider_id, ws_media::renewed_objects),
         backend,
         claim,
         first_step_pause: FIRST_STEP_PAUSE,

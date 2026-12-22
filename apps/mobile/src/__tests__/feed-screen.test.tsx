@@ -256,6 +256,7 @@ function storyOf(account: string, ago: number): Story {
     account,
     content: { kind: "text", text: "A story." },
     language: "en",
+    paidPartnership: false,
     publishedAt,
     expiresAt: publishedAt + 86_400,
   };
