@@ -237,7 +237,9 @@ fn requests(template: &str, method: &str) -> Option<Vec<String>> {
         ("get", "/social/following") => Some(lists("/social/following")),
         ("get", "/social/followers") => Some(lists("/social/followers")),
         ("get", "/social/me") => Some(vec!["/social/me".to_owned()]),
-        ("put" | "delete", "/social/blocks/{account}") => Some(with_account("/social/blocks")),
+        ("get" | "put" | "delete", "/social/blocks/{account}") => {
+            Some(with_account("/social/blocks"))
+        }
         ("get", "/social/blocks") => Some(lists("/social/blocks")),
         _ => None,
     }
@@ -471,7 +473,7 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
             "{method} {template} is not in the privacy script"
         );
     }
-    assert_eq!(routes.len(), 14, "{routes:?}");
+    assert_eq!(routes.len(), 15, "{routes:?}");
 
     let mut worlds = Vec::new();
     let mut quill_has = Vec::new();
@@ -698,6 +700,8 @@ async fn the_module_stores_nothing_about_reads(pool: PgPool) {
             ),
             format!("/social/post-likes/{}/likers", quills_post().to_text()),
             format!("/social/post-likes/{}/likers", unknown_post().to_text()),
+            format!("/social/blocks/{}", id(account(MOSS))),
+            format!("/social/blocks/{}", id(account(NOBODY))),
             "/social/blocks".to_owned(),
         ] {
             site.call("GET", &path, caller).await;
