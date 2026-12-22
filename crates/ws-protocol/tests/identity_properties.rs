@@ -13,10 +13,10 @@ use ws_protocol::{
     AccountId, Error, Extension, KeyId, StructureType, UnixTime,
     identity::{
         AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
-        HttpRequest, RequestNonce, RequestSignature, SignOut,
-        SignedAccountDeletion, SignedDeviceCertificate, SignedDeviceRevocation,
-        SignedMlsKeyCertificate, SignedSignOut,
+        HttpRequest, RequestNonce, RequestSignature, SignOut, SignedAccountDeletion,
+        SignedDeviceCertificate, SignedDeviceRevocation, SignedMlsKeyCertificate, SignedSignOut,
     },
+    post::KeyStatus,
 };
 
 // Signing is the slow part, ML-DSA-87 most of all, so properties that sign
@@ -116,8 +116,8 @@ fn opens_as_anything(bytes: &[u8], account: &AccountId) -> bool {
     let device = cached("device").verifying_key();
     let cert =
         SignedDeviceCertificate::from_bytes(bytes).and_then(|s| s.verify(root, account, now()));
-    let mls_cert =
-        SignedMlsKeyCertificate::from_bytes(bytes).and_then(|s| s.verify(device, account, now()));
+    let mls_cert = SignedMlsKeyCertificate::from_bytes(bytes)
+        .and_then(|s| s.verify(device, account, KeyStatus::Active, now()));
     let rev =
         SignedDeviceRevocation::from_bytes(bytes).and_then(|s| s.verify(root, account, now()));
     let out = SignedSignOut::from_bytes(bytes).and_then(|s| s.verify(device, account, now()));
@@ -236,7 +236,7 @@ proptest! {
 
     #[test]
     fn signed_payloads_of_random_bytes_never_panic(
-        payload in prop::collection::vec(any::<u8>(), 1..2100),
+        payload in prop::collection::vec(any::<u8>(), 1..2700),
         structure in prop::sample::select(vec![
             StructureType::DeviceCertificate,
             StructureType::DeviceRevocation,
@@ -276,7 +276,7 @@ proptest! {
             }
             StructureType::MlsKeyCertificate => {
                 if let Ok(v) = SignedMlsKeyCertificate::from_bytes(&bytes)
-                    .and_then(|s| s.verify(key.verifying_key(), &account, now()))
+                    .and_then(|s| s.verify(key.verifying_key(), &account, KeyStatus::Active, now()))
                 {
                     prop_assert_eq!(v.contents().to_payload_bytes().unwrap(), payload);
                 }

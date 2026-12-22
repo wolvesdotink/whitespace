@@ -173,7 +173,7 @@ The device key certifies the MLS signing key. This is a new envelope structure.
 |---|---|---|---|---|
 | 19 | MLS key certificate | device key | ML-DSA-65 | `whitespace/identity/v1/messaging-key-certificate` |
 
-Type code 19 and the context string are reserved by identity section 6. The payload:
+Type code 19 and the context string are assigned in identity section 7.3. The payload:
 
 | Field | Type | Rule |
 |---|---|---|
@@ -834,7 +834,7 @@ A change of the suite requires a ReInit proposal (RFC 9420, section 12.1.5) to s
 
 ## 16. Test vectors to produce
 
-No test vectors exist yet. The following vectors are needed before version 1 is frozen:
+`messaging-v1.json` holds the test vectors for the MLS key certificate (item 1 below). The rest do not exist yet. The following vectors are needed before version 1 is frozen:
 
 1. MLS key certificate: signing, parsing and verification, with the same structure as the identity vectors. Good and bad cases: wrong algorithm, wrong account, revoked device key, certificate whose issued at lies in the future (`not_yet_valid`).
 2. Plaintext format: encoding and decoding of each message type, including unknown types and extensions. A message with body length that lets the receiver skip the body and find the extensions.

@@ -41,8 +41,8 @@ pub const ENVELOPE_VERSION: u8 = 1;
 pub const ENVELOPE_HEADER_LEN: usize = 42;
 
 /// The signature parameter set of every storage structure, of every
-/// identity structure a device key signs, of posts and their publication
-/// records, of comments and their records, and of the answers the hub directory key signs. Structures
+/// identity structure a device key signs, of posts, stories and their
+/// publication records, of comments and their records, and of the answers the hub directory key signs. Structures
 /// that an account root key or the hub root key signs use ML-DSA-87, see
 /// [`StructureType::signature_algorithm`].
 pub const SIGNATURE_ALGORITHM: SignatureAlgorithm = SignatureAlgorithm::MlDsa65;

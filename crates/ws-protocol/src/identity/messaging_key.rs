@@ -24,9 +24,6 @@ const MLS_KEY_LEN: usize = MLS_KEY_ALGORITHM.verifying_key_len();
 /// `ws-crypto` tag byte of an ML-DSA-87 verifying key.
 const ML_DSA_87_VERIFYING_KEY_TAG: u8 = 0x41;
 
-/// The parameter set of the signer (a device key): ML-DSA-65.
-const SIGNER_ALGORITHM: SignatureAlgorithm = SignatureAlgorithm::MlDsa65;
-
 /// The statement, signed by a device key, that an ML-DSA-87 MLS signing
 /// key acts for the account. Section 5.2 of the messaging protocol.
 ///
@@ -58,8 +55,9 @@ impl MlsKeyCertificate {
     ///
     /// # Errors
     ///
-    /// [`Error::UnsupportedAlgorithm`] if the bytes do not start with
-    /// `0x41` or are not a well-formed ML-DSA-87 verifying key.
+    /// [`Error::Malformed`] if the bytes are not 2593 bytes long or not a
+    /// well-formed ML-DSA-87 verifying key, [`Error::UnsupportedAlgorithm`]
+    /// if the first byte is not the ML-DSA-87 tag `0x41`.
     pub fn new(
         account: AccountId,
         mls_key_bytes: &[u8],
@@ -133,14 +131,13 @@ impl MlsKeyCertificate {
 
 /// Checks that `bytes` is a well-formed ML-DSA-87 verifying key.
 fn check_mls_key(bytes: &[u8]) -> Result<VerifyingKey, Error> {
+    if bytes.len() != MLS_KEY_LEN {
+        return Err(Error::Malformed);
+    }
     if bytes.first() != Some(&ML_DSA_87_VERIFYING_KEY_TAG) {
         return Err(Error::UnsupportedAlgorithm);
     }
-    let key = VerifyingKey::from_bytes(bytes).map_err(|_| Error::UnsupportedAlgorithm)?;
-    if key.algorithm() != MLS_KEY_ALGORITHM {
-        return Err(Error::UnsupportedAlgorithm);
-    }
-    Ok(key)
+    VerifyingKey::from_bytes(bytes).map_err(|_| Error::Malformed)
 }
 
 impl Sealed for MlsKeyCertificate {}
@@ -182,14 +179,9 @@ impl Structure for MlsKeyCertificate {
 }
 
 impl Signed<MlsKeyCertificate> {
-    /// Verifies the envelope against the device key `device_key`,
-    /// parses the certificate and checks that it certifies an MLS key
-    /// for `account` and is not dated in the future.
-    ///
-    /// Steps 1 to 4 of messaging section 5.2. The caller must still
-    /// check that the device key is not revoked (step 5): pass the
-    /// device key's [`KeyStatus`] from the directory and check it with
-    /// [`VerifiedMlsKeyCertificate::check_device_key_status`].
+    /// Verifies all five steps of messaging section 5.2: the envelope
+    /// against `device_key`, the payload, the account, the time, and
+    /// the device key's standing in the directory.
     ///
     /// # Errors
     ///
@@ -199,38 +191,24 @@ impl Signed<MlsKeyCertificate> {
     /// then the payload errors ([`Error::UnknownVersion`],
     /// [`Error::Malformed`], [`Error::UnsupportedAlgorithm`] for an MLS
     /// key that is not ML-DSA-87, [`Error::OverLimit`],
-    /// [`Error::UnknownCriticalExtension`]), then [`Error::WrongAccount`]
-    /// and [`Error::NotYetValid`].
+    /// [`Error::UnknownCriticalExtension`]), then [`Error::WrongAccount`],
+    /// [`Error::NotYetValid`], and [`Error::WrongSigner`] if the device
+    /// key is revoked.
     pub fn verify(
         &self,
         device_key: &VerifyingKey,
         account: &AccountId,
+        status: KeyStatus,
         now: UnixTime,
     ) -> Result<VerifiedMlsKeyCertificate, Error> {
-        if device_key.algorithm() != SIGNER_ALGORITHM {
-            return Err(Error::UnsupportedAlgorithm);
-        }
         let certificate = envelope::open(self, device_key)?;
         if certificate.account != *account {
             return Err(Error::WrongAccount);
         }
         check_not_future(certificate.issued_at, now)?;
-        Ok(Verified::new(self.clone(), certificate))
-    }
-}
-
-impl VerifiedMlsKeyCertificate {
-    /// Step 5 of messaging section 5.2: the device key that signed this
-    /// certificate must not be revoked.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::WrongSigner`] if `status` is
-    /// [`KeyStatus::RevokedAt`].
-    pub fn check_device_key_status(&self, status: KeyStatus) -> Result<(), Error> {
-        match status {
-            KeyStatus::Active => Ok(()),
-            KeyStatus::RevokedAt(_) => Err(Error::WrongSigner),
+        if let KeyStatus::RevokedAt(_) = status {
+            return Err(Error::WrongSigner);
         }
+        Ok(Verified::new(self.clone(), certificate))
     }
 }

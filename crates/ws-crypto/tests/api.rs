@@ -305,6 +305,7 @@ fn empty_context_panics() {
 
 #[test]
 fn mls_context_does_not_verify_under_nonempty_and_the_reverse() {
+    assert!(SigningContext::mls().as_bytes().is_empty());
     const NONEMPTY: SigningContext = SigningContext::new(b"whitespace/test/v1");
     let key = SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap();
     let mls_sig = key.sign(&SigningContext::mls(), b"payload").unwrap();

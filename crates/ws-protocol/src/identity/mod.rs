@@ -18,7 +18,7 @@
 //!   sends to which device, for which request.
 //! - [`RequestSignature`]: a device key signs one API request.
 //!
-//! The first four travel in the signed envelope that the storage
+//! The first six travel in the signed envelope that the storage
 //! structures use, with their own structure types and signing contexts. As
 //! there, parsing gives a [`Signed`](crate::Signed) value whose contents
 //! cannot be read, and only `verify` gives a [`Verified`](crate::Verified)

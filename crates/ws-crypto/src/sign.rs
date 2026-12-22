@@ -62,8 +62,8 @@ impl SignatureAlgorithm {
 /// const POST_MANIFEST: SigningContext = SigningContext::new(b"whitespace/post-manifest/v1");
 /// ```
 ///
-/// Two purposes must never share a context. The context may be empty, as
-/// FIPS 204 allows, but an empty context separates nothing.
+/// Two purposes must never share a context. [`new`](Self::new) refuses
+/// the empty context; only [`mls`](Self::mls) gives it.
 ///
 /// The bytes must be `'static` on purpose. A context names a purpose that
 /// the protocol fixes in code. A verifier that let the message decide the
