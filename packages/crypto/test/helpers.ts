@@ -11,6 +11,15 @@ interface PublishedJson {
   manifest?: string;
 }
 
+interface PublishedStoryJson {
+  story: string;
+  story_id: string;
+  record: string;
+  manifest: string;
+  standing: string;
+  image_original: string;
+}
+
 interface FixtureJson {
   now: number;
   hub_root_key: string;
@@ -21,6 +30,7 @@ interface FixtureJson {
   active: PublishedJson;
   revoked: PublishedJson;
   image: PublishedJson;
+  image_story: PublishedStoryJson;
   provider: { id: string; entry: string; addresses: string[] };
   boundary: BoundaryJson;
 }
@@ -63,6 +73,15 @@ export interface Published {
   manifest?: Uint8Array;
 }
 
+export interface PublishedStory {
+  story: Uint8Array;
+  storyIdText: string;
+  record: Uint8Array;
+  manifest: Uint8Array;
+  standing: Uint8Array;
+  imageOriginal: string;
+}
+
 export interface Fixture {
   now: UnixSeconds;
   hubRootKey: Uint8Array;
@@ -74,6 +93,8 @@ export interface Fixture {
   revoked: Published;
   /** A post with text and one image, with its manifest. */
   image: Published;
+  /** An image story with its expiring manifest and publication record. */
+  imageStory: PublishedStory;
   /** A provider entry the hub directory key signed, and the addresses it states. */
   provider: { id: string; entry: Uint8Array; addresses: string[] };
   boundary: Boundary;
@@ -109,6 +130,14 @@ export function loadFixture(): Fixture {
     active: published(json.active),
     revoked: published(json.revoked),
     image: published(json.image),
+    imageStory: {
+      story: fromHex(json.image_story.story),
+      storyIdText: json.image_story.story_id,
+      record: fromHex(json.image_story.record),
+      manifest: fromHex(json.image_story.manifest),
+      standing: fromHex(json.image_story.standing),
+      imageOriginal: json.image_story.image_original,
+    },
     provider: {
       id: json.provider.id,
       entry: fromHex(json.provider.entry),

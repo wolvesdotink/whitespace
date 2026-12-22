@@ -12,9 +12,7 @@ macro_rules! codes {
         /// `docs/protocol/identity.md`, `posts.md` or `directory.md` defines
         /// means what the document says. The publish codes are those of
         /// section 18 of `docs/protocol/posts.md`, and
-        /// `media_type_not_supported` is that of the hub's media module,
-        /// and `image_story_not_supported` is this crate's own refusal of
-        /// an image story the client core does not sign or verify yet.
+        /// `media_type_not_supported` is that of the hub's media module.
         /// The rest are this crate's own.
         ///
         /// The set is closed on purpose: a binding generator maps it to one
@@ -76,6 +74,8 @@ codes! {
     ExpiringManifest => "expiring_manifest",
     /// An image block names an original that is not an image.
     MediaMismatch => "media_mismatch",
+    /// An image story names a manifest without an expiry time.
+    LastingManifest => "lasting_manifest",
     /// A publication record does not belong to the post or the request.
     PublicationMismatch => "publication_mismatch",
     /// A lease acknowledgement does not belong to the lease.
@@ -130,11 +130,6 @@ codes! {
     /// An original has a media type the hub does not scan. The hub
     /// answers a manifest with it `media_type_not_supported`.
     MediaTypeNotSupported => "media_type_not_supported",
-
-    // Codes of the hub's stories module.
-    /// A story shows an image. Neither the hub nor this crate handles
-    /// image stories yet.
-    ImageStoryNotSupported => "image_story_not_supported",
 
     // Codes of this crate.
     /// An argument has the wrong length or form, such as an account id
@@ -217,6 +212,7 @@ impl From<ws_protocol::Error> for ClientError {
             E::ManifestMismatch => ErrorCode::ManifestMismatch,
             E::UnknownSource => ErrorCode::UnknownSource,
             E::ExpiringManifest => ErrorCode::ExpiringManifest,
+            E::LastingManifest => ErrorCode::LastingManifest,
             E::MediaMismatch => ErrorCode::MediaMismatch,
             E::PublicationMismatch => ErrorCode::PublicationMismatch,
             E::LeaseMismatch => ErrorCode::LeaseMismatch,
@@ -321,6 +317,7 @@ mod tests {
             E::ManifestMismatch,
             E::UnknownSource,
             E::ExpiringManifest,
+            E::LastingManifest,
             E::MediaMismatch,
             E::PublicationMismatch,
             E::LeaseMismatch,

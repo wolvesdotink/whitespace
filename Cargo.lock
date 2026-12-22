@@ -4561,6 +4561,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "ws-crypto",
+ "ws-protocol",
 ]
 
 [[package]]

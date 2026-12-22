@@ -1,0 +1,151 @@
+// readAccountStories on an image story: checked hints returned, various
+// delisted shapes, and malformed hints.
+
+import { createApiClient, type FetchFunction } from "@whitespace/api-client";
+import {
+  type Clock,
+  loadCrypto,
+  readAccountStories,
+  toBase64Url,
+  type ViewerState,
+  type WhitespaceCrypto,
+} from "../src/index.ts";
+import { loadFixture, type PublishedStory } from "./helpers.ts";
+
+const f = loadFixture();
+
+let crypto: WhitespaceCrypto;
+beforeAll(async () => {
+  crypto = await loadCrypto();
+});
+
+const fixed: Clock = () => f.now;
+
+function ready(): ViewerState {
+  const state = crypto.createViewerState(f.hubRootKey, fixed);
+  for (const certificate of f.hubKeyCertificates) state.addHubKeyCertificate(certificate);
+  state.pinRootKey(f.account, f.rootKeyStatement);
+  return state;
+}
+
+const account = "ac".repeat(16);
+
+function storyResponse(
+  s: PublishedStory,
+  overrides: { delisted?: unknown; display_hints?: unknown },
+) {
+  return {
+    stories: [
+      {
+        story_id: s.storyIdText,
+        story: toBase64Url(s.story),
+        publication: toBase64Url(s.record),
+        manifest: toBase64Url(s.manifest),
+        delisted: "delisted" in overrides ? overrides.delisted : [],
+        display_hints: "display_hints" in overrides ? overrides.display_hints : [],
+      },
+    ],
+    directory: {
+      hub_key_certificates: f.hubKeyCertificates.map(toBase64Url),
+      key_standings: [toBase64Url(s.standing)],
+    },
+    rule: "newest_first",
+  };
+}
+
+function mockClient(body: unknown) {
+  const headers = { "content-type": "application/json" };
+  const fetch: FetchFunction = async () =>
+    new Response(JSON.stringify(body), { status: 200, headers });
+  return createApiClient({ baseUrl: "http://localhost:0", fetch });
+}
+
+const validHint = {
+  original: f.imageStory.imageOriginal,
+  width: 1080,
+  height: 1920,
+  blurhash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+  dominant_colour: "#a1b2c3",
+  luminance: 500,
+};
+
+test.each([
+  {
+    label: "checked hints returned",
+    delisted: [],
+    display_hints: [validHint],
+    expect: { stories: 1, failed: 0, delisted: 0, hintsPresent: true },
+  },
+  {
+    label: "hints for another original give null",
+    delisted: [],
+    display_hints: [{ ...validHint, original: "00".repeat(33) }],
+    expect: { stories: 1, failed: 0, delisted: 0, hintsPresent: false },
+  },
+  {
+    label: "malformed hints give null",
+    delisted: [],
+    display_hints: [{ ...validHint, blurhash: 42 }],
+    expect: { stories: 1, failed: 0, delisted: 0, hintsPresent: false },
+  },
+  {
+    label: "null display_hints give null",
+    delisted: [],
+    display_hints: null,
+    expect: { stories: 1, failed: 0, delisted: 0, hintsPresent: false },
+  },
+  {
+    label: "absent display_hints give null",
+    delisted: [],
+    display_hints: undefined,
+    expect: { stories: 1, failed: 0, delisted: 0, hintsPresent: false },
+  },
+  {
+    label: "delisted original in lowercase withholds",
+    delisted: [f.imageStory.imageOriginal],
+    display_hints: [],
+    expect: { stories: 0, failed: 0, delisted: 1, hintsPresent: false },
+  },
+  {
+    label: "delisted original in uppercase withholds",
+    delisted: [f.imageStory.imageOriginal.toUpperCase()],
+    display_hints: [],
+    expect: { stories: 0, failed: 0, delisted: 1, hintsPresent: false },
+  },
+  {
+    label: "delisted naming another object shows the story",
+    delisted: ["00".repeat(33)],
+    display_hints: [],
+    expect: { stories: 1, failed: 0, delisted: 0, hintsPresent: false },
+  },
+  {
+    label: "delisted that is not an array counts failed",
+    delisted: "not-an-array",
+    display_hints: [],
+    expect: { stories: 0, failed: 1, delisted: 0, hintsPresent: false },
+  },
+  {
+    label: "delisted with a non-string counts failed",
+    delisted: [123, null],
+    display_hints: [],
+    expect: { stories: 0, failed: 1, delisted: 0, hintsPresent: false },
+  },
+])(
+  "readAccountStories on an image story: $label",
+  async ({ delisted, display_hints, expect: e }) => {
+    const viewer = ready();
+    const body = storyResponse(f.imageStory, { delisted, display_hints });
+    const client = mockClient(body);
+    const result = await readAccountStories({ client, viewer, account });
+    if (!result.ok) throw new Error("expected ok");
+    expect(result.stories.length).toBe(e.stories);
+    expect(result.failed).toBe(e.failed);
+    expect(result.delisted).toBe(e.delisted);
+    if (e.stories > 0) {
+      const shown = result.stories[0];
+      if (shown === undefined) throw new Error("no story");
+      expect(shown.story.storyIdText).toBe(f.imageStory.storyIdText);
+      expect(shown.displayHints !== null).toBe(e.hintsPresent);
+    }
+  },
+);

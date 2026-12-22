@@ -7,14 +7,16 @@ use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::directory::SignedProviderEntry;
 use ws_protocol::directory::{DirectoryState, HubKeyring, RootKeyPins, SignedRootKeyStatement};
 use ws_protocol::post::Block;
-use ws_protocol::story::{SignedStory, StoryContent};
+use ws_protocol::story::StoryContent;
 use ws_protocol::{
     AccountId, ContentId, KeyId, Manifest, ObjectEntry, ProviderId, TimeFloor, UnixTime,
 };
 
 use crate::encoding::{self, hex};
 use crate::error::{ErrorCode, Result};
-use crate::{BlockKind, PostBlock, VerifiedComment, VerifiedPost, VerifiedStory};
+use crate::{
+    BlockKind, PostBlock, VerifiedComment, VerifiedPost, VerifiedStory, VerifiedStoryContent,
+};
 
 /// The key directory state of one viewer of one hub: the hub key
 /// certificates it learned, the root keys it pinned, the device
@@ -406,11 +408,12 @@ impl ViewerState {
         ))
     }
 
-    /// Verifies one text story of an account's list from the bytes the
-    /// hub served, the one entry point for a viewer (stories section 9):
-    /// the publication record, the story envelope, and the key standing
-    /// answers the hub serves beside the list. `requested_account` is the
-    /// account whose stories the viewer asked for, 16 bytes.
+    /// Verifies one story of an account's list from the bytes the hub
+    /// served, the one entry point for a viewer (stories section 9): the
+    /// publication record, the story envelope, the manifest envelope for
+    /// an image story, and the key standing answers the hub serves beside
+    /// the list. `requested_account` is the account whose stories the
+    /// viewer asked for, 16 bytes.
     ///
     /// The story must not have ended by this call's reading of the floor:
     /// it ends at the record's publication time plus 86400 seconds, and the
@@ -422,40 +425,34 @@ impl ViewerState {
     /// # Errors
     ///
     /// [`InvalidInput`](ErrorCode::InvalidInput) for an account of the
-    /// wrong length, the envelope layout errors of the story,
-    /// [`ImageStoryNotSupported`](ErrorCode::ImageStoryNotSupported) for a
-    /// story that shows an image, read before anything is verified, then
-    /// the errors of stories section 9 in its order:
+    /// wrong length, the errors of stories section 9 in its order:
     /// [`Expired`](ErrorCode::Expired) for a story that ended or a record
     /// published 300 seconds or more after the story's created at,
     /// [`WrongAccount`](ErrorCode::WrongAccount) for a story or record of
     /// another account, [`PublicationMismatch`](ErrorCode::PublicationMismatch)
     /// for a record of other bytes, [`WrongSigner`](ErrorCode::WrongSigner)
-    /// for a signer without standing that counts at the receipt time, and
-    /// the envelope and signature errors of the record and the story.
+    /// for a signer without standing that counts at the receipt time,
+    /// [`LastingManifest`](ErrorCode::LastingManifest) for an image story
+    /// whose manifest has no expiry time,
+    /// [`UnsupportedBlock`](ErrorCode::UnsupportedBlock) for a story with
+    /// a block this version cannot show, and the envelope and signature
+    /// errors of the record, the story and the manifest.
     pub fn verify_story(
         &self,
         record: &[u8],
         story: &[u8],
+        manifest: Option<Vec<u8>>,
         standings: Vec<Vec<u8>>,
         requested_account: &[u8],
         system_time: u64,
     ) -> Result<VerifiedStory> {
         let requested_account = encoding::account(requested_account)?;
-        // The hub serves no manifest beside a story yet, so an image story
-        // cannot pass step 12 of section 9: say why instead.
-        if SignedStory::from_bytes(story)?
-            .unverified_manifest()?
-            .is_some()
-        {
-            return Err(ErrorCode::ImageStoryNotSupported.into());
-        }
         let mut inner = self.lock();
         let now = inner.now(system_time);
         let published = inner.state.verify_published_story(
             record,
             story,
-            None,
+            manifest.as_deref(),
             standings.iter().map(Vec::as_slice),
             None,
             Some(&requested_account),
@@ -463,9 +460,29 @@ impl ViewerState {
         )?;
         let record = published.publication().contents();
         let contents = published.story();
-        let text = match contents.content() {
-            StoryContent::Text(text) => text.text().to_owned(),
-            StoryContent::Image { .. } => return Err(ErrorCode::ImageStoryNotSupported.into()),
+        let manifest = published.manifest().map(|m| m.contents());
+        let content = match contents.content() {
+            StoryContent::Text(text) => VerifiedStoryContent::Text {
+                text: text.text().to_owned(),
+            },
+            StoryContent::Image { image, .. } => {
+                let entry = manifest
+                    .and_then(|m| m.object(&image.original()))
+                    .ok_or(ErrorCode::Unexpected)?;
+                let fields = image_fields(entry);
+                VerifiedStoryContent::Image {
+                    manifest_id_text: contents
+                        .manifest()
+                        .map(|id| id.to_text())
+                        .ok_or(ErrorCode::Unexpected)?,
+                    image_original: image.original().to_text(),
+                    aspect_ratio: image.aspect_ratio().code(),
+                    alt_text: image.alt_text().map(str::to_owned),
+                    image_size: fields.size,
+                    image_media_type: fields.media_type_code,
+                    image_locations: fields.locations,
+                }
+            }
         };
         Ok(VerifiedStory {
             story_id_text: published.id().to_text(),
@@ -476,7 +493,7 @@ impl ViewerState {
             expires_at: published.expires_at().as_secs(),
             language: contents.language().map(|l| l.as_str().to_owned()),
             paid_partnership: contents.paid_partnership(),
-            text,
+            content,
         })
     }
 
@@ -553,22 +570,41 @@ fn block_view(block: &Block, manifest: Option<&Manifest>) -> PostBlock {
         },
         Block::Image(image) => {
             let entry = manifest.and_then(|m| m.object(&image.original()));
+            let fields = entry.map(image_fields);
             PostBlock {
                 kind: BlockKind::Image,
                 image_original: Some(image.original().to_text()),
                 aspect_ratio: Some(image.aspect_ratio().code()),
                 alt_text: image.alt_text().map(str::to_owned),
-                image_size: entry.map(ObjectEntry::size),
-                image_media_type: entry.map(|e| e.media_type().code()),
-                image_locations: entry
-                    .map(|e| e.locations().iter().map(|p| hex(p.as_bytes())).collect())
-                    .unwrap_or_default(),
+                image_size: fields.as_ref().map(|f| f.size),
+                image_media_type: fields.as_ref().map(|f| f.media_type_code),
+                image_locations: fields.map(|f| f.locations).unwrap_or_default(),
                 ..empty
             }
         }
         // An unknown block: the app draws a neutral fallback card (posts
         // section 7).
         Block::Unsupported(_) => empty,
+    }
+}
+
+/// The fields of one image that the verified manifest holds.
+struct ImageFields {
+    size: u64,
+    media_type_code: u16,
+    locations: Vec<String>,
+}
+
+/// The image fields of a verified manifest entry.
+fn image_fields(entry: &ObjectEntry) -> ImageFields {
+    ImageFields {
+        size: entry.size(),
+        media_type_code: entry.media_type().code(),
+        locations: entry
+            .locations()
+            .iter()
+            .map(|p| hex(p.as_bytes()))
+            .collect(),
     }
 }
 
