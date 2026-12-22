@@ -60,11 +60,11 @@
 //!
 //! | Transaction | Locks, in order |
 //! |---|---|
-//! | [`follow`], [`unfollow`], [`remove_follower`], [`block`], [`unblock`] | 0. standing of both accounts, shared; 1. the two rows of `accounts`, smaller id first |
+//! | [`follow`], [`unfollow`], [`remove_follower`], [`block`], [`unblock`] | 0. standing of both accounts, shared; 1. the two rows of `accounts`, smaller id first; then, for a block, the rows of `liked_posts` of the posts whose likes it removes, in the order of their ids |
 //! | An account deletion (identity module) | the deleted account's standing, exclusive; then only tables of the identity module and the outbox |
 //! | [`erase_blocks`], one batch | the rows of `accounts` of the deleted account and of up to [`ERASE_BATCH`] accounts at the other end of a block, in one statement, in the order of their ids |
 //! | [`erase`], one batch | the rows of `accounts` of the deleted account and of up to [`ERASE_BATCH`] accounts it follows or that follow it, in one statement, in the order of their ids |
-//! | [`like`] | 0. the post id, shared, through [`PublishedPosts::lock_post`]; 1. standing of the liker and of the post's account, shared; 2. the post's row of `liked_posts`, inserted just before if it is missing |
+//! | [`like`] | 0. the post id, shared, through [`PublishedPosts::lock_post`]; 1. standing of the liker and of the post's account, shared; 2. the rows of `accounts` of both, shared, smaller id first; 3. the post's row of `liked_posts`, inserted just before if it is missing |
 //! | [`unlike`] | 1. standing of the liker, shared; 2. the post's row of `liked_posts` |
 //! | A deletion of a post (posts module) | the post id, exclusive; the account's standing, shared; then only tables of the posts module and the outbox |
 //! | [`erase_likes`], one batch, and [`remove_post_likes`], one batch | rows of `liked_posts`, in one statement, in the order of their post ids |
@@ -97,8 +97,9 @@
 //!
 //! A like follows the order of the posts module, which takes a post id's
 //! lock before an account's standing: first the post id, shared, then the
-//! standing of both accounts, then the post's row of `liked_posts`. The
-//! rows of `accounts` and of `liked_posts` are never held together, and no
+//! standing of both accounts, then their rows of `accounts`, shared, which a
+//! block between them takes exclusively, then the post's row of
+//! `liked_posts`. A block takes the last two in the same order, and no
 //! transaction holds a row of this module and then waits for a post id or
 //! a standing. So likes, follows, the handlers and the deletions of posts
 //! and accounts never wait for each other in a cycle: each waits only for
@@ -172,7 +173,9 @@ use crate::text;
 mod blocks;
 
 pub use blocks::BLOCK_LIMIT;
-pub(crate) use blocks::{Block, block, blocked_among, blocks, erase_blocks, unblock};
+pub(crate) use blocks::{
+    Block, block, blocked_among, blocks, erase_blocks, lock_blocked_between, unblock,
+};
 
 /// How many accounts one account may follow at most: 5,000.
 pub const FOLLOWING_LIMIT: u32 = 5_000;
@@ -316,18 +319,30 @@ struct LockedCounts {
     blocks: u32,
 }
 
-/// Locks the rows of `first_account` and `second_account`, the smaller id
-/// first, see the module docs. With `insert`, inserts a missing row just
-/// before it locks it. Returns the counts of `first_account`, or `None`
-/// if a row is missing, which without `insert` means that no edge between
-/// the two exists. Then it may hold the lock of the first row.
+/// How [`lock_accounts`] locks the two rows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lock {
+    /// Exclusively, to take away what stands between two rows that exist.
+    Existing,
+    /// Exclusively, after inserting a missing row.
+    Insert,
+    /// Shared, after inserting a missing row: only to read what stands
+    /// between the two.
+    Shared,
+}
+
+/// Locks the rows of `first_account` and `second_account` as `lock` says,
+/// the smaller id first, see the module docs. A missing row is inserted
+/// just before it is locked, except with [`Lock::Existing`]: that answers
+/// `None`, which means that no edge between the two exists, and may hold the
+/// lock of the first row. Returns the counts of `first_account`.
 ///
-/// Each `SELECT ... FOR UPDATE` reads only the row it locks.
+/// Each `SELECT` reads only the row it locks.
 async fn lock_accounts(
     conn: &mut PgConnection,
     first_account: &AccountId,
     second_account: &AccountId,
-    insert: bool,
+    lock: Lock,
     env: &Env,
 ) -> Result<Option<LockedCounts>, Failure> {
     let (first, second) = if id(first_account) < id(second_account) {
@@ -335,20 +350,26 @@ async fn lock_accounts(
     } else {
         (second_account, first_account)
     };
+    let select = match lock {
+        Lock::Existing | Lock::Insert => {
+            "SELECT following_count, block_count FROM social.accounts WHERE account = $1 FOR UPDATE"
+        }
+        Lock::Shared => {
+            "SELECT following_count, block_count FROM social.accounts WHERE account = $1 FOR SHARE"
+        }
+    };
     let mut counts = None;
     for (index, account) in [first, second].into_iter().enumerate() {
-        if insert {
+        if lock != Lock::Existing {
             sqlx::query("INSERT INTO social.accounts (account) VALUES ($1) ON CONFLICT DO NOTHING")
                 .bind(id(account))
                 .execute(&mut *conn)
                 .await?;
         }
-        let row: Option<(i32, i32)> = sqlx::query_as(
-            "SELECT following_count, block_count FROM social.accounts WHERE account = $1 FOR UPDATE",
-        )
-        .bind(id(account))
-        .fetch_optional(&mut *conn)
-        .await?;
+        let row: Option<(i32, i32)> = sqlx::query_as(select)
+            .bind(id(account))
+            .fetch_optional(&mut *conn)
+            .await?;
         let Some((following, blocks)) = row else {
             return Ok(None);
         };
@@ -487,7 +508,7 @@ pub(crate) async fn follow(
     if lock_standing(&mut tx, standing, follower, followee, env).await? {
         return Err(deleted());
     }
-    let counts = lock_accounts(&mut tx, follower, followee, true, env)
+    let counts = lock_accounts(&mut tx, follower, followee, Lock::Insert, env)
         .await?
         .ok_or(Failure::Internal(
             "an account row vanished after its insert",
@@ -546,7 +567,7 @@ pub(crate) async fn unfollow(
         tx.rollback().await?;
         return Ok(false);
     }
-    if lock_accounts(&mut tx, follower, followee, false, env)
+    if lock_accounts(&mut tx, follower, followee, Lock::Existing, env)
         .await?
         .is_none()
         || !delete_edge(&mut tx, follower, followee).await?
@@ -585,7 +606,7 @@ pub(crate) async fn remove_follower(
         tx.rollback().await?;
         return Ok(false);
     }
-    if lock_accounts(&mut tx, follower, account, false, env)
+    if lock_accounts(&mut tx, follower, account, Lock::Existing, env)
         .await?
         .is_none()
         || !delete_edge(&mut tx, follower, account).await?
@@ -856,13 +877,15 @@ pub(crate) struct LikesPage {
 ///
 /// The locks, in this order, see the module docs: the post id, shared,
 /// through [`PublishedPosts::lock_post`]; the standing of the liker and of
-/// the post's account, shared; the post's row in `liked_posts`, inserted
+/// the post's account, shared; whether a block stands between the two
+/// ([`lock_blocked_between`]); the post's row in `liked_posts`, inserted
 /// just before it is locked if it is missing. The like and the total
 /// change only while the row is held.
 ///
 /// Refuses with `post_not_found` if the hub never published the post, or
-/// deleted it, or deleted its account, and with `account_deleted` if the
-/// hub deleted the liker. Publishes nothing.
+/// deleted it, or deleted its account, with `account_deleted` if the hub
+/// deleted the liker, and with `like_not_allowed` if a block stands between
+/// the liker and the post's account. Publishes nothing.
 pub(crate) async fn like(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -884,6 +907,16 @@ pub(crate) async fn like(
     if lock_standing(&mut tx, standing, liker, &author, env).await? {
         tx.rollback().await?;
         return Err(post_not_found());
+    }
+    if lock_blocked_between(&mut tx, liker, &author)
+        .await?
+        .contains(&true)
+    {
+        tx.rollback().await?;
+        return Err(Failure::refuse(
+            Code::LikeNotAllowed,
+            "This account cannot like this post.",
+        ));
     }
     let post = &post_id.to_bytes()[..];
     sqlx::query(

@@ -44,10 +44,11 @@ pub enum Code {
     KeyInUse,
     /// `revoked`: the device key has a recorded revocation or sign-out.
     Revoked,
-    /// `unknown_account`: no account and no open reservation has this id.
+    /// `unknown_account`: no account and no open reservation has this id,
+    /// or no account has this root key.
     UnknownAccount,
     /// `account_exists`: the account was already created, with another
-    /// first certificate.
+    /// first certificate, or the root key has another account.
     AccountExists,
     /// `account_deleted`: the hub deleted the account. Nothing more can be
     /// done for it.

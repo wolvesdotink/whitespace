@@ -175,6 +175,25 @@ test("following an account found on the Explore tab brings its posts into the fe
   const confirm = page.getByTestId("confirm");
   await expect(confirm).toBeVisible();
   await expect(confirm.getByText(new RegExp(`@.*${author.profile.handle}`))).toBeVisible();
+  await shoot(page, "block question");
+  // On a small phone with text twice as large, the question scrolls and
+  // both answers stay in reach.
+  const { width, height } = page.viewportSize() ?? { width: 360, height: 780 };
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.getByTestId("account-actions").evaluate((bar) => {
+    const sizes = [...bar.querySelectorAll<HTMLElement>("*")].map((element) => {
+      const { fontSize, lineHeight } = getComputedStyle(element);
+      return { element, fontSize, lineHeight };
+    });
+    for (const { element, fontSize, lineHeight } of sizes) {
+      element.style.fontSize = `${Number.parseFloat(fontSize) * 2}px`;
+      element.style.lineHeight = `${Number.parseFloat(lineHeight) * 2}px`;
+    }
+  });
+  for (const answer of ["common.cancel", "block.block"] as const) {
+    await expect(confirm.getByRole("button", { name: text(answer) })).toBeInViewport({ ratio: 1 });
+  }
+  await page.setViewportSize({ width, height });
   await confirm.getByRole("button", { name: text("block.block") }).click();
   await expect(
     page.getByRole("button", { name: text("block.unblock"), exact: true }),
@@ -223,7 +242,21 @@ test("a page opened by its address shows the account, an unknown handle says so,
 }) => {
   const other = await secondAccount(newContext);
   const own = await signedInAccount(page);
+  // The blocked accounts are read as the app opens, and end before the first
+  // unsigned list that needs them starts.
+  const sent = recordHubRequests(page);
+  await openApp(page, "/explore");
+  await expect(
+    page.getByText(text("explore.empty")).or(page.getByRole("article")).first(),
+  ).toBeVisible();
+  const paths = sent.map(({ path }) => path.replace(/\?.*/, ""));
+  expect(paths.filter((path) => path === "/social/blocks" || path === "/posts/explore")).toEqual([
+    "/social/blocks",
+    "/posts/explore",
+  ]);
+  sent.length = 0;
   await openAccountPage(page, other.profile.handle);
+  await expect.poll(() => sent.map(({ path }) => path)).toContain("/social/blocks?limit=100");
   await expect(
     page.getByTestId("account-header").getByText(other.profile.name, { exact: true }),
   ).toBeVisible();

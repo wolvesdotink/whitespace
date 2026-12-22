@@ -4,6 +4,7 @@
 
 import {
   type ApiClient,
+  type ApiError,
   type components,
   createApiClient,
   type FetchFunction,
@@ -82,6 +83,8 @@ import type { Ended, GoneReason, OnboardingStep } from "./progress";
 export type OwnProfile = components["schemas"]["OwnProfileView"];
 export type ProfileInput = components["schemas"]["ProfileInput"];
 /** The account's own numbers, which only it may see. */
+/** Who can see what an account publishes: `everybody`, or people who are `signed_in`. */
+export type Readers = components["schemas"]["Readers"];
 export type OwnNumbers = components["schemas"]["CountsView"];
 
 /** A profile as anyone sees it. */
@@ -173,6 +176,8 @@ export type ReportsPage = {
   readonly commentReports: readonly OwnReport[];
   /** The reports of stories on the same page, newest first, each with `story_id`. */
   readonly storyReports: readonly OwnReport[];
+  /** The reports of profiles on the same page, newest first, each with `account`. */
+  readonly profileReports: readonly OwnReport[];
   readonly nextCursor: string | null;
 };
 
@@ -521,8 +526,8 @@ export interface AccountApi {
   readBlock(account: string): Promise<Outcome<boolean>>;
   /** Blocks `account`, or lifts the block. Doing it twice changes nothing. */
   setBlock(account: string, on: boolean): Promise<Outcome<null>>;
-  /** One page of the accounts this account blocks, newest block first. */
-  readBlocks(cursor: string | null): Promise<Outcome<AccountsPage>>;
+  /** One page of the accounts this account blocks, newest block first, of `limit` at most 100. */
+  readBlocks(cursor: string | null, limit?: number): Promise<Outcome<AccountsPage>>;
   /** One page of one of the account's own lists. */
   readPeople(list: PeopleList, cursor: string | null): Promise<Outcome<AccountsPage>>;
   /** Removes `account` from the accounts that follow this one. */
@@ -716,6 +721,10 @@ export interface AccountApi {
    * not reused yet. Those last until they are reused or the tab closes.
    * `signal` stops it.
    */
+  /** Who can see what the account publishes, as the hub holds it. Signed. */
+  readReaders(): Promise<Outcome<Readers>>;
+  /** Changes it, and answers what the hub then holds. Repeating it is safe. */
+  setReaders(readers: Readers): Promise<Outcome<Readers>>;
   /** One page of the account's usage per finished UTC day, newest first. Signed. */
   readUsage(before: string | null): Promise<Outcome<components["schemas"]["UsagePage"]>>;
   exportAccount(signal?: AbortSignal): Promise<Outcome<ExportSummary>>;
@@ -1056,23 +1065,16 @@ export class SessionController {
   }
 
   /**
-   * Signs in to an existing account with its handle and recovery phrase.
+   * Signs in to an existing account with its recovery phrase.
    * Resolves why nothing was enrolled, for the screen that asked. Once the
    * enrolment is stored, its outcome is the state's, as after `create`.
    */
-  async signIn(handle: string, phrase: string): Promise<Problem | null> {
-    const bare = handle.trim().replace(/^@/, "");
-    // No handle, and in an address another route or no segment of its own.
-    if (/^(\.{0,2}|me|search)$/i.test(bare)) return { kind: "sign_in", why: "no_account" };
+  async signIn(phrase: string): Promise<Problem | null> {
     let problem: Problem | null = null;
     await this.#action("none", async (env, crypto) => {
       let result: SignInResult;
       try {
-        result = await env.core.signInWithPhrase(crypto, {
-          ...this.#options(env),
-          handle: bare,
-          phrase,
-        });
+        result = await env.core.signInWithPhrase(crypto, { ...this.#options(env), phrase });
       } catch (error: unknown) {
         problem = raceOrProblem(error);
         await this.#settle({ problem, resumePending: false });
@@ -1270,7 +1272,7 @@ export class SessionController {
     const state = this.#state;
     if (state.status !== "signed_in") return;
     this.#putOff = state.record;
-    this.#set({ ...state, step: this.#stepOf(state.account, state.phraseDue) });
+    this.#set({ ...state, step: this.#stepOf(state.account) });
   }
 
   /** The profile exists, so onboarding is over. */
@@ -1602,17 +1604,15 @@ export class SessionController {
   }
 
   /**
-   * How far `account` got through onboarding. Without a stored step, a
-   * device that has the root key made the account and goes on to the
-   * profile. One without it signed in with the phrase, which found the
-   * account by its profile, so nothing is left to do.
+   * How far `account` got through onboarding. Without a stored step it is
+   * at the profile, also after signing in: that step asks the hub whether
+   * the account has one, and ends by itself if it does.
    */
-  #stepOf(account: string, holdsRootKey: boolean): OnboardingStep {
+  #stepOf(account: string): OnboardingStep {
     const stored = this.#ready?.progress.get(account) ?? null;
     if (stored !== null) return stored;
-    const step = holdsRootKey ? "profile" : "done";
-    this.#ready?.progress.set(account, step);
-    return step;
+    this.#ready?.progress.set(account, "profile");
+    return "profile";
   }
 
   /**
@@ -1803,7 +1803,7 @@ export class SessionController {
   #phraseGone(): void {
     const state = this.#state;
     if (state.status !== "signed_in" || !state.phraseDue) return;
-    const step = state.step === "recovery" ? this.#stepOf(state.account, true) : state.step;
+    const step = state.step === "recovery" ? this.#stepOf(state.account) : state.step;
     this.#set({ ...state, step, phraseDue: false });
   }
 
@@ -1857,7 +1857,7 @@ export class SessionController {
       allowCleartextSigning: env.hub.allowCleartextSigning,
     });
     const phraseDue = record.rootKey === "held";
-    const step = this.#stepOf(record.account, phraseDue);
+    const step = this.#stepOf(record.account);
     const kept = this.#kept?.record === record.id ? this.#kept.value : null;
     this.#set({
       status: "signed_in",
@@ -2059,14 +2059,16 @@ export class SessionController {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const { reports, comment_reports, story_reports, next_cursor } = answer.data;
+        const { reports, comment_reports, story_reports, profile_reports, next_cursor } =
+          answer.data;
         return {
           ok: true,
           value: {
             reports,
             commentReports: comment_reports,
-            // As for the statements about stories.
+            // As for the statements about stories and profiles.
             storyReports: story_reports ?? [],
+            profileReports: profile_reports ?? [],
             nextCursor: next_cursor ?? null,
           },
         };
@@ -2098,10 +2100,14 @@ export class SessionController {
       reportPost: async (report) => {
         // Comment and story ids have the form of a post id (moderation protocol section 1).
         const story = report.story_id ?? null;
+        const profile = report.account ?? null;
         if (story !== null && !isPostId(story)) {
           return { ok: false, problem: { kind: "story_gone" } };
         }
-        if (story === null && !isPostId(report.post_id ?? "")) {
+        if (profile !== null && !isAccountId(profile)) {
+          return { ok: false, problem: { kind: "profile_gone" } };
+        }
+        if (story === null && profile === null && !isPostId(report.post_id ?? "")) {
           return { ok: false, problem: { kind: "post_gone" } };
         }
         const comment = report.comment_id ?? null;
@@ -2273,8 +2279,8 @@ export class SessionController {
           ? { ok: true, value: null }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
-      readBlocks: async (cursor) => {
-        const query = cursor === null ? {} : { cursor };
+      readBlocks: async (cursor, limit = 50) => {
+        const query = cursor === null ? { limit } : { cursor, limit };
         const answer = await hub.get("/social/blocks", { query });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
         return checkedAccounts(answer.data);
@@ -2707,6 +2713,9 @@ export class SessionController {
         }
         return { ok: false, problem: problemOf(answer.error, "signed") };
       },
+      readReaders: async () => readersOf(await hub.get("/identity/readers")),
+      setReaders: async (readers) =>
+        readersOf(await hub.put("/identity/readers", { body: { readers } })),
       readUsage: async (before) => {
         const answer = await hub.get("/costs/usage", {
           ...(before !== null && { query: { before } }),
@@ -3241,6 +3250,16 @@ function isEnrolment(input: string): boolean {
 
 function isNamed(error: unknown, name: string): boolean {
   return error instanceof Error && error.name === name;
+}
+
+function readersOf(
+  answer:
+    | { readonly ok: true; readonly data: components["schemas"]["ReadersSetting"] }
+    | { readonly ok: false; readonly error: ApiError },
+): Outcome<Readers> {
+  return answer.ok
+    ? { ok: true, value: answer.data.readers }
+    : { ok: false, problem: problemOf(answer.error, "signed") };
 }
 
 function isWrongHub(error: unknown): boolean {

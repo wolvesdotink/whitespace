@@ -28,6 +28,7 @@ export const FIELD_CODES = [
   "handle_held",
   "handle_change_too_soon",
   "handle_removed",
+  "value_removed",
 ] as const;
 
 export type FieldCode = (typeof FIELD_CODES)[number];
@@ -188,9 +189,10 @@ export type Problem =
   /** The text is no recovery phrase (identity protocol section 6.1). */
   | { readonly kind: "phrase"; readonly fault: PhraseFault }
   /**
-   * Why a handle and a recovery phrase sign nobody in: the results of
-   * `signInWithPhrase` by their names, or `refused`, when the hub refused
-   * this device's key for good (the codes of `creation_refused`).
+   * Why a recovery phrase signs nobody in, or does not open this account's
+   * root key: the results of `signInWithPhrase` and `openRootKey` by their
+   * names, or `refused`, when the hub refused this device's key for good
+   * (the codes of `creation_refused`).
    */
   | { readonly kind: "sign_in"; readonly why: SignInFault }
   /** The hub deleted the account. */
@@ -301,6 +303,11 @@ export type Problem =
   | { readonly kind: "story_photo"; readonly fault: PhotoFault | "no_room" }
   /** The post's author turned comments off (409 `comments_closed`). Nothing was stored. */
   | { readonly kind: "comments_closed" }
+  /**
+   * The hub takes no comment or no like of this account under the post (409
+   * `comment_not_allowed`, `like_not_allowed`), and says no more.
+   */
+  | { readonly kind: "comment_not_allowed" | "like_not_allowed" }
   /**
    * The account has as many comments waiting for review as the hub allows
    * (409 `too_many_waiting`). Nothing was stored.
@@ -483,11 +490,13 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (context === "comment") {
         if (error.status === 409 && code === "comments_closed") return { kind: "comments_closed" };
+        if (error.status === 409 && code === "comment_not_allowed") return { kind: code };
         if (error.status === 409 && code === "comment_deleted") return { kind: "comment_deleted" };
         if (error.status === 409 && code === "not_replaceable") return { kind: "not_replaceable" };
         if (error.status === 404 && code === "comment_not_found")
           return { kind: "not_replaceable" };
       }
+      if (error.status === 409 && code === "like_not_allowed") return { kind: code };
       if (error.status === 409 && code === "following_limit_reached") {
         return { kind: "following_limit" };
       }
@@ -554,9 +563,14 @@ export function problemOfDeletion(error: ApiError): Problem {
   return problemOf(error);
 }
 
-/** Why `signInWithPhrase`, or the later try of the same sign-in, enrolled nothing. */
+/**
+ * Why `signInWithPhrase`, or the later try of the same sign-in, enrolled
+ * nothing, or why the typed phrase opens no root key.
+ */
 export function problemOfSignIn(
-  result: Exclude<SignInResult, { readonly ok: true } | { readonly step: "account" }>,
+  result:
+    | Exclude<SignInResult, { readonly ok: true } | { readonly step: "account" }>
+    | { readonly step: "other_root_key" },
 ): Problem {
   switch (result.step) {
     case "phrase":
@@ -692,6 +706,10 @@ export function messageOf(problem: Problem): {
       return { id: REPORT_FIELD_MESSAGES[problem.field] };
     case "comments_closed":
       return { id: "comments.closed" };
+    case "comment_not_allowed":
+      return { id: "comments.error.notAllowed" };
+    case "like_not_allowed":
+      return { id: "like.notAllowed" };
     case "too_many_waiting":
       return { id: "comments.error.tooManyWaiting" };
     case "comment_deleted":
@@ -751,6 +769,10 @@ function fieldMessage(
       return { id: "profileForm.error.handleReserved" };
     case "handle_removed":
       return { id: "profileForm.error.handleRemoved" };
+    case "value_removed":
+      return {
+        id: field === "bio" ? "profileForm.error.bioRemoved" : "profileForm.error.nameRemoved",
+      };
     case "handle_change_too_soon":
       return retryAt === undefined
         ? { id: "profileForm.error.handleTooSoon" }

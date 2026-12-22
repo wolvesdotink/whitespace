@@ -36,6 +36,8 @@
 //!   a handler. [`DeviceRevoked`] tells the messaging and notifications
 //!   modules that a device key was revoked, [`AccountKeysChanged`] the
 //!   notifications module that the other devices of an account should look.
+//!   [`AccountBlocked`] tells the comments module that an account blocked
+//!   another.
 //!   [`PostDeleted`] tells the modules that keep records about
 //!   a post that its account deleted it, [`PostRemoved`] tells the
 //!   media module that a moderator withheld a post, [`CommentRemoved`]
@@ -214,13 +216,14 @@ pub use reading::{
 };
 pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{
-    AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY, BlockCheck,
-    CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment,
-    HeldManifest, HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords,
-    LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting,
-    ObjectHints, ProfileWords, PublishedComments, PublishedPosts, PublishedProfiles,
-    PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
-    StoryCases, StoryStanding, without_blocked,
+    AccountBlocked, AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY,
+    BlockCheck, CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE,
+    HeldComment, HeldContent, HeldManifest, HeldPost, HeldProfile, HeldStory, HubDirectory,
+    ImageHints, KeyDirectory, KeyRecords, LookupError, LookupFuture, ManifestReceipt,
+    ManifestRecords, ManifestUsers, MediaDelisting, ObjectHints, PostStanding, ProfileField,
+    ProfileWords, PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories,
+    RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing, StoryCases,
+    StoryStanding, without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};

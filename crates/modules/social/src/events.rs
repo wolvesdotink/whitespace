@@ -20,7 +20,8 @@
 //!
 //! No payload carries a count, a position or a time. A subscriber that
 //! needs a count keeps its own, and the outbox records when the event
-//! happened.
+//! happened. `social.blocked` is [`ws_core::AccountBlocked`], because
+//! another module handles it.
 
 use serde::{Deserialize, Serialize};
 use ws_core::Event;
@@ -71,23 +72,6 @@ impl Event for FollowerRemoved {
     }
 }
 
-/// `social.blocked`: `blocker` blocked `blocked`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Blocked {
-    /// The account that blocked.
-    pub blocker: String,
-    /// The account that was blocked.
-    pub blocked: String,
-}
-
-impl Event for Blocked {
-    const TOPIC: &'static str = "social.blocked";
-
-    fn accounts(&self) -> Vec<AccountId> {
-        parsed([&self.blocker, &self.blocked])
-    }
-}
-
 /// `social.unblocked`: `blocker` lifted its block of `blocked`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unblocked {
@@ -108,6 +92,7 @@ impl Event for Unblocked {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ws_core::AccountBlocked;
 
     #[test]
     fn topics_are_valid_and_payloads_name_the_two_accounts_only() {
@@ -115,7 +100,7 @@ mod tests {
             Followed::TOPIC,
             Unfollowed::TOPIC,
             FollowerRemoved::TOPIC,
-            Blocked::TOPIC,
+            AccountBlocked::TOPIC,
             Unblocked::TOPIC,
         ] {
             assert!(ws_core::validate_topic(topic).is_ok(), "{topic}");
@@ -134,7 +119,7 @@ mod tests {
         round_trip::<Unfollowed>(&follow);
         round_trip::<FollowerRemoved>(&follow);
         let block = serde_json::json!({"blocker": a, "blocked": b});
-        round_trip::<Blocked>(&block);
+        round_trip::<AccountBlocked>(&block);
         round_trip::<Unblocked>(&block);
     }
 }

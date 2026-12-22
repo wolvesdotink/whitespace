@@ -55,9 +55,9 @@ function signedIn(state: SessionState) {
 
 describe("start", () => {
   it("reports a build that cannot hold an account", async () => {
-    const controller = new SessionController({ kind: "unavailable", reason: "native_binding" });
+    const controller = new SessionController({ kind: "unavailable", reason: "no_hub" });
     await controller.start();
-    expect(controller.getState()).toEqual({ status: "unavailable", reason: "native_binding" });
+    expect(controller.getState()).toEqual({ status: "unavailable", reason: "no_hub" });
   });
 
   it("reports a client core that did not load, and loads it on a retry", async () => {
@@ -239,9 +239,6 @@ describe("start", () => {
   it("starts with no account on an empty device", async () => {
     const { device, hub } = setup();
     const controller = await start(device, hub);
-    // Neither is a handle, and each would lead the request to another path.
-    for (const handle of ["@..", "Me"])
-      expect(await controller.signIn(handle, "")).toEqual({ kind: "sign_in", why: "no_account" });
     expect(controller.getState()).toEqual({ status: "none", busy: false, problem: null });
     expect(hub.requests).toEqual([]);
   });

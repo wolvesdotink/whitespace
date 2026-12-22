@@ -90,12 +90,16 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
       else list.filter((person) => person.id !== account);
     });
   }, [followStore, kind, list]);
-  useEffect(() => {
-    if (kind !== "followers" && kind !== "following") return;
-    return blockStore.onChange((account, on) => {
-      if (on) list.filter((person) => person.id !== account);
-    });
-  }, [blockStore, kind, list]);
+  useEffect(
+    () =>
+      blockStore.onChange((account, on) => {
+        if (!on) return;
+        list.filter((person) => person.id !== account);
+        // The like ended with the block, so the total is read again.
+        if (kind === "likers") list.markStale();
+      }),
+    [blockStore, kind, list],
+  );
   useFocusEffect(
     useCallback(() => {
       void list.load();
