@@ -2,7 +2,7 @@
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use ws_core::Problem;
+use ws_core::{Problem, Suspended};
 use ws_mls::HubError;
 use ws_protocol::Error as Invalid;
 
@@ -71,6 +71,8 @@ impl Code {
 pub enum Failure {
     /// A refusal with a code and a human sentence.
     Refuse(Code, String),
+    /// The caller's account is suspended.
+    Suspended(Suspended),
     /// A refusal of `ws-mls`, or a stored group that it cannot use.
     Group(HubError),
     /// The key package at this index of the batch was refused, and why.
@@ -92,7 +94,9 @@ impl Failure {
         match self {
             Self::Database(err) => ws_core::loggable_database_error(err).to_string(),
             Self::Internal(what) => (*what).to_owned(),
-            Self::Refuse(..) | Self::Entry(..) | Self::Group(_) => "a refusal".to_owned(),
+            Self::Refuse(..) | Self::Suspended(_) | Self::Entry(..) | Self::Group(_) => {
+                "a refusal".to_owned()
+            }
         }
     }
 }
@@ -126,6 +130,12 @@ fn refusal(error: HubError) -> (StatusCode, &'static str) {
 impl From<sqlx::Error> for Failure {
     fn from(err: sqlx::Error) -> Self {
         Self::Database(err)
+    }
+}
+
+impl From<Suspended> for Failure {
+    fn from(suspended: Suspended) -> Self {
+        Self::Suspended(suspended)
     }
 }
 
@@ -166,6 +176,7 @@ impl IntoResponse for Failure {
                 .with_code(code.as_str())
                 .with_detail(detail)
                 .into_response(),
+            Self::Suspended(suspended) => Problem::from(suspended).into_response(),
             Self::Entry(index, why) => Problem::new(Code::InvalidKeyPackage.status())
                 .with_code(Code::InvalidKeyPackage.as_str())
                 .with_detail(format!("Key package {index} was refused: {why}."))

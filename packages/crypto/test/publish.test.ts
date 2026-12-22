@@ -283,12 +283,15 @@ describe("the hub's grant answers", () => {
     });
   });
 
-  test("storage_full needs the person", async () => {
+  test.each([
+    [409, "storage_full"],
+    [403, "account_suspended"],
+  ])("%i %s needs the person", async (status, code) => {
     const { world, run } = harness();
-    world.once("POST /media/grants", () => problem(409, "storage_full"));
+    world.once("POST /media/grants", () => problem(status, code));
     expect(await run(prepared())).toMatchObject({
       kind: "refused",
-      refusal: { code: "storage_full", objects: [], block: null },
+      refusal: { code, objects: [], block: null },
     });
   });
 

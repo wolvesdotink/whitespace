@@ -16,6 +16,8 @@
 //! - [`FollowGraph`]: whom an account follows, from the social module.
 //! - [`AccountStanding`]: whether an account exists or was deleted, from
 //!   the identity module.
+//! - [`AccountSuspension`]: suspends an account for a moderation decision,
+//!   and lifts that, in the identity module.
 //! - [`BlockCheck`]: whether a block stands between two accounts, from
 //!   the social module.
 //! - [`ManifestRecords`]: which media manifests the hub received, from
@@ -126,6 +128,24 @@ pub trait KeyDirectory: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         key_id: &'a KeyId,
     ) -> LookupFuture<'a, Option<DeviceKeyRecord>>;
+
+    /// [`lock_device_key`](Self::lock_device_key) for `caller`, the account
+    /// that signed the request, about to publish what the key signed. Fails
+    /// with [`LookupError::Busy`] while `caller` is suspended and the key is
+    /// theirs: the request passed the check of every signed request before
+    /// the suspension, and a retry gets that check's answer. The key of
+    /// another account never fails so, since the envelope that names it is
+    /// not verified yet and `caller` must not learn of the suspension. A
+    /// suspension waits for the lock. An implementation that knows no
+    /// suspensions keeps this default.
+    fn lock_publishing_key<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        _caller: &'a AccountId,
+        key_id: &'a KeyId,
+    ) -> LookupFuture<'a, Option<DeviceKeyRecord>> {
+        self.lock_device_key(conn, key_id)
+    }
 
     /// The records of the device keys in `key_ids` that the hub has, in no
     /// particular order, without locking anything. A key without a record
@@ -244,6 +264,31 @@ pub trait AccountStanding: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         accounts: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<AccountId>>;
+}
+
+/// Suspends accounts for moderation decisions, and lifts that. A suspended
+/// account sends only requests of the routes open to it, see
+/// [`LimitClass::open_to_suspended`](crate::LimitClass::open_to_suspended),
+/// until the hub clock reaches the end. The identity module implements it,
+/// on the caller's connection and inside the caller's transaction.
+pub trait AccountSuspension: Any + Send + Sync + 'static {
+    /// Suspends `account` until `ends_at` for the case `case_id`. Returns
+    /// false, and records nothing, for an account that does not exist.
+    ///
+    /// Waits for every holder of [`KeyDirectory::lock_publishing_key`] of
+    /// the account. Call it before any reading of
+    /// [`KeyDirectory::hub_clock`], and once for a case.
+    fn suspend<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        case_id: [u8; 16],
+        ends_at: UnixTime,
+    ) -> LookupFuture<'a, bool>;
+
+    /// Ends the suspension for the case `case_id`, if there is one. One for
+    /// another case stands.
+    fn lift<'a>(&'a self, conn: &'a mut PgConnection, case_id: [u8; 16]) -> LookupFuture<'a, ()>;
 }
 
 /// Whether a block stands between two accounts, for modules that must
