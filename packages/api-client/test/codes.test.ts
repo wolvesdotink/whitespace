@@ -28,7 +28,7 @@ const repo = join(__dirname, "..", "..", "..");
 function codesOf(path: string, after = ""): string[] {
   const text = readFileSync(join(repo, path), "utf8");
   const source = text.slice(text.indexOf(after));
-  const body = source.split("const fn as_str")[1]?.split("const fn")[0] ?? "";
+  const body = source.split("fn as_str")[1]?.split("fn ")[0] ?? "";
   return [...body.matchAll(/=> "([a-z_]+)"/g)].map((match) => match[1] ?? "");
 }
 

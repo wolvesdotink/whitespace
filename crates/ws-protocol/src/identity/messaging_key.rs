@@ -4,11 +4,11 @@
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 
 use crate::{
-    AccountId, Error, KeyId, UnixTime,
+    AccountId, Error, UnixTime,
     codec::{Reader, Writer},
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     ids::check_not_future,
-    object::{Extension, normalize_extensions, read_extensions, write_extensions},
+    object::{Extension, read_extensions, write_extensions},
     post::KeyStatus,
 };
 
@@ -49,37 +49,23 @@ pub type VerifiedMlsKeyCertificate = Verified<MlsKeyCertificate>;
 impl MlsKeyCertificate {
     /// Builds a certificate with no extensions.
     ///
-    /// `mls_key_bytes` is the encoded ML-DSA-87 verifying key: tag byte
-    /// `0x41` followed by the 2592-byte FIPS 204 public key (2593 bytes
-    /// total). This crate does not sign with the MLS key.
-    ///
     /// # Errors
     ///
-    /// [`Error::Malformed`] if the bytes are not 2593 bytes long or not a
-    /// well-formed ML-DSA-87 verifying key, [`Error::UnsupportedAlgorithm`]
-    /// if the first byte is not the ML-DSA-87 tag `0x41`.
+    /// [`Error::UnsupportedAlgorithm`] if `mls_key` is not ML-DSA-87.
     pub fn new(
         account: AccountId,
-        mls_key_bytes: &[u8],
+        mls_key: &VerifyingKey,
         issued_at: UnixTime,
     ) -> Result<Self, Error> {
-        let mls_key = check_mls_key(mls_key_bytes)?;
+        if mls_key.algorithm() != MLS_KEY_ALGORITHM {
+            return Err(Error::UnsupportedAlgorithm);
+        }
         Ok(Self {
             account,
-            mls_key,
+            mls_key: mls_key.clone(),
             issued_at,
             extensions: Vec::new(),
         })
-    }
-
-    /// Replaces the extensions of the certificate.
-    ///
-    /// # Errors
-    ///
-    /// As for [`ObjectEntry::with_extensions`](crate::ObjectEntry::with_extensions).
-    pub fn with_extensions(mut self, extensions: Vec<Extension>) -> Result<Self, Error> {
-        self.extensions = normalize_extensions(extensions)?;
-        Ok(self)
     }
 
     /// The account the MLS key acts for.
@@ -90,11 +76,6 @@ impl MlsKeyCertificate {
     /// The certified MLS verifying key.
     pub fn mls_key(&self) -> &VerifyingKey {
         &self.mls_key
-    }
-
-    /// The key id of the certified MLS key.
-    pub fn mls_key_id(&self) -> KeyId {
-        KeyId::of(&self.mls_key)
     }
 
     /// When the device key signed the certificate, by the signer's clock.
@@ -127,17 +108,6 @@ impl MlsKeyCertificate {
     pub fn sign(&self, device_key: &SigningKey) -> Result<SignedMlsKeyCertificate, Error> {
         envelope::sign(self, device_key)
     }
-}
-
-/// Checks that `bytes` is a well-formed ML-DSA-87 verifying key.
-fn check_mls_key(bytes: &[u8]) -> Result<VerifyingKey, Error> {
-    if bytes.len() != MLS_KEY_LEN {
-        return Err(Error::Malformed);
-    }
-    if bytes.first() != Some(&ML_DSA_87_VERIFYING_KEY_TAG) {
-        return Err(Error::UnsupportedAlgorithm);
-    }
-    VerifyingKey::from_bytes(bytes).map_err(|_| Error::Malformed)
 }
 
 impl Sealed for MlsKeyCertificate {}

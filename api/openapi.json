@@ -11405,7 +11405,6 @@
         "type": "object",
         "description": "The comment a case names, as the hub holds it now. The hub does not\nvouch for the text: a client verifies the signature as for the post's\nlist.",
         "required": [
-          "writer",
           "state",
           "directory"
         ],
@@ -11449,8 +11448,11 @@
             "description": "Who the comment is served to now."
           },
           "writer": {
-            "type": "string",
-            "description": "The comment's writer, the `author` of the case, 32 lowercase hex\ndigits."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The comment's writer, the `author` of the case, 32 lowercase hex\ndigits, or null once the hub deleted that account."
           }
         }
       },
@@ -12026,13 +12028,15 @@
         "description": "The content a case names.",
         "required": [
           "kind",
-          "author",
           "post_id"
         ],
         "properties": {
           "author": {
-            "type": "string",
-            "description": "The account id of the post's author, or of the comment's writer, 32\nlowercase hex digits."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account id of the post's author, or of the comment's writer, 32\nlowercase hex digits, or null once the hub deleted that account."
           },
           "comment_id": {
             "type": [

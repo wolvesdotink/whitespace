@@ -174,8 +174,8 @@ pub(crate) async fn read_case(
 }
 
 /// The comment the case `case_id` names, with its writer, as the comments
-/// module holds it now, `None` when it is gone or its writer's account was
-/// deleted. A held or sent-back comment is answered for an appeal alone.
+/// module holds it now, each `None` when it is gone. The comment of a
+/// deleted account is gone. A held or sent-back comment is answered for an appeal alone.
 /// Writes the entry `case_read` with `caller` to the staff log in
 /// the same transaction, as [`read_case`] does. Refuses an unknown case
 /// with `case_not_found` and a case of a post with `comment_not_found`,
@@ -187,7 +187,7 @@ pub(crate) async fn read_case_comment(
     standing: &dyn AccountStanding,
     caller: StaffCaller,
     case_id: [u8; 16],
-) -> Result<(AccountId, Option<HeldComment>), Failure> {
+) -> Result<(Option<AccountId>, Option<HeldComment>), Failure> {
     let mut tx = begin(pool).await?;
     let row = sqlx::query(
         "SELECT kind, author, content_id, post_id, started_by
@@ -203,10 +203,8 @@ pub(crate) async fn read_case_comment(
         "The case names a post, not a comment.",
     ))?;
     let of_appeal = started_by(&row)? == StartedBy::Appeal;
-    let writer_deleted = !standing.deleted(&mut tx, &[named.author]).await?.is_empty();
-    let held = match writer_deleted {
-        true => None,
-        false => comments
+    let held = match named.author {
+        Some(writer) if standing.deleted(&mut tx, &[writer]).await?.is_empty() => comments
             .held_comment(&mut tx, &comment_id)
             .await?
             .filter(|held| match held.standing {
@@ -215,6 +213,7 @@ pub(crate) async fn read_case_comment(
                 | CommentStanding::Withheld => true,
                 CommentStanding::Held | CommentStanding::Rephrase => of_appeal,
             }),
+        Some(_) | None => None,
     };
     let entry = StaffLogEntry {
         action: StaffAction::CaseRead,

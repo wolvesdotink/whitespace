@@ -59,8 +59,8 @@ pub struct ContentRef {
     /// What kind of content.
     pub kind: ContentKind,
     /// The account id of the post's author, or of the comment's writer, 32
-    /// lowercase hex digits.
-    pub author: String,
+    /// lowercase hex digits, or null once the hub deleted that account.
+    pub author: Option<String>,
     /// The post id, 66 lowercase hex digits: the post, or the post the
     /// comment stands under. Read the post through `GET /posts/{post_id}`
     /// and the comment through `GET /moderation/cases/{case_id}/comment`.
@@ -168,8 +168,8 @@ pub struct CaseCommentDirectory {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CaseComment {
     /// The comment's writer, the `author` of the case, 32 lowercase hex
-    /// digits.
-    pub writer: String,
+    /// digits, or null once the hub deleted that account.
+    pub writer: Option<String>,
     /// Who the comment is served to now.
     pub state: CaseCommentState,
     /// The reviewer's reason for holding or sending back the comment, for

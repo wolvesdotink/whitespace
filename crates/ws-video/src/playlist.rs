@@ -46,7 +46,7 @@ pub(crate) fn multivariant(movie: &Movie, cut: &Cut, media: &[u8; 33]) -> String
         Rotation::Cw90 | Rotation::Cw270 => (height, width),
     };
     let average = rate(cut.segments.iter().fold((0, 0), add));
-    let peak = peak(&cut.segments, target(cut)).unwrap_or(average);
+    let peak = peak(&cut.segments, target(cut)).max(average);
     let mut lines = START.map(String::from).to_vec();
     lines.push(format!(
         "#EXT-X-STREAM-INF:BANDWIDTH={peak},AVERAGE-BANDWIDTH={average},\
@@ -65,11 +65,12 @@ fn target(cut: &Cut) -> u64 {
 }
 
 /// The highest bit rate of segments in a row that last between half and one
-/// and a half target durations together, as RFC 8216 defines the peak. `None`
-/// if none do, as in a video of one short segment.
-fn peak(segments: &[Segment], target: u64) -> Option<u64> {
+/// and a half target durations together, as RFC 8216 defines the peak. 0 if
+/// none do, as in a video of one short segment. A short segment beside a long
+/// one can be in no such row, so the average can be above the peak.
+fn peak(segments: &[Segment], target: u64) -> u64 {
     let half = target.saturating_mul(500_000);
-    let mut peak = None;
+    let mut peak = 0;
     for start in 0..segments.len() {
         let mut row = (0, 0);
         for segment in segments.iter().skip(start) {
@@ -78,7 +79,7 @@ fn peak(segments: &[Segment], target: u64) -> Option<u64> {
                 break;
             }
             if row.1 >= half {
-                peak = peak.max(Some(rate(row)));
+                peak = peak.max(rate(row));
             }
         }
     }

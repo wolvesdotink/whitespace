@@ -53,6 +53,11 @@
 //! - [`Task`]: a loop a module runs in the worker beside the dispatcher.
 //! - [`UsageRecorded`]: how a source of cost, such as the hub's storage
 //!   provider, reports usage to the costs module without depending on it.
+//! - [`Failure`] and [`RefusalCode`]: what a route fails with, and the
+//!   problem each failure answers. [`page_query`] and [`Page`]: lists in
+//!   pages by keyset. [`begin_read_as`], [`begin_write_as`] and
+//!   [`begin_write_on`]: the transactions of a caller whose account the hub
+//!   may have deleted.
 //! - [`text`]: validation and normalisation of names and descriptions,
 //!   shared by the modules that accept user-written text.
 //! - [`Event`], [`publish`] and [`Dispatcher`]: a transactional outbox.
@@ -129,12 +134,15 @@ mod erasure;
 mod error;
 mod event;
 mod export;
+mod failure;
+mod hex;
 mod limit;
 mod migrate;
 mod moderation;
 mod module;
 pub mod money;
 mod name;
+mod page;
 mod payment;
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]
@@ -143,10 +151,12 @@ mod posts;
 mod problem;
 mod record_signer;
 mod records;
+mod request;
 mod review;
 mod staff;
 mod task;
 pub mod text;
+mod transaction;
 mod usage;
 
 pub use auth::{
@@ -163,6 +173,8 @@ pub use export::{
     ExportChunk, ExportError, ExportFuture, ExportHeaderSigner, ExportSink, check_bundle,
     write_bundle,
 };
+pub use failure::{Failure, RefusalCode};
+pub use hex::{hex, parse_hex};
 pub use limit::{
     AccountLimit, LIMIT_CLASS_EXTENSION, LimitClass, RATE_LIMITED, RateLimited, UnknownLimitClass,
     classify, limited, operation_class, operations,
@@ -171,6 +183,7 @@ pub use migrate::{Migration, migrate, migrate_core_through};
 pub use moderation::{CommentRemoved, ComplaintDecided, PostRemoved, ReportDecided};
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
+pub use page::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, page_query};
 pub use posts::PostDeleted;
 pub use problem::{PROBLEM_JSON, Problem};
 pub use record_signer::{DerivationSigner, HubRecordSigner};
@@ -181,12 +194,14 @@ pub use records::{
     ManifestUsers, MediaDelisting, ObjectHints, PublishedComments, PublishedPosts, RecordedDevice,
     RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
 };
+pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
 pub use staff::{
     Permission, Requirement, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
     StaffLogFuture, StaffRequest, StaffRequestVerifier, StaffResource, StaffVerifyFuture, require,
 };
 pub use task::{Task, TaskExit};
+pub use transaction::{begin_read_as, begin_write, begin_write_as, begin_write_on};
 pub use usage::{
     MAX_USAGE_ENTRIES, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of, day_start,
     format_day, parse_amount, parse_day,
@@ -199,8 +214,9 @@ pub use money::{
     WebhookEventId,
 };
 pub use payment::{
-    AccountStatus, Charge, Checkout, ConnectedAccount, CreateCheckout, CreateTransfer, Dispute,
-    DisputeStatus, PaymentProvider, Payout, PayoutStatus, ProviderFuture, Refund, SettledCharge,
+    AccountStatus, BalanceOwner, BalanceTransaction, BalanceTransactionKind, Charge, Checkout,
+    CheckoutState, ConnectedAccount, CreateCheckout, CreateTransfer, Dispute, DisputeStatus,
+    PaymentProvider, Payout, PayoutStatus, ProviderFuture, Refund, RefundStatus, SettledCharge,
     Transfer, TransferReversal, VerifiedWebhook, WebhookEvent,
 };
 

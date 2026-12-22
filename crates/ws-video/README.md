@@ -29,7 +29,7 @@ The sizes and the sync samples of the video follow from its units. What does not
 
 **What an edit cuts away.** Each track is cut by its own edit list. The copy ends with the last sample in decoding order that is shown before the end of the edit. It starts with the last sync sample shown at or before the start of the edit; for sound, one frame earlier, which an AAC decoder needs for the first frame heard.
 
-**What remains though nobody sees it.** From that sync sample to the start of the edit, the pictures stay in the file, and so do pictures shown after the end that a picture before the end may need (B-frames follow the picture they refer to). A person who trims a recording uploads these too. `inspect` allows one second of it; a file that needs more is refused. An app that wants none of it encodes the start of a trimmed recording again.
+**What remains of the part that was cut away.** From that sync sample to the start of the edit, the pictures stay in the file, and so do pictures shown after the end that a picture before the end may need (B-frames follow the picture they refer to). A person who trims a recording uploads these too, and viewers can see them ("The segments and the playlists"). `inspect` allows one second of it before the start; a file that needs more is refused. An app that wants none of it encodes the ends of a trimmed recording again.
 
 **How `inspect` knows a clean copy.** It plans the copy of the file it reads and compares the file with it, byte by byte up to the first sample. The plan of a copy is that copy, so this holds for every copy, and the chunks and the length of the file are part of it. Then it walks the units of the video samples with the code that filters them, and refuses a file of which that would change a sample.
 
@@ -60,7 +60,7 @@ An SEI unit loses its emulation prevention bytes before its payloads are read an
 **Time.** The initialisation segment has no edit list. Instead each track starts so much earlier or later that sound and picture are in step. Both are moved by the same number of whole seconds where a track would else start before 0.
 
 - The durations in the playlist are those between the sync samples, and add up to the duration in the description. If the video waits while the sound plays, the first segment lasts that much longer.
-- Pictures from before the start of the edit are in the first segment. `EXT-X-START` tells the player to start after them. A person who seeks back can see them.
+- Pictures from before the start of the edit are in the first segment. `EXT-X-START` asks the player to start after them, and nothing makes it do so. Some of them show at a normal start where the video waits behind the sound, since the player then starts with the sound, and in a player that counts from the first decoding time (hls.js, about two pictures). Whoever seeks back or fetches the first segment sees them all.
 - Sound may last up to a second longer than the last segment says, as in the file.
 
 **What fits.** At most 2,048 objects, so 2,045 media segments, each at most 32 MiB with its boxes. A post always stays far below that number; without the caller's limit on the duration, 100 minutes always fit, whatever the sync samples. The largest file is that of `inspect`, 1 GiB. What can fail is a long way from one sync sample to the next: at 25 Mbit/s, one every 10 seconds fits. `clean_copy` and `inspect` plan the segments too, so the device refuses such a file before the upload, and `repackage` before the first object.

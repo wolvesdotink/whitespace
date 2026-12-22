@@ -1,28 +1,17 @@
-//! The organisations section of the account export (memberships and open
-//! invitations) and the handler of an account deletion (memberships,
-//! received invitations, and the inviter on sent invitations).
+//! The organisations section of the account export and the handler of an
+//! account deletion.
 
 use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, Delivery, ExportError, ExportFuture,
-    ExportSink, HandlerError, Subscription,
+    ExportSink, Failure, Subscription, hex,
 };
 use ws_protocol::AccountId;
 
-use crate::error::Failure;
-use crate::store;
-use crate::text;
+use crate::{invitations, store};
 
-fn export_error(failure: Failure) -> ExportError {
-    match failure {
-        Failure::Database(e) => ExportError::Database(e),
-        Failure::Internal(what) => ExportError::Internal(what),
-        Failure::Refused { .. } => ExportError::Internal("a read was refused"),
-    }
-}
-
-/// Writes the account's memberships and open invitations.
+/// Writes the account's memberships and the open invitations it received.
 pub(crate) struct OrganisationsExport;
 
 async fn write(
@@ -31,58 +20,39 @@ async fn write(
     account: &AccountId,
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
-    // Memberships.
-    let mut after: Option<[u8; 16]> = None;
+    let mut after = None;
     loop {
-        let rows = store::export_page(conn, account, after)
-            .await
-            .map_err(export_error)?;
-        if rows.is_empty() {
-            break;
-        }
-        let last = rows.last().map(|r| r.org_id);
-        for row in &rows {
+        let rows = store::export_page(conn, account, after).await?;
+        let Some(last) = rows.last() else { break };
+        after = Some(last.0);
+        for (organisation, name, role) in &rows {
             let data = json!({
-                "organisation": text::hex(&row.org_id),
-                "name": row.name,
-                "role": store::role_name(row.role),
+                "organisation": hex(organisation),
+                "name": name,
+                "role": store::role_name(*role),
             });
             sink.record("membership", &data).await?;
         }
-        let page_size = usize::try_from(store::EXPORT_PAGE).unwrap_or(usize::MAX);
-        if rows.len() < page_size {
-            break;
-        }
-        after = last;
     }
-    // Open invitations the account received.
-    let mut after_inv: Option<[u8; 16]> = None;
+    let mut after = None;
     loop {
-        let rows = store::export_invitations_page(conn, standing, account, after_inv)
-            .await
-            .map_err(export_error)?;
-        if rows.is_empty() {
-            break;
-        }
-        let last = rows.last().map(|r| r.id);
-        for row in &rows {
+        let rows = invitations::export_page(conn, standing, account, after).await?;
+        let Some(last) = rows.last() else {
+            return Ok(());
+        };
+        after = Some(last.id);
+        for inv in &rows {
             let data = json!({
-                "id": text::hex(&row.id),
-                "organisation": text::hex(&row.org_id),
-                "name": row.org_name,
-                "role": store::role_name(row.role),
-                "invited_by": row.invited_by.as_ref().map(|b| text::hex(b)),
-                "invited_at": row.created_at,
+                "id": hex(&inv.id),
+                "organisation": hex(&inv.org),
+                "name": inv.org_name,
+                "role": store::role_name(inv.role),
+                "invited_by": inv.invited_by.map(|by| hex(&by)),
+                "invited_at": inv.created_at.unix_timestamp(),
             });
             sink.record("invitation", &data).await?;
         }
-        let page_size = usize::try_from(store::EXPORT_PAGE).unwrap_or(usize::MAX);
-        if rows.len() < page_size {
-            break;
-        }
-        after_inv = last;
     }
-    Ok(())
 }
 
 impl AccountExport for OrganisationsExport {
@@ -101,17 +71,8 @@ impl AccountExport for OrganisationsExport {
     }
 }
 
-/// What the dispatcher logs about a failed erasure.
-fn handler_error(failure: Failure) -> HandlerError {
-    match failure {
-        Failure::Database(err) => ws_core::loggable_database_error(&err).into(),
-        Failure::Internal(what) => what.into(),
-        Failure::Refused { .. } => "a refusal".into(),
-    }
-}
-
-/// The handler of `identity.account_deleted`: [`store::erase`] and
-/// [`store::erase_invitations`].
+/// The handler of `identity.account_deleted`: [`store::erase`], then
+/// [`invitations::erase`].
 pub(crate) fn erase_on_deletion() -> Subscription {
     Subscription::new(
         "erase_organisation_memberships",
@@ -122,10 +83,10 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                 .ok_or("the deletion event names no account")?;
             store::erase(state.pool(), &account)
                 .await
-                .map_err(handler_error)?;
-            store::erase_invitations(state.pool(), &account)
+                .map_err(Failure::into_handler_error)?;
+            invitations::erase(state.pool(), &account)
                 .await
-                .map_err(handler_error)
+                .map_err(Failure::into_handler_error)
         },
     )
 }

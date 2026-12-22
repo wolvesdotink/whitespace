@@ -108,7 +108,7 @@ fn removal(seed: u8, n: u32) -> PostRemoved {
     PostRemoved {
         case_id: hex(&case),
         post_id: "00".repeat(33),
-        account: hex(account(seed).as_bytes()),
+        account: Some(hex(account(seed).as_bytes())),
         delist_media: false,
     }
 }
@@ -119,7 +119,7 @@ fn decided(seed: u8, n: u32) -> ReportDecided {
     let removal = removal(seed, n);
     ReportDecided {
         report_id: removal.case_id,
-        reporter: removal.account,
+        reporter: hex(account(seed).as_bytes()),
     }
 }
 
@@ -129,7 +129,7 @@ fn comment_removal(seed: u8, n: u32) -> CommentRemoved {
     let removal = removal(seed, n);
     CommentRemoved {
         case_id: removal.case_id,
-        writer: removal.account,
+        writer: hex(account(seed).as_bytes()),
     }
 }
 
@@ -139,7 +139,7 @@ fn complaint(seed: u8, n: u32) -> ComplaintDecided {
     let removal = removal(seed, n);
     ComplaintDecided {
         complaint_id: removal.case_id,
-        complainant: removal.account,
+        complainant: hex(account(seed).as_bytes()),
     }
 }
 
@@ -375,7 +375,10 @@ async fn an_event_for_a_gone_account_or_that_does_not_parse_ends_without_one(poo
     bad_case.case_id = "zz".repeat(16);
     let mut bad_report = decided(4, 2);
     bad_report.report_id = "zz".repeat(16);
-    site.deliver([removal(3, 1), bad_case]).await;
+    // The removal of a post whose author was deleted before the decision.
+    let mut nobody = removal(1, 1);
+    nobody.account = None;
+    site.deliver([removal(3, 1), bad_case, nobody]).await;
     site.deliver([decided(3, 1), bad_report, decided(4, 1)])
         .await;
     site.deliver([Junk { case_id: 1 }]).await;
@@ -385,7 +388,7 @@ async fn an_event_for_a_gone_account_or_that_does_not_parse_ends_without_one(poo
             .fetch_all(&site.pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(attempts, vec![("done".to_owned(), 1); 8]);
+    assert_eq!(attempts, vec![("done".to_owned(), 1); 9]);
     // The reporter and complainant whose account stands; the deleted one gets nothing.
     assert_eq!((site.rows().await, site.ids(4, 0).await), (2, vec![2, 1]));
 }
