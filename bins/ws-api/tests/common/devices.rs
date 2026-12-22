@@ -311,7 +311,12 @@ impl Setup {
             .with_hub_directory(wrap(directory))
             .with_export_signer(export_signer)
             .with_manifest_records(ws_media::MediaRecords)
-            .with_manifest_users(ws_posts::PostsManifests)
+            .with_manifest_users(ws_stories::ChainedManifestUsers::new(
+                ws_posts::PostsManifests,
+                ws_stories::StoriesManifests::new(ws_identity::IdentityDirectory::with_clock(
+                    clock.clone(),
+                )),
+            ))
             .with_published_posts(ws_posts::PostsRecords)
             .with_published_comments(ws_comments::CommentRecords)
             .with_media_delisting(ws_media::Delister(ws_posts::PostsManifests))
@@ -332,6 +337,75 @@ impl Setup {
             state,
             clock: Some(clock),
         })
+    }
+
+    /// As [`start_manual`](Self::start_manual), with hosted storage on
+    /// `sclock`, its media module in the state and its router mounted.
+    pub async fn start_manual_hosted(
+        pool: PgPool,
+        clock: Arc<ManualClock>,
+        settings: HubKeySettings,
+        config: &HostedConfig,
+        sclock: ws_storage::ManualClock,
+    ) -> Result<(Self, Hosted), ws_api::RunError> {
+        let registry = manual_registry(&clock);
+        registry.migrate(&pool).await?;
+        let audience = Audience::of(super::hub::root().verifying_key());
+        let idir = ws_identity::IdentityDirectory::with_clock(clock.clone());
+        let (media_key, directory) = ws_api::load_hub_keys(&pool, &idir, settings).await?;
+        let esigner = directory.export_signer();
+        let pp = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(2)
+            .connect_with((*pool.connect_options()).clone())
+            .await?;
+        let hosted = ws_api::hosted::claim(config, pp)
+            .await?
+            .first_step_pause(std::time::Duration::from_millis(10))
+            .start_with_clock(config, directory.keys(), sclock)
+            .await?;
+        metering_started(&pool).await;
+        let id = |c: &Arc<ManualClock>| ws_identity::IdentityDirectory::with_clock(c.clone());
+        let state = ws_api::with_hosted_media(
+            ws_core::AppState::new(pool)
+                .with_request_verifier(ws_identity::IdentityVerifier::with_clock(
+                    audience,
+                    clock.clone(),
+                ))
+                .with_key_directory(id(&clock))
+                .with_key_records(id(&clock))
+                .with_account_standing(id(&clock))
+                .with_follow_graph(ws_social::SocialGraph::new())
+                .with_account_exports(registry.account_exports())
+                .with_hub_directory(directory)
+                .with_export_signer(esigner)
+                .with_manifest_records(ws_media::MediaRecords)
+                .with_manifest_users(ws_stories::ChainedManifestUsers::new(
+                    ws_posts::PostsManifests,
+                    ws_stories::StoriesManifests::new(id(&clock)),
+                ))
+                .with_published_posts(ws_posts::PostsRecords)
+                .with_published_comments(ws_comments::CommentRecords)
+                .with_media_delisting(ws_media::Delister(ws_posts::PostsManifests))
+                .with_record_signer(media_key.clone()),
+            hosted.media.clone(),
+        );
+        let limits = Limits {
+            rate: ws_api::config::RateLimits::off(),
+            ..Default::default()
+        };
+        let app = ws_api::mount_storage(
+            ws_api::app(&registry, state.clone(), limits)?,
+            hosted.router.clone(),
+        );
+        let setup = Self {
+            app,
+            audience,
+            hub_root: Arc::new(super::hub::root()),
+            media_key,
+            state,
+            clock: Some(clock),
+        };
+        Ok((setup, hosted))
     }
 
     /// The hub's system time: the test clock, or the real time.
