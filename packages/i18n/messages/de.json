@@ -838,7 +838,7 @@
   "projects.role.owner": "Owner",
   "projects.roleMeans.contributor": "Mit der Rolle Mitarbeit sieht man das Projekt und seine anderen Mitglieder.",
   "projects.roleMeans.admin": "Mit der Rolle Admin kann man einladen, Rollen ändern und Mitglieder entfernen, nur nicht das Mitglied mit der Rolle Owner.",
-  "projects.roleMeans.owner": "Nur mit der Rolle Owner kann man das Projekt übergeben oder archivieren.",
+  "projects.roleMeans.owner": "Mit der Rolle Owner kann man alles, was man mit der Rolle Admin kann. Nur mit ihr kann man das Projekt übergeben oder archivieren.",
   "newProject.title": "Neues Projekt",
   "newProject.intro": "Du bekommst die Rolle Owner und kannst andere einladen. Nur Mitglieder sehen das Projekt.",
   "newProject.create": "Projekt anlegen",

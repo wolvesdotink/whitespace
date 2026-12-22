@@ -838,7 +838,7 @@
   "projects.role.owner": "Owner",
   "projects.roleMeans.contributor": "A contributor sees the project and its other members.",
   "projects.roleMeans.admin": "An admin can invite people, change roles and remove members, but not the owner.",
-  "projects.roleMeans.owner": "Only the owner can hand the project over or archive it.",
+  "projects.roleMeans.owner": "The owner can do everything an admin can. Only the owner can hand the project over or archive it.",
   "newProject.title": "New project",
   "newProject.intro": "You become its owner and can invite others. Only its members see it.",
   "newProject.create": "Create project",
