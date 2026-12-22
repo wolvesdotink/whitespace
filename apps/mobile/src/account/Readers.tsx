@@ -46,7 +46,9 @@ export function ReadersPanel({ disabled }: { disabled: boolean }) {
 /**
  * Shows and changes who can see what the account publishes. A press saves
  * at once. The screen shows only what the hub said it holds: after a save
- * without an answer it asks, and until it knows, neither choice is on.
+ * without an answer it asks, and until it knows, neither choice is on. One
+ * request runs at a time: two saves could reach the hub in another order
+ * than their answers come back.
  */
 export function ReadersScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
@@ -56,12 +58,19 @@ export function ReadersScreen({ api }: { api: AccountApi }) {
   const [failed, setFailed] = useState<{ problem: Problem; wanted: Readers | null } | null>(null);
   const [limits, setLimits] = useState(false);
   const first = useRef<FocusTarget>(null);
+  // The request that runs. An answer to any other one changes nothing.
+  const request = useRef<object | null>(null);
   const run = useCallback(
     async (wanted: Readers | null) => {
+      if (request.current !== null) return;
+      const own = {};
+      request.current = own;
       setRunning(wanted === null ? "read" : "save");
       setFailed(null);
       const asked = await (wanted === null ? api.readReaders() : api.setReaders(wanted));
       const answer = asked.ok || wanted === null ? asked : await api.readReaders();
+      if (request.current !== own) return;
+      request.current = null;
       const now = answer.ok ? answer.value : null;
       setHeld(now);
       setRunning(null);
@@ -75,7 +84,12 @@ export function ReadersScreen({ api }: { api: AccountApi }) {
     },
     [api],
   );
-  useEffect(() => void run(null), [run]);
+  useEffect(() => {
+    void run(null);
+    return () => {
+      request.current = null;
+    };
+  }, [run]);
   const holds = CHOICES.find(({ readers }) => readers === held)?.holds;
   return (
     <ActionScreen testID="who-can-see">
@@ -106,13 +120,13 @@ export function ReadersScreen({ api }: { api: AccountApi }) {
               variant={held === readers ? "primary" : "outline"}
               active={held === readers}
               onPress={() => {
-                if (running === null && held !== readers) void run(readers);
+                if (held !== readers) void run(readers);
               }}
             />
           ))}
         </Choices>
         {running !== null ? (
-          <Text tone="muted">
+          <Text tone="muted" aria-live="polite">
             {intl.formatMessage({ id: running === "read" ? "readers.reading" : "readers.saving" })}
           </Text>
         ) : (
