@@ -47,6 +47,7 @@ function Controlled({
         setChecked(next);
       }}
       disabled={disabled}
+      hint="You need it later."
       testID="box"
     />
   );
@@ -85,11 +86,13 @@ async function key(type: "keydown" | "keyup", value: string, repeat = false): Pr
 }
 
 describe("Checkbox on the web", () => {
-  it("is a checkbox named by its label, with its state", async () => {
+  it("is a checkbox named by its label, with its state and its hint", async () => {
     const { box } = await show();
     expect(box.getAttribute("role")).toBe("checkbox");
     expect(box.getAttribute("aria-label")).toBe("I saved it");
     expect(box.getAttribute("aria-checked")).toBe("false");
+    const hint = document.getElementById(box.getAttribute("aria-describedby") ?? "");
+    expect(hint?.textContent).toBe("You need it later.");
   });
 
   it("toggles on Space and keeps the page from scrolling", async () => {
