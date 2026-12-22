@@ -164,6 +164,14 @@ async fn the_comment_goes_only_in_the_user_message_and_the_token_only_in_the_hea
     assert!(!head.contains("dull"), "{head}");
     assert_eq!(body.matches("dull").count(), 1, "{body}");
 
+    // The model writes the fields in the order of the schema, and must judge
+    // before it names a reason. A parsed body would not show the order.
+    let properties: Vec<&str> = body.split(r#""properties":{"#).skip(1).collect();
+    assert_eq!(properties.len(), 2, "a pass, and a stop");
+    for shape in properties {
+        assert!(shape.starts_with(r#""verdict":"#), "{shape}");
+    }
+
     let body: Value = serde_json::from_str(&body).unwrap();
     let mut keys: Vec<&str> = body
         .as_object()
@@ -190,6 +198,15 @@ async fn the_comment_goes_only_in_the_user_message_and_the_token_only_in_the_hea
             .is_some_and(|n| (30..=100).contains(&n))
     );
     assert_eq!(body["response_format"]["type"], "json_schema");
+    let shapes = &body["response_format"]["json_schema"]["schema"]["anyOf"];
+    let allowed = |shape: usize, field: &str| &shapes[shape]["properties"][field]["enum"];
+    assert_eq!(allowed(0, "verdict"), &json!(["pass"]));
+    assert_eq!(allowed(0, "reason"), &json!([null]));
+    assert_eq!(allowed(1, "verdict"), &json!(["rephrase", "hold"]));
+    assert_eq!(
+        allowed(1, "reason"),
+        &json!(ReviewReason::ALL.map(ReviewReason::code))
+    );
     let messages = body["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[0]["role"], "system");
