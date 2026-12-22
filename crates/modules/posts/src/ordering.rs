@@ -147,10 +147,10 @@ pub enum Rule {
     /// is inserted.
     NewestFirst,
     /// A random sample of recent posts, the same for everyone who asks in
-    /// the same period. The order is a deterministic shuffle by the seed,
-    /// which the hub derives from its clock in whole periods. Nothing
-    /// about the caller, and no count of likes, comments or follows,
-    /// decides the order.
+    /// the same period. The hub draws the order once per period at random,
+    /// and nobody can know it before the period is drawn. Nothing about
+    /// the caller, and no count of likes, comments or follows, decides
+    /// the order.
     ExploreSample,
 }
 
@@ -163,22 +163,25 @@ impl Rule {
         }
     }
 
-    /// The `ORDER BY` of the rule over the column `seq`. The store's page
-    /// query spells it out, as `sqlx` takes only literal SQL, and a unit
-    /// test checks that the two agree.
+    /// The `ORDER BY` of a rule over the column `seq`, if the rule sorts
+    /// by it. The store's page query spells it out, as `sqlx` takes only
+    /// literal SQL, and a unit test checks that the two agree.
+    /// `ExploreSample` reads by stored position and has no SQL order.
     #[cfg(test)]
-    pub(crate) const fn sql_order(self) -> &'static str {
+    pub(crate) fn sql_order(self) -> Option<&'static str> {
         match self {
-            Self::NewestFirst => "seq DESC",
-            Self::ExploreSample => "position",
+            Self::NewestFirst => Some("seq DESC"),
+            Self::ExploreSample => None,
         }
     }
 
-    /// Whether `a` comes before `b` in a list by this rule.
-    pub fn compare(self, a: &PostAttributes, b: &PostAttributes) -> Ordering {
+    /// Whether `a` comes before `b` in a list by this rule, if the rule
+    /// orders by comparison. `ExploreSample` reads by stored position
+    /// and never compares posts at runtime.
+    pub fn compare(self, a: &PostAttributes, b: &PostAttributes) -> Option<Ordering> {
         match self {
-            Self::NewestFirst => b.seq.cmp(&a.seq),
-            Self::ExploreSample => a.seq.cmp(&b.seq),
+            Self::NewestFirst => Some(b.seq.cmp(&a.seq)),
+            Self::ExploreSample => None,
         }
     }
 
@@ -197,7 +200,7 @@ impl Rule {
         }
         match self {
             Self::NewestFirst => {
-                posts.sort_by(|a, b| self.compare(a, b));
+                posts.sort_by_key(|a| std::cmp::Reverse(a.seq));
             }
             Self::ExploreSample => {
                 posts.sort_by_key(|a| explore_key(&seed, &a.post_id));
@@ -303,7 +306,8 @@ mod tests {
                 "{rule:?}"
             );
         }
-        assert_eq!(Rule::NewestFirst.sql_order(), "seq DESC");
+        assert_eq!(Rule::NewestFirst.sql_order(), Some("seq DESC"));
+        assert_eq!(Rule::ExploreSample.sql_order(), None);
     }
 
     #[test]

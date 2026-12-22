@@ -1206,11 +1206,11 @@ export interface paths {
          * Explore: a random sample of recent posts.
          * @description A random sample of posts published in the last 24 hours, the same for
          *     everyone who asks in the same hour. Each account contributes at most
-         *     three posts, its newest. The order is a deterministic shuffle by a
-         *     seed the hub derives from its clock, so two people in the same period
-         *     see the same posts in the same order. The answer names the rule in
-         *     `rule`. Nothing about the caller decides the order: the request is
-         *     not signed and the hub learns nothing about who looked.
+         *     three posts, its newest. The hub draws the sample once per period at
+         *     random, and nobody can know the order before the period is drawn. The
+         *     answer names the rule in `rule`. Nothing about the caller decides the
+         *     order: the request is not signed and the hub learns nothing about who
+         *     looked.
          *
          *     A cursor from the current period continues where it left off. A
          *     cursor from an earlier period starts the new period from the

@@ -287,7 +287,7 @@ impl Module for Posts {
             ),
             Migration::new(
                 6,
-                "index for the explore sample",
+                "the explore sample",
                 include_str!("../migrations/0006_explore.sql"),
             ),
         ]

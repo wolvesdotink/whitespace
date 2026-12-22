@@ -82,11 +82,9 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
 }
 
 async fn no_store(mut response: Response) -> Response {
-    if !response.headers().contains_key(header::CACHE_CONTROL) {
-        response
-            .headers_mut()
-            .insert(header::CACHE_CONTROL, HeaderValue::from_static(NO_STORE));
-    }
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(NO_STORE));
     response
 }
 
@@ -340,13 +338,15 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
 
 // Cursors and marks.
 //
-// Every list is in the order of the hub's publication sequence numbers,
-// highest first. A cursor names a place in that order, the sequence number
-// of the last post a page served, and a page holds the posts below it. A
-// mark is a sequence number too: the highest one the snapshot of a feed
-// page saw. Neither says anything about who reads them. Any well-formed
-// cursor or mark of the right kind is accepted, one the caller made up
-// included: a cursor only moves the caller through a list it may read
+// A creator's posts and the feed are in the order of the hub's
+// publication sequence numbers, highest first. A cursor names a place
+// in that order, the sequence number of the last post a page served,
+// and a page holds the posts below it. The explore sample uses stored
+// positions. A mark is a sequence number: the highest one the snapshot
+// of a feed page saw. Neither says anything about who reads them. Any
+// well-formed cursor or mark of the right kind is accepted, one the
+// caller made up included: a cursor only moves the caller through a
+// list it may read
 // anyway, and a mark changes no post of a page, only which of them the
 // answer calls new. Every cursor and mark an answer carries is one the
 // server accepts again: it is the number of a post the hub served or the
@@ -1190,11 +1190,11 @@ async fn list_account_posts(
 ///
 /// A random sample of posts published in the last 24 hours, the same for
 /// everyone who asks in the same hour. Each account contributes at most
-/// three posts, its newest. The order is a deterministic shuffle by a
-/// seed the hub derives from its clock, so two people in the same period
-/// see the same posts in the same order. The answer names the rule in
-/// `rule`. Nothing about the caller decides the order: the request is
-/// not signed and the hub learns nothing about who looked.
+/// three posts, its newest. The hub draws the sample once per period at
+/// random, and nobody can know the order before the period is drawn. The
+/// answer names the rule in `rule`. Nothing about the caller decides the
+/// order: the request is not signed and the hub learns nothing about who
+/// looked.
 ///
 /// A cursor from the current period continues where it left off. A
 /// cursor from an earlier period starts the new period from the
@@ -1232,7 +1232,10 @@ async fn list_account_posts(
         ),
     ),
 )]
-async fn get_explore(State(state): State<AppState>, query: RawQuery) -> Result<Response, Failure> {
+async fn get_explore(
+    State(state): State<AppState>,
+    query: RawQuery,
+) -> Result<Json<PostPage>, Failure> {
     let query = unsigned_query(&query)?;
     let [cursor, limit] = pick(query.pairs(), [b"cursor", b"limit"])?;
     let explore_cursor = decode_explore(cursor)?;
@@ -1270,21 +1273,17 @@ async fn get_explore(State(state): State<AppState>, query: RawQuery) -> Result<R
     }
     let (ep, directory) = found.ok_or(Failure::Busy)?;
 
-    let next_cursor = ep.page.following.and_then(|_| {
-        ep.last_position.map(|pos| {
-            let next_offset = u32::try_from(pos).unwrap_or(u32::MAX).saturating_add(1);
-            encode_explore(period, next_offset)
-        })
+    let next_cursor = ep.last_position.map(|pos| {
+        let next_offset = u32::try_from(pos).unwrap_or(u32::MAX).saturating_add(1);
+        encode_explore(period, next_offset)
     });
 
-    let body = PostPage {
+    Ok(Json(PostPage {
         posts: post_views(&ep.page.served),
         directory,
         next_cursor,
         rule: Rule::ExploreSample,
-    };
-
-    Ok((StatusCode::OK, Json(body)).into_response())
+    }))
 }
 
 /// Your following feed.

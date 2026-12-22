@@ -4320,7 +4320,7 @@
           "posts"
         ],
         "summary": "Explore: a random sample of recent posts.",
-        "description": "A random sample of posts published in the last 24 hours, the same for\neveryone who asks in the same hour. Each account contributes at most\nthree posts, its newest. The order is a deterministic shuffle by a\nseed the hub derives from its clock, so two people in the same period\nsee the same posts in the same order. The answer names the rule in\n`rule`. Nothing about the caller decides the order: the request is\nnot signed and the hub learns nothing about who looked.\n\nA cursor from the current period continues where it left off. A\ncursor from an earlier period starts the new period from the\nbeginning.",
+        "description": "A random sample of posts published in the last 24 hours, the same for\neveryone who asks in the same hour. Each account contributes at most\nthree posts, its newest. The hub draws the sample once per period at\nrandom, and nobody can know the order before the period is drawn. The\nanswer names the rule in `rule`. Nothing about the caller decides the\norder: the request is not signed and the hub learns nothing about who\nlooked.\n\nA cursor from the current period continues where it left off. A\ncursor from an earlier period starts the new period from the\nbeginning.",
         "operationId": "get_explore",
         "parameters": [
           {
