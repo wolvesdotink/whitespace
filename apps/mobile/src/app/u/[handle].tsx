@@ -18,7 +18,7 @@ export default function AccountRoute() {
   const account = first(params.account);
   return (
     <AccountPage
-      key={`${handle}/${account ?? ""}`}
+      key={`${api.account}/${handle}/${account ?? ""}`}
       api={api}
       handle={handle}
       {...(account !== undefined && { account })}

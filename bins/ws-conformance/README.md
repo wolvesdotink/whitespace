@@ -1,12 +1,10 @@
 # ws-conformance
 
-Conformance suite for the Whitespace storage protocol HTTP binding (`docs/protocol/storage-http.md`). It runs a list of checks against a storage provider's base URL and reports each as passed or failed with the section of the binding it holds to. The plan names it in phase 5: "`ws-conformance` tests any implementation of the protocol, ours included. It runs in CI."
-
-The suite touches the provider only over HTTP. It speaks plain HTTP only, not HTTPS, for a provider under test on a local address or behind a tunnel.
+Checks a storage provider against the [HTTP binding of the storage protocol](../../docs/protocol/storage-http.md), over HTTP only, and names the section behind each result. It speaks plain HTTP, not HTTPS: the provider under test is on a local address or behind a tunnel.
 
 ## Running it
 
-The suite holds its own hub grant signing key (ML-DSA-65). Set the environment variable `WS_CONFORMANCE_SEED` to 64 hex digits for a repeatable key; without it, the suite generates a random key and prints the verification key first. The provider under test must trust the suite's verification key for the run. The key is for a provider under test, and the operator removes it from the provider's configuration after the run.
+The suite signs with a hub grant key (ML-DSA-65) of its own, which the provider must trust for the run. `WS_CONFORMANCE_SEED`, 64 hex digits, makes the key repeatable. Without it the suite makes a random key and prints the verification key.
 
 ```sh
 # Set the seed for a repeatable key.
@@ -19,11 +17,11 @@ cargo run -p ws-conformance -- --print-key
 cargo run -p ws-conformance -- http://127.0.0.1:3010
 ```
 
-A provider under test must not be one that serves real accounts while it trusts the suite's key. The suite uploads objects, sends leases and reads back what it uploaded; a production provider that trusts the suite's key would accept those uploads and leases as legitimate.
+Never run it against a provider that serves real accounts: whoever holds the suite's key can upload and lease there. Remove the key from the provider's configuration after the run.
 
 ## What a run leaves behind
 
-A run leaves at the provider: one object of 5,000 bytes under the upload hold, the grant records of each upload, and a lease on an absent content id. The upload hold is 21,600 seconds, six hours (storage protocol sections 10.3 and 10.4); the object stops being served 300 seconds of clock skew after that. The lease on the absent content id keeps a retain until for one hour (3,600 seconds, the suite's lease lifetime) plus 300 seconds of clock skew. A grant record stays until the provider clock reaches the grant's expires at plus 300 seconds; the suite's grants last 900 seconds, so a record persists for about 20 minutes after a run. The provider's sweep then removes it.
+One object of 5,000 bytes under the six-hour upload hold, a lease of one hour on it and on an absent content id, and a record of each grant for about 20 minutes. The provider's sweep removes them.
 
 ## Exit codes
 
@@ -34,8 +32,6 @@ A run leaves at the provider: one object of 5,000 bytes under the upload hold, t
 | 2 | the suite could not run (bad arguments, unreachable provider, bad seed) |
 
 ## Checks
-
-Each check is a small function. Its name and the binding section it holds to appear in the output.
 
 | Check | Section |
 |---|---|
@@ -70,19 +66,14 @@ Each check is a small function. Its name and the binding section it holds to app
 ## A failure line
 
 ```
-upload refused: wrong signer (5.3, 9): FAILED -- expected 403, got 200
+upload refused: wrong signer (5.3, 9): FAILED -- expected 403, got 204 No Content
 ```
 
-## Later checks
+## Not checked
 
-These need control over the provider's clock or the delist list, or many connections, and are not in this step:
-
-- Lease and story expiry, deletion of bytes, the sweep (storage protocol section 10.4).
-- Delisting and what a download in flight does when its object is delisted (section 7, 8.3).
-- Abuse limits of section 10 (they would need many connections).
-- Uploads at the size limits (the provider's max object size, 4 GiB).
+Lease and story expiry, the sweep and delisting need control over the provider's clock or its delist list. The abuse limits of section 10 need many connections, and the size limit needs an object of 4 GiB.
 
 ## Decisions
 
-- **The seed comes from an environment variable, not an argument.** `WS_CONFORMANCE_SEED` avoids the shell history and the process list, where a seed on the command line would appear. The seed signs uploads the provider accepts; anyone who reads it can upload under the suite's key while the provider trusts it. Rejected: a seed on the command line (`--seed`), which stands in the shell history and the process list. Rejected: a key file on disk, which needs a path argument and a file format, and generating the file in a separate step.
-- **The suite reads the provider id from the description.** The binary fetches the provider description before it runs the checks, to learn which provider id the provider claims. A check then verifies that the description is well formed (section 3.2). Rejected: a command-line flag for the provider id, which the operator would have to look up and could get wrong.
+- **The seed comes from an environment variable.** Whoever reads the seed can upload while the provider trusts the key. Rejected: an argument, which stands in the shell history and the process list, and a key file, which needs a format and a step that makes it.
+- **The suite reads the provider id from the description.** Rejected: an argument, which the operator would have to look up and could get wrong.

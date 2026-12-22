@@ -1758,6 +1758,9 @@ export class SessionController {
       }
       return lookup;
     };
+    /** Verifies a page of other accounts' posts: the list of one account, or `null` for a mix. */
+    const verifyOthers = (page: PostPage, list: string | null) =>
+      this.#verifyOthers(env, crypto, hub, page, { own: account, list }, live, stored, lookupOf);
     const api: AccountApi = {
       account,
       readProfile: async () => {
@@ -1920,48 +1923,21 @@ export class SessionController {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
-        return this.#verifyOthers(
-          env,
-          crypto,
-          hub,
-          answer.data,
-          { own: account, list: other },
-          live,
-          stored,
-          lookupOf,
-        );
+        return verifyOthers(answer.data, other);
       },
       readExplore: async (cursor) => {
         const answer = await hub.get("/posts/explore", {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
-        return this.#verifyOthers(
-          env,
-          crypto,
-          hub,
-          answer.data,
-          { own: account, list: null },
-          live,
-          stored,
-          lookupOf,
-        );
+        return verifyOthers(answer.data, null);
       },
       readFeed: async (cursor) => {
         const answer = await hub.get("/posts/feed", {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        return this.#verifyOthers(
-          env,
-          crypto,
-          hub,
-          answer.data,
-          { own: account, list: null },
-          live,
-          stored,
-          lookupOf,
-        );
+        return verifyOthers(answer.data, null);
       },
       searchProfiles: async (query, sort, cursor, signal) => {
         const answer = await hub.get("/profiles/search", {
@@ -2045,17 +2021,7 @@ export class SessionController {
         const query = cursor === null ? {} : { cursor };
         const answer = await hub.get("/social/blocks", { query });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const entries: unknown = answer.data.accounts;
-        const accounts = Array.isArray(entries)
-          ? entries.map((entry: { readonly account?: unknown } | null) => entry?.account)
-          : null;
-        if (accounts === null || !accounts.every(isAccountIdValue)) {
-          return { ok: false, problem: { kind: "unexpected" } };
-        }
-        return {
-          ok: true,
-          value: { accounts, nextCursor: answer.data.next_cursor ?? null },
-        };
+        return checkedAccounts(answer.data);
       },
       readPeople: async (list, cursor) => {
         const query = cursor === null ? {} : { cursor };
@@ -2064,17 +2030,7 @@ export class SessionController {
             ? await hub.get("/social/followers", { query })
             : await hub.get("/social/following", { query });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const entries: unknown = answer.data.accounts;
-        const accounts = Array.isArray(entries)
-          ? entries.map((entry: { readonly account?: unknown } | null) => entry?.account)
-          : null;
-        if (accounts === null || !accounts.every(isAccountIdValue)) {
-          return { ok: false, problem: { kind: "unexpected" } };
-        }
-        return {
-          ok: true,
-          value: { accounts, nextCursor: answer.data.next_cursor ?? null },
-        };
+        return checkedAccounts(answer.data);
       },
       removeFollower: async (other) => {
         if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
@@ -2364,25 +2320,18 @@ export class SessionController {
           }
           return { ok: false, problem: problemOf(error, "signed") };
         }
-        const entries: unknown = answer.data.accounts;
-        const accounts = Array.isArray(entries)
-          ? entries.map((entry: { readonly account?: unknown } | null) => entry?.account)
-          : null;
+        const page = checkedAccounts(answer.data);
         const total: unknown = answer.data.total;
         if (
           answer.data.post_id !== postId ||
-          accounts === null ||
-          !accounts.every(isAccountIdValue) ||
+          !page.ok ||
           typeof total !== "number" ||
           !Number.isSafeInteger(total) ||
           total < 0
         ) {
           return { ok: false, problem: { kind: "unexpected" } };
         }
-        return {
-          ok: true,
-          value: { total, accounts, nextCursor: answer.data.next_cursor ?? null },
-        };
+        return { ok: true, value: { total, ...page.value } };
       },
       preparePost: (post, from) => {
         const blocks: DraftBlock[] = [];
@@ -3164,6 +3113,20 @@ function isKnown<K extends string>(known: Record<K, true>, value: string): value
 
 /** The most post ids one `GET /social/post-likes` may name (social README). */
 export const MAX_LIKES_READ = 50;
+
+/** A page of accounts the hub served, if each entry names an account id. */
+function checkedAccounts(page: {
+  readonly accounts: unknown;
+  readonly next_cursor?: string | null;
+}): Outcome<AccountsPage> {
+  const accounts = Array.isArray(page.accounts)
+    ? page.accounts.map((entry: { readonly account?: unknown } | null) => entry?.account)
+    : null;
+  if (accounts === null || !accounts.every(isAccountIdValue)) {
+    return { ok: false, problem: { kind: "unexpected" } };
+  }
+  return { ok: true, value: { accounts, nextCursor: page.next_cursor ?? null } };
+}
 
 /**
  * A search page the hub served, checked for a valid shape: an array of

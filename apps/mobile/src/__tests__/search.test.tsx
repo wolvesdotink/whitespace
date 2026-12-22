@@ -42,55 +42,35 @@ async function search(query: string) {
   await fireEvent.press(searchButton());
 }
 
-describe("query bounds and @ stripping", () => {
-  it("refuses fewer than 2 characters and says so at the field", async () => {
-    await renderSearch();
-    await search("a");
-    expect(screen.getByText(en["search.error.tooShort"])).toBeOnTheScreen();
-    expect(screen.queryByTestId("search-results")).toBeNull();
-  });
-
-  it("refuses more than 100 characters", async () => {
-    await renderSearch();
-    await search("a".repeat(101));
-    expect(screen.getByText(en["search.error.malformed"])).toBeOnTheScreen();
+describe("the query", () => {
+  it.each([
+    ["one character", "a", en["search.error.tooShort"]],
+    ["one character after the @", " @a ", en["search.error.tooShort"]],
+    ["more than 100 characters", "a".repeat(101), en["search.error.malformed"]],
+  ])("is refused at the field with %s, and typing clears the error", async (_, query, error) => {
+    const memory = await renderSearch();
+    await search(query);
+    expect(screen.getByText(error)).toBeOnTheScreen();
+    expect(memory.count("GET /profiles/search")).toBe(0);
+    await fireEvent.changeText(field(), "ab");
+    expect(screen.queryByText(error)).toBeNull();
   });
 
   it("counts code points, not UTF-16 units", async () => {
-    await renderSearch();
+    const memory = await renderSearch();
     await search("\u{1F600}".repeat(60));
-    expect(screen.queryByText(en["search.error.malformed"])).toBeNull();
+    expect(memory.count("GET /profiles/search")).toBe(1);
   });
 
-  it("strips a leading @ before sending", async () => {
+  it("goes out on the keyboard's search key without its @, and not while typing", async () => {
     const memory = await renderSearch();
-    await search("@ada");
-    await screen.findByTestId("search-results");
-    expect(memory.requests).toEqual(expect.arrayContaining([expect.stringMatching(/q=ada/)]));
-  });
-
-  it("clears the error when typing", async () => {
-    await renderSearch();
-    await search("a");
-    expect(screen.getByText(en["search.error.tooShort"])).toBeOnTheScreen();
-    await fireEvent.changeText(field(), "ab");
-    expect(screen.queryByText(en["search.error.tooShort"])).toBeNull();
-  });
-
-  it("sends nothing when typing", async () => {
-    const memory = await renderSearch();
-    await fireEvent.changeText(field(), "ada");
-    const searchRequests = memory.requests.filter((r) => r.includes("/profiles/search"));
-    expect(searchRequests).toHaveLength(0);
-  });
-
-  it("searches on the keyboard's search key", async () => {
-    const memory = await renderSearch();
-    await fireEvent.changeText(field(), "ada");
+    await fireEvent.changeText(field(), "@ada");
+    expect(memory.count("GET /profiles/search")).toBe(0);
     await fireEvent(field(), "submitEditing");
     await screen.findByTestId("search-results");
-    const searchRequests = memory.requests.filter((r) => r.includes("/profiles/search"));
-    expect(searchRequests).toHaveLength(1);
+    expect(memory.requests.filter((request) => request.includes("/profiles/search"))).toEqual([
+      "GET /profiles/search?q=ada&sort=newest",
+    ]);
   });
 });
 
@@ -109,7 +89,10 @@ describe("search results", () => {
 
   it("says when nothing matched", async () => {
     await renderSearch();
+    await search("ada");
+    await screen.findByTestId("search-results");
     await search("zzz");
+    expect(screen.queryByTestId("search-results")).toBeNull();
     expect(await screen.findByTestId("search-empty")).toBeOnTheScreen();
     expect(screen.getByTestId("announcements")).toHaveTextContent(en["search.emptyAnnounce"]);
   });
@@ -139,18 +122,18 @@ describe("sort", () => {
 });
 
 describe("refusals and failures", () => {
-  it("shows hub's query_too_short at the field", async () => {
+  it.each([
+    ["query_too_short", en["search.error.tooShort"]],
+    ["search_malformed", en["search.error.malformed"]],
+  ] as const)("shows the hub's %s at the field until the person types", async (kind, sentence) => {
     const memory = await renderSearch();
-    memory.queue("searchProfiles", { ok: false, problem: { kind: "query_too_short" } });
+    memory.queue("searchProfiles", { ok: false, problem: { kind } });
     await search("ab");
-    expect(screen.getByText(en["search.error.tooShort"])).toBeOnTheScreen();
-  });
-
-  it("shows hub's malformed at the field", async () => {
-    const memory = await renderSearch();
-    memory.queue("searchProfiles", { ok: false, problem: { kind: "search_malformed" } });
-    await search("ab");
-    expect(screen.getByText(en["search.error.malformed"])).toBeOnTheScreen();
+    expect(screen.getByText(sentence)).toBeOnTheScreen();
+    expect(screen.queryByTestId("search-error")).toBeNull();
+    expect(screen.getByText(en["explore.heading"])).toBeOnTheScreen();
+    await fireEvent.changeText(field(), "abc");
+    expect(screen.queryByText(sentence)).toBeNull();
   });
 
   it("shows unreachable with try again", async () => {
@@ -188,6 +171,7 @@ describe("late answer dropped", () => {
     await act(async () => slow.resolve({ ok: true, value: { profiles: [], nextCursor: null } }));
     expect(within(screen.getByTestId("search-results")).getByText("Ada Example")).toBeOnTheScreen();
     expect(screen.queryByTestId("search-empty")).toBeNull();
+    expect(screen.getByTestId("announcements")).toHaveTextContent(en["search.resultsAnnounce"]);
     expect(screen.getByRole("button", { name: en["search.showMore"] })).toBeOnTheScreen();
   });
 
@@ -203,18 +187,6 @@ describe("late answer dropped", () => {
     // An aborted request comes back as a failed one.
     await act(async () => slow.resolve({ ok: false, problem: { kind: "unreachable" } }));
     expect(screen.queryByTestId("search-error")).toBeNull();
-  });
-});
-
-describe("new search replaces old", () => {
-  it("replaces the list when a new search runs", async () => {
-    await renderSearch();
-    await search("Ada Ex");
-    await screen.findByTestId("search-results");
-    expect(within(screen.getByTestId("search-results")).getByText("Ada Example")).toBeOnTheScreen();
-    await search("zzz");
-    expect(await screen.findByTestId("search-empty")).toBeOnTheScreen();
-    expect(screen.queryByTestId("search-results")).toBeNull();
   });
 });
 

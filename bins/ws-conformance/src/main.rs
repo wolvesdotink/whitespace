@@ -36,142 +36,107 @@
 
 use std::process::ExitCode;
 
+use ws_conformance::Outcome;
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey};
 use ws_protocol::UnixTime;
 
+const USAGE: &str = "usage: ws-conformance <base URL> [--print-key]";
+
 fn parse_seed(hex: &str) -> Result<[u8; SIGNING_SEED_LEN], String> {
-    if hex.len() != SIGNING_SEED_LEN.checked_mul(2).unwrap_or(0) {
+    const DIGITS: usize = SIGNING_SEED_LEN * 2;
+    if hex.len() != DIGITS {
         return Err("seed must be exactly 64 hex digits".into());
     }
-    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("seed must contain only hex digits".into());
-    }
+    let digits: Vec<u8> = hex
+        .chars()
+        .map(|c| c.to_digit(16).and_then(|digit| u8::try_from(digit).ok()))
+        .collect::<Option<_>>()
+        .ok_or("seed must contain only hex digits")?;
     let mut seed = [0u8; SIGNING_SEED_LEN];
-    for (i, byte) in seed.iter_mut().enumerate() {
-        let start = i.checked_mul(2).unwrap_or(0);
-        let pair = hex
-            .get(start..start.checked_add(2).unwrap_or(0))
-            .ok_or("seed too short")?;
-        *byte = u8::from_str_radix(pair, 16).map_err(|e| format!("{e}"))?;
+    for (byte, [high, low]) in seed.iter_mut().zip(digits.as_chunks().0) {
+        *byte = (high << 4) | low;
     }
     Ok(seed)
 }
 
-fn signing_key(seed_hex: Option<&str>) -> Result<SigningKey, String> {
-    match seed_hex {
-        Some(hex) => {
-            let seed = parse_seed(hex)?;
-            Ok(SigningKey::from_random_seed(
-                SignatureAlgorithm::MlDsa65,
-                &seed,
-            ))
+/// The suite's key, and whether it is a random one of this run.
+fn signing_key() -> Result<(SigningKey, bool), String> {
+    let algorithm = SignatureAlgorithm::MlDsa65;
+    match std::env::var("WS_CONFORMANCE_SEED") {
+        Ok(hex) => {
+            let seed = parse_seed(&hex).map_err(|e| format!("bad seed: {e}"))?;
+            Ok((SigningKey::from_random_seed(algorithm, &seed), false))
         }
-        None => SigningKey::generate(SignatureAlgorithm::MlDsa65)
+        Err(std::env::VarError::NotPresent) => SigningKey::generate(algorithm)
+            .map(|key| (key, true))
             .map_err(|e| format!("random source failed: {e}")),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err("WS_CONFORMANCE_SEED is not valid Unicode".into())
+        }
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
+/// Runs the command line. Returns whether every check passed.
+async fn run() -> Result<bool, String> {
+    let mut base_url = None;
+    let mut print_key = false;
+    for arg in std::env::args().skip(1) {
+        if arg == "--print-key" {
+            print_key = true;
+        } else if !arg.starts_with('-') && base_url.is_none() {
+            base_url = Some(arg);
+        } else {
+            return Err(format!("unknown argument: {arg}\n{USAGE}"));
+        }
+    }
+    let (key, random) = signing_key()?;
+    let public: String = key
+        .verifying_key()
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if print_key {
+        println!("{public}");
+        return Ok(true);
+    }
 
-fn now_secs() -> u64 {
-    std::time::SystemTime::now()
+    let base_url = base_url.ok_or(USAGE)?;
+    let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+        .unwrap_or_default();
+    let now = UnixTime::from_secs(now.as_secs());
+    let results = ws_conformance::run(&base_url, &key, now).await?;
+
+    // After the run, so a refused address leaves standard output empty.
+    if random {
+        println!("no WS_CONFORMANCE_SEED set; generated a random key");
+        println!("verification key: {public}");
+    }
+    for result in &results {
+        println!("{}", ws_conformance::format_result(result));
+    }
+    let (passed, failed): (Vec<_>, Vec<_>) = results
+        .iter()
+        .partition(|result| matches!(result.outcome, Outcome::Passed));
+    println!();
+    println!(
+        "{} passed, {} failed, {} total",
+        passed.len(),
+        failed.len(),
+        results.len()
+    );
+    Ok(failed.is_empty())
 }
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().collect();
-    let mut base_url = None;
-    let mut print_key = false;
-    let mut i = 1;
-    while i < args.len() {
-        match args.get(i).map(String::as_str) {
-            Some("--print-key") => {
-                print_key = true;
-            }
-            Some(arg) if !arg.starts_with('-') && base_url.is_none() => {
-                base_url = Some(arg.to_owned());
-            }
-            Some(other) => {
-                eprintln!("unknown argument: {other}");
-                eprintln!("usage: ws-conformance <base URL> [--print-key]");
-                return ExitCode::from(2);
-            }
-            None => break,
-        }
-        i = i.saturating_add(1);
-    }
-
-    let seed_env = match std::env::var("WS_CONFORMANCE_SEED") {
-        Ok(v) => Some(v),
-        Err(std::env::VarError::NotPresent) => None,
-        Err(std::env::VarError::NotUnicode(_)) => {
-            eprintln!("WS_CONFORMANCE_SEED is not valid Unicode");
-            return ExitCode::from(2);
-        }
-    };
-    let key = match signing_key(seed_env.as_deref()) {
-        Ok(k) => k,
-        Err(e) => {
-            eprintln!("bad seed: {e}");
-            return ExitCode::from(2);
-        }
-    };
-
-    if print_key {
-        println!("{}", hex(key.verifying_key().as_bytes()));
-        return ExitCode::SUCCESS;
-    }
-
-    let base_url = match base_url {
-        Some(url) => url,
-        None => {
-            eprintln!("usage: ws-conformance <base URL> [--print-key]");
-            return ExitCode::from(2);
-        }
-    };
-
-    let now = UnixTime::from_secs(now_secs());
-    let results = match ws_conformance::run(&base_url, &key, now).await {
-        Ok(r) => r,
+    match run().await {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
         Err(e) => {
             eprintln!("{e}");
-            return ExitCode::from(2);
+            ExitCode::from(2)
         }
-    };
-
-    // After the run, so a refused address leaves standard output empty.
-    if seed_env.is_none() {
-        println!(
-            "no WS_CONFORMANCE_SEED set; generated a random key\n\
-             verification key: {}",
-            hex(key.verifying_key().as_bytes())
-        );
-    }
-
-    let mut passed = 0usize;
-    let mut failed = 0usize;
-    for result in &results {
-        println!("{}", ws_conformance::format_result(result));
-        match &result.outcome {
-            ws_conformance::Outcome::Passed => {
-                passed = passed.saturating_add(1);
-            }
-            ws_conformance::Outcome::Failed { .. } => {
-                failed = failed.saturating_add(1);
-            }
-        }
-    }
-    println!();
-    println!("{passed} passed, {failed} failed, {} total", results.len());
-
-    if failed > 0 {
-        ExitCode::from(1)
-    } else {
-        ExitCode::SUCCESS
     }
 }

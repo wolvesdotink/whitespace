@@ -3349,6 +3349,364 @@
         "x-whitespace-limit-class": "media_manifest"
       }
     },
+    "/messaging/key-packages": {
+      "get": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Your key package stock.",
+        "description": "Returns how many unused packages each of the caller's devices has.",
+        "operationId": "count_key_packages",
+        "responses": {
+          "200": {
+            "description": "Counts per device.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Publish key packages.",
+        "description": "A device publishes a batch of key packages. The hub verifies each\nagainst the seven checks of messaging section 6.1. One bad package\nrefuses the whole batch: the detail says which and why, and the pointer\nnames the entry. Publishing a batch again changes nothing and answers\nas the first time.",
+        "operationId": "publish_key_packages",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Published.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed` or `batch_too_large`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`device_package_limit_reached` or `too_many_devices`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_key_package` naming which entry and why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `key_package_publish`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "key_package_publish"
+      },
+      "delete": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Delete key packages.",
+        "description": "A device deletes its own packages: those in `ids`, or all of them when\n`ids` or the body is empty. An id the device does not hold is ignored.",
+        "operationId": "delete_key_packages",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DeleteInput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `key_package_publish`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "key_package_publish"
+      }
+    },
+    "/messaging/key-packages/{account}": {
+      "get": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Fetch key packages.",
+        "description": "Returns one key package per device of the target account that is not\nrevoked. A regular package is handed out once; the last-resort package\nonly when no regular one is left. A block in either direction, a\nmissing or deleted account, and an account with no packages all answer\nthe same empty list with 200.",
+        "operationId": "fetch_key_packages",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The target account, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Key packages, possibly empty.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FetchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `key_package_fetch`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "key_package_fetch"
+      }
+    },
     "/moderation/appeals": {
       "post": {
         "tags": [
@@ -11125,6 +11483,22 @@
           }
         }
       },
+      "CountResponse": {
+        "type": "object",
+        "description": "The response of `GET /messaging/key-packages`.",
+        "required": [
+          "devices"
+        ],
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceStockEntry"
+            },
+            "description": "The stock of each device of the caller."
+          }
+        }
+      },
       "CountsView": {
         "type": "object",
         "description": "The caller's own counts. Nobody else can read them.",
@@ -11289,6 +11663,19 @@
           }
         }
       },
+      "DeleteInput": {
+        "type": "object",
+        "description": "The body of `DELETE /messaging/key-packages`.",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids to delete, at most 100, 32 lowercase hex digits each. If\nempty, every package of the calling device."
+          }
+        }
+      },
       "DeletionView": {
         "type": "object",
         "description": "Where the deletion of an account stands.",
@@ -11311,6 +11698,30 @@
             "format": "int64",
             "description": "When the hub recorded the deletion, by the hub clock, in seconds\nsince the Unix epoch. From then on the hub refuses new requests by\nthe account and withholds its data from new origin reads.",
             "minimum": 0
+          }
+        }
+      },
+      "DeviceStockEntry": {
+        "type": "object",
+        "description": "One device's stock in the count response.",
+        "required": [
+          "device_key_id",
+          "regular",
+          "last_resort"
+        ],
+        "properties": {
+          "device_key_id": {
+            "type": "string",
+            "description": "The device key id, 64 hex digits."
+          },
+          "last_resort": {
+            "type": "boolean",
+            "description": "Whether the hub can hand out a last-resort package."
+          },
+          "regular": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many regular packages the hub can still hand out."
           }
         }
       },
@@ -11516,6 +11927,40 @@
           "rule": {
             "$ref": "#/components/schemas/Rule",
             "description": "How the feed is sorted."
+          }
+        }
+      },
+      "FetchResponse": {
+        "type": "object",
+        "description": "The response of `GET /messaging/key-packages/{account}`.",
+        "required": [
+          "key_packages"
+        ],
+        "properties": {
+          "key_packages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FetchedKeyPackageEntry"
+            },
+            "description": "One key package per device of the target account."
+          }
+        }
+      },
+      "FetchedKeyPackageEntry": {
+        "type": "object",
+        "description": "One key package from a fetch.",
+        "required": [
+          "data",
+          "device_key_id"
+        ],
+        "properties": {
+          "data": {
+            "type": "string",
+            "description": "The MLS key package, base64url without padding."
+          },
+          "device_key_id": {
+            "type": "string",
+            "description": "The device key id of the device that published it, 64 hex digits."
           }
         }
       },
@@ -13600,6 +14045,55 @@
           }
         }
       },
+      "PublishInput": {
+        "type": "object",
+        "description": "The body of `POST /messaging/key-packages`.",
+        "required": [
+          "key_packages"
+        ],
+        "properties": {
+          "key_packages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublishKeyPackageEntry"
+            },
+            "description": "The key packages to publish, 1 to 20."
+          }
+        }
+      },
+      "PublishKeyPackageEntry": {
+        "type": "object",
+        "description": "One key package in a publish request.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "string",
+            "description": "The MLS key package, base64url without padding."
+          },
+          "last_resort": {
+            "type": "boolean",
+            "description": "Whether this is the last-resort package."
+          }
+        }
+      },
+      "PublishResponse": {
+        "type": "object",
+        "description": "The response of `POST /messaging/key-packages`.",
+        "required": [
+          "published"
+        ],
+        "properties": {
+          "published": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublishedKeyPackage"
+            },
+            "description": "The packages of the batch, in its order."
+          }
+        }
+      },
       "PublishedComment": {
         "type": "object",
         "description": "One published comment as a viewer verifies it: the envelope and the\nrecord, exactly as the hub stores them.",
@@ -13627,6 +14121,24 @@
           "record": {
             "type": "string",
             "description": "The comment record, in base64url without padding."
+          }
+        }
+      },
+      "PublishedKeyPackage": {
+        "type": "object",
+        "description": "One published key package in the response.",
+        "required": [
+          "id",
+          "last_resort"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The hub's id for this package, 32 hex digits."
+          },
+          "last_resort": {
+            "type": "boolean",
+            "description": "Whether the hub holds it as the last-resort package."
           }
         }
       },
