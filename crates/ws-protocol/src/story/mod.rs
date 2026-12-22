@@ -384,9 +384,18 @@ impl PublishedStory {
     }
 
     /// When the story ends: the publication time of its record plus
-    /// [`STORY_LIFETIME_SECS`].
+    /// [`STORY_LIFETIME_SECS`]. For an image whose manifest expires so
+    /// early that it stops verifying while the story would still show, it
+    /// is the clock skew after the moment the manifest stops verifying, so
+    /// that the rule of [`check_live`](Self::check_live) stops at that
+    /// moment too.
     pub fn expires_at(&self) -> UnixTime {
-        expires_at(self.publication.contents())
+        let end = expires_at(self.publication.contents());
+        let media = self.manifest.as_ref();
+        match media.and_then(|manifest| manifest.contents().expires_at()) {
+            Some(at) => end.min(at.saturating_add(2 * MAX_CLOCK_SKEW_SECS)),
+            None => end,
+        }
     }
 
     /// Checks that the story may still be shown at `now`, one reading of
@@ -398,7 +407,7 @@ impl PublishedStory {
     ///
     /// [`Error::Expired`] otherwise.
     pub fn check_live(&self, now: UnixTime) -> Result<(), Error> {
-        check_live(self.publication.contents(), now)
+        check_live(self.expires_at(), now)
     }
 
     /// Verifies a story for a viewer from the bytes it received: the
@@ -463,7 +472,7 @@ impl PublishedStory {
     ) -> Result<Self, Error> {
         let publication = SignedPublication::from_bytes(record)?.verify(directory, now)?;
         let fields = publication.contents();
-        check_live(fields, now)?;
+        check_live(expires_at(fields), now)?;
         publication.check_requested(requested_story, requested_account)?;
         if ContentId::of(story) != fields.post() {
             return Err(Error::PublicationMismatch);
@@ -577,8 +586,8 @@ fn expires_at(record: &Publication) -> UnixTime {
     record.published_at().saturating_add(STORY_LIFETIME_SECS)
 }
 
-fn check_live(record: &Publication, now: UnixTime) -> Result<(), Error> {
-    if now.saturating_add(MAX_CLOCK_SKEW_SECS) >= expires_at(record) {
+fn check_live(end: UnixTime, now: UnixTime) -> Result<(), Error> {
+    if now.saturating_add(MAX_CLOCK_SKEW_SECS) >= end {
         return Err(Error::Expired);
     }
     Ok(())

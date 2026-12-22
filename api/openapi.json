@@ -9836,7 +9836,7 @@
           "stories"
         ],
         "summary": "Publish a story.",
-        "description": "The body carries the story envelope the creator's device key signed.\nThe request must be signed by a device key of the story's account, and\nbinds the story id in its path. For a text story, the hub checks the\npublish rule of the text. For an image story, the manifest must\nalready be published (`PUT /media/manifests/{id}`), must have an\nexpiry time, must be as fresh as the story, and its original must\nmatch 9:16 with no other original in the manifest. Then the hub signs\nthe publication record with P and stores it with the story. The story\nis served until P plus 86400 seconds.\n\nA retry of a live story gets the record of its first publication, a\nretry of an ended one `expired`. A deleted story id is never published\nagain.",
+        "description": "The body carries the story envelope the creator's device key signed.\nThe request must be signed by a device key of the story's account, and\nbinds the story id in its path. For a text story, the hub checks the\npublish rule of the text. For an image story, the manifest must\nalready be published (`PUT /media/manifests/{id}`), must have an\nexpiry time, must be as fresh as the story, and its original must\nmatch 9:16 with no other original in the manifest. Then the hub signs\nthe publication record with P and stores it with the story. The story\nis served until P plus 86400 seconds, an image story no longer than\nuntil its manifest expires.\n\nA retry of a live story gets the record of its first publication, a\nretry of an ended one `expired`. A deleted story id is never published\nagain.",
         "operationId": "put_story",
         "parameters": [
           {
