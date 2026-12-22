@@ -229,8 +229,10 @@ export class StaffClient {
     });
     if (!answer.ok) return { state: null, read: { kind: "failed", error: answer.error } };
     const { state, post, record, ...beside } = answer.data;
-    if (post == null || record == null) return { state, read: { kind: "not_found" } };
-    if (author === null) return { state, read: { kind: "unverified" } };
+    if (state === "gone") return { state, read: { kind: "not_found" } };
+    if (post == null || record == null || author === null) {
+      return { state, read: { kind: "unverified" } };
+    }
     const given = { ...beside, post, record };
     return { state, read: await verifyGivenPost({ ...target, client, author, given }) };
   }

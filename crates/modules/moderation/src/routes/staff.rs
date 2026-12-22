@@ -99,8 +99,7 @@ pub(super) async fn list_cases(
 /// Each report shows its category, ground, explanation and the time the
 /// hub received it, and for an `illegal` report the name and email address
 /// the reporter gave. No report names the reporter's account. The case
-/// names the content; read the post through the routes that serve it to
-/// everyone. Every read writes an entry `case_read` to the staff log.
+/// names the content; the routes below this one read it. Every read writes an entry `case_read` to the staff log.
 #[utoipa::path(
     get,
     path = "/cases/{case_id}",
