@@ -21,6 +21,9 @@ use ws_core::{AppState, Problem};
 /// The setting that names the folder.
 pub const LEGAL_TEXTS_DIR: &str = "WS_API_LEGAL_TEXTS_DIR";
 
+/// The setting's value on a hub that publishes no texts on purpose.
+pub(crate) const NO_TEXTS: &str = "none";
+
 /// The texts are the same for everyone and change with a restart. Five
 /// minutes keep a page quick to open again, and a corrected text reaches
 /// readers soon.

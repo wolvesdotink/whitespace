@@ -4,7 +4,7 @@ Whoever runs a hub owes its readers five texts. This page says where they go, wh
 
 ## The files
 
-`WS_API_LEGAL_TEXTS_DIR` names a folder that holds, for each document, a file in English, in German or in both:
+`WS_API_LEGAL_TEXTS_DIR` is required: `ws-api` does not start without it. It names a folder that holds, for each document, a file in English, in German or in both:
 
 | Document | English | German |
 |---|---|---|
@@ -36,7 +36,7 @@ in it stays, so a postal address keeps its lines.
 - The hub reads the folder once, at start. A changed text needs a restart, and readers can see the old one for five more minutes.
 - The hub does not start when a document has no file, when the name of a `.md` file is none of the ten, or when a file has no date, no text or a link to another kind of address. Its message names the file and the reason.
 - When a document exists in one language only, readers of the other get it with a sentence that says so. The welcome screen says the same about the terms.
-- With the setting unset, the hub logs one warning at start, and the app says that this server publishes none of the five.
+- The word `none` in place of the folder is for development and tests: the hub publishes no texts. It logs one warning at start, and the app says that this server publishes none of the five.
 
 The app shows the texts at `/legal-texts/legal-notice`, `/legal-texts/privacy`, `/legal-texts/terms`, `/legal-texts/guidelines` and `/legal-texts/contact`, to anyone, without an account.
 

@@ -238,6 +238,7 @@ export WS_HUB_KEY_CERTIFICATES=.hub/certificates
 export WS_HUB_MEDIA_KEY_SEED=$(cat .hub/media.seed)
 export WS_HUB_DIRECTORY_KEY_SEED=$(cat .hub/directory.seed)
 export WS_HUB_FRANKING_KEY=$(cat .hub/franking.key)
+export WS_API_LEGAL_TEXTS_DIR=none
 cargo run -p ws-api
 cargo run -p ws-worker
 ```
@@ -276,7 +277,7 @@ Both processes read their settings from environment variables:
 | `WS_HUB_FRANKING_KEY` | required | ws-api | Secret franking key, which tags each encrypted message so that a receiver can prove who sent it (section 12.2 of [the messaging protocol](docs/protocol/messaging.md)), 64 lowercase hex digits. Used for nothing else, never shown and never sent. It needs no certificate, because only the hub checks a tag. Keep a copy outside the hub: without it no message of its time can be reported. See "Changing the franking key" below |
 | `WS_HUB_RETIRED_FRANKING_KEYS` | unset | ws-api | The franking keys before `WS_HUB_FRANKING_KEY`, and for a time the next one, separated by commas without spaces, 64 lowercase hex digits each. Secret. The hub tags nothing with them and accepts their tags. It does not start with a key that stands there twice or is the current one |
 | `WS_DIRECTORY_PROVIDERS_FILE` | unset: no provider | ws-api | A JSON file of the storage providers the directory answers for: `{"providers": [{"identity_key": "<base64url>", "addresses": ["https://..."]}]}`. A provider listed twice is refused |
-| `WS_API_LEGAL_TEXTS_DIR` | unset: no texts | ws-api | The folder with the operator's legal texts, one file per document and language, such as `terms.de.md`. [What the operator must write](docs/legal-texts.md) gives the names, the format and the contents. The hub reads them once at start and does not start on a file it cannot read, or without a file for one of the five documents. Unset, it logs a warning at start, and the app says that this server publishes none |
+| `WS_API_LEGAL_TEXTS_DIR` | required | ws-api | The folder with the operator's legal texts, one file per document and language, such as `terms.de.md`. [What the operator must write](docs/legal-texts.md) gives the names, the format and the contents. The hub reads them once at start and does not start on a file it cannot read, or without a file for one of the five documents. The word `none` is for development and tests: the hub then publishes no texts and logs a warning at start, and the app says that this server publishes none |
 | `WS_API_AUDIENCE` | the root key's key id | ws-api | Optional. If set, it must be the key id of the hub root key, 64 lowercase hex digits, or the server does not start |
 | `WS_API_ADDR` | `127.0.0.1:8080` | ws-api | Address to listen on. Use `0.0.0.0:8080` in a container |
 | `WS_API_BODY_LIMIT_BYTES` | `2097152` | ws-api | Largest request body. The default leaves room for a commit to an encrypted group with its welcome, up to 1.8 MiB. A larger `Content-Length` gets 413 at once. Without `Content-Length`, reading past the limit fails: handlers that buffer the body answer 413, and a handler that streams the body itself gets the error and chooses the response. A handler that never reads its body is not stopped, because the limit only bounds what the server buffers |
