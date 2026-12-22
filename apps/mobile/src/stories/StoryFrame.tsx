@@ -44,32 +44,37 @@ export function StoryFrame({
   let inside: React.ReactElement;
   if (content.kind === "image") {
     inside = (
-      <Pressable accessible={false} focusable={false} onPress={step} style={{ flex: 1 }}>
+      <Pressable
+        accessible={false}
+        focusable={false}
+        tabIndex={-1}
+        onPress={step}
+        style={{ flex: 1 }}
+      >
         <StoryPhoto image={content.image} store={store} testID={`${testID}-image`} />
       </Pressable>
     );
   } else {
     inside = (
-      <SurfaceProvider surface="panel">
-        <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
-          <Pressable
-            accessible={false}
-            focusable={false}
-            onPress={step}
-            style={{
-              flexGrow: 1,
-              justifyContent: "center",
-              gap: theme.space.md,
-              padding: theme.space.xl,
-            }}
-          >
-            {captionText}
-            <Text variant={textPostLayout(content.text) === "display" ? "display" : "body"}>
-              {content.text}
-            </Text>
-          </Pressable>
-        </ScrollView>
-      </SurfaceProvider>
+      <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
+        <Pressable
+          accessible={false}
+          focusable={false}
+          tabIndex={-1}
+          onPress={step}
+          style={{
+            flexGrow: 1,
+            justifyContent: "center",
+            gap: theme.space.md,
+            padding: theme.space.xl,
+          }}
+        >
+          {captionText}
+          <Text variant={textPostLayout(content.text) === "display" ? "display" : "body"}>
+            {content.text}
+          </Text>
+        </Pressable>
+      </ScrollView>
     );
   }
   return (
@@ -92,7 +97,7 @@ export function StoryFrame({
             width.current = event.nativeEvent.layout.width;
           }}
         >
-          {inside}
+          <SurfaceProvider surface="panel">{inside}</SurfaceProvider>
         </View>
       </View>
     </>

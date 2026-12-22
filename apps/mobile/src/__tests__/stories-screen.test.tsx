@@ -3,6 +3,7 @@
 // the viewer moving on by itself, and the states of the read.
 
 import { MESSAGES } from "@whitespace/i18n";
+import { palettes } from "@whitespace/ui";
 import { Stack } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { AccessibilityInfo, AppState, Text } from "react-native";
@@ -429,7 +430,9 @@ it("shows a failure sentence and Try again for a failed image, does not advance,
     const img = imageStory("img-1", STORY_IMAGE, 600);
     memory.world.stories.set(B, [img]);
     await renderStories(memory);
-    expect(await screen.findByText(en["image.failed.unreachable"])).toBeOnTheScreen();
+    const sentence = await screen.findByText(en["image.failed.unreachable"]);
+    // Drawn for the panel it stands on, not for the dark frame around it.
+    expect(sentence).toHaveStyle({ color: palettes.light.onPanelMuted });
     // Does not advance by itself while failed.
     await act(async () => {
       jest.advanceTimersByTime(IMAGE_STORY_MS + 30_000);
