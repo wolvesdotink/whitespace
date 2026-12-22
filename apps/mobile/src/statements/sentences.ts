@@ -163,6 +163,7 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "reach",
   "ends_at",
   "suspended_until",
+  "account_closed",
   "decided_at",
   "started_by",
   "automated",
@@ -192,7 +193,8 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
  * profile has no photos either. Its statement names each part that was
  * removed, or says that none was, and its owner can replace each at any time.
  * A suspension of the author has a sentence of its own, with its end, which
- * a reversal turns to the past.
+ * a reversal turns to the past. So has closing the account, with what it
+ * rests on.
  */
 export function statementText(statement: Statement): StatementText {
   // Read as strings: a newer hub may send what the generated types do not name.
@@ -271,6 +273,14 @@ export function statementText(statement: Statement): StatementText {
         values: { date: dateOf(suspendedUntil) },
       });
     }
+    const closed: string | null = statement.account_closed ?? null;
+    if (closed !== null) {
+      known.push(closed === "after_suspension" || closed === "grave");
+      decision.push({
+        id: reversedAt === null ? "statements.accountClosed" : "statements.accountClosedWas",
+        values: { basis: closed },
+      });
+    }
     const law = statement.law ?? null;
     const rule: string | null = statement.rule ?? null;
     if (ground === "illegal" && law !== null) {
@@ -286,7 +296,7 @@ export function statementText(statement: Statement): StatementText {
     });
     if (content === "comment" || content === "profile") {
       known.push(!statement.media_delisted);
-      if (content === "profile" && removedSome && reversedAt === null) {
+      if (content === "profile" && removedSome && reversedAt === null && closed === null) {
         const handle = parts.includes("handle") ? "yes" : "no";
         facts.push({ id: "statements.profileWayBack", values: { handle } });
       }
