@@ -168,6 +168,6 @@ async fn an_event_the_ledger_does_not_need_is_done(pool: PgPool) {
         DONE,
         "another kind",
     );
-    let unpaid = WebhookEvent::CheckoutChanged(site.checkout("nobody").await);
+    let unpaid = WebhookEvent::CheckoutChanged(site.checkout("nobody", eur(1000)).await);
     is(&tell(&site, unpaid).await, DONE, "a checkout nobody paid");
 }

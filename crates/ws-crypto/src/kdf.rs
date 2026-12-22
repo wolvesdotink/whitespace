@@ -1,4 +1,4 @@
-//! Key derivation with BLAKE3 in its key derivation mode.
+//! Key derivation and keyed hashing with BLAKE3.
 
 use zeroize::Zeroize;
 
@@ -39,9 +39,29 @@ pub fn derive_key(context: &'static str, parts: &[&[u8]]) -> SymmetricKey {
     key
 }
 
+/// BLAKE3 in its keyed mode. Nobody without `key` can tell it from random
+/// bytes. Under a fresh key that is shown later it is a commitment to `data`
+/// (messaging section 12.2).
+pub fn keyed_hash(key: &SymmetricKey, data: &[u8]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_keyed(key.export_bytes());
+    hasher.update(data);
+    let hash = *hasher.finalize().as_bytes();
+    hasher.zeroize();
+    hash
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_keyed_hash_is_the_one_of_the_blake3_test_vectors() {
+        // `test_vectors.json` of the BLAKE3 repository, `input_len` 1.
+        let key = SymmetricKey::from_random_bytes(b"whats the Elvish word for friend");
+        let hash = crate::ContentHash::from_bytes(&keyed_hash(&key, &[0])).unwrap();
+        let expected = "6d7878dfff2f485635d39013278ae14f1454b8c0a3a2d34bc1ab38228a80c95b";
+        assert_eq!(hash.to_hex(), expected);
+    }
 
     #[test]
     fn contexts_and_material_separate_keys() {

@@ -5,10 +5,10 @@
 //! draft-ietf-mls-pq-ciphersuites-08) and ties MLS credentials to the
 //! identity protocol through the MLS key certificate (messaging section
 //! 5.2). [`DeviceState`] keeps a device's groups and private keys sealed in
-//! a store of the platform. The crate has no delivery service and no
-//! bindings.
+//! a store of the platform, and [`Messenger`] runs its conversations of two
+//! accounts. The crate has no delivery service and no bindings.
 //!
-//! # What a client must call and in which order
+//! # What code beside the messenger must call and in which order
 //!
 //! For its own leaf: [`new_mls_identity`], with [`capabilities`].
 //!
@@ -72,6 +72,7 @@ mod hub_group;
 mod hub_state;
 mod identity;
 mod key_package;
+mod messenger;
 mod state;
 mod verify;
 
@@ -81,6 +82,10 @@ pub use hub_group::{
 };
 pub use identity::{DeviceSigner, MlsIdentity, new_mls_identity};
 pub use key_package::{KeyPackageCheckError, verify_key_package};
+pub use messenger::{
+    Basis, Content, ConversationId, Creation, Device, DirectoryAnswer, Messenger, MessengerError,
+    Outcome, Unsaved,
+};
 pub use state::{Changes, DeviceState, RecordName, Records, StateError};
 pub use verify::{DeviceKeyAnswer, verify_all_leaves, verify_leaf, verify_staged_commit_leaves};
 

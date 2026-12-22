@@ -29,7 +29,7 @@ crates/       Rust library crates
   ws-process  Process setup the binaries share: settings, logging, the database pool, shutdown signals
   ws-ffi      Client core behind one interface for bindings: account keys, signed requests, posts, post verification, clean copies of video and sound
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
-  ws-mls      MLS with the pure post-quantum suite through OpenMLS: signer, leaf and commit checks, a group as the hub sees it
+  ws-mls      MLS with the pure post-quantum suite through OpenMLS: signer, leaf and commit checks, a group as the hub sees it, the conversations of a device
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
   ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints and previews
   ws-video    Reads untrusted MP4 and QuickTime files for the hub and the client core, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
@@ -573,7 +573,7 @@ The module also keeps the cost ledger: what the platform paid, as entries with a
 cargo run -p ws-api -- --enter-costs costs-2026-11.jsonl
 ```
 
-The command needs only `DATABASE_URL` and the other shared settings, and a database at its own version: it migrates nothing, so run it from the version of the running hub. While the hub runs, it closes each month within a minute of its end: it stores the number of accounts it holds then, once, for the cost per account.
+The command needs only `DATABASE_URL` and the other shared settings, and a database at its own version: it migrates nothing, so run it from the version of the running hub. While the hub runs, it closes each month within a minute of its end: it stores the number of accounts it holds then, once, for the cost per account. On a hub that takes payments it also stores the payments of each month and, once a quarter, the commission rate that follows from them.
 
 | Route | Signed | Does |
 |---|---|---|
