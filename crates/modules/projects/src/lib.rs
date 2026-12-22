@@ -1,4 +1,4 @@
-//! The projects module: projects and their members.
+//! The projects module: projects, their members and their invitations.
 //!
 //! A project is work that people and organisations do together.
 //! A new project is private: only its members see its page, its
@@ -6,10 +6,12 @@
 //! [`AccountId`] of a signed request. It reads no other module's
 //! tables and depends on no other module crate. It asks the identity
 //! module whether an account was deleted through [`AccountStanding`]
-//! of ws-core.
+//! of ws-core, and the social module whether a block stands between
+//! two accounts through [`BlockCheck`].
 //!
 //! [`AccountId`]: ws_protocol::AccountId
 //! [`AccountStanding`]: ws_core::AccountStanding
+//! [`BlockCheck`]: ws_core::BlockCheck
 //!
 //! # Routes
 //!
@@ -21,12 +23,20 @@
 //! | `POST /projects` | The caller creates a project and becomes its owner |
 //! | `GET /projects/{id}` | One project the caller is a member of |
 //! | `GET /projects` | The projects the caller is a member of, in pages |
+//! | `GET /projects/{id}/members` | The members, for every member, in pages |
+//! | `POST /projects/{id}/invitations` | The owner or an admin invites a person as contributor or admin |
+//! | `GET /projects/{id}/invitations` | The open invitations, for the owner and admins, in pages |
+//! | `DELETE /projects/{id}/invitations/{invitation_id}` | The invited person declines, or the owner or an admin withdraws |
+//! | `POST /projects/{id}/invitations/{invitation_id}/accept` | The invited person becomes a member |
+//! | `GET /projects/invitations` | The caller's own open invitations, in pages |
 //!
 //! # Who sees what
 //!
 //! A member sees the projects it belongs to. For anyone else, and
 //! for an id that does not exist, the same 404, so the route tells
 //! nobody whether a project exists. No count of members anywhere.
+//! An invited person sees the project's name and id, the role and who
+//! invited, and nothing more until they accept.
 //!
 //! # Answers
 //!
@@ -36,14 +46,15 @@
 //! # Roles
 //!
 //! Stored as an integer: 0 = contributor, 1 = admin, 2 = owner.
-//! Each includes the rights of the roles below it. Only `owner` is
-//! written today.
+//! Each includes the rights of the roles below it. Creating a project
+//! gives `owner`; an invitation gives one of the other two.
 //!
 //! # Deleted accounts
 //!
-//! When an account is deleted, its memberships go. Today the owner
-//! is the only member, so the project's rows go with it. The later
-//! step: if the last owner leaves and admins exist, promote the
+//! When an account is deleted, its memberships and the invitations it
+//! received go. The invitations it sent stay, with no inviter. A
+//! project with no member left goes. A project whose owner goes while
+//! others remain stays without an owner. The later step: promote the
 //! longest-serving admin; with no admin, archive the project.
 //!
 //! # Tests
@@ -75,6 +86,7 @@
 
 mod error;
 mod export;
+mod invitations;
 mod routes;
 mod store;
 mod text;
@@ -85,9 +97,12 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use error::Code;
+pub use invitations::INVITATION_LIMIT;
 pub use routes::{
     CREATE_BODY_LIMIT, CreateProjectInput, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, NO_STORE,
-    ProjectEntry, ProjectPage, ProjectViewResponse,
+    ProjectAcceptView, ProjectEntry, ProjectInvitationEntry, ProjectInvitationPage,
+    ProjectInvitationView, ProjectInviteInput, ProjectMemberEntry, ProjectMemberPage,
+    ProjectOwnInvitationPage, ProjectPage, ProjectViewResponse,
 };
 pub use store::OWNER_LIMIT;
 
@@ -108,11 +123,18 @@ impl Module for Projects {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "projects, creation keys and members",
-            include_str!("../migrations/0001_projects.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "projects, creation keys and members",
+                include_str!("../migrations/0001_projects.sql"),
+            ),
+            Migration::new(
+                2,
+                "invitations",
+                include_str!("../migrations/0002_invitations.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
