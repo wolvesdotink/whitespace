@@ -408,6 +408,8 @@
   "log.action.complaint_decide": "{actor, select, none {The hub} other {Member {actor}}} decided a complaint about case {resource}.",
   "log.action.server_reboot": "{actor, select, none {The hub} other {Member {actor}}} asked for a reboot of the server with the hexadecimal id {resource}.",
   "log.action.costs_enter": "{actor, select, none {The hub} other {Member {actor}}} entered cost entries into the ledger.",
+  "log.action.account_export": "{actor, select, none {The hub} other {Member {actor}}} exported account {resource} on the server.",
+  "log.action.account_delete": "{actor, select, none {The hub} other {Member {actor}}} deleted account {resource} on the server.",
   "log.action_unknown": "{actor, select, none {The hub} other {Member {actor}}}: “{action}” on {resource}. This version of the admin app does not know this action.",
   "costs.title": "Costs",
   "costs.not_in_role": "Your roles do not include entering costs.",
