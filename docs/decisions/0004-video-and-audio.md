@@ -175,7 +175,7 @@ Each step is one change. A step that depends on another says so.
 18. **Stories with video.** A video story is one video block at exactly 9:16 after rotation; any other ratio is refused until cropping exists. Expiry and leases work as for image stories. Depends on step 17.
 19. **The stateless transcoding service.** A service on its own server pool in `infra/`, within the boundary of "The transcoding service". This step gets its own decision document. Depends on step 10.
 20. **Poster frame from the service.** The service extracts a JPEG from a keyframe near the start. The hub checks it with `ws-imaging` and stores it as a derived object in the hub-signed derivation; storage section 9.2 parsing rule 6 refuses an `original` entry in a derivation, so the step adds a poster role or uses the rendition role (storage section 7.2). Depends on step 19.
-21. **Audio waveform from the service.** The service, or `symphonia` for AAC-LC on the hub, extracts amplitude peaks for the waveform player. Depends on steps 2 and 37 or step 6.
+21. **Audio waveform from the service.** The service, or `symphonia` for AAC-LC on the hub, extracts amplitude peaks for the waveform player. Depends on step 19 or step 8.
 
 ## Gaps we accept
 
@@ -203,7 +203,7 @@ These are for the owner:
 3. **The size and duration limits** of "What step 1 accepts".
 4. **When the second step is needed.** If stories at one rendition are enough for launch, the transcoding service follows.
 5. **AV1 as a future rendition codec.** Royalty-free. iPhones play it only with a hardware decoder (iPhone 15 Pro and later); Android and the desktop browsers also decode it in software (R; read, not verified on devices). The trade-off is encoding cost against bandwidth.
-6. **Whether the hub decodes sampled frames in memory-safe Rust.** The decision was made when no such decoder was known. With one, the hub could check that the poster is a frame of the video, make the poster itself and give moderation frames, all without ffmpeg. Recommendation: build steps 1 to 18 as they stand, and try both decoders on the test set before step 17, in a process of their own with a memory and time limit. The alternative is to put the decoder into step 1. It delays the first video by the review of a young crate that reads hostile bytes.
+6. **Whether the hub decodes sampled frames in memory-safe Rust.** The decision was made when no such decoder was known. With one, the hub could check that the poster is a frame of the video, make the poster itself and give moderation frames, all without ffmpeg. Recommendation: build steps 1 to 18 as they stand, and try both decoders on the test set before step 19, in a process of their own with a memory and time limit. The alternative is to put the decoder into step 1. It delays the first video by the review of a young crate that reads hostile bytes.
 
 Ruled out:
 
