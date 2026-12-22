@@ -11,6 +11,9 @@ use ws_core::{LookupError, Problem};
 pub(crate) enum Code {
     Malformed,
     InvalidCursor,
+    PushKindUnavailable,
+    PushAddressRefused,
+    Revoked,
 }
 
 impl Code {
@@ -19,6 +22,19 @@ impl Code {
         match self {
             Self::Malformed => "malformed",
             Self::InvalidCursor => "invalid_cursor",
+            Self::PushKindUnavailable => "push_kind_unavailable",
+            Self::PushAddressRefused => "push_address_refused",
+            Self::Revoked => "revoked",
+        }
+    }
+
+    const fn status(self) -> StatusCode {
+        match self {
+            Self::Malformed | Self::InvalidCursor => StatusCode::BAD_REQUEST,
+            Self::PushKindUnavailable | Self::PushAddressRefused => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
+            Self::Revoked => StatusCode::CONFLICT,
         }
     }
 }
@@ -26,7 +42,7 @@ impl Code {
 /// Why a request or a delivery failed.
 #[derive(Debug)]
 pub(crate) enum Failure {
-    /// The request is refused with 400 and `code`.
+    /// The request is refused with `code` and its status.
     Refused { code: Code, detail: &'static str },
     /// The database failed.
     Database(sqlx::Error),
@@ -46,7 +62,7 @@ impl From<LookupError> for Failure {
             LookupError::Database(err) => Self::Database(err),
             LookupError::Internal(what) => Self::Internal(what),
             LookupError::HubKeyUnusable(_) | LookupError::Busy => {
-                Self::Internal("a lookup of standings failed otherwise")
+                Self::Internal("a lookup of another module failed otherwise")
             }
         }
     }
@@ -65,7 +81,7 @@ pub(crate) fn loggable(failure: &Failure) -> String {
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         match self {
-            Self::Refused { code, detail } => Problem::new(StatusCode::BAD_REQUEST)
+            Self::Refused { code, detail } => Problem::new(code.status())
                 .with_code(code.as_str())
                 .with_detail(detail)
                 .into_response(),
