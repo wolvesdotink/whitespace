@@ -7,9 +7,11 @@ import {
   expectTabs,
   expectWelcome,
   newProfile,
+  openAccount,
   openApp,
   openProfile,
 } from "../support/app";
+import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 import { stored } from "../support/storage";
 
@@ -47,4 +49,10 @@ test("creating an account leads through recovery and the profile step to the tab
   await expectTabs(page);
   await openProfile(page);
   await expectProfileHeader(page, profile);
+
+  // The footprint screen opens from the account screen and shows its heading.
+  await openAccount(page);
+  await page.getByRole("button", { name: text("footprint.link") }).click();
+  await expect(page.getByRole("heading", { name: text("footprint.title") })).toBeVisible();
+  await walkScreen(page, "footprint");
 });

@@ -14,6 +14,7 @@ import DecisionsScreen from "../app/decisions";
 import DeleteAccountScreen from "../app/delete-account";
 import EditProfileScreen from "../app/edit-profile";
 import ExportDataScreen from "../app/export-data";
+import FootprintScreen from "../app/footprint";
 import FollowersScreen from "../app/followers";
 import FollowingScreen from "../app/following";
 import HiddenCommentsScreen from "../app/hidden-comments/[post]";
@@ -44,6 +45,7 @@ export const ROUTES = {
   "report/[post]": ReportScreen,
   "account-stories/[account]": StoriesScreen,
   account: AccountScreen,
+  footprint: FootprintScreen,
   "platform-costs": CostsScreen,
   "export-data": ExportDataScreen,
   decisions: DecisionsScreen,
