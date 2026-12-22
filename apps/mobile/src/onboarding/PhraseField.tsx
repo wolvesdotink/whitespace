@@ -1,15 +1,20 @@
 import { TextField, type TextFieldProps } from "@whitespace/ui";
 import { useIntl } from "react-intl";
+import { Platform } from "react-native";
+import { useHiddenInSwitcher } from "./switcher";
 
 /**
  * Where a person types their recovery phrase. It asks the browser and the
  * keyboard not to remember, correct, check or fill it: a spelling service
  * would get the words. The screen keeps the text only while it is open.
+ * Android's keyboards still suggest and learn words after all that, but not
+ * in a field of the kind that shows a password.
  */
 export function PhraseField(
-  props: Pick<TextFieldProps, "value" | "onChangeText" | "error" | "disabled" | "ref">,
+  props: Pick<TextFieldProps, "value" | "onChangeText" | "error" | "errorKey" | "disabled" | "ref">,
 ) {
   const intl = useIntl();
+  useHiddenInSwitcher();
   return (
     <TextField
       {...props}
@@ -23,6 +28,7 @@ export function PhraseField(
       autoComplete="off"
       autoCorrect={false}
       spellCheck={false}
+      {...(Platform.OS === "android" && { keyboardType: "visible-password" })}
     />
   );
 }

@@ -774,6 +774,63 @@ async fn the_log_appends_only_for_a_current_caller_who_holds_the_actions_permiss
 }
 
 #[sqlx::test(migrations = false)]
+async fn the_log_tells_who_else_did_the_same_lately(pool: PgPool) {
+    let _ = app(&pool).await;
+    let [me, other, gone] = [7, 8, 9].map(|id| StaffId::from_bytes([id; 16]));
+    sqlx::query("INSERT INTO staff.members VALUES ($1, 0, NULL), ($2, 0, 5)")
+        .bind(&other.as_bytes()[..])
+        .bind(&gone.as_bytes()[..])
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let entry = StaffLogEntry {
+        action: StaffAction::CaseRead,
+        resource: StaffResource::Case([1; 16]),
+    };
+    let mut conn = pool.acquire().await.unwrap_or_else(|err| panic!("{err}"));
+    let told_other = Some((other, 980));
+    // Each entry comes after those before it; `told` is what `me` learns then.
+    for (seq, (label, ago, actor, action, case, told)) in [
+        ("too long ago", 61, other, "case_read", 1_u8, None),
+        ("another action", 50, other, "add_key", 1, None),
+        ("another case", 40, other, "case_read", 2, None),
+        ("a revoked member", 30, gone, "case_read", 1, None),
+        ("somebody else", 20, other, "case_read", 1, told_other),
+        ("me", 10, me, "case_read", 1, told_other),
+        (
+            "another case decided",
+            9,
+            other,
+            "case_decide",
+            2,
+            told_other,
+        ),
+        ("decided since", 8, other, "case_decide", 1, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sqlx::query(
+            "WITH clock AS (UPDATE staff.clock SET value = 1000)
+             INSERT INTO staff.log (seq, at, actor, action, resource, previous, hash)
+             VALUES ($1 + 1, 1000 - $2, $3, $4, $5, sha256(''), sha256(''))",
+        )
+        .bind(seq as i64)
+        .bind(ago)
+        .bind(&actor.as_bytes()[..])
+        .bind(action)
+        .bind(&[case; 16][..])
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        let last = Log
+            .last_by_other(&mut conn, me, entry, StaffAction::CaseDecide, 60)
+            .await;
+        assert_eq!(last.unwrap_or_else(|err| panic!("{err}")), told, "{label}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn the_staff_log_is_an_append_only_chain_read_newest_first(pool: PgPool) {
     let app = app(&pool).await;
     let owner = key();

@@ -4,7 +4,7 @@
 // Two things differ from WebAssembly on purpose. A root key and a session go
 // out and come in sealed under a key that only native code holds, so their
 // stored form is no JavaScript value here. And what the phone app does not
-// use is missing: staff keys, the account export and the clean copy.
+// use is missing: staff keys and the clean copy of a video.
 
 import { type Given, type Module, unixSeconds } from "./core.ts";
 import { errorCodes } from "./errors.ts";
@@ -366,7 +366,14 @@ export const nativeModule: Module = {
     restore: (hub, sealed) => session(run(() => native.openSession(sealed, hub))),
   },
   StaffKey: { generate: missing, restore: missing },
-  ExportRequest: { generate: missing },
+  ExportRequest: {
+    generate: (account, hub) => {
+      const request = run(() => native.ExportRequest.generate(account, hub));
+      const open = (signature: string, sealed: Uint8Array, at: number) =>
+        run(() => native.openExport(request, signature, sealed, BigInt(at)));
+      return owned({ body: () => request.body(), open }, request);
+    },
+  },
   ViewerState,
   ObjectCheck,
   PostDraft,
