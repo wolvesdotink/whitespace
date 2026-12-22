@@ -486,4 +486,50 @@ fn staged_commit_leaf_verification() {
         }
         _ => panic!("expected staged commit"),
     }
+
+    // A bad add in a staged commit is refused: Carol adds a member
+    // without the certificate extension.
+    let dave_account = test_account(4);
+    let dave_key =
+        ws_crypto::SigningKey::generate(ws_crypto::SignatureAlgorithm::MlDsa87).expect("key");
+    let dave_signer = ws_mls::DeviceSigner::new(dave_key).expect("signer");
+    let dave_cred = dave_signer.credential(dave_account.as_bytes().to_vec());
+    let dave_provider = ws_mls::provider().expect("provider");
+    let dave_kp = openmls::prelude::KeyPackage::builder()
+        .leaf_node_capabilities(ws_mls::capabilities())
+        .build(CIPHERSUITE, &dave_provider, &dave_signer, dave_cred)
+        .expect("key package")
+        .key_package()
+        .clone();
+
+    let mut carol = CertifiedClient::new(carol_account);
+    carol.create_group();
+    let (_commit, welcome_bytes) = carol.add(&[bob.key_package()]);
+    bob.join(&welcome_bytes);
+    let (commit_bytes, _welcome) = carol.add(&[dave_kp]);
+
+    let message = openmls::prelude::MlsMessageIn::tls_deserialize_exact(&commit_bytes)
+        .expect("commit encoding");
+    let protocol = message
+        .try_into_protocol_message()
+        .expect("protocol message");
+    let processed = bob
+        .group
+        .as_mut()
+        .expect("in a group")
+        .process_message(&bob.provider, protocol)
+        .expect("process message");
+    match processed.into_content() {
+        openmls::prelude::ProcessedMessageContent::StagedCommitMessage(staged) => {
+            let clients: Vec<&CertifiedClient> = vec![&carol, &bob];
+            let lk = lookup_for(&clients);
+            let err =
+                verify_staged_commit_leaves(&staged, &lk, NOW).expect_err("bad add should fail");
+            assert!(
+                matches!(err, ws_mls::Error::MissingCertificateExtension(_)),
+                "expected MissingCertificateExtension, got: {err}"
+            );
+        }
+        _ => panic!("expected staged commit"),
+    }
 }
