@@ -132,21 +132,21 @@ impl World {
         Ok(Content::Message(self.0[n].me, sent))
     }
 
-    /// What the first phone sends if it makes no check: a message with `data`,
-    /// or a commit without.
+    /// What the first phone sends without checks: a message with `data`, or
+    /// else a commit, which it merges.
     fn forge(&self, commitment: &[u8], data: Option<&[u8]>) -> Vec<u8> {
         let state = state(&self.0[0].disk);
         let signer = state.identity().expect("read").expect("identity").signer;
         let group = MlsGroup::load(&state, &GroupId::from_slice(&self.1)).expect("load");
         let mut group = group.expect("a group");
         group.set_aad(commitment.to_vec());
-        let sent = match data {
-            Some(data) => group.create_message(&state, &signer, data).expect("sent"),
-            None => {
-                let leaf = LeafNodeParameters::default();
-                let bundle = group.self_update(&state, &signer, leaf).expect("sent");
-                bundle.into_commit()
-            }
+        let sent = if let Some(data) = data {
+            group.create_message(&state, &signer, data).expect("sent")
+        } else {
+            let leaf = LeafNodeParameters::default();
+            let bundle = group.self_update(&state, &signer, leaf).expect("sent");
+            group.merge_pending_commit(&state).expect("merge");
+            bundle.into_commit()
         };
         self.0[0].disk.write(&state.changes());
         serialize(&sent)
@@ -249,12 +249,12 @@ fn a_bad_message_is_refused_and_the_next_one_is_read() {
 fn a_welcome_leads_only_into_the_conversation_it_should() {
     let mut world = World::new([1, 2]);
     let packages = [world.package(1, true, NOW)];
-    let other = world.start(&packages);
-    let welcome = world.start(&packages);
-    let (Content::Welcome(bytes, _), Content::Welcome(_, tree)) = (&welcome, other) else {
+    let (other, other_id) = (world.start(&packages), world.1);
+    let (welcome, id) = (world.start(&packages), world.1);
+    let (Content::Welcome(bytes, _), Content::Welcome(_, tree)) = (&welcome, &other) else {
         panic!("not a welcome");
     };
-    let other_tree = Content::Welcome(bytes.clone(), tree);
+    let other_tree = Content::Welcome(bytes.clone(), tree.clone());
     let mismatch = Outcome::Refused(MessengerError::TreeHashMismatch);
     assert_eq!(world.get(1, &other_tree), mismatch);
 
@@ -265,8 +265,11 @@ fn a_welcome_leads_only_into_the_conversation_it_should() {
     world.0[0].listed = Some(KeyStatus::Active);
     assert_eq!(world.get(1, &welcome), Outcome::Joined(account(1)));
 
-    // The last-resort package opens a welcome again, which must not start
-    // the keys of the messages again.
+    // The last-resort package opens each welcome, but the same one again must
+    // not start the keys of the messages again.
+    world.1 = other_id;
+    assert_eq!(world.get(1, &other), Outcome::Joined(account(1)));
+    world.1 = id;
     let replayed = world.get(1, &welcome);
     assert_eq!(replayed, Outcome::Refused(MessengerError::Mls));
     let sent = world.send(1, 1).expect("encrypt");
@@ -292,16 +295,13 @@ fn a_conversation_holds_the_valid_devices_of_two_accounts() {
 #[test]
 fn a_change_of_the_devices_stops_the_conversation() {
     let stuck = Outcome::Stuck(MessengerError::DevicesChange);
-    for by_commit in [false, true] {
+    for n in 0..3 {
         let mut world = World::pair();
         let sent = world.send(0, 1).expect("encrypt");
         let commit = Content::Commit(world.forge(&[], None));
-        let change = if by_commit {
-            commit
-        } else {
-            Content::DevicesGo
-        };
-        assert_eq!(world.get(1, &change), stuck);
+        let after_it = Content::Message(world.0[0].me, world.forge(&[0; 32], Some(b"")));
+        let change = &[Content::DevicesGo, commit, after_it][n];
+        assert_eq!(world.get(1, change), stuck, "change {n}");
         let refused = Outcome::Refused(MessengerError::Stuck);
         assert_eq!(world.get(1, &sent), refused);
         assert_eq!(world.send(1, 2).err(), Some(MessengerError::Stuck));
