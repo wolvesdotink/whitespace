@@ -1,13 +1,20 @@
 name: Android
 
 # Builds the Android development build, so a change that breaks native code
-# is caught before it merges. It takes far longer than the other checks, so it
-# runs only when the app, its packages or this file change.
+# is caught before it merges. It takes far longer than most checks, so it runs
+# only for a change that can reach the native build. The lists below are those
+# of ios.yml, which says why each folder is left out and when it must come back.
 on:
   pull_request:
     paths:
       - apps/mobile/**
+      - "!apps/mobile/src/**"
+      - "!apps/mobile/e2e/**"
       - packages/**
+      - "!packages/*/src/**"
+      - "!packages/*/test/**"
+      - "!packages/i18n/messages/**"
+      - "!**/*.md"
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
@@ -28,7 +35,13 @@ on:
     branches: [main]
     paths:
       - apps/mobile/**
+      - "!apps/mobile/src/**"
+      - "!apps/mobile/e2e/**"
       - packages/**
+      - "!packages/*/src/**"
+      - "!packages/*/test/**"
+      - "!packages/i18n/messages/**"
+      - "!**/*.md"
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
@@ -51,7 +64,9 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main goes on: a cancelled one saves no cache, and every pull
+  # request then builds cold. Of the runs that wait, GitHub keeps the newest.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   android:

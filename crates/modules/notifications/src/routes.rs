@@ -1,4 +1,5 @@
-//! The route of the notifications module: an account reads its own.
+//! The routes of the notifications module, and the one by which an account
+//! reads its own.
 
 use axum::Json;
 use axum::extract::State;
@@ -9,12 +10,19 @@ use utoipa_axum::routes;
 use ws_core::{AppState, LimitClass, PROBLEM_JSON, Problem, SignedRequest, limited};
 
 use crate::error::{Code, Failure};
+use crate::push;
 use crate::store::{self, Stored, Subject};
 
-/// The route, `account_read`, as every signed read of the caller's own
-/// records.
+/// The reads are `account_read`, as every signed read of the caller's own
+/// records. A registration has a class of its own.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
-    OpenApiRouter::default().routes(limited(LimitClass::AccountRead, routes!(list_own)))
+    OpenApiRouter::default()
+        .routes(limited(LimitClass::AccountRead, routes!(list_own)))
+        .routes(limited(LimitClass::AccountRead, routes!(push::read_push)))
+        .routes(limited(
+            LimitClass::PushTarget,
+            routes!(push::register_push, push::remove_push),
+        ))
 }
 
 /// What a notification points to. `kind` names what happened, and the
