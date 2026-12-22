@@ -1,14 +1,19 @@
 [Unit]
 Description=Backup of the stored files, encrypted here
 After=network-online.target
+RequiresMountsFor=/srv/whitespace
 OnFailure=whitespace-check.service
 
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/whitespace/restic.env
+# The hub's store carries its id in this file. Without it the folder is empty
+# or the volume is not there, and a snapshot of that would be the latest.
+ExecStartPre=/usr/bin/test -s /srv/whitespace/files/instance
 # The first run makes the repository; later ones find it.
 ExecStartPre=/bin/sh -c 'restic cat config >/dev/null 2>&1 || restic init'
 # An upload in progress is not a file yet.
 ExecStart=/usr/bin/restic backup --quiet --exclude /srv/whitespace/files/staging /srv/whitespace/files
-# As long as the database's backups, see docs/deploy.md.
-ExecStart=/usr/bin/restic forget --quiet --keep-within 14d --prune
+# As long as the database's backups, see docs/deploy.md. --max-unused 0: by
+# default a deleted photo stays while unused data is below 5% of the whole.
+ExecStart=/usr/bin/restic forget --quiet --keep-within 14d --prune --max-unused 0
