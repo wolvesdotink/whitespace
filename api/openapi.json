@@ -18406,6 +18406,26 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "The app on an iPhone.",
+            "required": [
+              "token",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "apple"
+                ]
+              },
+              "token": {
+                "type": "string",
+                "description": "The device token that Apple gave the app, its bytes in lowercase\nhex."
+              }
+            }
           }
         ],
         "description": "Where the push service of the caller's device reaches it. `kind` names\nthe service."
@@ -20049,7 +20069,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The kinds of target the hub takes: `web`, or none."
+            "description": "The kinds of target the hub takes, `web` and `apple`, or none."
           },
           "registered": {
             "type": [

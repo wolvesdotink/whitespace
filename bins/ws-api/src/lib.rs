@@ -1062,10 +1062,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         state = with_hosted_media(state, hosted.media.clone());
     }
     state = with_nodes(state, &config.root_key);
-    match config.web_push {
-        Some(web_push) => state = state.with_push_provider(web_push),
-        None => info!("web push is off: WS_WEB_PUSH_KEY is not set, so no browser can register"),
-    }
+    state = config.push.install(state);
     match config.legal_texts {
         Some(texts) => state = state.with_extension(texts),
         None => warn!(
