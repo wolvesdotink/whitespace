@@ -26,6 +26,7 @@ pub(crate) enum Code {
     CommentNotFound,
     CannotPublish,
     StoryNotFound,
+    ProfileNotFound,
 }
 
 impl Code {
@@ -48,6 +49,7 @@ impl Code {
             Self::CommentNotFound => "comment_not_found",
             Self::CannotPublish => "cannot_publish",
             Self::StoryNotFound => "story_not_found",
+            Self::ProfileNotFound => "profile_not_found",
         }
     }
 
@@ -66,6 +68,7 @@ impl Code {
             Self::PostNotFound
             | Self::CommentNotFound
             | Self::StoryNotFound
+            | Self::ProfileNotFound
             | Self::CaseNotFound
             | Self::DecisionNotFound
             | Self::ComplaintNotFound => StatusCode::NOT_FOUND,

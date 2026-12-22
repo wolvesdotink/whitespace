@@ -1,6 +1,6 @@
 # Whitespace messaging protocol, version 1
 
-Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, verifies credentials, and keeps a device's MLS state sealed at rest. `crates/modules/messaging` stores key packages on the hub, with publishing, fetching, deletion, the last-resort package and the seven checks of section 6.1. `ws_mls::HubGroup` decides what the hub accepts for a group, and the module takes new groups and commits and puts them into the queue of each device. It carries no application messages yet.
+Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, verifies credentials, and keeps a device's MLS state sealed at rest. `crates/modules/messaging` stores key packages on the hub, with publishing, fetching, deletion, the last-resort package and the seven checks of section 6.1. `ws_mls::HubGroup` decides what the hub accepts for a group, and the module takes new groups, commits and application messages, puts them into the queue of each device and serves the tree for a welcome. It makes no tag for reports yet (section 12.2).
 
 This document defines how devices exchange end-to-end encrypted messages through the hub: the MLS groups that carry conversations, the keys and credentials that bind MLS to the identity protocol, the delivery of ciphertext, the plaintext format inside application messages, encrypted attachments, backups and reporting abuse. It is written so that anyone can build a client or a hub from this text alone, under any licence, without our code.
 
@@ -401,13 +401,13 @@ Decision: the hub is the arbiter of commit ordering. Rejected alternative: a con
 
 ### 8.3 Message delivery
 
-The hub keeps one queue per device. It puts a copy of each accepted application message, commit, leave proposal, welcome and notice into the queue of each recipient device, the sender's other devices included, in the order in which it accepted them, and numbers the entries of each queue. Beside a commit or an application message it delivers when it received it.
+The hub keeps one queue per device. It puts a copy of each accepted application message, commit, leave proposal, welcome and notice into the queue of each recipient device, the sender's other devices included, in the order in which it accepted them, and numbers the entries of each queue. Beside a commit or an application message it delivers when it received it, and beside an application message the account and the device key id that sent it.
 
-A device fetches its queue with a signed request and acknowledges entries by number: the number of an entry stands for it and every one before it. It MUST store the new MLS state and the decrypted message in one durable step before it acknowledges: the message key is gone after use, so a copy delivered again cannot be decrypted. It drops an entry whose number it already processed. The hub deletes acknowledged entries. It logs no time of a fetch or an acknowledgement.
+A device fetches its queue with a signed request and acknowledges entries by number: the number of an entry stands for it and every one before it. It MUST store the new MLS state and the decrypted message in one durable step before it acknowledges: the message key is gone after use, so a copy delivered again cannot be decrypted. It drops an entry whose number it already processed. It also drops, and acknowledges, an application message that it cannot decrypt or that fails section 9.2: the hub cannot check what is inside, and one broken message must not stop the queue. The hub deletes acknowledged entries. It logs no time of a fetch or an acknowledgement.
 
 A sender that gets no answer encrypts the message again with the same message id (section 9.1) and sends it again. The receivers show it once.
 
-A device whose queue is full does not block the group: the hub drops further entries for that device, remembers that the device fell behind, and tells it so at its next fetch (`fell_behind`). The device comes back through section 7.7. No sender gets a refusal for another device's queue. Section 17, question 12, covers a member who fills the queue of others on purpose.
+A device whose queue is full does not block the group: the hub drops further entries for that device, remembers that the device fell behind, and tells it so at its next fetch (`fell_behind`). The device comes back through section 7.7. A welcome, a notice (section 5.5) and the commit that removes the device always get in: the first is the way back, without the second the device goes on writing to a leaf that has to go, and after the third the device has no place in the group in which it could fall behind. Until then the hub refuses its application messages in the group with `fell_behind`: among what it missed may be the notice of a revoked device, for which it would still encrypt. No sender gets a refusal for another device's queue. Section 17, question 12, covers a member who fills the queue of others on purpose.
 
 ### 8.4 Stale epoch for an application message
 
@@ -720,7 +720,7 @@ The statement of reasons of moderation section 6, which never says who reported.
 | Ratchet tree fetch | 2 MiB of tree, before base64url (section 8.6) |
 | Plaintext text message | 10000 bytes of UTF-8, 2000 grapheme clusters |
 | Attachment blob (encrypted) | 100 MiB |
-| Queue per device | 10000 messages, or 100 MiB of ciphertext, whichever is reached first |
+| Queue per device | 10000 entries, or 100 MiB of them without the trees, whichever is reached first (section 8.3 names what gets in regardless) |
 
 ### 13.3 What a hostile member can do to a group
 
@@ -768,7 +768,7 @@ The plaintext format has its own version byte (section 9.1). The suite is fixed 
 | `future_epoch` | A message for an epoch the group has not reached |
 | `group_full` | A commit that would take the group past 100 leaves |
 | `not_a_member` | The sender is not a member of the group |
-| `fell_behind` | The device's delivery queue was full; the hub dropped messages for it and the device must rejoin through section 7.7 |
+| `fell_behind` | The device's delivery queue was full; the hub dropped messages for it, or a notice waited its 30 days, and the device must rejoin through section 7.7 |
 | `direct_chat_full` | An add commit that would bring a direct chat above two accounts |
 | `too_many_devices` | An 11th device tried to publish key packages |
 | `rate_limited` | The request exceeds a rate limit of section 13 |
@@ -853,7 +853,7 @@ Each step is small enough for one change and states what it needs from the ones 
 5. **Delivery, commit ordering and the hub-served tree.** Needs: step 3. In two halves:
 
    1. **The group as the hub sees it.** Done. `ws_mls::HubGroup` holds the public state of one group and makes the checks of sections 7.8, 8.6 and 8.7 that need no database, on epoch 0, a commit with its welcome, a leave and an application message. It gives the ratchet tree with its hash, the devices of the group, and what a commit adds and removes. It is one value to store for each group. Not done: the hub does not look again at leaves that are already in the tree.
-   2. **The routes and the queues.** Done: per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, blocks and direct chats on an Add, what a revocation and a deletion do to groups and queues (section 5.5), the tree for a welcome, and leaving. Not built: the check that the sender of an application message has a leaf and has not left, the limits in section 13.
+   2. **The routes and the queues.** Done: per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, blocks and direct chats on an Add, what a revocation and a deletion do to groups and queues (section 5.5), the tree for a welcome, leaving, application messages, the bound of a queue, and the rate limits of section 13.1, of which those for commits and for the queue count by account alone. Not built: the hub's tag (section 12.2), which step 6 brings.
 
 6. **A conversation of two.** Create a group, add one other account's devices, send and receive one application message. The plaintext format, the franking commitment and the hub's tag. Add keyed BLAKE3 to `crates/ws-crypto` for the commitment. No attachments, no groups larger than two. Needs: steps 4 and 5.
 

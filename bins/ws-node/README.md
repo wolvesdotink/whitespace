@@ -20,7 +20,7 @@ cargo run -p ws-node
 | `ws-node --connect <hub root key id> <account id> <https base URL>` | Records that the node serves this account, and prints the connect code. See "Serving an account". Needs only `DATABASE_URL` |
 | `ws-node --adopt-storage` | Binds a database and a directory that hold objects but record no owner. Refuses unless each has a match of the right size in the other. The node then serves the accounts the database names |
 
-The node serves the endpoints of the binding and nothing else: no route reads settings, health or metrics. [Section 11](../../docs/protocol/storage-http.md#11-what-a-provider-operator-sees) lists what its operator sees of the people who load media. A proxy in front terminates TLS. The node reaches its hub over HTTPS itself; delist pages and key certificates are signed, so no security property depends on it ([section 13](../../docs/protocol/storage-http.md#13-the-reference-provider)).
+The node serves the endpoints of the binding and nothing else: no route reads settings, health or metrics. [Section 11](../../docs/protocol/storage-http.md#11-what-a-provider-operator-sees) lists what its operator sees of the people who load media. A proxy in front terminates TLS. The node reaches its hub over HTTPS itself; delist pages and key certificates are signed, so no security property depends on it ([section 13](../../docs/protocol/storage-http.md#13-the-reference-provider)). The hub answers the delist polls of a node it has not connected with `404 not_found`, which the node logs.
 
 ## Settings
 

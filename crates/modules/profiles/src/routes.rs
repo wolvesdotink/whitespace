@@ -200,6 +200,10 @@ pub struct OwnProfileView {
     /// The handles held for this account, which it can take back, by the
     /// end of their hold.
     pub held_handles: Vec<HeldHandleView>,
+    /// The case whose decision removed this profile, 32 lowercase hex
+    /// digits, or null. While it is set, only this account reads the
+    /// profile. A profile saved with another handle is shown at once.
+    pub removed_by_case: Option<String>,
 }
 
 fn profile_view(profile: Profile) -> ProfileView {
@@ -217,6 +221,7 @@ fn own_view(own: OwnProfile) -> OwnProfileView {
         profile,
         next_handle_change_at,
         held,
+        removed_by,
     } = own;
     OwnProfileView {
         account: text::hex(profile.account.as_bytes()),
@@ -233,6 +238,7 @@ fn own_view(own: OwnProfile) -> OwnProfileView {
                 held_until: held.held_until,
             })
             .collect(),
+        removed_by_case: removed_by.as_deref().map(text::hex),
     }
 }
 
@@ -277,6 +283,10 @@ type PathParam = Result<Path<String>, PathRejection>;
 /// is then held for this account for 30 days: nobody else can take it, and
 /// this account can take it back. After a change, the next one is possible
 /// after 14 days. The first handle of an account is not a change.
+///
+/// While a moderation decision removes the profile, only a profile with
+/// another handle is accepted, however recent the last change is, and it is
+/// shown at once.
 #[utoipa::path(
     put,
     path = "/me",
@@ -309,7 +319,9 @@ type PathParam = Result<Path<String>, PathRejection>;
             description = "`handle_taken`: another profile uses the handle. `handle_held`: \
                            another account gave the handle up less than 30 days ago. \
                            `handle_change_too_soon`: the handle changed less than 14 days \
-                           ago, and `Retry-After` says when it can change again. The \
+                           ago, and `Retry-After` says when it can change again. \
+                           `handle_removed`: a moderation decision removed the caller's \
+                           profile with this handle. The \
                            `pointer` member is `/handle`.",
             body = Problem,
             content_type = "application/problem+json",
@@ -367,7 +379,8 @@ async fn put_own(
 /// Read your profile.
 ///
 /// The profile with what only its account sees: when it last changed,
-/// when the handle can change again, and the handles held for the account.
+/// when the handle can change again, the handles held for the account, and
+/// the case whose decision removed the profile, if one did.
 #[utoipa::path(
     get,
     path = "/me",
@@ -412,7 +425,7 @@ async fn get_own(
 /// The handle is then held for this account for 30 days, as after a
 /// handle change. A new profile of this account may take it back. Creating
 /// a profile again is a handle change, so the 14 days between changes
-/// apply.
+/// apply. A handle that a moderation decision removed stays removed.
 #[utoipa::path(
     delete,
     path = "/me",
