@@ -6,12 +6,12 @@
 import nativeModule from "./ws_native-ffi";
 import { type UniffiRustFutureContinuationCallback, type UniffiForeignFutureDroppedCallback, type UniffiForeignFutureDroppedCallbackStruct, uniffiFinalizationRegistry,
 } from "./ws_native-ffi";
-import { type PostDraft, type RootKeyLike, type SessionLike, type SignedPost, PhraseFault,
+import { type ExportRequestLike, type PostDraft, type RootKeyLike, type SessionLike, type SignedPost, PhraseFault,
 } from "./ws_ffi";
 import { type Cursor as UniffiCursor, type FfiConverter, type UniffiByteArray, type UniffiGcObject, type UniffiHandle, type UniffiObjectFactory, AbstractFfiConverterByteArray, FfiConverterArray, FfiConverterObject, FfiConverterObjectAsError, FfiConverterOptional, FfiConverterUInt16, FfiConverterUInt64, FfiConverterUint8Array, RustBuffer, UniffiAbstractObject, UniffiInternalError, UniffiRustCaller, UniffiThrownObject, destructorGuardSymbol, pointerLiteralSymbol, uniffiCreateFfiConverterString, uniffiCreateRecord, uniffiTypeNameSymbol,
 } from "@ubjs/core";
 import uniffiWsFfiModule from "./ws_ffi";
-const { FfiConverterTypePhraseFault, FfiConverterTypePostDraft, FfiConverterTypeRootKey, FfiConverterTypeSession, FfiConverterTypeSignedPost } = uniffiWsFfiModule.converters;
+const { FfiConverterTypeExportRequest, FfiConverterTypePhraseFault, FfiConverterTypePostDraft, FfiConverterTypeRootKey, FfiConverterTypeSession, FfiConverterTypeSignedPost } = uniffiWsFfiModule.converters;
 const uniffiCaller = new UniffiRustCaller(() => ({ code: 0 }));
 
 const uniffiIsDebug =
@@ -82,6 +82,30 @@ export function lock(): void {uniffiCaller.rustCall(
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
     );
+    }
+
+/**
+ * [`ExportRequest::open`], whose wiped buffer UniFFI cannot return: the
+ * bundle leaves in one that is freed without a wipe.
+ */
+export function openExport(request: ExportRequestLike, signature: string, sealed: Uint8Array, verificationTime: bigint): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeFailure__as_error.lift.bind(FfiConverterTypeFailure__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_func_open_export(
+        FfiConverterTypeExportRequest.lower(request, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(signature, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(sealed, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(verificationTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
     }
 
 /**
@@ -551,6 +575,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_native_checksum_func_lock() !== 19629) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_lock");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_func_open_export() !== 58390) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_open_export");
     }
     if (nativeModule().uniffi_ws_native_checksum_func_open_root_key() !== 15941) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_open_root_key");

@@ -1100,9 +1100,12 @@ describe("a damaged record", () => {
     };
     const bodyWith = (certificate: string) =>
       new TextEncoder().encode(JSON.stringify({ account: body.account, certificate }));
+    // A flip and no fixed value: in the sealed form of a phone each byte is
+    // random, and may have that value already. A plain root key's 1 becomes 2.
+    const flipped = (at: number, bits: number) => damage(root, at, (root[at] ?? 0) ^ bits);
     const cases: [string, Uint8Array][] = [
-      ["a root key with another magic", withParts(good, [damage(root, 0, 0), device, json])],
-      ["a root key stored as a session", withParts(good, [damage(root, 5, 2), device, json])],
+      ["a root key with another magic", withParts(good, [flipped(0, 1), device, json])],
+      ["a root key stored as a session", withParts(good, [flipped(5, 3), device, json])],
       ["a session of another account", withParts(good, [root, otherDevice, json])],
       ["another root key", withParts(good, [otherRoot, device, json])],
       ["a broken certificate string", withParts(good, [root, device, bodyWith("!!")])],

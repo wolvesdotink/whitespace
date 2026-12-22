@@ -268,30 +268,62 @@ async fn a_report_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPool)
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_queue_needs_moderate_puts_illegal_first_and_pages_oldest_first(pool: PgPool) {
+async fn the_queue_puts_urgent_then_illegal_first_and_a_new_case_disturbs_no_pass(pool: PgPool) {
     let site = Site::start(pool).await;
-    // One more of each kind than a page holds, in turns, so one page ends
-    // among the illegal ones and one among the others.
-    let (mut posts, mut others) = (Vec::new(), Vec::new());
+    let urgent = |id, category: &str| {
+        let mut body = guideline(id);
+        body["category"] = json!(category);
+        body
+    };
+    // In turns, so one page ends among the illegal ones and one among the
+    // others.
+    let (mut first, mut second, mut third) = (Vec::new(), Vec::new(), Vec::new());
     for i in 0..102 {
         let id = post(&format!("post {i}"));
         site.publish(id, account(1)).await;
-        let (body, list) = match i % 2 {
-            0 => (guideline(id), &mut others),
-            _ => (illegal(id), &mut posts),
+        let (body, list) = match i % 6 {
+            0 | 3 => (guideline(id), &mut third),
+            1 | 4 => (illegal(id), &mut second),
+            2 => (urgent(id, "self_harm"), &mut first),
+            _ => (urgent(id, "child_sexual_abuse"), &mut first),
         };
-        let (status, answer) = site.report(account(10), &body).await;
-        assert_eq!(status, StatusCode::CREATED, "{answer}");
+        site.report(account(10), &body).await;
         list.push(json!(id.to_text()));
     }
-    posts.append(&mut others);
-    let queued: Vec<Value> = site
-        .queue()
-        .await
-        .iter()
-        .map(|case| case["content"]["post_id"].clone())
-        .collect();
-    assert_eq!(queued, posts);
+    // Later reports make the oldest case urgent.
+    for (by, category) in [(11, "violence_or_threat"), (12, "spam")] {
+        let body = urgent(post("post 0"), category);
+        site.report(account(by), &body).await;
+    }
+    first.insert(0, third.remove(0));
+    second.append(&mut third);
+
+    let ids = |cases: Vec<Value>| -> Vec<Value> {
+        let id = |case: &Value| case["content"]["post_id"].clone();
+        cases.iter().map(id).collect()
+    };
+    let from = |cursor: &Value| {
+        let cursor = cursor.as_str().unwrap_or_default();
+        site.queue_from(format!("/moderation/cases?cursor={cursor}"))
+    };
+    let (_, page) = site.staff_get("/moderation/cases", "staff moderate").await;
+    assert_eq!(
+        json!([
+            page["open_count"],
+            page["urgent_count"],
+            page["cases"][0]["categories"]
+        ]),
+        json!([102, 35, ["violence_or_threat", "spam"]])
+    );
+    // An urgent case arrives while a moderator reads the first page.
+    let id = post("new");
+    site.publish(id, account(1)).await;
+    site.report(account(10), &urgent(id, "self_harm")).await;
+    let mut pass = ids(page["cases"].as_array().cloned().unwrap_or_default());
+    pass.extend(ids(from(&page["next_cursor"]).await));
+    assert_eq!(pass, [first, second.clone()].concat());
+    // However many are urgent, one read reaches the others.
+    assert_eq!(ids(from(&page["after_urgent"]).await), second);
     for (signature, status, code) in [
         ("staff none", StatusCode::FORBIDDEN, "missing_permission"),
         (
@@ -309,7 +341,7 @@ async fn the_queue_needs_moderate_puts_illegal_first_and_pages_oldest_first(pool
     }
     let (got, answer) = site
         .staff_get(
-            "/moderation/cases?cursor=02ffffffffffffffff",
+            "/moderation/cases?cursor=0002ffffffffffffffff",
             "staff moderate",
         )
         .await;
@@ -382,6 +414,7 @@ async fn a_case_read_shows_the_notice_never_the_reporter_and_writes_the_log(pool
 
     let (status, case) = site.staff_get(&path, "staff moderate").await;
     assert_eq!(status, StatusCode::OK, "{case}");
+    assert_eq!(case["read_by_other"], Value::Null);
     assert_eq!(
         (&case["content"], &case["state"]),
         (
@@ -426,5 +459,14 @@ async fn a_case_read_shows_the_notice_never_the_reporter_and_writes_the_log(pool
             "case_read".to_owned(),
             unhex(&case_id).unwrap_or_default()
         )]
+    );
+    // The next moderator learns who has the case open, and reads it all the same.
+    let (status, case) = site.staff_get(&path, "staff second").await;
+    assert_eq!(
+        (status, &case["read_by_other"]),
+        (
+            StatusCode::OK,
+            &json!({"staff": hex(&MODERATOR), "read_at": 240})
+        )
     );
 }
