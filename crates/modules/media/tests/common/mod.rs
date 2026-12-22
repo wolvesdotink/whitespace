@@ -696,6 +696,15 @@ impl Item {
         }
     }
 
+    /// A segment of `bytes` that the hub derived.
+    pub fn segment(bytes: &[u8]) -> Self {
+        Self {
+            media_type: MediaType::Mp4,
+            role: ObjectRole::HlsSegment,
+            ..Self::of(bytes)
+        }
+    }
+
     pub fn at(mut self, locations: Vec<ProviderId>) -> Self {
         self.locations = locations;
         self

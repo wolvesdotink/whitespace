@@ -8,8 +8,8 @@ use sqlx::PgPool;
 use ws_media::{
     RENEW_INTERVAL_SECS, RENEW_MARGIN_SECS, RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport,
 };
+use ws_protocol::ContentId;
 use ws_protocol::limits::MAX_DERIVED_OBJECTS;
-use ws_protocol::{ContentId, MediaType, ObjectRole};
 
 use common::*;
 
@@ -588,33 +588,28 @@ async fn a_manifest_with_more_objects_than_one_lease_lists_is_renewed_whole(pool
     site.register(&quill, &envelope)
         .await
         .assert_status(StatusCode::CREATED);
-    let segments: Vec<ContentId> = (0..MAX_DERIVED_OBJECTS)
-        .map(|n| site.storage.put(format!("segment {n}").as_bytes()))
+    let segments: Vec<Item> = (0..MAX_DERIVED_OBJECTS)
+        .map(|n| Item::segment(format!("segment {n}").as_bytes()))
         .collect();
-    let entries = (0..MAX_DERIVED_OBJECTS).map(|n| {
-        let segment = Item {
-            media_type: MediaType::Mp4,
-            role: ObjectRole::HlsSegment,
-            ..Item::of(format!("segment {n}").as_bytes())
-        };
-        segment.entry()
-    });
+    for n in 0..MAX_DERIVED_OBJECTS {
+        site.storage.put(format!("segment {n}").as_bytes());
+    }
     ws_media::attach_derivation(
         &site.state,
         &ContentId::of(&envelope),
         &ContentId::of(&bytes),
-        entries.collect(),
+        segments.iter().map(Item::entry).collect(),
     )
     .await
     .unwrap_or_else(|err| panic!("{err}"));
 
-    let last = segments.last().copied().unwrap_or_else(|| panic!("none"));
+    let last = segments.last().unwrap_or_else(|| panic!("none")).id;
     site.storage.lose(last);
     let now = START + TERM / 2;
     site.set_clock(now).await;
     assert_eq!(site.renew().await.incomplete, 1);
-    for kept in [ContentId::of(&bytes)].iter().chain(&segments) {
-        assert_eq!(site.storage.retain_until(*kept), Some(now + TERM));
+    for kept in [Item::of(&bytes)].iter().chain(&segments) {
+        assert_eq!(site.storage.retain_until(kept.id), Some(now + TERM));
     }
     let read = site.read(&id).await;
     let derivation = &read.assert_status(StatusCode::OK)["derivations"][0];

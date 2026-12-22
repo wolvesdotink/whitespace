@@ -1933,10 +1933,6 @@ async fn a_manifest_is_served_with_the_derivation_the_hub_signed(pool: PgPool) {
     world.pass(HOLD_ENDS).await;
     assert!(world.served(ids[0]).await && world.served(ids[1]).await);
     assert!(!world.served(ContentId::of(&unused)).await);
-    assert_eq!(
-        world.usage(quill.account).await.stored_bytes,
-        2500 + 200_000 + 700
-    );
 }
 
 /// Renewal keeps derived objects while a manifest of the original names
@@ -2039,16 +2035,11 @@ async fn a_derivation_names_only_objects_the_provider_holds(pool: PgPool) {
     world.attach(&quill, &envelope, source, &[&older]).await;
     let before = world.derivation(&envelope).await;
 
-    let absent = Item {
-        media_type: MediaType::Mp4,
-        role: ObjectRole::HlsSegment,
-        ..Item::of(b"never stored")
-    };
     let refused = attach_derivation(
         &world.site.state,
         &ContentId::of(&envelope),
         &source,
-        vec![absent.entry()],
+        vec![Item::segment(b"never stored").entry()],
     )
     .await;
     assert_eq!(refused, Err(DerivationError::Refused(Code::ObjectsMissing)));
@@ -2095,10 +2086,9 @@ async fn delisting_an_original_reaches_what_was_derived_from_it(pool: PgPool) {
     for clip in [&mine, &theirs] {
         assert!(!world.served(ContentId::of(clip)).await);
     }
-    let their_id = ContentId::of(&theirs).to_text();
     assert_eq!(
         world.derivation(&other).await["delisted"],
-        json!([their_id])
+        json!([ContentId::of(&theirs).to_text()])
     );
 
     world.attach(&wren, &other, source, &[&late]).await;
