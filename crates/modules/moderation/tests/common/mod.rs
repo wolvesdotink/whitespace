@@ -36,11 +36,11 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
-    AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldProfile, HeldStory,
-    LookupFuture, MediaDelisting, ModuleRegistry, Problem, ProfileWords, PublishedComments,
-    PublishedPosts, PublishedProfiles, PublishedStories, RequestVerifier, StaffAction, StaffCaller,
-    StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture,
-    Standing, UnverifiedRequest, VerifyFuture,
+    AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldPost, HeldProfile, HeldStory,
+    LookupFuture, ManifestRecords, MediaDelisting, ModuleRegistry, Problem, ProfileField,
+    ProfileWords, PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories,
+    RequestVerifier, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
+    StaffRequestVerifier, StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -259,6 +259,16 @@ impl PublishedPosts for Posts {
             Ok(())
         })
     }
+
+    /// No stand-in holds a post's bytes, see [`Comments`].
+    fn held_post<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a ContentId,
+        _: &'a dyn ManifestRecords,
+    ) -> LookupFuture<'a, Option<HeldPost>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 pub struct Comments;
@@ -440,9 +450,10 @@ impl PublishedProfiles for NoProfiles {
         _: &'a mut PgConnection,
         _: &'a AccountId,
         _: &'a ProfileWords,
+        _: &'a [ProfileField],
         _: [u8; 16],
-    ) -> LookupFuture<'a, bool> {
-        Box::pin(async { Ok(false) })
+    ) -> LookupFuture<'a, Vec<ProfileField>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn lift<'a>(

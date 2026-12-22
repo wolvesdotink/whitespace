@@ -365,9 +365,10 @@ async fn a_case_read_shows_the_notice_never_the_reporter_and_writes_the_log(pool
         .to_owned();
     let path = format!("/moderation/cases/{case_id}");
     let comment_path = format!("{path}/comment");
-    // Nobody but staff with `moderate` reads it or the comment it names,
+    let post_path = format!("{path}/post");
+    // Nobody but staff with `moderate` reads it or the content it names,
     // and a refused read logs nothing.
-    for read in [&path, &comment_path] {
+    for read in [&path, &comment_path, &post_path] {
         for (signature, status) in [
             ("staff none", StatusCode::FORBIDDEN),
             (

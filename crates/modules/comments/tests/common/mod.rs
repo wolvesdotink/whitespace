@@ -492,6 +492,15 @@ impl ws_core::PublishedPosts for TestPosts {
             ))
         })
     }
+
+    fn held_post<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a ContentId,
+        _: &'a dyn ws_core::ManifestRecords,
+    ) -> LookupFuture<'a, Option<ws_core::HeldPost>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// The stand-in account standing, see the module docs.
@@ -934,6 +943,7 @@ impl Site {
             .with_request_verifier(TestVerifier)
             .with_key_directory(TestDirectory)
             .with_account_standing(TestStanding)
+            .with_reading_access(ws_core::ReadableByAll)
             .with_published_posts(TestPosts)
             .with_hub_directory(hub.clone())
             .with_account_exports(registry.account_exports())

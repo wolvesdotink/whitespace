@@ -102,13 +102,13 @@ use ws_core::{AccountExport, AppState, LookupFuture, Migration, Module, StoryCas
 use ws_protocol::ContentId;
 
 pub use routes::{
-    AppealReceived, CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseProfile,
-    CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView,
-    ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
-    Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS, NewAppeal, NewComplaint,
-    NewComplaintDecision, NewDecision, NewRemoval, NewReport, OtherRead, OwnProfileReport,
-    OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode,
-    ReportReceived, ReportView, Statement, StatementList,
+    AppealReceived, CaseComment, CaseCommentState, CaseDirectory, CaseList, CasePost,
+    CasePostState, CaseProfile, CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState,
+    CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
+    ComplaintSummary, ComplaintView, Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS,
+    NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewRemoval, NewReport, OtherRead,
+    OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport,
+    ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement, StatementList,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -446,6 +446,11 @@ impl Module for Moderation {
                 15,
                 "reports without an account",
                 include_str!("../migrations/0015_open_reports.sql"),
+            ),
+            Migration::new(
+                16,
+                "fields of removed profiles",
+                include_str!("../migrations/0016_profile_fields.sql"),
             ),
             Migration::new(
                 18,

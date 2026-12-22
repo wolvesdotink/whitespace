@@ -274,6 +274,11 @@ export const test = base.extend<object, { admin: Admin }>({
               known ?? (await imageAuthor(crypto, hub, { handle, name: "Case author" }));
             const published = await author.publish(text, pictures);
             if (published.kind !== "published") throw new Error(`publish: ${published.kind}`);
+            // A moderator sees the post also when only signed-in people may.
+            const closed = await author.client.put("/identity/readers", {
+              body: { readers: "signed_in" },
+            });
+            if (!closed.ok) throw new Error(closed.error.message);
             const post = { postIdText: published.postId };
             const reporter = await account(crypto, hub);
             const sent = await reporter.client.post("/moderation/reports", {
