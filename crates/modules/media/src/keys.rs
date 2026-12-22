@@ -69,10 +69,7 @@ impl GrantKey {
 /// encoded ML-DSA-65 verification key. `None` for anything else, including
 /// a key of another parameter set.
 pub fn parse_grant_verifying_key(value: &str) -> Option<VerifyingKey> {
-    let bytes = text::parse_base64(value)?;
-    VerifyingKey::from_bytes(&bytes)
-        .ok()
-        .filter(|key| key.algorithm() == SignatureAlgorithm::MlDsa65)
+    ws_storage::parse_grant_verifying_key(value)
 }
 
 impl Clone for GrantKey {
