@@ -175,7 +175,7 @@ These are not covered yet:
 
 ## Decisions to confirm
 
-- The root key alone can delete an account, and a device key cannot.
+- A deletion needs the root key and a device of the account that is not new. Neither can delete the account alone.
 - When a post or its author is deleted, the comments under it go too, those of other writers included. Keeping them without their post would leave answers to nothing; handing them back to their writers would need a place to show them.
 - No waiting period and no undo.
 - A handle stays reserved for nobody for 30 days.
