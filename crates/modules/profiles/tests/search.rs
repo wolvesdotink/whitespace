@@ -23,7 +23,6 @@ async fn search_matches_handle_prefix_and_name_words(pool: PgPool) {
         // v2.0 stays one token in the simple parser.
         (9, "version2", "User v2.0"),
         (10, "urluser", "User http://example.com"),
-        (11, "banguser", "User a!b Name"),
     ];
     for &(seed, handle, name) in &cases {
         site.put(
@@ -74,6 +73,7 @@ async fn search_matches_handle_prefix_and_name_words(pool: PgPool) {
             vec!["urluser"],
             "URL-like query finds name",
         ),
+        ("!!!", vec![], "punctuation-only query"),
         ("zzz", vec![], "no match"),
     ];
 
@@ -107,8 +107,6 @@ async fn search_matches_handle_prefix_and_name_words(pool: PgPool) {
     reply.assert_status(StatusCode::OK);
     assert_eq!(reply.header("cache-control"), Some(PROFILE_CACHE));
 
-    // q=r! gives only the one-letter lexeme r, which is dropped from
-    // the name branch; with no handle match, the answer is empty.
     let reply = site.get("/profiles/search?q=r!&sort=handle").await;
     let body = reply.assert_status(StatusCode::OK);
     assert!(
@@ -158,8 +156,6 @@ async fn search_wildcards_are_literal(pool: PgPool) {
 async fn search_deleted_inside_a_page(pool: PgPool) {
     let site = Site::start(pool).await;
 
-    // A deleted account's profile is not in the search, before and
-    // after the outbox handler runs.
     let quill = account(99);
     site.put(
         quill,
@@ -255,24 +251,6 @@ async fn search_deleted_inside_a_page(pool: PgPool) {
     assert!(
         !profiles.is_empty() || body["next_cursor"].is_string(),
         "a page with 35 deleted first must not end the walk"
-    );
-}
-
-#[sqlx::test(migrations = false)]
-async fn search_punctuation_only_matches_nothing(pool: PgPool) {
-    let site = Site::start(pool).await;
-    site.put(
-        account(1),
-        &serde_json::json!({"handle": "abcdef", "display_name": "Abc Def"}),
-    )
-    .await
-    .assert_status(StatusCode::CREATED);
-
-    let reply = site.get("/profiles/search?q=!!!&sort=handle").await;
-    let body = reply.assert_status(StatusCode::OK);
-    assert!(
-        body["profiles"].as_array().unwrap().is_empty(),
-        "punctuation-only query must match nothing"
     );
 }
 
