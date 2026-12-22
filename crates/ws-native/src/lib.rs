@@ -1,0 +1,218 @@
+//! The native library of the iOS and Android app.
+//!
+//! It carries the UniFFI interface of `ws-ffi` and adds what only a phone
+//! has: storage under two keys that the platform protects, one for the root
+//! key and one for the device key and the files. The app's Swift and Kotlin
+//! code reads them from the Keychain or unwraps them with the Android
+//! Keystore and hands them to [`unlock`] through [`entry`], together with the
+//! folder for the files. No function here gives JavaScript these keys, nor
+//! the stored form of a root key or a device key unless it is sealed.
+//!
+//! The root key has a storage key of its own so that it can go alone: once
+//! the platform deleted that key, no copy of the sealed root key opens, also
+//! none left behind on the flash, and the device key still does.
+//!
+//! Every failure carries an [`ErrorCode`], so the app has one set of codes.
+//! Sealed bytes that do not open are `state_corrupt`, as damaged stored
+//! forms are in `ws-ffi`. A store that is not unlocked and a file that
+//! cannot be read or written are `unexpected`: neither says that a stored
+//! key is damaged.
+//!
+//! # Unsafe code
+//!
+//! The workspace forbids it. [`entry`] needs it, because Swift and Kotlin
+//! call C symbols, so this crate denies it instead and lifts that there. The
+//! code that UniFFI's macros generate here and in `ws-ffi` is unsafe too;
+//! rustc does not apply the lint to what another crate's macro expands to.
+
+mod entry;
+
+use std::fmt;
+use std::fs::{self, File};
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, PoisonError, RwLock};
+
+use ws_crypto::SymmetricKey;
+use ws_ffi::{ClientError, ErrorCode, PostDraft, RootKey, Session, SignedPost};
+use zeroize::Zeroizing;
+
+uniffi::setup_scaffolding!();
+
+const ROOT_KEY: &str = "root key";
+const DEVICE_KEY: &str = "device key";
+
+/// An error of this crate: the code of a [`ClientError`]. A type of its own,
+/// because the TypeScript generator does not import the error of another
+/// crate.
+#[derive(Debug, uniffi::Object)]
+#[uniffi::export(Display)]
+pub struct Failure(ErrorCode);
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for Failure {}
+
+impl<E: Into<ClientError>> From<E> for Failure {
+    fn from(error: E) -> Self {
+        Self(error.into().code())
+    }
+}
+
+type Result<T> = core::result::Result<T, Failure>;
+
+/// The device's storage.
+struct Vault {
+    device: SymmetricKey,
+    root: SymmetricKey,
+    folder: PathBuf,
+}
+
+static VAULT: RwLock<Option<Vault>> = RwLock::new(None);
+
+/// Opens the storage for this process, or replaces its keys: `root` seals the
+/// root key, `device` all else. The folder must exist, private to the app and
+/// left out of backups. Not in the UniFFI interface.
+pub fn unlock(device: &[u8; 32], root: &[u8; 32], folder: PathBuf) {
+    let vault = Vault {
+        device: SymmetricKey::from_random_bytes(device),
+        root: SymmetricKey::from_random_bytes(root),
+        folder,
+    };
+    *VAULT.write().unwrap_or_else(PoisonError::into_inner) = Some(vault);
+}
+
+fn with_vault<T>(run: impl FnOnce(&Vault) -> Result<T>) -> Result<T> {
+    let vault = VAULT.read().unwrap_or_else(PoisonError::into_inner);
+    run(vault.as_ref().ok_or(ErrorCode::Unexpected)?)
+}
+
+fn failed(_: std::io::Error) -> Failure {
+    Failure(ErrorCode::Unexpected)
+}
+
+/// Seals `plain`. The purpose is authenticated, so bytes sealed for one do
+/// not open as another.
+fn seal(key: &SymmetricKey, purpose: &str, plain: &[u8]) -> Result<Vec<u8>> {
+    Ok(key.seal(plain, purpose.as_bytes())?)
+}
+
+fn open(key: &SymmetricKey, purpose: &str, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+    let opened = key.open(sealed, purpose.as_bytes());
+    Ok(Zeroizing::new(opened.map_err(|_| ErrorCode::StateCorrupt)?))
+}
+
+impl Vault {
+    /// Names that start with a dot are the platform code's (`VaultModule.kt`).
+    fn path(&self, name: &str) -> Result<PathBuf> {
+        let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.';
+        if name.is_empty() || name.starts_with('.') || !name.chars().all(plain) {
+            return Err(ErrorCode::InvalidInput.into());
+        }
+        Ok(self.folder.join(name))
+    }
+}
+
+/// Makes a rename or a removal in `folder` last through a power loss.
+fn sync_folder(folder: &Path) -> Result<()> {
+    File::open(folder)
+        .and_then(|folder| folder.sync_all())
+        .map_err(failed)
+}
+
+/// The content of the file `name`, or `None` if there is none.
+#[uniffi::export]
+pub fn read_file(name: &str) -> Result<Option<Vec<u8>>> {
+    with_vault(|vault| match fs::read(vault.path(name)?) {
+        Ok(sealed) => Ok(Some(open(&vault.device, name, &sealed)?.to_vec())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(failed(error)),
+    })
+}
+
+/// Replaces the content of the file `name`, or removes it for `None`. A crash
+/// leaves the old content or the new one.
+#[uniffi::export]
+pub fn write_file(name: &str, content: Option<Vec<u8>>) -> Result<()> {
+    let content = content.map(Zeroizing::new);
+    with_vault(|vault| {
+        let path = vault.path(name)?;
+        if let Some(content) = content {
+            // No name passed in holds a tilde, so this is no other file.
+            let next = vault.folder.join(format!("~{name}"));
+            let sealed = seal(&vault.device, name, &content)?;
+            File::create(&next)
+                .and_then(|mut file| file.write_all(&sealed).and_then(|()| file.sync_all()))
+                .and_then(|()| fs::rename(&next, &path))
+                .map_err(failed)?;
+        } else {
+            match fs::remove_file(&path) {
+                Err(error) if error.kind() != ErrorKind::NotFound => return Err(failed(error)),
+                _ => {}
+            }
+        }
+        sync_folder(&vault.folder)
+    })
+}
+
+/// The stored form of a root key, sealed for this device.
+#[uniffi::export]
+pub fn seal_root_key(key: &RootKey) -> Result<Vec<u8>> {
+    let stored = Zeroizing::new(key.export_for_device_storage());
+    with_vault(|vault| seal(&vault.root, ROOT_KEY, &stored))
+}
+
+/// Loads a root key from what [`seal_root_key`] returned.
+#[uniffi::export]
+pub fn open_root_key(sealed: &[u8]) -> Result<Arc<RootKey>> {
+    let stored = with_vault(|vault| open(&vault.root, ROOT_KEY, sealed))?;
+    Ok(Arc::new(RootKey::restore(&stored)?))
+}
+
+/// The stored form of a session, sealed for this device.
+#[uniffi::export]
+pub fn seal_session(session: &Session) -> Result<Vec<u8>> {
+    let stored = Zeroizing::new(session.export_for_device_storage()?);
+    with_vault(|vault| seal(&vault.device, DEVICE_KEY, &stored))
+}
+
+/// Loads a session from what [`seal_session`] returned.
+#[uniffi::export]
+pub fn open_session(sealed: &[u8], hub_root_key: &[u8]) -> Result<Arc<Session>> {
+    let stored = with_vault(|vault| open(&vault.device, DEVICE_KEY, sealed))?;
+    Ok(Arc::new(Session::restore(&stored, hub_root_key)?))
+}
+
+/// [`Session::sign_post`] with an owned manifest: UniFFI has no optional
+/// slice.
+#[uniffi::export]
+pub fn sign_post(
+    session: &Session,
+    draft: &PostDraft,
+    manifest: Option<Vec<u8>>,
+    created_at: u64,
+) -> Result<SignedPost> {
+    Ok(session.sign_post(draft, manifest.as_deref(), created_at)?)
+}
+
+/// Every error code, so the TypeScript side can check its list.
+#[uniffi::export]
+pub fn error_codes() -> Vec<String> {
+    ErrorCode::ALL.iter().map(ToString::to_string).collect()
+}
+
+/// The media type codes the hub accepts for originals.
+#[uniffi::export]
+pub fn hub_image_types() -> Vec<u16> {
+    ws_ffi::HUB_IMAGE_TYPES.to_vec()
+}
+
+/// The largest original, in bytes, the hub accepts.
+#[uniffi::export]
+pub fn hub_image_max_bytes() -> u64 {
+    ws_ffi::HUB_IMAGE_MAX_BYTES
+}

@@ -45,12 +45,14 @@ pub fn hub_accepts_media_type(code: u16) -> bool {
 /// The media type code of storage section 6.3 for the MIME type `mime`,
 /// such as 1 for `image/jpeg`, or `None` for one the protocol does not
 /// name.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn media_type_code(mime: &str) -> Option<u16> {
     (1..=u16::from(u8::MAX)).find(|code| media_type_mime(*code).as_deref() == Some(mime))
 }
 
 /// The MIME type of the media type `code`, or `None` for a code this
 /// version does not know.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn media_type_mime(code: u16) -> Option<String> {
     MediaType::from_code(code)
         .ok()
@@ -61,6 +63,7 @@ pub fn media_type_mime(code: u16) -> Option<String> {
 /// One image of a draft: the original's bytes described, its pixel size
 /// and how the post shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct DraftImage {
     /// The content id of the original, 33 bytes.
     pub content_id: Vec<u8>,
@@ -81,6 +84,7 @@ pub struct DraftImage {
 
 /// One block of a draft.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum DraftBlock {
     /// A text block. The text must already be what the user means to
     /// publish, in NFC and trimmed.
@@ -98,6 +102,7 @@ pub enum DraftBlock {
 /// What a person means to publish: blocks in order and the language of
 /// the text.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct PostDraft {
     /// The blocks, 1 to 32.
     pub blocks: Vec<DraftBlock>,
@@ -118,6 +123,7 @@ impl PostDraft {
 /// Why a draft cannot be published: the code, and the block at fault if
 /// one is, counted from 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct DraftFault {
     /// The code.
     pub code: ErrorCode,
@@ -177,6 +183,7 @@ impl From<DraftFault> for ClientError {
 ///
 /// With at most 32 blocks, each showing its own original, the manifest
 /// stays below its limit of 64 objects.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn check_post_draft(draft: &PostDraft) -> Option<DraftFault> {
     build(
         draft,
@@ -327,12 +334,14 @@ pub(crate) fn lists_exactly(manifest: &Manifest, originals: &[ObjectEntry]) -> b
 /// [`finish`](Self::finish). Nothing of the bytes may be shown, stored as
 /// final or passed on before `finish` succeeds. `update` fails as soon as
 /// more bytes arrive than declared, so a download can stop there.
+#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
 pub struct ObjectCheck {
     // A lock, not `&mut self`: binding generators hand out shared handles.
     // `None` once finished.
     verifier: Mutex<Option<ObjectVerifier>>,
 }
 
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 impl ObjectCheck {
     /// A check for the object `content_id` (33 bytes) of exactly `size`
     /// bytes.
@@ -341,6 +350,7 @@ impl ObjectCheck {
     ///
     /// [`InvalidInput`](ErrorCode::InvalidInput) for a content id that is
     /// not 33 bytes of a known hash algorithm.
+    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
     pub fn new(content_id: &[u8], size: u64) -> Result<Self> {
         let id = ContentId::from_bytes(content_id).map_err(|_| ErrorCode::InvalidInput)?;
         Ok(Self {

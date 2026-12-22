@@ -54,7 +54,8 @@ export interface SecretStore {
   replace(name: StoreName, expected: Uint8Array | null, next: Uint8Array | null): Promise<boolean>;
 }
 
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+/** @internal */
+export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   let difference = 0;
   for (let i = 0; i < a.length; i++) difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
