@@ -5,6 +5,7 @@ import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
+import { ProblemNotice } from "../components/ProblemNotice";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { listMore, listStatus } from "../page/lists";
@@ -15,6 +16,7 @@ import { useLeave } from "../people/useLeave";
 import { PostMenu } from "../profile/PostMenu";
 import { ReportLink } from "../report/ReportLink";
 import type { AccountApi, CommentsPage, Outcome, PostComment } from "../session/controller";
+import type { Problem } from "../session/problems";
 import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
 import { CommentAction } from "./CommentAction";
@@ -42,19 +44,24 @@ export const LABELS = {
   loadMore: "comments.loadMore",
 } as const;
 
+/** Metadata the list carries from each accepted page. */
+type CommentsMeta = { readonly closed: boolean };
+
 /**
  * A post's comments in pages, as `read` answers them, each with its
  * writer's line. A post the hub does not serve is the problem `post_gone`.
+ * The page's `closed` flag is stored in the list's metadata, so only
+ * accepted pages can set it.
  */
 export function commentList(
   api: AccountApi,
   read: (cursor: string | null) => Promise<Outcome<CommentsPage | null>>,
 ) {
-  return new PagedList<Entry>(async (cursor) => {
+  return new PagedList<Entry, CommentsMeta>(async (cursor) => {
     const answer = await read(cursor);
     if (!answer.ok) return answer;
     if (answer.value === null) return { ok: false, problem: { kind: "post_gone" } };
-    const { comments, failed, nextCursor } = answer.value;
+    const { comments, failed, nextCursor, closed } = answer.value;
     const bylines = await bylinesOf(
       api,
       comments.map((comment) => comment.writer),
@@ -72,6 +79,7 @@ export function commentList(
       value: {
         items: failed ? [{ id: `failed:${cursor ?? ""}`, kind: "failed" }, ...items] : items,
         nextCursor,
+        meta: { closed: closed === true },
       },
     };
   });
@@ -191,6 +199,7 @@ export function CommentsScreen({
     commentList(api, (cursor) => api.readComments(post, cursor, stop.signal)),
   );
   const snapshot = useSnapshot(list);
+  const closed = snapshot.meta?.closed ?? false;
   useFocusEffect(
     useCallback(() => {
       void list.load();
@@ -208,6 +217,17 @@ export function CommentsScreen({
     () => void own.reload(),
   );
 
+  // A send that meets `comments_closed` takes the closed form at once,
+  // re-reads the list to confirm, and keeps the text to copy.
+  const sendProblem = mode.sending.kind === "open" ? mode.sending.problem : null;
+  useEffect(() => {
+    if (sendProblem?.kind === "comments_closed") {
+      list.setMeta({ closed: true });
+      focus(start.current);
+      void list.refresh();
+    }
+  }, [sendProblem, list]);
+
   const { remove } = own;
   const deleteComment = useCallback(
     async (id: string) => {
@@ -224,6 +244,31 @@ export function CommentsScreen({
     [api, remove, list, announcer, mode],
   );
   const authored = author === api.account;
+
+  // The toggle: the author turns comments off or on.
+  const [toggling, setToggling] = useState(false);
+  const [toggleProblem, setToggleProblem] = useState<Problem | null>(null);
+  const [toggleGone, setToggleGone] = useState(false);
+  const toggleClosed = useCallback(async () => {
+    setToggling(true);
+    setToggleProblem(null);
+    setToggleGone(false);
+    const next = !closed;
+    const answer = await api.setCommentsClosed(post, next);
+    if (stop.signal.aborted) return;
+    setToggling(false);
+    if (!answer.ok) {
+      setToggleProblem(answer.problem);
+      return;
+    }
+    if (answer.value === "gone") {
+      setToggleGone(true);
+      return;
+    }
+    list.setMeta({ closed: next });
+    announcer.say(next ? "comments.turnedOff" : "comments.turnedOn");
+  }, [api, post, closed, stop.signal, list, announcer]);
+
   const hideComment = useCallback(
     async (id: string) => {
       const answer = await api.setCommentHidden(id, true);
@@ -275,13 +320,20 @@ export function CommentsScreen({
           ),
         }
       : own.state;
+  // Replacing ends when its comment can no longer be replaced, and when
+  // comments go off, which takes the field and its "Cancel" away.
   useEffect(() => {
-    if (ownShown.kind !== "ready" || mode.replacing === null) return;
+    if (mode.replacing === null) return;
+    if (closed) {
+      mode.endReplace(mode.replacing.id);
+      return;
+    }
+    if (ownShown.kind !== "ready") return;
     const found = ownShown.comments.find((c) => c.id === mode.replacing?.id);
     if (found === undefined || (found.state !== "rephrase" && found.state !== "unreviewable")) {
       mode.endReplace(mode.replacing.id);
     }
-  }, [ownShown, mode]);
+  }, [ownShown, mode, closed]);
   const title = intl.formatMessage({ id: "comments.title" });
   return (
     <View style={{ flex: 1 }} testID="comments">
@@ -293,20 +345,59 @@ export function CommentsScreen({
               {title}
             </Text>
             {authored && !gone && (
-              <View style={{ flexDirection: "row" }}>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
                 <PillButton
                   testID="hidden-comments-link"
                   label={intl.formatMessage({ id: "comments.hiddenTitle" })}
                   {...linkTo(hiddenCommentsHref(post))}
                 />
+                <PillButton
+                  testID="toggle-closed"
+                  label={intl.formatMessage({
+                    id: closed ? "comments.turnOn" : "comments.turnOff",
+                  })}
+                  active={closed}
+                  disabled={toggling}
+                  onPress={() => void toggleClosed()}
+                />
               </View>
             )}
-            {!gone && <CommentWriter mode={mode} />}
+            {toggleProblem !== null && (
+              <ProblemNotice
+                testID="toggle-problem"
+                problem={toggleProblem}
+                action={{
+                  label: intl.formatMessage({ id: "common.tryAgain" }),
+                  onPress: () => void toggleClosed(),
+                }}
+              />
+            )}
+            {toggleGone && (
+              <Notice
+                testID="toggle-problem"
+                text={intl.formatMessage({ id: "comments.hiddenPostGone" })}
+              />
+            )}
+            {closed && !gone && (
+              <Notice testID="closed-notice" text={intl.formatMessage({ id: "comments.closed" })} />
+            )}
+            {closed && sendProblem?.kind === "comments_closed" && mode.text !== "" && (
+              <View style={{ gap: theme.space.sm }} testID="unsent-text">
+                <Text variant="caption" tone="muted">
+                  {intl.formatMessage({ id: "comments.unsent" })}
+                </Text>
+                <Text variant="body" selectable>
+                  {mode.text}
+                </Text>
+              </View>
+            )}
+            {!gone && !closed && <CommentWriter mode={mode} />}
             <OwnComments
               state={ownShown}
               retry={() => void own.reload()}
               onDelete={deleteComment}
               mode={mode}
+              closed={closed}
             />
           </View>
         }
