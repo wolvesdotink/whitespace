@@ -93,7 +93,7 @@
 //! [`read_clock`].
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{AccountStanding, Standing, publish};
+use ws_core::{AccountStanding, Reader, Standing, publish};
 use ws_protocol::AccountId;
 
 use crate::env::Env;
@@ -357,6 +357,7 @@ async fn load_profile(
 pub(crate) async fn by_handle(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    reader: &Reader,
     handle: &Handle,
 ) -> Result<Option<Profile>, Failure> {
     let mut conn = pool.acquire().await?;
@@ -371,7 +372,7 @@ pub(crate) async fn by_handle(
     if is_deleted(&mut conn, standing, &profile.account).await? {
         return Ok(None);
     }
-    Ok(Some(profile))
+    open_to(&mut conn, reader, profile).await.map(Some)
 }
 
 /// The profile of `account`, or `None`, also for a withheld profile and a
@@ -379,13 +380,31 @@ pub(crate) async fn by_handle(
 pub(crate) async fn by_account(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    reader: &Reader,
     account: &AccountId,
 ) -> Result<Option<Profile>, Failure> {
     let mut conn = pool.acquire().await?;
     if is_deleted(&mut conn, standing, account).await? {
         return Ok(None);
     }
-    load_shown(&mut conn, account).await
+    match load_shown(&mut conn, account).await? {
+        Some(profile) => open_to(&mut conn, reader, profile).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+/// `profile`, or `sign_in_required` if its account keeps it from `reader`.
+async fn open_to(
+    conn: &mut PgConnection,
+    reader: &Reader,
+    profile: Profile,
+) -> Result<Profile, Failure> {
+    let open = reader.may_read(conn, &profile.account).await;
+    if open.map_err(lookup_failure)? {
+        Ok(profile)
+    } else {
+        Err(Failure::SignInRequired)
+    }
 }
 
 /// The profile of `account`, unless a decision withholds it.

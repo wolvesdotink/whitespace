@@ -28,7 +28,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AccountStanding, AnsweredStanding, AppState, FollowGraph, HubDirectory, ImageHints,
-    KeyDirectory, LimitClass, ManifestRecords, Problem, SignedRequest, limited,
+    KeyDirectory, LimitClass, ManifestRecords, Problem, Reader, SignedRequest, limited,
 };
 use ws_protocol::identity::CanonicalQuery;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
@@ -817,12 +817,21 @@ async fn put_post(
     path = "/{post_id}",
     tag = "posts",
     params(("post_id" = String, Path, description = "The post id, 66 lowercase hex digits.")),
+    security((), ("whitespace_reading_pass" = [])),
     responses(
         (status = 200, description = "The post, its record and the directory answers that verify them.", body = PostAnswer),
         (
             status = 400,
             description = "`malformed`: the post id is not 66 lowercase hex digits with a known \
                            hash algorithm, or the request has a query.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "`sign_in_required`: the account shows the post only to people who are signed in, \
+                           and the request carries no reading pass. `reading_pass_refused`: the reading pass \
+                           ended or is not one of this hub.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -860,6 +869,7 @@ async fn put_post(
 )]
 async fn get_post(
     State(state): State<AppState>,
+    reader: Reader,
     post_id: PathParam,
     query: RawQuery,
 ) -> Result<Json<PostAnswer>, Failure> {
@@ -873,6 +883,7 @@ async fn get_post(
             hub(&state)?,
             records(&state)?,
             standing(&state)?,
+            &reader,
             &post_id,
         )
         .await?
@@ -1103,6 +1114,7 @@ async fn delete_post(
         ("cursor" = Option<String>, Query, description = "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page."),
         ("limit" = Option<u32>, Query, description = "How many posts a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
     ),
+    security((), ("whitespace_reading_pass" = [])),
     responses(
         (status = 200, description = "One page of the account's posts, newest first.", body = PostPage),
         (
@@ -1111,6 +1123,14 @@ async fn delete_post(
                            query has another parameter, or one twice. `invalid_cursor`: the \
                            cursor is malformed or belongs to another list. `invalid_limit`: the \
                            limit is not a whole number from 1 to 50.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "`sign_in_required`: the account shows its posts only to people who are signed in, \
+                           and the request carries no reading pass. `reading_pass_refused`: the reading pass \
+                           ended or is not one of this hub.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1142,6 +1162,7 @@ async fn delete_post(
 )]
 async fn list_account_posts(
     State(state): State<AppState>,
+    reader: Reader,
     account: PathParam,
     query: RawQuery,
 ) -> Result<Json<PostPage>, Failure> {
@@ -1158,6 +1179,7 @@ async fn list_account_posts(
             hub(&state)?,
             records(&state)?,
             standing(&state)?,
+            &reader,
             &account,
             before,
             limit,
@@ -1199,6 +1221,7 @@ async fn list_account_posts(
         ("cursor" = Option<String>, Query, description = "A place in the sample, as the `next_cursor` of the page before gives it. Without it, the first page. A cursor from an earlier period starts the new period from the beginning."),
         ("limit" = Option<u32>, Query, description = "How many posts a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
     ),
+    security((), ("whitespace_reading_pass" = [])),
     responses(
         (status = 200, description = "One page of the explore sample.", body = PostPage),
         (
@@ -1206,6 +1229,13 @@ async fn list_account_posts(
             description = "`malformed`: the query has another parameter, or one twice. \
                            `invalid_cursor`: the cursor is malformed or belongs to another list. \
                            `invalid_limit`: the limit is not a whole number from 1 to 50.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "`reading_pass_refused`: the reading pass \
+                           ended or is not one of this hub.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1226,6 +1256,7 @@ async fn list_account_posts(
 )]
 async fn get_explore(
     State(state): State<AppState>,
+    reader: Reader,
     Extension(shared): Extension<Shared>,
     query: RawQuery,
 ) -> Result<Json<PostPage>, Failure> {
@@ -1253,6 +1284,7 @@ async fn get_explore(
             hub(&state)?,
             records(&state)?,
             standing(&state)?,
+            &reader,
             period,
             from,
             limit,

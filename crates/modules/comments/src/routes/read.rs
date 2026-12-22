@@ -2,7 +2,7 @@
 
 use axum::Json;
 use axum::extract::{RawQuery, State};
-use ws_core::{AnsweredStanding, AppState, Problem, SignedRequest};
+use ws_core::{AnsweredStanding, AppState, Problem, Reader, SignedRequest};
 use ws_protocol::{ContentId, KeyId};
 
 use super::bodies::{
@@ -331,6 +331,7 @@ pub(super) async fn list_mine(
         ("cursor" = Option<String>, Query, description = "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page."),
         ("limit" = Option<u32>, Query, description = "How many comments a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
     ),
+    security((), ("whitespace_reading_pass" = [])),
     responses(
         (status = 200, description = "One page of the post's published comments, oldest first.", body = CommentPage),
         (
@@ -339,6 +340,14 @@ pub(super) async fn list_mine(
                            hash algorithm, or the query has another parameter, or one twice. \
                            `invalid_cursor`: the cursor is malformed or belongs to another list. \
                            `invalid_limit`: the limit is not a whole number from 1 to 50.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "`sign_in_required`: the post's account shows it, and so the comments under it, only to people who are signed in, \
+                           and the request carries no reading pass. `reading_pass_refused`: the reading pass \
+                           ended or is not one of this hub.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -371,19 +380,21 @@ pub(super) async fn list_mine(
 )]
 pub(super) async fn list_post_comments(
     State(state): State<AppState>,
+    reader: Reader,
     post_id: PathParam,
     query: RawQuery,
 ) -> Result<Json<CommentPage>, Failure> {
     let post_id = path_id(post_id, POST_ID)?;
     let query = unsigned_query(&query)?;
     let [cursor, limit] = pick(query.pairs(), [b"cursor", b"limit"])?;
-    post_page(&state, &post_id, Listed::Published, cursor, limit).await
+    post_page(&state, &reader, &post_id, Listed::Published, cursor, limit).await
 }
 
 /// One page of the comments of `post_id` that `listed` names, with a
 /// cursor and a limit as the query gave them.
 async fn post_page(
     state: &AppState,
+    reader: &Reader,
     post_id: &ContentId,
     listed: Listed,
     cursor: Option<&[u8]>,
@@ -397,6 +408,7 @@ async fn post_page(
             hub: hub(state)?,
             posts: posts(state)?,
             standing: standing(state)?,
+            reader,
         };
         let page = store::page(state.pool(), &readers, post_id, listed, after, limit)
             .await?
@@ -502,5 +514,13 @@ pub(super) async fn list_hidden(
     let [cursor, limit] = pick(signed.query_pairs(), [b"cursor", b"limit"])?;
     no_body(signed.body())?;
     let listed = Listed::HiddenFor(signed.caller().account());
-    post_page(&state, &post_id, listed, cursor, limit).await
+    post_page(
+        &state,
+        &Reader::signed_in(),
+        &post_id,
+        listed,
+        cursor,
+        limit,
+    )
+    .await
 }

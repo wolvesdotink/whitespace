@@ -1,7 +1,7 @@
 //! What people read: their own comments, and the pages of a post.
 
 use sqlx::{PgConnection, PgPool};
-use ws_core::{AccountStanding, HubDirectory, KeyDirectory, PublishedPosts};
+use ws_core::{AccountStanding, HubDirectory, KeyDirectory, PublishedPosts, Reader};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use super::{
@@ -216,13 +216,14 @@ pub(crate) fn may_serve(
 }
 
 /// The comments of `rows` the hub may serve, in their order: the writer
-/// is not deleted, and its signing key may serve them by [`may_serve`]
-/// and is named by no hub key certificate this process loaded.
+/// is not deleted and does not keep them from `reader`, and its signing key
+/// may serve them by [`may_serve`] and is named by no hub key certificate this process loaded.
 async fn servable(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     standing: &dyn AccountStanding,
+    reader: &Reader,
     rows: Vec<Shown>,
 ) -> Result<Vec<Shown>, Failure> {
     if rows.is_empty() {
@@ -232,6 +233,7 @@ async fn servable(
     writers.sort_unstable();
     writers.dedup();
     let deleted = standing.deleted(conn, &writers).await?;
+    let closed = reader.closed_to(conn, &writers).await?;
     let mut signers: Vec<KeyId> = rows.iter().map(|row| row.signer_key_id).collect();
     signers.sort_unstable();
     signers.dedup();
@@ -247,6 +249,7 @@ async fn servable(
         .into_iter()
         .filter(|row| {
             !deleted.contains(&row.account)
+                && !closed.contains(&row.account)
                 && may_serve(
                     standing_of(&row.signer_key_id),
                     &row.account,
@@ -263,6 +266,7 @@ pub(crate) struct Readers<'a> {
     pub(crate) hub: &'a dyn HubDirectory,
     pub(crate) posts: &'a dyn PublishedPosts,
     pub(crate) standing: &'a dyn AccountStanding,
+    pub(crate) reader: &'a Reader,
 }
 
 /// Which comments of a post a page lists.
@@ -278,7 +282,8 @@ pub(crate) enum Listed {
 /// first, after the position `after`, or `None` if the hub serves no such
 /// post: it never published it, deleted it, or deleted its account. For
 /// [`Listed::HiddenFor`] also `None` when the post is another account's,
-/// and `account_deleted` when the caller is deleted.
+/// and `account_deleted` when the caller is deleted. Fails with
+/// `sign_in_required` when the post's author keeps it from the reader.
 ///
 /// A page reads on past comments it may not serve until it holds `limit`
 /// comments and the one after them, or the comments end. So an answer
@@ -297,6 +302,7 @@ pub(crate) async fn page(
         hub,
         posts,
         standing,
+        reader,
     } = *with;
     let mut tx = begin_read(pool).await?;
     // The state is a literal in each query, so the planner can use the
@@ -330,6 +336,9 @@ pub(crate) async fn page(
     {
         return Ok(None);
     }
+    if !reader.may_read(&mut tx, author).await? {
+        return Err(Failure::SignInRequired);
+    }
     let closed = matches!(listed, Listed::Published) && is_closed(&mut tx, post_id).await?;
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut above = text::u64_to_db(after)?;
@@ -347,7 +356,7 @@ pub(crate) async fn page(
         if let Some(last) = rows.last() {
             above = text::u64_to_db(last.position)?;
         }
-        kept.extend(servable(&mut tx, directory, hub, standing, rows).await?);
+        kept.extend(servable(&mut tx, directory, hub, standing, reader, rows).await?);
         if kept.len() > take || ended {
             break;
         }

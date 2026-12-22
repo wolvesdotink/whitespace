@@ -20,7 +20,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AccountStanding, AppState, FollowGraph, HubDirectory, HubRecordSigner, KeyDirectory,
-    LimitClass, ManifestRecords, ObjectHints, Problem, SignedRequest, limited,
+    LimitClass, ManifestRecords, ObjectHints, Problem, Reader, SignedRequest, limited,
 };
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::story::SignedStory;
@@ -416,12 +416,21 @@ async fn directory_answers(
     path = "/by-account/{account}",
     tag = "stories",
     params(("account" = String, Path, description = "The account, 32 lowercase hex digits.")),
+    security((), ("whitespace_reading_pass" = [])),
     responses(
         (status = 200, description = "The account's live stories, newest first.", body = StoryPage),
         (
             status = 400,
             description = "`malformed`: the account id is not 32 lowercase hex digits, or the \
                            request has a query.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "`sign_in_required`: the account shows its stories only to people who are signed in, \
+                           and the request carries no reading pass. `reading_pass_refused`: the reading pass \
+                           ended or is not one of this hub.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -449,6 +458,7 @@ async fn directory_answers(
 )]
 async fn account_stories(
     State(state): State<AppState>,
+    reader: Reader,
     account: PathParam,
     query: RawQuery,
 ) -> Result<Json<StoryPage>, Failure> {
@@ -461,6 +471,7 @@ async fn account_stories(
             directory(&state)?,
             hub(&state)?,
             records,
+            &reader,
             account,
         )
         .await?;

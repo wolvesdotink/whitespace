@@ -2,7 +2,7 @@
 //! matches and what each branch of the query reads.
 
 use sqlx::{PgConnection, PgPool};
-use ws_core::AccountStanding;
+use ws_core::{AccountStanding, Reader};
 use ws_protocol::AccountId;
 
 use super::{Profile, ProfileRow, lookup_failure, profile_from_row, shown, to_db};
@@ -126,15 +126,18 @@ fn can_be_handle_prefix(query: &str) -> bool {
 /// name contains every word of `query` as a word prefix, without regard
 /// to case. Returns a page and the cursor of the next one.
 ///
-/// Leaves out deleted accounts before it chooses the page: it reads the
+/// Leaves out deleted accounts, and those that keep their profile from
+/// `reader`, before it chooses the page: it reads the
 /// matches in batches, each twice the one before, until it holds
 /// `limit + 1` live profiles or the matches end. So a page is short only
 /// at the end of the matches, and its cursor names a profile the page
-/// shows, never a deleted account. The profile of a deleted account stays
-/// only until [`erase`](super::erase) has run, which bounds the batches.
+/// shows, never one it left out. The profile of a deleted account stays only
+/// until [`erase`](super::erase) has run. Nothing but the matches bounds the
+/// batches of a reader without a pass where many accounts keep theirs.
 pub(crate) async fn search(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    reader: &Reader,
     query: &str,
     sort: SearchSort,
     mut after: Option<SearchCursor>,
@@ -161,11 +164,11 @@ pub(crate) async fn search(
             .deleted(&mut conn, &accounts)
             .await
             .map_err(lookup_failure)?;
-        live.extend(
-            found
-                .into_iter()
-                .filter(|profile| !deleted.contains(&profile.account)),
-        );
+        let closed = reader.closed_to(&mut conn, &accounts).await;
+        let closed = closed.map_err(lookup_failure)?;
+        live.extend(found.into_iter().filter(|profile| {
+            !deleted.contains(&profile.account) && !closed.contains(&profile.account)
+        }));
         if live.len() > take || ended {
             break;
         }

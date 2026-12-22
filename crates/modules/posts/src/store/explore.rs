@@ -3,7 +3,7 @@
 
 use sqlx::postgres::PgRow;
 use sqlx::{FromRow, PgConnection, PgPool, Row as _};
-use ws_core::{AccountStanding, HubDirectory, KeyDirectory, ManifestRecords};
+use ws_core::{AccountStanding, HubDirectory, KeyDirectory, ManifestRecords, Reader};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::{
@@ -170,6 +170,7 @@ const PAGE_SQL: &str = "SELECT p.post_id, p.account, p.received_at, p.published_
 /// goes on after it.
 ///
 /// It leaves out what the hub may not serve, as every public read does,
+/// and the posts that accounts keep from `reader`,
 /// and reads on in batches as [`page`](super::page) does. So a page is
 /// short only at the end of the sample.
 #[expect(
@@ -182,6 +183,7 @@ pub(crate) async fn explore_page(
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
     standing: &dyn AccountStanding,
+    reader: &Reader,
     period: u64,
     from: u32,
     limit: u32,
@@ -212,7 +214,8 @@ pub(crate) async fn explore_page(
         let mut kept = servable(&mut tx, directory, hub, records, read).await?;
         let accounts: Vec<AccountId> = kept.iter().map(|post| post.account).collect();
         let gone = standing.deleted(&mut tx, &accounts).await?;
-        kept.retain(|post| !gone.contains(&post.account));
+        let closed = reader.closed_to(&mut tx, &accounts).await?;
+        kept.retain(|post| !gone.contains(&post.account) && !closed.contains(&post.account));
         rows.extend(kept);
         if rows.len() > take || ended {
             break;
