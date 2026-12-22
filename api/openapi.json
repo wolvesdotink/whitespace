@@ -3412,6 +3412,254 @@
         "x-whitespace-limit-class": "media_manifest"
       }
     },
+    "/media/scans/{media_type}/{content_id}": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Read where the scan of a video or a file of sound stands.",
+        "description": "`waiting`: ask again in a few seconds. `accepted`: the hub takes the file.\n`refused`: never these bytes; `code` starts with `video_`. `stopped`: no\nverdict; `code` says why, such as `storage_full` or `scan_failed`, and a new\nreport starts the scan again.",
+        "operationId": "get_scan",
+        "parameters": [
+          {
+            "name": "media_type",
+            "in": "path",
+            "description": "The media type code of the report.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "content_id",
+            "in": "path",
+            "description": "The content id of the original, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where the scan stands.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`scan_not_found`: the account holds no such object, or nobody reported it, or what stopped the scan was another account's. Report it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`media_type_not_supported`: another media type than 16 and 20.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "put": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Report an uploaded video or file of sound.",
+        "description": "The app calls this once the original is at the hosted provider, and then\nreads the scan until it ends. The hub checks the file in the background as\na clean copy, and stores what a player streams, which counts to the account\nfor the six hours of an upload.\n\nReporting again changes nothing while a scan waits or has a verdict, and\nstarts a stopped one again. Any account but one that holds the object at\nthe provider gets the answer for an object nobody uploaded.",
+        "operationId": "put_scan",
+        "parameters": [
+          {
+            "name": "media_type",
+            "in": "path",
+            "description": "The media type code the manifest will give: 16 for a video, 20 for a file of sound.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "content_id",
+            "in": "path",
+            "description": "The content id of the original, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where the scan stands.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`objects_missing`: the account holds no such object at the hosted provider. Upload it first.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account while the request ran.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`media_type_not_supported`: another media type than 16 and 20.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "media_manifest"
+      }
+    },
     "/messaging/groups": {
       "post": {
         "tags": [
@@ -6172,7 +6420,7 @@
           "organisations"
         ],
         "summary": "Read one organisation.",
-        "description": "Returns the organisation if the caller is a member. For anyone else,\nand for an id that does not exist, the same 404.",
+        "description": "Returns the organisation if the caller is a member, and its public page\nto anyone else once it is verified. For anyone else before that, and for\nan id that does not exist, the same 404.",
         "operationId": "get_one",
         "parameters": [
           {
@@ -6851,6 +7099,125 @@
         "x-whitespace-limit-class": "invitation_write"
       }
     },
+    "/organisations/{id}/legal-notice": {
+      "put": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Set the legal notice.",
+        "description": "An owner says who answers for the organisation. An organisation needs a\nlegal notice before it can be verified. A verified one stays verified,\nand its page shows the new notice at once.",
+        "operationId": "set_legal_notice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegalNotice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The organisation after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganisationView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, `invalid_legal_entity`, `invalid_legal_address`, `invalid_legal_contact`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "organisation_write"
+      }
+    },
     "/organisations/{id}/members": {
       "get": {
         "tags": [
@@ -7226,6 +7593,566 @@
           }
         ],
         "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/organisations/{id}/website": {
+      "put": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Name the website.",
+        "description": "An owner names the organisation's website and gets the code that proves\nit, with the address of the file to put it into. The code counts for this\norganisation and this website only. Another website than before gets a\nnew code and ends the verification. The same one changes nothing and\nreturns its code.",
+        "operationId": "set_website",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebsiteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The code and where to put it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebsiteCode"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, `invalid_website`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "organisation_write"
+      }
+    },
+    "/organisations/{id}/website/check": {
+      "post": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Check the website now.",
+        "description": "The hub fetches the file from the website of the organisation. If it\nholds the code, the organisation is verified and its page is public. An\norganisation that is verified already is not checked again.",
+        "operationId": "check_website",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The organisation is verified.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganisationView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`legal_notice_missing`, `website_missing`, or `website_changed`: it changed during the check.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "What the owner has to correct: `website_unreachable`, `website_redirects`, `website_file_missing`, `website_file_too_large`, `website_file_wrong`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the last check of this organisation started less than a minute ago. Or `rate_limited`: the client sent too many requests of the rate limit class `website_check`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`website_check_busy`: the hub checks too many websites.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "website_check"
+      }
+    },
+    "/payments/onboarding": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Read whether the caller can receive money.",
+        "description": "Only the account itself learns it. It is what the provider last said.",
+        "operationId": "read",
+        "responses": {
+          "200": {
+            "description": "The state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Set up to receive money.",
+        "description": "Stores the statement, creates the caller's account at the payment provider\nand answers a link to its pages. A repeat keeps the first of both.",
+        "operationId": "start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatementInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The statement is stored.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingLink"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`words_outdated`: the hub asks for other words. `country_fixed`: the account is for another country. Nothing was stored.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`country_not_supported`. Nothing was stored.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `payment_setup`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider. `provider_unavailable`:\nit answered no link. A statement is stored: ask for a link later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "payment_setup"
+      }
+    },
+    "/payments/onboarding/link": {
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Ask for a new link to the provider's pages.",
+        "description": "To go on after a link ran out, or because the provider asks for more.",
+        "operationId": "renew_link",
+        "responses": {
+          "200": {
+            "description": "The link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingLink"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_started`: the caller has made no statement.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `payment_setup`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider. `provider_unavailable`:\nit answered no link. A statement is stored: ask for a link later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "payment_setup"
       }
     },
     "/payments/webhook": {
@@ -13001,6 +13928,16 @@
           }
         }
       },
+      "AccountStatus": {
+        "type": "string",
+        "description": "Whether an account at the provider can receive money, or what is missing.",
+        "enum": [
+          "pending",
+          "in_review",
+          "enabled",
+          "disabled"
+        ]
+      },
       "Appeal": {
         "type": "string",
         "description": "Where a comment's appeal stands.",
@@ -14938,6 +15875,29 @@
           }
         }
       },
+      "LegalNotice": {
+        "type": "object",
+        "description": "Who answers for an organisation, in its owner's words. The body of\n`PUT /organisations/{id}/legal-notice`.",
+        "required": [
+          "entity",
+          "address",
+          "contact"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The postal address: 1 to 300 grapheme clusters, at most 5 line\nbreaks."
+          },
+          "contact": {
+            "type": "string",
+            "description": "How to reach it, such as an email address and a phone number: 1 to\n300 grapheme clusters, at most 5 line breaks."
+          },
+          "entity": {
+            "type": "string",
+            "description": "The name of the legal entity: one line, 1 to 300 grapheme clusters."
+          }
+        }
+      },
       "LikeView": {
         "type": "object",
         "description": "Whether the caller likes a post.",
@@ -15962,6 +16922,34 @@
           }
         }
       },
+      "OnboardingLink": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The address of the provider's pages for the caller, to open in a\nbrowser. It works once and for a few minutes: store it nowhere."
+          }
+        }
+      },
+      "OnboardingView": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccountStatus",
+                "description": "Whether money can arrive, or what is missing. `null`: no statement yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "OrgInvitationEntry": {
         "type": "object",
         "description": "One invitation from the organisation's side.",
@@ -16070,20 +17058,18 @@
       },
       "OrganisationView": {
         "type": "object",
-        "description": "One organisation as a member sees it.",
+        "description": "One organisation: as a member sees it, or its public page, which leaves\nout `created_at` and `role`.",
         "required": [
           "id",
           "name",
           "description",
-          "created_at",
-          "verified",
-          "role"
+          "verified"
         ],
         "properties": {
           "created_at": {
             "type": "integer",
             "format": "int64",
-            "description": "Seconds since the Unix epoch."
+            "description": "Seconds since the Unix epoch. Only for a member."
           },
           "description": {
             "type": "string",
@@ -16094,17 +17080,44 @@
             "description": "The id, 32 lowercase hex digits.",
             "example": "8f14e45fceea167a5a36dedd4bea2543"
           },
+          "legal_notice": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LegalNotice",
+                "description": "Who answers for the organisation, or null."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string",
             "description": "The name."
           },
           "role": {
             "type": "string",
-            "description": "The caller's role: `owner`, `admin`, `editor` or `member`."
+            "description": "The caller's role: `owner`, `admin`, `editor` or `member`. Only for a\nmember."
           },
           "verified": {
             "type": "boolean",
-            "description": "Whether the organisation is verified. Always false today."
+            "description": "Whether the organisation is verified: it has a legal notice and\nproved that it controls its website."
+          },
+          "verified_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seconds since the Unix epoch when the website was verified, or null."
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The website, an https origin, or null. Proved only when `verified`.",
+            "example": "https://example.org"
           }
         }
       },
@@ -17529,6 +18542,48 @@
           "explore_sample"
         ]
       },
+      "ScanState": {
+        "type": "string",
+        "description": "Where the scan of a video stands.",
+        "enum": [
+          "waiting",
+          "accepted",
+          "refused",
+          "stopped"
+        ]
+      },
+      "ScanView": {
+        "type": "object",
+        "description": "Where the scan of a video or a file of sound stands.",
+        "required": [
+          "content_id",
+          "media_type",
+          "state"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the hub refused the file or stopped: a problem code of this\nmodule. Null for the other states."
+          },
+          "content_id": {
+            "type": "string",
+            "description": "The content id of the original, 66 lowercase hex digits."
+          },
+          "media_type": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The media type code it is scanned as.",
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "#/components/schemas/ScanState",
+            "description": "Where the scan stands."
+          }
+        }
+      },
       "SealedExportBytes": {
         "type": "string",
         "format": "binary",
@@ -17715,6 +18770,36 @@
             "description": "What started the case: `report`, a person's report, not the\nplatform's own check."
           }
         }
+      },
+      "StatementInput": {
+        "type": "object",
+        "description": "What a person states before they can receive money.",
+        "required": [
+          "adult",
+          "legal_notice_read",
+          "words",
+          "country"
+        ],
+        "properties": {
+          "adult": {
+            "type": "boolean",
+            "description": "The person is 18 or older. Only `true` is taken."
+          },
+          "country": {
+            "type": "string",
+            "description": "Where the person lives, ISO 3166-1 alpha-2, such as `DE`."
+          },
+          "legal_notice_read": {
+            "type": "boolean",
+            "description": "They know that the law can ask for a legal notice. Only `true` is taken."
+          },
+          "words": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of the words the person read for both: 1."
+          }
+        },
+        "additionalProperties": false
       },
       "StatementList": {
         "type": "object",
@@ -17936,6 +19021,45 @@
               "null"
             ],
             "description": "The `before` of the next page, or null on the last page."
+          }
+        }
+      },
+      "WebsiteCode": {
+        "type": "object",
+        "description": "The code that proves a website, and where to put it.",
+        "required": [
+          "website",
+          "file",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "32 lowercase hex digits. No secret."
+          },
+          "file": {
+            "type": "string",
+            "description": "The address of the text file that has to hold the code and nothing\nelse.",
+            "example": "https://example.org/.well-known/whitespace-verification.txt"
+          },
+          "website": {
+            "type": "string",
+            "description": "The website the code counts for.",
+            "example": "https://example.org"
+          }
+        }
+      },
+      "WebsiteInput": {
+        "type": "object",
+        "description": "The body of `PUT /organisations/{id}/website`.",
+        "required": [
+          "website"
+        ],
+        "properties": {
+          "website": {
+            "type": "string",
+            "description": "An https origin with a public host name, without a slash at the end.",
+            "example": "https://example.org"
           }
         }
       },

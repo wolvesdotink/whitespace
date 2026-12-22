@@ -147,8 +147,10 @@ classes! {
     Report = "report",
     /// Profile search, more costly than a single lookup.
     ProfileSearch = "profile_search",
-    /// Creating and later writing organisations.
+    /// Creating and writing organisations.
     OrganisationWrite = "organisation_write",
+    /// Fetching the proof of an organisation's website from that website.
+    WebsiteCheck = "website_check",
     /// Creating and later writing projects.
     ProjectWrite = "project_write",
     /// Inviting, accepting, declining and withdrawing invitations.
@@ -157,6 +159,8 @@ classes! {
     KeyPackagePublish = "key_package_publish",
     /// Fetching another account's MLS key packages.
     KeyPackageFetch = "key_package_fetch",
+    /// Setting up to receive money, which calls the payment provider.
+    PaymentSetup = "payment_setup",
     /// Creating MLS groups.
     GroupCreate = "group_create",
     /// Commits to an MLS group, and leaving one.
@@ -204,10 +208,12 @@ impl LimitClass {
             | LimitClass::CommentHide
             | LimitClass::Report
             | LimitClass::OrganisationWrite
+            | LimitClass::WebsiteCheck
             | LimitClass::ProjectWrite
             | LimitClass::InvitationWrite
             | LimitClass::KeyPackagePublish
             | LimitClass::KeyPackageFetch
+            | LimitClass::PaymentSetup
             | LimitClass::GroupCreate
             | LimitClass::GroupCommit
             | LimitClass::MessageSend

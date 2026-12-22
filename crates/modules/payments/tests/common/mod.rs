@@ -44,12 +44,16 @@ impl Site {
         let provider = Arc::new(InMemoryProvider::new(b"secret"));
         provider.set_time(i64::try_from(START).unwrap());
         provider.move_balance(BalanceTransactionKind::TopUp, 100_000, Currency::Eur);
-        let connected = provider.create_connected_account("DE", "a").await.unwrap();
+        let connected = provider
+            .create_connected_account("DE", "", "a")
+            .await
+            .unwrap();
         let enabled = AccountStatus::Enabled;
         provider.set_account_status(&connected, enabled).unwrap();
         let service = PaymentService {
             provider: provider.clone(),
             rates: Arc::new(FixedRate::new(BasisPoints::new(1000).unwrap())),
+            onboarding_page: String::new(),
         };
         Self {
             pool,
@@ -69,14 +73,19 @@ impl Site {
     /// A payment to [`PAYEE`] that the supporter paid. The hub has heard of
     /// nothing and the fee is not settled.
     pub async fn pay(&self) -> Paid {
+        self.pay_to(Recipient::Account(PAYEE), eur(1000)).await
+    }
+
+    /// A payment of `amount`, as [`Self::pay`] makes one.
+    pub async fn pay_to(&self, recipient: Recipient, amount: Money) -> Paid {
         let id = Uuid::now_v7();
         let mut conn = self.pool.acquire().await.unwrap();
         let now = UnixTime::from_secs(START);
-        let opened = open_payment(&mut conn, id, Recipient::Account(PAYEE), eur(1000), now);
+        let opened = open_payment(&mut conn, id, recipient, amount, now);
         assert!(opened.await.unwrap());
         let now = i64::try_from(START).unwrap();
         self.provider.set_time(now);
-        let checkout = self.checkout(&id.to_string()).await;
+        let checkout = self.checkout(&id.to_string(), amount).await;
         let charge = self.provider.complete_checkout(&checkout).unwrap();
         Paid {
             id,
@@ -85,10 +94,10 @@ impl Site {
         }
     }
 
-    /// An open checkout of 10.00 euros.
-    pub async fn checkout(&self, transfer_group: &str) -> CheckoutId {
+    /// An open checkout.
+    pub async fn checkout(&self, transfer_group: &str, amount: Money) -> CheckoutId {
         let checkout = CreateCheckout {
-            amount: eur(1000),
+            amount,
             transfer_group: transfer_group.to_owned(),
             expires_at: i64::try_from(START).unwrap() + 3600,
             success_url: String::new(),

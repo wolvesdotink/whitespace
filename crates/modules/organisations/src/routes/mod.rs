@@ -6,12 +6,15 @@
 mod bodies;
 mod invitations;
 mod members;
+mod verification;
 
-use axum::Json;
+use std::sync::Arc;
+
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderValue, header};
 use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
@@ -22,15 +25,15 @@ use ws_core::{
 pub use bodies::*;
 
 use crate::error::{Code, Failure};
+use crate::verification::WebsiteReader;
 use crate::{store, text};
 
-/// The largest body a route that takes one reads: above a name of 60 and a
-/// description of 300 grapheme clusters of 16 characters of 4 bytes, with
-/// the creation key.
-const BODY_LIMIT: usize = 24_000;
+/// The largest body a route that takes one reads: above the three texts of a
+/// legal notice, each of 300 grapheme clusters of 16 characters of 4 bytes.
+const BODY_LIMIT: usize = 58_000;
 
-/// The routes.
-pub(crate) fn router() -> OpenApiRouter<AppState> {
+/// The routes. `reader` fetches from the website of an organisation.
+pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> {
     let with_body = OpenApiRouter::default()
         .routes(limited(LimitClass::OrganisationWrite, routes!(create)))
         .routes(limited(
@@ -41,9 +44,22 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             LimitClass::InvitationWrite,
             routes!(members::set_role),
         ))
+        .routes(limited(
+            LimitClass::OrganisationWrite,
+            routes!(verification::set_legal_notice),
+        ))
+        .routes(limited(
+            LimitClass::OrganisationWrite,
+            routes!(verification::set_website),
+        ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT));
     // A body of one byte or more gets 413 before the signature is checked.
     let without_body = OpenApiRouter::default()
+        .routes(limited(
+            LimitClass::WebsiteCheck,
+            routes!(verification::check_website),
+        ))
+        .layer(Extension(reader))
         .routes(limited(
             LimitClass::InvitationWrite,
             routes!(invitations::accept_invitation),
@@ -121,9 +137,12 @@ fn view(org: store::Organisation) -> OrganisationView {
         id: hex(&org.id),
         name: org.name,
         description: org.description,
-        created_at: org.created_at.unix_timestamp(),
-        verified: false,
-        role: store::role_name(org.role).to_owned(),
+        verified: org.verified_at.is_some(),
+        verified_at: org.verified_at.map(|at| at.unix_timestamp()),
+        website: org.website,
+        legal_notice: org.legal_notice,
+        created_at: org.role.map(|_| org.created_at.unix_timestamp()),
+        role: org.role.map(|role| store::role_name(role).to_owned()),
     }
 }
 
@@ -184,8 +203,9 @@ async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<
 
 /// Read one organisation.
 ///
-/// Returns the organisation if the caller is a member. For anyone else,
-/// and for an id that does not exist, the same 404.
+/// Returns the organisation if the caller is a member, and its public page
+/// to anyone else once it is verified. For anyone else before that, and for
+/// an id that does not exist, the same 404.
 #[utoipa::path(
     get, path = "/{id}", tag = "organisations",
     params(("id" = String, Path, description = "The organisation, 32 hex digits.")),

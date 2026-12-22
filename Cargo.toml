@@ -112,6 +112,7 @@ ws-ffi = { path = "crates/ws-ffi" }
 ws-hetzner = { path = "crates/ws-hetzner" }
 ws-identity = { path = "crates/modules/identity" }
 ws-imaging = { path = "crates/ws-imaging" }
+ws-video = { path = "crates/ws-video" }
 ws-media = { path = "crates/modules/media" }
 ws-profiles = { path = "crates/modules/profiles" }
 ws-social = { path = "crates/modules/social" }

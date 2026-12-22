@@ -55,6 +55,9 @@ import {
   type Decision,
   decisionNotes,
   type Kind,
+  type ProfileWords,
+  profileSentence,
+  profileShown,
   type Shown,
   storySentence,
   storyShown,
@@ -105,6 +108,12 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
     draft({ ...illegal, delist: true }),
     { ok: true, body: { ...illegal, explanation: why } },
     aComment,
+  ],
+  [
+    "a profile's removal against the law, which holds no delisting",
+    draft({ ...illegal, delist: true }),
+    { ok: true, body: { ...illegal, explanation: why } },
+    { kind: "profile", shown: null },
   ],
   [
     "a story's removal against the law, with delisting",
@@ -243,6 +252,12 @@ test.each<[string, NewDecision, string, Kind?]>([
     "a removal against the law that delists the media",
     { ...illegal, delist_media: true, explanation: why },
     "Decide: remove the post as against the law, and take its media off the platform for good.",
+  ],
+  [
+    "a profile's removal against the guideline",
+    { outcome: "removed", ground: "guideline", rule: "spam", explanation: why },
+    "Decide: remove the profile as against the guideline, rule: spam. This removes neither the account nor its posts.",
+    "profile",
   ],
   [
     "a story's removal against the law that delists its picture",
@@ -503,6 +518,44 @@ test.each<[string, CaseStoryRead, number, RegExp, RegExp, string | null, boolean
   expect([unseenOf(t, content), offersDelisting(content)]).toEqual([unseen, delisting]);
 });
 
+// What the page says of the reported profile for each answer of the hub's
+// staff read, which words it shows as the new ones, what the form says a
+// removal does, and whether it says that the words were not seen.
+type ProfileRead = Parameters<typeof profileShown>[0];
+const old: ProfileWords = { handle: "quill.fern", display_name: "Quill", bio: "Mocks." };
+const profile = (state: string, now: ProfileWords | null, reported: ProfileWords | null = old) =>
+  ({ ok: true, data: { state, reported, now } }) as ProfileRead;
+const shows = /everyone could see the profile/;
+const hides =
+  /^Removing hides the profile at once .+ The account, its posts and its comments stay\. .+ another handle/;
+const changedHint = /^The profile no longer says the reported words, so removing hides nothing/;
+const goneHint = /^The profile is gone, so removing hides nothing/;
+const [handle, name, bio] = [
+  { ...old, handle: "fern" },
+  { ...old, display_name: "Fern" },
+  { ...old, bio: null },
+];
+const failed: ProfileRead = { ok: false, error: new ApiNetworkError(false) };
+test.each<[string, ProfileRead, RegExp, ProfileWords | null, RegExp, boolean]>([
+  ["with the reported words", profile("shown", { ...old }), shows, null, hides, false],
+  ["with another handle", profile("shown", handle), shows, handle, changedHint, false],
+  ["with another name", profile("shown", name), shows, name, changedHint, false],
+  ["without its bio", profile("shown", bio), shows, bio, changedHint, false],
+  ["a removal hid", profile("withheld", { ...old }), /a removal hid/, null, hides, false],
+  ["its owner deleted", profile("gone", null), /its owner deleted it/, null, goneHint, false],
+  ["of no account", profile("gone", null, null), /account was deleted/, null, goneHint, true],
+  ["not read", failed, /^The hub did not answer/, null, hides, true],
+])("a profile %s shows as such", (_, read, page, changed, removing, unseen) => {
+  const shown = profileShown(read);
+  const content = { kind: "profile", shown } as const;
+  expect(t(...profileSentence(shown))).toMatch(page);
+  expect(shown.kind === "profile" ? shown.changed : null).toEqual(changed);
+  expect(outcomeHintOf(t, "removed", content)).toMatch(removing);
+  expect(unseenOf(t, content)?.includes("without having seen the reported words") ?? false).toBe(
+    unseen,
+  );
+});
+
 test.each<[string, string, string | null, readonly string[]]>([
   ["a report case", "report", "post", ["no_action", "removed"]],
   ["a report case of a comment", "report", "comment", ["no_action", "removed"]],
@@ -597,6 +650,15 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
       "A complaint reversed this decision: it no longer applies, and the hub serves the story again until its end, if it still exists.",
     ],
     "story",
+  ],
+  [
+    "a removal of a profile that says other words",
+    decision({ outcome: "removed", withheld: false, delist_media: false }),
+    false,
+    [
+      "Nothing was withheld: the profile no longer had the reported words, or was gone, when the case was decided.",
+    ],
+    "profile",
   ],
   [
     "a removal of a post already gone",
@@ -736,7 +798,7 @@ test.each<[string, CaseView, Party, Reversal, string[]]>([
   ],
   [
     "a complaint on a case of a kind this version does not know",
-    caseOf("no_action", [null], content("profile")),
+    caseOf("no_action", [null], content("later")),
     "reporter",
     "unknown",
     [],
@@ -920,6 +982,15 @@ test.each<[string, NewComplaintDecision, Party, Reversal, boolean, string, Kind?
     false,
     `The case's decision no longer applies: the hub serves the story to everyone again at once, until its end, if it still exists. If the story has ended, this corrects the record and serves nothing again. A picture the removal took off the platform stays off. The author reads your reasons. ${once}`,
     "story",
+  ],
+  [
+    "a reversal of a profile's removal",
+    { outcome: "reversed", reasons: why },
+    "author",
+    "lift",
+    false,
+    `The case's decision no longer applies: the profile shows to everyone again at once if it still has the removed handle. If its owner took another handle or deleted the profile meanwhile, nothing comes back, and the removed handle is kept for the owner alone for 30 days. The owner reads your reasons. ${once}`,
+    "profile",
   ],
   [
     "the writer's complaint upheld",

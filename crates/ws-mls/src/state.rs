@@ -173,12 +173,15 @@ pub struct DeviceState<R> {
     key: SymmetricKey,
     seal: SymmetricKey,
     pending: RefCell<BTreeMap<RecordName, Option<Vec<u8>>>>,
+    /// The last read or write that failed. OpenMLS can turn one into an error
+    /// that looks like a bad message.
+    failure: RefCell<Option<StateError>>,
 }
 
 /// What a record holds. The number is part of its name and never changes.
 #[derive(Clone, Copy)]
 #[repr(u8)]
-enum Kind {
+pub(crate) enum Kind {
     Identity = 1,
     KeyPackage = 2,
     KeptKeyPackage = 3,
@@ -198,6 +201,12 @@ enum Kind {
     OwnLeafIndex = 17,
     EpochSecrets = 18,
     EpochKeyPairs = 19,
+    // Those of `Messenger`.
+    Published = 20,
+    QueuePosition = 21,
+    Conversation = 22,
+    Creation = 23,
+    Seen = 24,
 }
 
 impl<R: Records> DeviceState<R> {
@@ -217,6 +226,7 @@ impl<R: Records> DeviceState<R> {
             key: SymmetricKey::from_random_bytes(key.export_bytes()),
             seal: derive_key(SEAL_CONTEXT, &[key.export_bytes()]),
             pending: RefCell::default(),
+            failure: RefCell::default(),
         };
         match state.read(&HEAD)? {
             None => state.write(HEAD, &FORMAT)?,
@@ -240,6 +250,21 @@ impl<R: Records> DeviceState<R> {
         self.pending
             .borrow_mut()
             .retain(|name, value| changes.0.get(name) != Some(value));
+    }
+
+    /// Forgets everything that changed since the last [`saved`](Self::saved).
+    pub(crate) fn discard(&self) {
+        self.pending.borrow_mut().clear();
+    }
+
+    /// The last failure of the store since the last call.
+    pub(crate) fn take_failure(&self) -> Option<StateError> {
+        self.failure.borrow_mut().take()
+    }
+
+    fn failed(&self, error: StateError) -> StateError {
+        *self.failure.borrow_mut() = Some(error.clone());
+        error
     }
 
     /// Stores the MLS identity of this device, in place of an earlier one.
@@ -299,7 +324,7 @@ impl<R: Records> DeviceState<R> {
         self.remove(Kind::KeyPackage, package)
     }
 
-    fn put(
+    pub(crate) fn put(
         &self,
         kind: Kind,
         id: &impl Serialize,
@@ -308,7 +333,7 @@ impl<R: Records> DeviceState<R> {
         self.write(self.name(kind, id)?, value)
     }
 
-    fn get<V: DeserializeOwned>(
+    pub(crate) fn get<V: DeserializeOwned>(
         &self,
         kind: Kind,
         id: &impl Serialize,
@@ -316,7 +341,7 @@ impl<R: Records> DeviceState<R> {
         self.read(&self.name(kind, id)?)
     }
 
-    fn remove(&self, kind: Kind, id: &impl Serialize) -> Result<(), StateError> {
+    pub(crate) fn remove(&self, kind: Kind, id: &impl Serialize) -> Result<(), StateError> {
         let name = self.name(kind, id)?;
         self.pending.borrow_mut().insert(name, None);
         Ok(())
@@ -335,7 +360,7 @@ impl<R: Records> DeviceState<R> {
         let sealed = self
             .seal
             .seal(&value, &name)
-            .map_err(|_| StateError::Random)?;
+            .map_err(|_| self.failed(StateError::Random))?;
         self.pending.borrow_mut().insert(name, Some(sealed));
         Ok(())
     }
@@ -344,7 +369,7 @@ impl<R: Records> DeviceState<R> {
         let pending = self.pending.borrow().get(name).cloned();
         let sealed = match pending {
             Some(changed) => changed,
-            None => self.records.read(name)?,
+            None => self.records.read(name).map_err(|e| self.failed(e))?,
         };
         let Some(sealed) = sealed else {
             return Ok(None);
@@ -352,10 +377,10 @@ impl<R: Records> DeviceState<R> {
         let value = self
             .seal
             .open(&sealed, name)
-            .map_err(|_| StateError::Refused)?;
+            .map_err(|_| self.failed(StateError::Refused))?;
         serde_json::from_slice(&Zeroizing::new(value))
             .map(Some)
-            .map_err(|_| StateError::Format)
+            .map_err(|_| self.failed(StateError::Format))
     }
 }
 

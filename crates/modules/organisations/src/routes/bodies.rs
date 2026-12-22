@@ -17,7 +17,8 @@ pub struct CreateInput {
     pub creation_key: String,
 }
 
-/// One organisation as a member sees it.
+/// One organisation: as a member sees it, or its public page, which leaves
+/// out `created_at` and `role`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OrganisationView {
     /// The id, 32 lowercase hex digits.
@@ -27,12 +28,61 @@ pub struct OrganisationView {
     pub name: String,
     /// The description.
     pub description: String,
-    /// Seconds since the Unix epoch.
-    pub created_at: i64,
-    /// Whether the organisation is verified. Always false today.
+    /// Whether the organisation is verified: it has a legal notice and
+    /// proved that it controls its website.
     pub verified: bool,
-    /// The caller's role: `owner`, `admin`, `editor` or `member`.
-    pub role: String,
+    /// Seconds since the Unix epoch when the website was verified, or null.
+    pub verified_at: Option<i64>,
+    /// The website, an https origin, or null. Proved only when `verified`.
+    #[schema(example = "https://example.org")]
+    pub website: Option<String>,
+    /// Who answers for the organisation, or null.
+    pub legal_notice: Option<LegalNotice>,
+    /// Seconds since the Unix epoch. Only for a member.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub created_at: Option<i64>,
+    /// The caller's role: `owner`, `admin`, `editor` or `member`. Only for a
+    /// member.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub role: Option<String>,
+}
+
+/// Who answers for an organisation, in its owner's words. The body of
+/// `PUT /organisations/{id}/legal-notice`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct LegalNotice {
+    /// The name of the legal entity: one line, 1 to 300 grapheme clusters.
+    pub entity: String,
+    /// The postal address: 1 to 300 grapheme clusters, at most 5 line
+    /// breaks.
+    pub address: String,
+    /// How to reach it, such as an email address and a phone number: 1 to
+    /// 300 grapheme clusters, at most 5 line breaks.
+    pub contact: String,
+}
+
+/// The body of `PUT /organisations/{id}/website`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct WebsiteInput {
+    /// An https origin with a public host name, without a slash at the end.
+    #[schema(example = "https://example.org")]
+    pub website: String,
+}
+
+/// The code that proves a website, and where to put it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WebsiteCode {
+    /// The website the code counts for.
+    #[schema(example = "https://example.org")]
+    pub website: String,
+    /// The address of the text file that has to hold the code and nothing
+    /// else.
+    #[schema(example = "https://example.org/.well-known/whitespace-verification.txt")]
+    pub file: String,
+    /// 32 lowercase hex digits. No secret.
+    pub code: String,
 }
 
 /// One organisation in a list.

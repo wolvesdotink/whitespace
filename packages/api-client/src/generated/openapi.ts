@@ -934,6 +934,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/media/scans/{media_type}/{content_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read where the scan of a video or a file of sound stands.
+         * @description `waiting`: ask again in a few seconds. `accepted`: the hub takes the file.
+         *     `refused`: never these bytes; `code` starts with `video_`. `stopped`: no
+         *     verdict; `code` says why, such as `storage_full` or `scan_failed`, and a new
+         *     report starts the scan again.
+         */
+        get: operations["get_scan"];
+        /**
+         * Report an uploaded video or file of sound.
+         * @description The app calls this once the original is at the hosted provider, and then
+         *     reads the scan until it ends. The hub checks the file in the background as
+         *     a clean copy, and stores what a player streams, which counts to the account
+         *     for the six hours of an upload.
+         *
+         *     Reporting again changes nothing while a scan waits or has a verdict, and
+         *     starts a stopped one again. Any account but one that holds the object at
+         *     the provider gets the answer for an object nobody uploaded.
+         */
+        put: operations["put_scan"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/messaging/groups": {
         parameters: {
             query?: never;
@@ -1580,8 +1614,9 @@ export interface paths {
         };
         /**
          * Read one organisation.
-         * @description Returns the organisation if the caller is a member. For anyone else,
-         *     and for an id that does not exist, the same 404.
+         * @description Returns the organisation if the caller is a member, and its public page
+         *     to anyone else once it is verified. For anyone else before that, and for
+         *     an id that does not exist, the same 404.
          */
         get: operations["get_one"];
         put?: never;
@@ -1682,6 +1717,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/organisations/{id}/legal-notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the legal notice.
+         * @description An owner says who answers for the organisation. An organisation needs a
+         *     legal notice before it can be verified. A verified one stays verified,
+         *     and its page shows the new notice at once.
+         */
+        put: operations["set_legal_notice"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organisations/{id}/members": {
         parameters: {
             query?: never;
@@ -1727,6 +1784,97 @@ export interface paths {
          *     exists.
          */
         delete: operations["remove_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organisations/{id}/website": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Name the website.
+         * @description An owner names the organisation's website and gets the code that proves
+         *     it, with the address of the file to put it into. The code counts for this
+         *     organisation and this website only. Another website than before gets a
+         *     new code and ends the verification. The same one changes nothing and
+         *     returns its code.
+         */
+        put: operations["set_website"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organisations/{id}/website/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check the website now.
+         * @description The hub fetches the file from the website of the organisation. If it
+         *     holds the code, the organisation is verified and its page is public. An
+         *     organisation that is verified already is not checked again.
+         */
+        post: operations["check_website"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payments/onboarding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read whether the caller can receive money.
+         * @description Only the account itself learns it. It is what the provider last said.
+         */
+        get: operations["read"];
+        put?: never;
+        /**
+         * Set up to receive money.
+         * @description Stores the statement, creates the caller's account at the payment provider
+         *     and answers a link to its pages. A repeat keeps the first of both.
+         */
+        post: operations["start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payments/onboarding/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for a new link to the provider's pages.
+         * @description To go on after a link ran out, or because the provider asks for more.
+         */
+        post: operations["renew_link"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3000,6 +3148,11 @@ export interface components {
             next_cursor?: string | null;
         };
         /**
+         * @description Whether an account at the provider can receive money, or what is missing.
+         * @enum {string}
+         */
+        AccountStatus: "pending" | "in_review" | "enabled" | "disabled";
+        /**
          * @description Where a comment's appeal stands.
          * @enum {string}
          */
@@ -4125,6 +4278,24 @@ export interface components {
              */
             proposals: string[];
         };
+        /**
+         * @description Who answers for an organisation, in its owner's words. The body of
+         *     `PUT /organisations/{id}/legal-notice`.
+         */
+        LegalNotice: {
+            /**
+             * @description The postal address: 1 to 300 grapheme clusters, at most 5 line
+             *     breaks.
+             */
+            address: string;
+            /**
+             * @description How to reach it, such as an email address and a phone number: 1 to
+             *     300 grapheme clusters, at most 5 line breaks.
+             */
+            contact: string;
+            /** @description The name of the legal entity: one line, 1 to 300 grapheme clusters. */
+            entity: string;
+        };
         /** @description Whether the caller likes a post. */
         LikeView: {
             /** @description Whether the caller likes it. */
@@ -4715,6 +4886,16 @@ export interface components {
              */
             unconfirmed: boolean;
         };
+        OnboardingLink: {
+            /**
+             * @description The address of the provider's pages for the caller, to open in a
+             *     browser. It works once and for a few minutes: store it nowhere.
+             */
+            url: string;
+        };
+        OnboardingView: {
+            state?: components["schemas"]["AccountStatus"] | null;
+        };
         /** @description One invitation from the organisation's side. */
         OrgInvitationEntry: {
             /** @description The invited account, 32 lowercase hex digits. */
@@ -4757,13 +4938,16 @@ export interface components {
             /** @description The organisations of this page, newest membership first. */
             organisations: components["schemas"]["OrganisationEntry"][];
         };
-        /** @description One organisation as a member sees it. */
+        /**
+         * @description One organisation: as a member sees it, or its public page, which leaves
+         *     out `created_at` and `role`.
+         */
         OrganisationView: {
             /**
              * Format: int64
-             * @description Seconds since the Unix epoch.
+             * @description Seconds since the Unix epoch. Only for a member.
              */
-            created_at: number;
+            created_at?: number;
             /** @description The description. */
             description: string;
             /**
@@ -4771,12 +4955,29 @@ export interface components {
              * @example 8f14e45fceea167a5a36dedd4bea2543
              */
             id: string;
+            legal_notice?: components["schemas"]["LegalNotice"] | null;
             /** @description The name. */
             name: string;
-            /** @description The caller's role: `owner`, `admin`, `editor` or `member`. */
-            role: string;
-            /** @description Whether the organisation is verified. Always false today. */
+            /**
+             * @description The caller's role: `owner`, `admin`, `editor` or `member`. Only for a
+             *     member.
+             */
+            role?: string;
+            /**
+             * @description Whether the organisation is verified: it has a legal notice and
+             *     proved that it controls its website.
+             */
             verified: boolean;
+            /**
+             * Format: int64
+             * @description Seconds since the Unix epoch when the website was verified, or null.
+             */
+            verified_at?: number | null;
+            /**
+             * @description The website, an https origin, or null. Proved only when `verified`.
+             * @example https://example.org
+             */
+            website?: string | null;
         };
         /**
          * @description What a moderator decided. Suspending and closing accounts are later
@@ -5578,6 +5779,28 @@ export interface components {
          */
         Rule: "newest_first" | "explore_sample";
         /**
+         * @description Where the scan of a video stands.
+         * @enum {string}
+         */
+        ScanState: "waiting" | "accepted" | "refused" | "stopped";
+        /** @description Where the scan of a video or a file of sound stands. */
+        ScanView: {
+            /**
+             * @description Why the hub refused the file or stopped: a problem code of this
+             *     module. Null for the other states.
+             */
+            code?: string | null;
+            /** @description The content id of the original, 66 lowercase hex digits. */
+            content_id: string;
+            /**
+             * Format: int32
+             * @description The media type code it is scanned as.
+             */
+            media_type: number;
+            /** @description Where the scan stands. */
+            state: components["schemas"]["ScanState"];
+        };
+        /**
          * Format: binary
          * @description The body of a sealed export in the API description: bytes, not text.
          *     The requesting device decrypts the sealed records with its
@@ -5680,6 +5903,20 @@ export interface components {
              *     platform's own check.
              */
             started_by: components["schemas"]["StartedBy"];
+        };
+        /** @description What a person states before they can receive money. */
+        StatementInput: {
+            /** @description The person is 18 or older. Only `true` is taken. */
+            adult: boolean;
+            /** @description Where the person lives, ISO 3166-1 alpha-2, such as `DE`. */
+            country: string;
+            /** @description They know that the law can ask for a legal notice. Only `true` is taken. */
+            legal_notice_read: boolean;
+            /**
+             * Format: int32
+             * @description The version of the words the person read for both: 1.
+             */
+            words: number;
         };
         /** @description A page of the caller's statements. */
         StatementList: {
@@ -5828,6 +6065,30 @@ export interface components {
             days: components["schemas"]["UsageDay"][];
             /** @description The `before` of the next page, or null on the last page. */
             next_before?: string | null;
+        };
+        /** @description The code that proves a website, and where to put it. */
+        WebsiteCode: {
+            /** @description 32 lowercase hex digits. No secret. */
+            code: string;
+            /**
+             * @description The address of the text file that has to hold the code and nothing
+             *     else.
+             * @example https://example.org/.well-known/whitespace-verification.txt
+             */
+            file: string;
+            /**
+             * @description The website the code counts for.
+             * @example https://example.org
+             */
+            website: string;
+        };
+        /** @description The body of `PUT /organisations/{id}/website`. */
+        WebsiteInput: {
+            /**
+             * @description An https origin with a public host name, without a slash at the end.
+             * @example https://example.org
+             */
+            website: string;
         };
         /** @description The response of `GET /messaging/queue/{number}/tree`. */
         WelcomeTree: {
@@ -8495,6 +8756,191 @@ export interface operations {
             };
         };
     };
+    get_scan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The media type code of the report. */
+                media_type: number;
+                /** @description The content id of the original, 66 lowercase hex digits. */
+                content_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where the scan stands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanView"];
+                };
+            };
+            /** @description `malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `scan_not_found`: the account holds no such object, or nobody reported it, or what stopped the scan was another account's. Report it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `media_type_not_supported`: another media type than 16 and 20. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_scan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The media type code the manifest will give: 16 for a video, 20 for a file of sound. */
+                media_type: number;
+                /** @description The content id of the original, 66 lowercase hex digits. */
+                content_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where the scan stands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanView"];
+                };
+            };
+            /** @description `malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `objects_missing`: the account holds no such object at the hosted provider. Upload it first. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `media_type_not_supported`: another media type than 16 and 20. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     create_group: {
         parameters: {
             query?: never;
@@ -11145,6 +11591,96 @@ export interface operations {
             };
         };
     };
+    set_legal_notice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LegalNotice"];
+            };
+        };
+        responses: {
+            /** @description The organisation after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganisationView"];
+                };
+            };
+            /** @description `malformed`, `invalid_legal_entity`, `invalid_legal_address`, `invalid_legal_contact`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_members: {
         parameters: {
             query?: {
@@ -11414,6 +11950,468 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_website: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebsiteInput"];
+            };
+        };
+        responses: {
+            /** @description The code and where to put it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebsiteCode"];
+                };
+            };
+            /** @description `malformed`, `invalid_website`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    check_website: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organisation is verified. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganisationView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `legal_notice_missing`, `website_missing`, or `website_changed`: it changed during the check. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description What the owner has to correct: `website_unreachable`, `website_redirects`, `website_file_missing`, `website_file_too_large`, `website_file_wrong`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the last check of this organisation started less than a minute ago. Or `rate_limited`: the client sent too many requests of the rate limit class `website_check`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `website_check_busy`: the hub checks too many websites. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatementInput"];
+            };
+        };
+        responses: {
+            /** @description The statement is stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingLink"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `words_outdated`: the hub asks for other words. `country_fixed`: the account is for another country. Nothing was stored. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `country_not_supported`. Nothing was stored. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `payment_setup`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `payments_off`: the hub has no payment provider. `provider_unavailable`:
+             *     it answered no link. A statement is stored: ask for a link later.
+             */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    renew_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingLink"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_started`: the caller has made no statement. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `payment_setup`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `payments_off`: the hub has no payment provider. `provider_unavailable`:
+             *     it answered no link. A statement is stored: ask for a link later.
+             */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

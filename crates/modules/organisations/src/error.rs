@@ -57,6 +57,36 @@ pub enum Code {
     /// `last_owner`: the operation would leave the organisation without
     /// an owner.
     LastOwner,
+    /// `invalid_legal_entity`: the name of the legal entity breaks a
+    /// rule.
+    InvalidLegalEntity,
+    /// `invalid_legal_address`: the address of the legal notice breaks a
+    /// rule.
+    InvalidLegalAddress,
+    /// `invalid_legal_contact`: the contact of the legal notice breaks a
+    /// rule.
+    InvalidLegalContact,
+    /// `invalid_website`: the website is not an https origin with a
+    /// public host name.
+    InvalidWebsite,
+    /// `legal_notice_missing`: the organisation has no legal notice.
+    LegalNoticeMissing,
+    /// `website_missing`: the organisation names no website.
+    WebsiteMissing,
+    /// `website_changed`: the website changed while the hub checked it.
+    WebsiteChanged,
+    /// `website_unreachable`: the hub got no answer from the website.
+    WebsiteUnreachable,
+    /// `website_redirects`: the website answers with a redirect.
+    WebsiteRedirects,
+    /// `website_file_missing`: the website has no file with the code.
+    WebsiteFileMissing,
+    /// `website_file_too_large`: the file is larger than one with a code.
+    WebsiteFileTooLarge,
+    /// `website_file_wrong`: the file holds something else than the code.
+    WebsiteFileWrong,
+    /// `website_check_busy`: the hub checks too many websites right now.
+    WebsiteCheckBusy,
 }
 
 impl RefusalCode for Code {
@@ -87,6 +117,19 @@ impl RefusalCode for Code {
             Self::InvitationNotFound => "invitation_not_found",
             Self::InvalidRole => "invalid_role",
             Self::LastOwner => "last_owner",
+            Self::InvalidLegalEntity => "invalid_legal_entity",
+            Self::InvalidLegalAddress => "invalid_legal_address",
+            Self::InvalidLegalContact => "invalid_legal_contact",
+            Self::InvalidWebsite => "invalid_website",
+            Self::LegalNoticeMissing => "legal_notice_missing",
+            Self::WebsiteMissing => "website_missing",
+            Self::WebsiteChanged => "website_changed",
+            Self::WebsiteUnreachable => "website_unreachable",
+            Self::WebsiteRedirects => "website_redirects",
+            Self::WebsiteFileMissing => "website_file_missing",
+            Self::WebsiteFileTooLarge => "website_file_too_large",
+            Self::WebsiteFileWrong => "website_file_wrong",
+            Self::WebsiteCheckBusy => "website_check_busy",
         }
     }
 
@@ -100,15 +143,29 @@ impl RefusalCode for Code {
             | Self::NameBadCharacters
             | Self::DescriptionTooLong
             | Self::DescriptionBadCharacters
-            | Self::TooManyLineBreaks => StatusCode::BAD_REQUEST,
+            | Self::TooManyLineBreaks
+            | Self::InvalidLegalEntity
+            | Self::InvalidLegalAddress
+            | Self::InvalidLegalContact
+            | Self::InvalidWebsite => StatusCode::BAD_REQUEST,
             Self::NotFound | Self::InvitationNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
             Self::Forbidden => StatusCode::FORBIDDEN,
-            Self::CannotInviteAccount | Self::InvalidRole => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::CannotInviteAccount
+            | Self::InvalidRole
+            | Self::WebsiteUnreachable
+            | Self::WebsiteRedirects
+            | Self::WebsiteFileMissing
+            | Self::WebsiteFileTooLarge
+            | Self::WebsiteFileWrong => StatusCode::UNPROCESSABLE_ENTITY,
             Self::OrganisationLimitReached
             | Self::AlreadyAMember
             | Self::InvitationLimitReached
-            | Self::LastOwner => StatusCode::CONFLICT,
+            | Self::LastOwner
+            | Self::LegalNoticeMissing
+            | Self::WebsiteMissing
+            | Self::WebsiteChanged => StatusCode::CONFLICT,
+            Self::WebsiteCheckBusy => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 }

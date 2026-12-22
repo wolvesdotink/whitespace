@@ -1,0 +1,373 @@
+//! The legal notice of an organisation, its website and the check that
+//! verifies it.
+//!
+//! The hub draws a code for one organisation and one website. The owner puts
+//! it into the file [`FILE_PATH`] of that website, and the hub fetches the
+//! file. The code sits in a public file and proves nothing by itself: the
+//! hub compares the file only with the code of the organisation that asks.
+
+use std::future::Future;
+use std::num::NonZeroU32;
+use std::pin::Pin;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::http::Method;
+use sqlx::{PgConnection, PgPool};
+use tokio::time::Instant;
+use ws_core::{AccountStanding, RateLimited, begin_write_as, hex};
+use ws_fetch::{
+    Answer, CheckedAddress, FetchError, FetchRequest, Fetcher, Slots, check_address,
+    deadline_for_size,
+};
+use ws_protocol::AccountId;
+
+use crate::error::{Code, Failure};
+use crate::routes::LegalNotice;
+use crate::store::{Organisation, ROLE_OWNER, lock_for_member, not_a_member, random_id, read};
+
+/// Where a website holds the code. The path never holds the code, so a site
+/// that repeats the path in its answer proves nothing.
+pub(crate) const FILE_PATH: &str = "/.well-known/whitespace-verification.txt";
+
+/// The largest file: far above the 32 digits of a code and a line break,
+/// far below a page of a website.
+const MAX_FILE: u16 = 1024;
+
+/// How many seconds pass between two checks of one organisation. Above the
+/// 21 that a fetch takes at most, so an organisation has one at a time.
+const CHECK_EVERY: i64 = 60;
+
+/// The most checks at once in one hub process. Each holds a connection and
+/// [`MAX_FILE`] bytes for at most 21 seconds. The rate limit lets an account
+/// with ten organisations start ten at once, so four accounts with slow
+/// sites can fill them, for that long and once in ten minutes.
+const TOTAL_SLOTS: NonZeroU32 = NonZeroU32::MIN.saturating_add(31);
+
+/// The most checks of one website at once in one hub process. Above 1, so that a check does
+/// not wait for that of another organisation and tell of it by the delay.
+const SITE_SLOTS: NonZeroU32 = NonZeroU32::MIN.saturating_add(3);
+
+/// What [`WebsiteReader::read`] returns.
+pub type ReadFuture<'a> = Pin<Box<dyn Future<Output = Result<Answer, FetchError>> + Send + 'a>>;
+
+/// Fetches the file with the code from a website. The hub uses
+/// [`ws_fetch::Fetcher`]; tests, which contact no website, bring their own.
+pub trait WebsiteReader: Send + Sync + 'static {
+    /// What `website` answers to a `GET` of the file.
+    fn read<'a>(&'a self, website: &'a CheckedAddress) -> ReadFuture<'a>;
+}
+
+/// The guarded fetcher, made at the first check: the worker and the
+/// commands of the hub build the module too and never check.
+#[derive(Default)]
+pub(crate) struct HubReader(OnceLock<Result<Fetcher, FetchError>>);
+
+impl WebsiteReader for HubReader {
+    fn read<'a>(&'a self, website: &'a CheckedAddress) -> ReadFuture<'a> {
+        Box::pin(async move {
+            let fetcher = self
+                .0
+                .get_or_init(|| Fetcher::new(Slots::new(TOTAL_SLOTS, SITE_SLOTS)))
+                .as_ref()
+                .map_err(Clone::clone)?;
+            let total_deadline = deadline_for_size(u64::from(MAX_FILE))
+                .and_then(|time| Instant::now().checked_add(time))
+                .ok_or(FetchError::InvalidRequest)?;
+            fetcher
+                .fetch(&FetchRequest {
+                    address: website,
+                    method: Method::GET,
+                    path: FILE_PATH,
+                    headers: &[],
+                    body: Bytes::new(),
+                    max_body: usize::from(MAX_FILE),
+                    total_deadline,
+                })
+                .await
+        })
+    }
+}
+
+/// The address of a website, if it is an https origin the hub can fetch.
+fn address(website: &str) -> Option<CheckedAddress> {
+    check_address(website)
+        .ok()
+        .filter(|address| address.path().is_empty())
+}
+
+/// The one spelling of an origin, or why it is refused.
+pub(crate) fn origin(input: &str) -> Result<String, Failure> {
+    let address = address(input).ok_or(Failure::refuse(
+        Code::InvalidWebsite,
+        "The website is https:// and a public host name in lower case, such as \
+         https://example.org, with no path and no slash at the end.",
+    ))?;
+    Ok(format!("https://{}", address.name()))
+}
+
+/// Whether the answer of a website holds `code`, or what its owner has to
+/// correct. Every failure on the way to the website gets the same answer,
+/// so that nobody learns how a name looks from inside the hub's network.
+fn proves(answer: Result<Answer, FetchError>, code: &str) -> Result<(), Failure> {
+    let refuse = |code, detail| Err(Failure::refuse(code, detail));
+    let (status, body) = match answer {
+        Ok(answer) => (answer.status, Some(answer.body)),
+        Err(FetchError::TooLarge(status)) => (status, None),
+        Err(FetchError::Encoded) => {
+            return refuse(
+                Code::WebsiteFileWrong,
+                "The website sent the file compressed. It has to send it as it is.",
+            );
+        }
+        Err(FetchError::NoSlot) => {
+            return refuse(
+                Code::WebsiteCheckBusy,
+                "The hub checks too many websites right now. Try again in a minute.",
+            );
+        }
+        Err(
+            own @ (FetchError::InvalidRequest
+            | FetchError::NoRoots
+            | FetchError::TlsSetup
+            | FetchError::HubAddress),
+        ) => {
+            return Err(Failure::Internal(own.code()));
+        }
+        Err(
+            FetchError::NameNotResolved
+            | FetchError::AddressNotGlobal
+            | FetchError::TooManyAddresses
+            | FetchError::ConnectTimeout
+            | FetchError::Tls
+            | FetchError::HeadTimeout
+            | FetchError::IdleTimeout
+            | FetchError::Deadline
+            | FetchError::Unavailable,
+        ) => {
+            return refuse(
+                Code::WebsiteUnreachable,
+                "The hub got no answer from the website. It needs a public address, port 443, \
+                 a valid certificate and TLS 1.3, and has to answer within seconds.",
+            );
+        }
+    };
+    // Some editors begin a text file with a byte order mark.
+    let is_code = |body: &[u8]| {
+        let text = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body);
+        text.trim_ascii() == code.as_bytes()
+    };
+    match (status, body) {
+        (200, Some(body)) if is_code(&body) => Ok(()),
+        (200, Some(_)) => refuse(
+            Code::WebsiteFileWrong,
+            "The file holds something else than the code of this organisation and website.",
+        ),
+        (200, None) => refuse(
+            Code::WebsiteFileTooLarge,
+            "The file is larger than 1024 bytes. It holds the code and nothing else.",
+        ),
+        (300..=399, _) => refuse(
+            Code::WebsiteRedirects,
+            "The website redirects, which the hub does not follow. Name the website that \
+             serves the file itself.",
+        ),
+        _ => refuse(
+            Code::WebsiteFileMissing,
+            "The website has no file at this path: it did not answer with status 200.",
+        ),
+    }
+}
+
+/// Locks the organisation for an owner. Anyone who is not a member gets the
+/// 404 of an organisation that does not exist, and never waits.
+async fn lock_for_owner(
+    conn: &mut PgConnection,
+    org: &[u8; 16],
+    caller: &AccountId,
+) -> Result<(), Failure> {
+    let (_, role) = lock_for_member(conn, org, caller)
+        .await?
+        .ok_or_else(not_a_member)?;
+    if role == ROLE_OWNER {
+        Ok(())
+    } else {
+        Err(Failure::refuse(
+            Code::Forbidden,
+            "Only an owner may do this.",
+        ))
+    }
+}
+
+/// Sets the legal notice. A verified organisation stays verified.
+pub(crate) async fn set_legal_notice(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    org: &[u8; 16],
+    notice: &LegalNotice,
+) -> Result<Organisation, Failure> {
+    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    lock_for_owner(&mut tx, org, caller).await?;
+    sqlx::query(
+        "UPDATE organisations.organisations
+         SET legal_entity = $2, legal_address = $3, legal_contact = $4
+         WHERE id = $1",
+    )
+    .bind(&org[..])
+    .bind(&notice.entity)
+    .bind(&notice.address)
+    .bind(&notice.contact)
+    .execute(&mut *tx)
+    .await?;
+    let changed = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;
+    tx.commit().await?;
+    Ok(changed)
+}
+
+/// Names the website of an organisation, an [`origin`], and returns its
+/// code. The website it has already keeps its code and its verification.
+/// Another one gets a new code and ends the verification.
+pub(crate) async fn set_website(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    org: &[u8; 16],
+    website: &str,
+) -> Result<String, Failure> {
+    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    lock_for_owner(&mut tx, org, caller).await?;
+    let kept: Option<String> = sqlx::query_scalar(
+        "SELECT website_code FROM organisations.organisations WHERE id = $1 AND website = $2",
+    )
+    .bind(&org[..])
+    .bind(website)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(code) = kept {
+        return Ok(code);
+    }
+    let code = hex(&random_id()?);
+    // The time of the last check stays, so that a change of website does
+    // not get around the wait between two checks.
+    sqlx::query(
+        "UPDATE organisations.organisations SET website = $2, website_code = $3 WHERE id = $1",
+    )
+    .bind(&org[..])
+    .bind(website)
+    .bind(&code)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM organisations.verified_websites WHERE organisation = $1")
+        .bind(&org[..])
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(code)
+}
+
+/// How a check ended that nothing refused.
+pub(crate) enum Checked {
+    /// The organisation is verified, now or since before.
+    Verified(Organisation),
+    /// The last check of the organisation was too short a time ago.
+    TooSoon(RateLimited),
+}
+
+/// What [`start_check`] found: nothing left to fetch, or the website and
+/// the code to fetch from it.
+enum Start {
+    Done(Checked),
+    Fetch(CheckedAddress, String),
+}
+
+async fn start_check(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    org: &[u8; 16],
+) -> Result<Start, Failure> {
+    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    lock_for_owner(&mut tx, org, caller).await?;
+    let current = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;
+    if current.verified_at.is_some() {
+        return Ok(Start::Done(Checked::Verified(current)));
+    }
+    if current.legal_notice.is_none() {
+        return Err(Failure::refuse(
+            Code::LegalNoticeMissing,
+            "Set the legal notice first.",
+        ));
+    }
+    let website = current.website.ok_or(Failure::refuse(
+        Code::WebsiteMissing,
+        "Name the website first.",
+    ))?;
+    let address = address(&website).ok_or(Failure::Internal("a stored website is no origin"))?;
+    let (code, since): (String, Option<i64>) = sqlx::query_as(
+        "SELECT website_code,
+                floor(extract(epoch FROM clock_timestamp() - website_checked_at))::bigint
+         FROM organisations.organisations WHERE id = $1",
+    )
+    .bind(&org[..])
+    .fetch_one(&mut *tx)
+    .await?;
+    let wait = CHECK_EVERY.saturating_sub(since.unwrap_or(CHECK_EVERY));
+    if let Ok(wait @ 1..) = u64::try_from(wait) {
+        let refusal = RateLimited::new(Duration::from_secs(wait));
+        return Ok(Start::Done(Checked::TooSoon(refusal)));
+    }
+    sqlx::query(
+        "UPDATE organisations.organisations SET website_checked_at = clock_timestamp()
+         WHERE id = $1",
+    )
+    .bind(&org[..])
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Start::Fetch(address, code))
+}
+
+/// Fetches the code from the website and, if it is there, verifies the
+/// organisation. No transaction is open during the fetch, so afterwards the
+/// caller must still be an owner and the code still the current one.
+pub(crate) async fn check(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    reader: &dyn WebsiteReader,
+    caller: &AccountId,
+    org: &[u8; 16],
+) -> Result<Checked, Failure> {
+    let (address, code) = match start_check(pool, standing, caller, org).await? {
+        Start::Done(checked) => return Ok(checked),
+        Start::Fetch(address, code) => (address, code),
+    };
+    proves(reader.read(&address).await, &code)?;
+
+    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    lock_for_owner(&mut tx, org, caller).await?;
+    // Each code belongs to one website, so the code says which was checked.
+    // The website may be verified for another organisation, which loses it:
+    // the file shows who controls the website now.
+    let verified = sqlx::query(
+        "INSERT INTO organisations.verified_websites (website, organisation)
+         SELECT website, id FROM organisations.organisations
+         WHERE id = $1 AND website_code = $2 AND legal_entity IS NOT NULL
+         ON CONFLICT (website) DO UPDATE
+         SET organisation = excluded.organisation, verified_at = excluded.verified_at",
+    )
+    .bind(&org[..])
+    .bind(&code)
+    .execute(&mut *tx)
+    .await?;
+    if verified.rows_affected() == 0 {
+        return Err(Failure::refuse(
+            Code::WebsiteChanged,
+            "The website or the legal notice changed during the check. Check again.",
+        ));
+    }
+    let verified = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;
+    tx.commit().await?;
+    Ok(Checked::Verified(verified))
+}

@@ -22,6 +22,13 @@
 //! the number of accounts once for the month that just ended. The module
 //! docs of `ledger` hold the rules.
 //!
+//! # Commission
+//!
+//! The hub calls [`settle_payments`] every minute too, if it takes payments.
+//! It stores what the public may know of the payments of each month, and once
+//! a quarter the commission rate, which [`StoredRate`] answers to the
+//! payments module. The module docs of `commission` hold the rules.
+//!
 //! # Routes
 //!
 //! | Route | What it does |
@@ -62,6 +69,7 @@
 //! hosted provider to the route, with real signatures.
 
 mod clock;
+mod commission;
 mod error;
 mod handlers;
 mod ledger;
@@ -86,6 +94,7 @@ use ws_core::{AccountCount, AccountExport, AppState, Migration, Module, Subscrip
 use ws_protocol::UnixTime;
 
 pub use clock::{Clock, ManualClock, SystemClock};
+pub use commission::{Settled, StoredRate, settle_payments};
 pub use error::Code;
 pub use ledger::store::{Closing, TakeInError, TakenIn};
 pub use ledger::{
@@ -139,6 +148,11 @@ impl Module for Costs {
                 2,
                 "cost ledger",
                 include_str!("../migrations/0002_ledger.sql"),
+            ),
+            Migration::new(
+                3,
+                "commission",
+                include_str!("../migrations/0003_commission.sql"),
             ),
         ]
     }
