@@ -129,7 +129,8 @@ impl GooglePush {
         let key = private_key(Zeroizing::new(account.private_key).as_bytes())?;
         // The id goes into the path of each push.
         let plain = |b: u8| b.is_ascii_alphanumeric() || b"-.:".contains(&b);
-        let named = !account.project_id.is_empty() && account.project_id.bytes().all(plain);
+        let project = account.project_id.as_str();
+        let named = !matches!(project, "" | "." | "..") && project.bytes().all(plain);
         named.then_some(Self {
             key: RsaKeyPair::from_pkcs8(key.secret_pkcs8_der()).ok()?,
             email: account.client_email,
@@ -173,7 +174,13 @@ impl GooglePush {
         }
         let granted: Granted =
             serde_json::from_slice(&answer.body).map_err(|_| failed("no access token"))?;
-        let left = Duration::from_secs(granted.expires_in.saturating_sub(MARGIN_SECS));
+        // A kept token that no header takes would stop every push until its end.
+        let sent = &granted.access_token;
+        if sent.is_empty() || !sent.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(failed("no access token"));
+        }
+        let secs = granted.expires_in.min(REQUEST_SECS);
+        let left = Duration::from_secs(secs.saturating_sub(MARGIN_SECS));
         let until = Instant::now().checked_add(left);
         *kept = until.map(|until| (granted.access_token.clone(), until));
         Ok(granted.access_token)

@@ -24,7 +24,7 @@ You need a Google account that may create a project.
 
 1. In the [Firebase console](https://console.firebase.google.com), create a project. Analytics and Gemini are optional, and the hub needs neither.
 2. On the project's overview, choose "Add app" and the Android icon, enter the app's package name and choose "Register app". The file `google-services.json` that the console then offers belongs into the app's build, not into the hub. The app and the hub must use the same project.
-3. Under "Settings", "General", tab "Cloud Messaging", check that the "Firebase Cloud Messaging API" is enabled.
+3. Under "Settings", tab "Cloud Messaging", check that the "Firebase Cloud Messaging API" is enabled.
 4. In the Google Cloud console, open ["Create service account"](https://console.cloud.google.com/iam-admin/serviceaccounts/create) and select the same project. Enter a name, choose "Create and continue", take the role "Firebase Cloud Messaging API Admin" and no other, then "Continue" and "Done".
 5. Click the new account's email address, then the tab "Keys", "Add key", "Create new key", "JSON" and "Create". The browser downloads the file, and Google gives it out once: keep a copy outside the hub. If an organisation's policy forbids keys, its administrator has to [exempt the project](https://cloud.google.com/iam/docs/keys-create-delete).
 6. `base64 -w0 <file>.json`, on macOS `base64 -i`, prints the value of `WS_GOOGLE_PUSH_SERVICE_ACCOUNT`. The file names the project and the account, so there is no other setting. Put it into `ws-api` and `ws-worker`.
@@ -48,7 +48,7 @@ The console also offers a key under "Settings", "Service accounts", "Generate Ne
 |---|---|---|
 | 200 | was woken | |
 | 404 with `UNREGISTERED` | goes | The app registers again when it opens |
-| Any answer but 200 to the request for an access token | stays | With `invalid_grant`, the key was deleted or the hub's clock is wrong. The worker logs an error with Google's word for it |
+| Any answer but 200 to the request for an access token | stays | A 4xx is logged as an error. With `invalid_grant`, the key was deleted or the hub's clock is wrong. After a 5xx the notifications module tries again |
 | 401, 403, 404 without that word | stays | The project or the account's role is wrong, or the messaging API is off. A 401 also ends the access token, and the next push asks for another |
 | 403 with `SENDER_ID_MISMATCH` | stays | The app was built for another project than the key's |
 | 400 with `INVALID_ARGUMENT` | stays | One such error can be a bad id. If every push gives it, the hub and Google disagree on the form of a push |
