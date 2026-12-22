@@ -905,6 +905,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
             "stories",
             "moderation",
             "notifications",
+            "payments",
         ]
         .iter()
         .position(|s| *s == section)
