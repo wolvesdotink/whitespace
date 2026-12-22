@@ -585,8 +585,8 @@ async fn account_stories(
 ) -> Result<Json<StoryPage>, Failure> {
     let account = path_account(account)?;
     nothing_else(query.0.is_some_and(|q| !q.is_empty()), &[])?;
-    let records = manifest_records(&state)
-        .ok_or(Failure::Internal("the app has no manifest records"))?;
+    let records =
+        manifest_records(&state).ok_or(Failure::Internal("the app has no manifest records"))?;
     for _ in 0..READ_ATTEMPTS {
         let stories = store::live(
             state.pool(),

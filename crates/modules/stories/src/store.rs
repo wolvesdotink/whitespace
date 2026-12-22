@@ -216,10 +216,7 @@ fn check(
     }
     let (manifest_envelope, receipts) = match media {
         StoryMedia::None => (None, Receipts::new(published_at, None)),
-        StoryMedia::Missing(id) => (
-            None,
-            Receipts::new(published_at, Some((*id, published_at))),
-        ),
+        StoryMedia::Missing(id) => (None, Receipts::new(published_at, Some((*id, published_at)))),
         StoryMedia::Image {
             receipt,
             envelope,
@@ -295,11 +292,7 @@ fn check_image(
 /// order, each once: the order in which the store locks them.
 fn signers(signer: KeyId, receipt: Option<&ManifestReceipt>) -> Vec<KeyId> {
     let mut keys = vec![signer];
-    keys.extend(
-        receipt
-            .filter(|r| !r.is_deleted())
-            .map(|r| r.signer),
-    );
+    keys.extend(receipt.filter(|r| !r.is_deleted()).map(|r| r.signer));
     keys.sort_unstable();
     keys.dedup();
     keys
@@ -432,9 +425,13 @@ pub(crate) async fn publish(
     ) {
         (Err(failure), _) => Err(failure),
         // The manifest's freshness: P < created_at + 300, P < expires_at.
-        (Ok(checked), _) if checked.manifest.as_ref().is_some_and(|m| {
-            m.contents().check_publishable(published_at).is_err()
-        }) && earlier.is_none() => {
+        (Ok(checked), _)
+            if checked
+                .manifest
+                .as_ref()
+                .is_some_and(|m| m.contents().check_publishable(published_at).is_err())
+                && earlier.is_none() =>
+        {
             Err(Failure::refuse(
                 Code::Expired,
                 "The manifest is too old for this story.",
@@ -677,8 +674,7 @@ async fn servable(
     stories: Vec<Live>,
 ) -> Result<Vec<Live>, Failure> {
     // Collect manifest ids for the stories that have them.
-    let mut manifest_ids: Vec<ContentId> =
-        stories.iter().filter_map(|s| s.manifest_id).collect();
+    let mut manifest_ids: Vec<ContentId> = stories.iter().filter_map(|s| s.manifest_id).collect();
     manifest_ids.sort_unstable();
     manifest_ids.dedup();
     let receipts: Vec<(ContentId, ManifestReceipt)> =
@@ -689,12 +685,7 @@ async fn servable(
                 manifest_records.ok_or(Failure::Internal("the app has no manifest records"))?;
             records.manifests(conn, &manifest_ids).await?
         };
-    let receipt_of = |id: &ContentId| {
-        receipts
-            .iter()
-            .find(|(mid, _)| mid == id)
-            .map(|(_, r)| r)
-    };
+    let receipt_of = |id: &ContentId| receipts.iter().find(|(mid, _)| mid == id).map(|(_, r)| r);
     let mut all_signers: Vec<KeyId> = stories.iter().map(|s| s.signer_key_id).collect();
     all_signers.extend(receipts.iter().map(|(_, r)| r.signer));
     all_signers.sort_unstable();
@@ -710,8 +701,7 @@ async fn servable(
     let mut kept = Vec::with_capacity(stories.len());
     for mut story in stories {
         if !may_serve(
-            standing(&story.signer_key_id)
-                .map(|r| (&r.account, r.revoked_at)),
+            standing(&story.signer_key_id).map(|r| (&r.account, r.revoked_at)),
             &story.account,
             story.published_at,
         ) {
@@ -725,19 +715,14 @@ async fn servable(
                 continue;
             };
             if !may_serve(
-                standing(&receipt.signer)
-                    .map(|r| (&r.account, r.revoked_at)),
+                standing(&receipt.signer).map(|r| (&r.account, r.revoked_at)),
                 &receipt.account,
                 receipt.received_at,
             ) {
                 continue;
             }
-            story.manifest_receipt = Some((
-                mid,
-                envelope.clone(),
-                receipt.signer,
-                receipt.received_at,
-            ));
+            story.manifest_receipt =
+                Some((mid, envelope.clone(), receipt.signer, receipt.received_at));
         }
         kept.push(story);
     }
@@ -889,8 +874,7 @@ pub(crate) async fn following(
     let follows = graph.following(&mut tx, reader).await?;
     let now = directory.peek_hub_clock(&mut tx).await?;
     let newest = unended(&mut tx, &follows, now, 1).await?;
-    let mut found =
-        servable(&mut tx, directory, hub, manifest_records, newest.clone()).await?;
+    let mut found = servable(&mut tx, directory, hub, manifest_records, newest.clone()).await?;
     let mut shown: HashSet<AccountId> = found.iter().map(|s| s.account).collect();
     // An account whose newest story is withheld may have an older one that
     // [`live`] serves: read those accounts as it reads them.
