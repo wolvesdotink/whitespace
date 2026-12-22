@@ -212,7 +212,10 @@ export function CommentWriter({ mode }: { mode: CommentMode }) {
   const { text, changeText, sending, replacing, cancelReplace, send, fieldRef, button } = mode;
 
   const room = commentRoomOf(text);
-  const problem = sending.kind === "open" ? sending.problem : null;
+  // The screen's closed form says `comments_closed`. The field is on
+  // screen only while comments are on, where that sentence would be false.
+  const problem =
+    sending.kind === "open" && sending.problem?.kind !== "comments_closed" ? sending.problem : null;
   const textProblem = problem?.kind === "comment_text" ? problem : null;
   const otherProblem = problem !== null && problem.kind !== "comment_text" ? problem : null;
   const error =

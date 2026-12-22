@@ -55,7 +55,7 @@ export type ListSnapshot<T, M = undefined> = {
    * the next `load` reads the first page again.
    */
   readonly stale: boolean;
-  /** Metadata from the most recently accepted page. */
+  /** Metadata from the most recently accepted page, or what `setMeta` set since. */
   readonly meta: M | undefined;
 };
 
@@ -87,6 +87,11 @@ export class PagedList<T extends { readonly id: string }, M = undefined> {
    */
   #edits: ((items: readonly T[]) => readonly T[])[] = [];
   #reading = 0;
+  /**
+   * Counts the calls of `setMeta`: a page whose read began before one
+   * carries metadata older than what was set, so it does not replace it.
+   */
+  #metaSet = 0;
 
   constructor(read: PageReader<T, M>) {
     this.#read = read;
@@ -146,11 +151,14 @@ export class PagedList<T extends { readonly id: string }, M = undefined> {
 
   async #first({ keep }: { keep: boolean }): Promise<void> {
     const walk = ++this.#walk;
+    const metaSet = this.#metaSet;
     const current = this.#snapshot;
+    // The metadata stays until a page brings its own: an empty list is not
+    // kept, but what is known about it still holds.
     this.#set(
       keep
         ? { ...current, refreshing: true, stale: false }
-        : { ...INITIAL, first: { kind: "loading" } },
+        : { ...INITIAL, first: { kind: "loading" }, meta: current.meta },
     );
     const answer = await this.#page(null);
     if (walk !== this.#walk) return;
@@ -162,7 +170,7 @@ export class PagedList<T extends { readonly id: string }, M = undefined> {
         refreshing: false,
         // A mark given while the page was read may be newer than the page.
         stale: this.#snapshot.stale,
-        meta: answer.value.meta !== undefined ? answer.value.meta : this.#snapshot.meta,
+        meta: this.#metaAfter(answer.value, metaSet),
       });
     } else if (keep) {
       // The list stays as it was, with the problem where its first page
@@ -173,8 +181,17 @@ export class PagedList<T extends { readonly id: string }, M = undefined> {
         refreshing: false,
       });
     } else {
-      this.#set({ ...INITIAL, first: { kind: "error", problem: answer.problem } });
+      this.#set({
+        ...INITIAL,
+        first: { kind: "error", problem: answer.problem },
+        meta: this.#snapshot.meta,
+      });
     }
+  }
+
+  /** The metadata after an accepted page whose read began at `metaSet`. */
+  #metaAfter(page: Page<T, M>, metaSet: number): M | undefined {
+    return page.meta !== undefined && metaSet === this.#metaSet ? page.meta : this.#snapshot.meta;
   }
 
   /**
@@ -185,6 +202,7 @@ export class PagedList<T extends { readonly id: string }, M = undefined> {
     const { more, refreshing } = this.#snapshot;
     if (refreshing || (more.kind !== "idle" && more.kind !== "error")) return;
     const walk = this.#walk;
+    const metaSet = this.#metaSet;
     const cursor = more.cursor;
     const loading = { kind: "loading", cursor } as const;
     this.#set({ ...this.#snapshot, more: loading });
@@ -204,7 +222,7 @@ export class PagedList<T extends { readonly id: string }, M = undefined> {
             // shows once.
             items: unique([...current.items, ...answer.value.items]),
             more: moreAfter(answer.value.nextCursor),
-            meta: answer.value.meta !== undefined ? answer.value.meta : current.meta,
+            meta: this.#metaAfter(answer.value, metaSet),
           }
         : { ...current, more: { kind: "error", cursor, problem: answer.problem } },
     );
@@ -238,8 +256,12 @@ export class PagedList<T extends { readonly id: string }, M = undefined> {
       this.#set({ ...current, items });
   }
 
-  /** Sets the metadata without a read, as the author's toggle does. */
+  /**
+   * Sets the metadata without a read, as the author's toggle does. A page
+   * whose read runs now does not replace it; a read that starts later does.
+   */
   setMeta(meta: M): void {
+    this.#metaSet += 1;
     this.#set({ ...this.#snapshot, meta });
   }
 

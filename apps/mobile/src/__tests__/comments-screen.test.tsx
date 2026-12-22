@@ -8,7 +8,7 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { Stack } from "expo-router";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
-import { Text } from "react-native";
+import { AccessibilityInfo, Text } from "react-native";
 import { CommentsScreen } from "../comments/CommentsScreen";
 import { HiddenCommentsScreen } from "../comments/HiddenCommentsScreen";
 import { FeedScreen } from "../feed/FeedScreen";
@@ -719,9 +719,15 @@ it("shows comments_closed on a send, keeps the text to copy, hides the field and
   // The hub closes comments between the field opening and the send.
   memory.queue("sendComment", refused({ kind: "comments_closed" }));
   memory.world.closedPosts.add(P);
+  const moved = jest.spyOn(AccessibilityInfo, "sendAccessibilityEvent").mockClear();
   await fireEvent.press(screen.getByRole("button", { name: en["comments.send"] }));
   expect(await screen.findByTestId("closed-notice")).toHaveTextContent(en["comments.closed"]);
   expect(screen.queryByTestId("comment-writer")).toBeNull();
+  // Focus goes to the start of the list: the field it was in is gone.
+  expect(moved).toHaveBeenCalledWith(
+    expect.objectContaining({ props: expect.objectContaining({ testID: "timeline-start" }) }),
+    "focus",
+  );
   expect(screen.getByTestId("announcements")).toHaveTextContent(en["comments.closed"]);
   // The unsent text stays on screen for the person to copy.
   expect(screen.getByText("Late arrival.")).toBeOnTheScreen();
@@ -738,22 +744,33 @@ it("leaves the toggle unchanged and announces nothing when the hub answers 404",
   await screen.findByText("Not nice.");
   await fireEvent.press(screen.getByTestId("toggle-closed"));
   expect(await screen.findByText(en["comments.hiddenPostGone"])).toBeOnTheScreen();
+  expect(screen.getByTestId("announcements")).toHaveTextContent("");
+  expect(screen.getByTestId("toggle-closed")).toHaveTextContent(en["comments.turnOff"]);
   expect(screen.queryByTestId("closed-notice")).toBeNull();
   expect(screen.getByTestId("comment-writer")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
 });
 
-it("does not apply the closed flag of a superseded read", async () => {
-  // A failed first read cannot set closed; the retry's accepted page does.
-  const memory = memoryApi(world());
-  memory.queue("readComments", refused({ kind: "unreachable" }));
-  await renderComments(memory);
-  expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
-  expect(screen.queryByTestId("closed-notice")).toBeNull();
-  // "Try again" reads a list whose post is now closed.
-  memory.world.closedPosts.add(P);
-  await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
-  expect(await screen.findByTestId("closed-notice")).toHaveTextContent(en["comments.closed"]);
+it("ends replacing when the author turns comments off, and says nothing of the switch once they are on again", async () => {
+  const memory = memoryApi({
+    ...authorWorld(),
+    ownComments: new Map([[OWN_POST, [own("o1", "rephrase", "mockery")]]]),
+  });
+  await renderComments(memory, OWN_POST, OWN);
+  await fireEvent.press(await screen.findByTestId("replace-comment"));
+  await fireEvent.press(screen.getByTestId("toggle-closed"));
+  await screen.findByTestId("closed-notice");
+  expect(screen.queryByTestId("replacing-mark")).toBeNull();
+  // The hub says no to a send that the screen still offered: the list
+  // read afterwards finds comments on, and the field comes back.
+  await fireEvent.press(screen.getByTestId("toggle-closed"));
+  memory.queue("sendComment", refused({ kind: "comments_closed" }));
+  await fireEvent.press(await screen.findByRole("button", { name: en["comments.send"] }));
+  await waitFor(() =>
+    expect(screen.getByTestId("announcements")).toHaveTextContent(en["comments.closed"]),
+  );
+  expect(await screen.findByTestId("comment-writer")).toBeOnTheScreen();
+  expect(screen.queryByTestId("comment-problem")).toBeNull();
 });
 
 it("clears replacing state on comments_closed", async () => {

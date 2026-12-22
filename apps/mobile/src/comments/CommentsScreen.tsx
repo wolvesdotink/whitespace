@@ -320,13 +320,20 @@ export function CommentsScreen({
           ),
         }
       : own.state;
+  // Replacing ends when its comment can no longer be replaced, and when
+  // comments go off, which takes the field and its "Cancel" away.
   useEffect(() => {
-    if (ownShown.kind !== "ready" || mode.replacing === null) return;
+    if (mode.replacing === null) return;
+    if (closed) {
+      mode.endReplace(mode.replacing.id);
+      return;
+    }
+    if (ownShown.kind !== "ready") return;
     const found = ownShown.comments.find((c) => c.id === mode.replacing?.id);
     if (found === undefined || (found.state !== "rephrase" && found.state !== "unreviewable")) {
       mode.endReplace(mode.replacing.id);
     }
-  }, [ownShown, mode]);
+  }, [ownShown, mode, closed]);
   const title = intl.formatMessage({ id: "comments.title" });
   return (
     <View style={{ flex: 1 }} testID="comments">
