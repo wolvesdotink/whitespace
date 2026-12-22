@@ -54,9 +54,10 @@ function StatementPanel({
         {intl.formatMessage({ id: "statements.heading" }, { date })}
       </Text>
       {!text.complete && <Text>{intl.formatMessage({ id: "statements.incomplete" })}</Text>}
-      {text.decision.map((line) => (
-        <Text key={line.id}>{say(intl, line)}</Text>
-      ))}
+      {text.decision.map((line) => {
+        const sentence = say(intl, line);
+        return <Text key={sentence}>{sentence}</Text>;
+      })}
       <Text tone="muted">{intl.formatMessage({ id: "statements.explanationLabel" })}</Text>
       <Text {...UNKNOWN_LANGUAGE} testID="statement-explanation">
         {text.explanation}
@@ -64,7 +65,12 @@ function StatementPanel({
       {text.facts.map((line) => (
         <Text key={line.id}>{say(intl, line)}</Text>
       ))}
-      {entry.statement.profile != null && <RemovedProfile words={entry.statement.profile} />}
+      {entry.statement.profile != null && (
+        <RemovedProfile
+          words={entry.statement.profile}
+          removed={entry.statement.withheld_fields ?? []}
+        />
+      )}
       {entry.content.kind !== "none" && (
         <>
           <Text variant="label" level={3}>
@@ -105,17 +111,28 @@ function StatementPanel({
   );
 }
 
-/** The words a decision removed, whatever the profile says by now. */
-function RemovedProfile({ words }: { words: NonNullable<Statement["profile"]> }) {
+/**
+ * The words a decision removed, whatever the profile says by now, or all the
+ * reported words when it removed none.
+ */
+function RemovedProfile({
+  words,
+  removed,
+}: {
+  words: NonNullable<Statement["profile"]>;
+  removed: NonNullable<Statement["withheld_fields"]>;
+}) {
   const intl = useIntl();
+  const shows = (field: (typeof removed)[number]) =>
+    removed.length === 0 || removed.includes(field);
   return (
     <>
       <Text variant="label" level={3}>
         {intl.formatMessage({ id: "statements.profileTitle" })}
       </Text>
-      <Text {...UNKNOWN_LANGUAGE}>{words.display_name}</Text>
-      <Text tone="muted" {...UNKNOWN_LANGUAGE}>{`@${words.handle}`}</Text>
-      {words.bio != null && <Text {...UNKNOWN_LANGUAGE}>{words.bio}</Text>}
+      {shows("display_name") && <Text {...UNKNOWN_LANGUAGE}>{words.display_name}</Text>}
+      {shows("handle") && <Text tone="muted" {...UNKNOWN_LANGUAGE}>{`@${words.handle}`}</Text>}
+      {shows("bio") && words.bio != null && <Text {...UNKNOWN_LANGUAGE}>{words.bio}</Text>}
     </>
   );
 }

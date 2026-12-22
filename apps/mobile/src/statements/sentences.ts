@@ -170,6 +170,7 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "explanation",
   "media_delisted",
   "profile",
+  "withheld_fields",
   "complaint",
   "reversed_at",
 ]);
@@ -186,7 +187,8 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
  * a removal delisted stay off, and the text says so. A comment has no
  * photos, so its statement says nothing of them. A story is removed until
  * its own end, whatever the hub's null in `ends_at` says of the decision. A
- * profile has no photos either, and its owner can show another at any time.
+ * profile has no photos either. Its statement names each part that was
+ * removed, or says that none was, and its owner can replace each at any time.
  * A suspension of the author has a sentence of its own, with its end, which
  * a reversal turns to the past.
  */
@@ -228,14 +230,22 @@ export function statementText(statement: Statement): StatementText {
   // of them stands for a content without words or another outcome.
   if (removal !== null) {
     const content = removal;
+    const parts = statement.withheld_fields ?? [];
+    const removedSome = content !== "profile" || parts.length > 0;
     if (reversedAt !== null) {
       decision.push({ id: "statements.reversed", values: { date: dateOf(reversedAt) } });
-      decision.push({ id: "statements.reversedPost", values: { content } });
+      if (removedSome) decision.push({ id: "statements.reversedPost", values: { content } });
     }
-    decision.push({
-      id: "statements.removed",
-      values: { date: dateOf(statement.decided_at), content },
-    });
+    const date = dateOf(statement.decided_at);
+    if (content !== "profile") {
+      decision.push({ id: "statements.removed", values: { date, content } });
+    } else if (removedSome) {
+      for (const field of parts) {
+        decision.push({ id: "statements.removedField", values: { date, field } });
+      }
+    } else {
+      decision.push({ id: "statements.removedNothing", values: { date } });
+    }
     known.push(reach === "platform");
     if (reach === "platform") {
       decision.push({
@@ -272,8 +282,9 @@ export function statementText(statement: Statement): StatementText {
     });
     if (content === "comment" || content === "profile") {
       known.push(!statement.media_delisted);
-      if (content === "profile" && reversedAt === null) {
-        facts.push({ id: "statements.profileWayBack" });
+      if (content === "profile" && removedSome && reversedAt === null) {
+        const handle = parts.includes("handle") ? "yes" : "no";
+        facts.push({ id: "statements.profileWayBack", values: { handle } });
       }
     } else {
       facts.push({

@@ -74,6 +74,7 @@ const STORY_REF = { kind: "story", author: OWN, story_id: POST };
 const ABOUT_PROFILE = {
   content: { kind: "profile", author: OWN },
   profile: { handle: "moss.eater", display_name: "Moss Eater", bio: "Eats moss." },
+  withheld_fields: ["display_name", "bio"],
   media_delisted: false,
 };
 /** A statement about a removed comment. */
@@ -356,22 +357,25 @@ describe("the page", () => {
     expect(memory.count("GET /posts/withheld/")).toBe(0);
   });
 
-  it("shows the words of a removed profile, and the way back unless it was reversed", async () => {
+  it("shows the removed words of a profile, and the way back unless it was reversed", async () => {
     const memory = memoryApi({
       statements: [
         statement(ABOUT_PROFILE),
+        statement({ ...ABOUT_PROFILE, withheld_fields: [], case_id: "6".repeat(32) }),
         statement({ ...ABOUT_PROFILE, ...REVERSED, case_id: "8".repeat(32), decided_at: 1 }),
       ],
     });
     await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
     const panels = await screen.findAllByTestId("statement");
-    for (const panel of panels) {
-      for (const words of ["Moss Eater", "@moss.eater", "Eats moss."]) {
-        expect(within(panel).getByText(words)).toBeOnTheScreen();
-      }
-    }
-    const ways = panels.map((it) => within(it).queryByText(en["statements.profileWayBack"]));
-    expect(ways.map((way) => way === null)).toEqual([false, true]);
+    const says = (words: string | RegExp) =>
+      panels.map((panel) => within(panel).queryAllByText(words).length);
+    expect(says("Moss Eater")).toEqual([1, 1, 1]);
+    expect(says("Eats moss.")).toEqual([1, 1, 1]);
+    // A decision that removed nothing shows all the words it was about.
+    expect(says("@moss.eater")).toEqual([0, 1, 0]);
+    expect(says(/^Whitespace removed the (name|bio) in your profile on/)).toEqual([2, 0, 2]);
+    expect(says(/so nothing was removed\.$/)).toEqual([0, 1, 0]);
+    expect(says(/The rest of your profile stays public/)).toEqual([1, 0, 0]);
   });
 
   it.each<[string, WithheldComment | null, Problem | null, string]>([

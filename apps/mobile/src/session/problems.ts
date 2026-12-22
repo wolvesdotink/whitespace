@@ -27,6 +27,7 @@ export const FIELD_CODES = [
   "handle_held",
   "handle_change_too_soon",
   "handle_removed",
+  "value_removed",
 ] as const;
 
 export type FieldCode = (typeof FIELD_CODES)[number];
@@ -697,6 +698,10 @@ function fieldMessage(
       return { id: "profileForm.error.handleReserved" };
     case "handle_removed":
       return { id: "profileForm.error.handleRemoved" };
+    case "value_removed":
+      return {
+        id: field === "bio" ? "profileForm.error.bioRemoved" : "profileForm.error.nameRemoved",
+      };
     case "handle_change_too_soon":
       return retryAt === undefined
         ? { id: "profileForm.error.handleTooSoon" }

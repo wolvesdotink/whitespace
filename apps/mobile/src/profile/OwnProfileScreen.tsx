@@ -183,8 +183,16 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
         {...(profile.bio !== null && profile.bio !== undefined && { description: profile.bio })}
         ownerOnly={
           <View style={{ gap: theme.space.xs }} testID="profile-own-numbers">
-            {(profile.removed_by_case ?? null) !== null && (
-              <Text>{intl.formatMessage({ id: "ownProfile.removed" })}</Text>
+            {profile.removed_fields.map(({ field }) => (
+              <Text key={field}>{intl.formatMessage({ id: "ownProfile.removed" }, { field })}</Text>
+            ))}
+            {profile.removed_fields.length > 0 && (
+              <View style={{ alignItems: "flex-start" }}>
+                <PillButton
+                  {...linkTo("/edit-profile")}
+                  label={intl.formatMessage({ id: "ownProfile.removedAction" })}
+                />
+              </View>
             )}
             {numbers.kind === "ready" ? (
               <Text variant="label">
