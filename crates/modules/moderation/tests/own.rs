@@ -4,10 +4,11 @@
 mod common;
 
 use axum::http::StatusCode;
+use common::site::lock_waiters;
 use common::{
     MODERATOR, Site, account, decide_complaint, delisting, export, guideline, hex, illegal,
-    lock_waiters, of_comment, own_list, possible, post, removal, reversal_removing,
-    send_complaint_decision, statements,
+    of_comment, own_list, possible, post, removal, reversal_removing, send_complaint_decision,
+    statements,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;

@@ -6,7 +6,7 @@ import type { components } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
 import { isolate } from "../i18n/isolate";
 import type { Statement } from "../session/controller";
-import type { ComplaintState } from "./complaint";
+import type { ComplaintState } from "./lodgeComplaint";
 
 type Rule = components["schemas"]["ReportCategory"];
 

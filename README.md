@@ -33,9 +33,9 @@ crates/       Rust library crates
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
   ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints and previews
   ws-video    Reads untrusted MP4 and QuickTime files for the hub and the client core, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
-  ws-fetch    HTTPS to addresses that strangers name: the guarded fetcher, the hub's check of a storage node, a node's client for its hub, the push to a browser's push service, and the HTTP/2 client for Apple's
+  ws-fetch    HTTPS to addresses that strangers name: the guarded fetcher, the hub's check of a storage node, a node's client for its hub, the push to a browser's push service, and the clients for Apple's and Google's
   ws-web-push Wakes a browser through its maker's push service
-  ws-phone-push Wakes the app on an iPhone through Apple's push service
+  ws-phone-push Wakes the phone app through the push services of Apple and Google
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
@@ -141,9 +141,13 @@ pnpm --filter @whitespace/mobile web
 On iOS and Android the app runs as an Expo development build, not in Expo Go, because it will load native Rust bindings. Build and start it from `apps/mobile`:
 
 ```sh
-npx expo run:ios      # needs macOS and Xcode
-npx expo run:android  # needs the Android SDK
+scripts/build-native.sh ios      # the client core, after each change of its Rust code
+npx expo run:ios                 # needs macOS and Xcode
+scripts/build-native.sh android  # needs ANDROID_NDK_HOME
+npx expo run:android             # needs the Android SDK
 ```
+
+`build-native.sh` needs the Rust targets of the platform: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android`.
 
 These commands generate `ios/` and `android/` in `apps/mobile`. Both folders are ignored by git, because `expo prebuild` recreates them from `app.json`.
 
@@ -157,7 +161,7 @@ To see the exported web build in a real browser against a real hub, run the brow
 
 ### Run the app against a hub on your machine
 
-Accounts work in the web build only for now. The app needs the hub's address and its root key, both read when Metro bundles. Start the hub as in "Run the API and the worker" below. The dev server forwards the hub's routes to it, so the page calls its own origin. From the repository root:
+The app needs the hub's address and its root key, both read when Metro bundles. Start the hub as in "Run the API and the worker" below. For the web, the dev server forwards the hub's routes to it, so the page calls its own origin. From the repository root:
 
 ```sh
 export WS_HUB_PROXY=http://127.0.0.1:8080
@@ -166,9 +170,11 @@ export EXPO_PUBLIC_HUB_ROOT_KEY=$(openssl base64 -A -in .hub/root/root.public)
 pnpm --filter @whitespace/mobile web
 ```
 
-`EXPO_PUBLIC_HUB_URL=/` means the page's own origin, and `WS_HUB_PROXY` names the hub the dev server forwards to. The dev server forwards every route of `api/openapi.json`, and only requests from this machine that name `localhost`, `127.0.0.1` or `[::1]` in their `Host` header: a request from the network gets 403, so `expo start` on the network does not open the local hub to it, and neither does a page of another site whose name resolves to this machine. A hub over `http:` is accepted only on `localhost`, `127.0.0.1` or `[::1]`, so a phone on the network cannot use a local hub this way. If `EXPO_PUBLIC_HUB_URL` names a path, such as `https://example.org/hub`, every request is signed with that path, and the hub must see the same path: a reverse proxy in front of it must not strip or add a prefix. Restart Metro with `--clear` after you change an `EXPO_PUBLIC_` variable, since Metro caches the bundle. Without these variables the home, explore, create and profile tabs say that the build is not connected to Whitespace, and on iOS and Android that accounts are not in this build yet. To try following, open the app in a second browser profile or a private window: each profile holds its own account. The app README, [apps/mobile/README.md](apps/mobile/README.md), says where the web build keeps the keys and what protects them.
+`EXPO_PUBLIC_HUB_URL=/` means the page's own origin, and `WS_HUB_PROXY` names the hub the dev server forwards to. The dev server forwards every route of `api/openapi.json`, and only requests from this machine that name `localhost`, `127.0.0.1` or `[::1]` in their `Host` header: a request from the network gets 403, so `expo start` on the network does not open the local hub to it, and neither does a page of another site whose name resolves to this machine. A hub over `http:` is accepted only on `localhost`, `127.0.0.1` or `[::1]`, so a phone on the network cannot use a local hub this way. If `EXPO_PUBLIC_HUB_URL` names a path, such as `https://example.org/hub`, every request is signed with that path, and the hub must see the same path: a reverse proxy in front of it must not strip or add a prefix. Restart Metro with `--clear` after you change an `EXPO_PUBLIC_` variable, since Metro caches the bundle. Without these variables the home, explore, create and profile tabs say that the build is not connected to Whitespace. To try following, open the app in a second browser profile or a private window: each profile holds its own account. The app README, [apps/mobile/README.md](apps/mobile/README.md), says where the web build keeps the keys and what protects them.
 
 A web build can also call a hub on another origin, such as the app at `http://localhost:8081` and a hub at `http://127.0.0.1:8080`: the hub answers every origin with `Access-Control-Allow-Origin: *` and answers preflights, as "Cross-origin requests" below describes. Set `EXPO_PUBLIC_HUB_URL` to the hub's address and leave `WS_HUB_PROXY` unset. Nothing has to be configured on the hub for it. The browser suite runs the exported app this way in `apps/mobile/e2e/specs/cross-origin.e2e.ts`.
+
+On iOS and Android set `EXPO_PUBLIC_HUB_URL=http://localhost:8080` and leave `WS_HUB_PROXY` unset. The iOS simulator shares the network of the Mac. For the Android emulator or a phone on a cable, `adb reverse tcp:8080 tcp:8080` forwards the port, so the hub is on `localhost` there too. The app accepts `http:` on no other host, and Android refuses it in a release build.
 
 ## Design system
 
@@ -258,6 +264,7 @@ The API listens on `127.0.0.1:8080`:
 curl http://127.0.0.1:8080/healthz       # 200 while the process runs
 curl http://127.0.0.1:8080/readyz        # 200 if the database answered its last check, at most a second ago; 503 otherwise
 curl http://127.0.0.1:8080/openapi.json  # the API description
+curl http://127.0.0.1:8080/robots.txt    # what the hub asks of crawlers
 ```
 
 Every error response is an RFC 9457 problem details object (`application/problem+json`). An error that a module or the API builds as a problem keeps its `detail`. Any other error response, such as an unknown route or a body that does not parse, becomes a problem with only the status and its standard title. The API never sends the original error body. Every response carries an `x-request-id` header. The API keeps a valid incoming `x-request-id` and generates one otherwise. A response that sets no `Cache-Control` header gets `Cache-Control: no-store`, errors from the API's own limits and timeout included. A route that may be cached sets its own header, as the public profile reads do: `public, no-cache` for a profile found, so a cache asks again before each use, and `public, max-age=60` for not found. What a reading pass opened, and a read refused for want of one, is `no-store`.
@@ -295,6 +302,7 @@ Both processes read their settings from environment variables:
 | `WS_APPLE_PUSH_TEAM_ID` | required with `WS_APPLE_PUSH_KEY` | both | The id of the Apple developer team, 10 characters |
 | `WS_APPLE_PUSH_TOPIC` | required with `WS_APPLE_PUSH_KEY` | both | The bundle id of the app, such as `org.example.app` |
 | `WS_APPLE_PUSH_ENVIRONMENT` | `production` | both | `production` for an app from the App Store or TestFlight, `sandbox` for one that Xcode installed |
+| `WS_GOOGLE_PUSH_SERVICE_ACCOUNT` | unset: no push to Android phones | both | Secret: the JSON key file of a Google service account in base64 on one line, as `base64 -w0` prints it. The same value in both processes. One that does not parse stops the start with a message that names the setting. Without it, the hub refuses an Android phone that registers. Never shown in messages or logs. [`ws-phone-push`](crates/ws-phone-push/README.md) says step by step where to get it |
 | `WS_REVIEWER_URL` | unset: comments wait | ws-worker | Base URL of the comment reviewer's model server, such as `http://127.0.0.1:8000`, without `/v1`. The worker asks it at `/v1/chat/completions`, the chat completions API that vLLM, llama.cpp's server and Ollama serve (see `crates/ws-reviewer-http`). Plain `http` only. The worker sends the comment text and the token unencrypted: keep the model server on the same host or a private network, or end TLS in a proxy on the worker's host. Without it, the worker hands no reviewer in and comments wait |
 | `WS_REVIEWER_MODEL` | required with `WS_REVIEWER_URL` | ws-worker | The model's name, as the server knows it |
 | `WS_REVIEWER_TOKEN` | unset | ws-worker | Optional bearer token the model server asks for. Never shown in messages or logs |
@@ -340,6 +348,36 @@ The hosted storage routes under `/hosted-storage` are mounted outside these laye
 - **An explicit list of exposed headers**, not `Access-Control-Expose-Headers: *`, which also works without credentials. The list says what a client may rely on, and a test checks it against a list of the headers the app reads, kept by hand in `bins/ws-api/tests/cors.rs`.
 - **Own layers, not `tower-http`'s CORS layer.** The policy needs the matched route for the methods of a path, a 405 problem for other methods, and the rate limit class of preflights; a short layer of our own does that without a new feature of a dependency.
 
+### What the hub and the app ask of crawlers
+
+Whatever an account chose about who may read it, the hub and the app ask that nothing published here is used to train AI models. This asks and does not enforce: a program that ignores it reads whatever is open. What keeps content from programs without an account is the setting [who may read what an account publishes](crates/modules/identity/README.md#who-may-read-what-an-account-publishes). Search engines stay allowed: no rule names one, and there is no `User-agent: *`.
+
+- `/robots.txt`, one file for both, `apps/mobile/public/robots.txt`, in the form of [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309). A crawler reads it on each host, so the hub answers it too.
+- A reservation of text and data mining, as [article 4(3) of Directive (EU) 2019/790](https://eur-lex.europa.eu/eli/dir/2019/790/oj) provides for: the header `tdm-reservation: 1` on every answer of the API, and the same in a `meta` element of the app's page. The form is the [TDM Reservation Protocol](https://w3c-cg.github.io/tdm-reservation-protocol/spec/) of a W3C community group. The routes under `/hosted-storage` and the storage nodes of other people do not send it.
+
+The names in `robots.txt`, each from the page that says it is about training, and for `CCBot` from a paper that says so, read in December 2026:
+
+| Name | Source |
+|---|---|
+| `__usage_ai-training` | One token for all who take part: [the Internet-Draft](https://datatracker.ietf.org/doc/draft-kelley-aipref-training-preference-signal/), which [Anthropic](https://support.claude.com/en/articles/8896518) says it began to honour, and which [Google](https://developers.google.com/search/blog/2026/10/ai-training-control) plans to |
+| `AI2Bot` | [Ai2](https://allenai.org/crawler) |
+| `Amazonbot` | [Amazon](https://developer.amazon.com/amazonbot) |
+| `Applebot-Extended` | [Apple](https://support.apple.com/en-us/119829) |
+| `CCBot` | [Common Crawl](https://commoncrawl.org/ccbot) names the token. Its archive trained models: 60% of the training mix of GPT-3 is Common Crawl, [table 2.2 of the paper](https://arxiv.org/abs/2005.14165) |
+| `ClaudeBot` | [Anthropic](https://support.claude.com/en/articles/8896518) |
+| `Google-Extended` | [Google](https://developers.google.com/crawling/docs/crawlers-fetchers/google-common-crawlers) |
+| `GPTBot` | [OpenAI](https://developers.openai.com/api/docs/bots) |
+| `meta-externalagent` | [Meta](https://developers.facebook.com/documentation/sharing/webmasters/web-crawlers) |
+| `MistralAI-Training` | [Mistral](https://docs.mistral.ai/robots) |
+
+#### Decisions
+
+- **Only crawlers with a primary source that what they collect trains models.** Rejected: lists that others keep, whose entries we cannot check.
+- **`CCBot` is in the file, though its operator speaks of an open archive and not of training.** The archive is what models were trained on. The cost: research that uses it will not find Whitespace either. Rejected: leaving the bot out of the file, which gives the content to everybody who trains on the archive.
+- **The names beside the common token.** The draft can change, and only some operators have said that they read it. Rejected: the token alone.
+- **The header and the `meta` element, not `/.well-known/tdmrep.json`.** They travel with each answer and win over the file. Rejected: a third place that says the same.
+- **No `Content-Usage` line or header.** It is [a draft of the IETF](https://datatracker.ietf.org/doc/draft-ietf-aipref-attach/), and we found no crawler whose operator says that it reads it.
+
 ### Rate limits
 
 Every route of the hub belongs to a rate limit class, and the module declares the class next to the route by wrapping its `routes!` in `ws_core::limited`. That also writes the class into the OpenAPI document as `x-whitespace-limit-class` and documents the 429 answer. The API refuses to start when a documented route has no class, and a test in `bins/ws-api/tests/rate_limit.rs` checks every route of the production registry, so a new route cannot go unlimited by accident. Another test sends a request to every documented route and reads back the class that counted it, so the router's paths and the documented paths cannot drift apart. A third gives every class with an account budget one request an hour and checks that every route whose 429 names the account refuses the second signed request of an account, so no route can take `UnspentSignedRequest` and forget to spend. The OpenAPI document, paths no route matches, methods a route does not have (405), a plain `OPTIONS` and undocumented routes count as the class `other`. A CORS preflight, `OPTIONS` with `Access-Control-Request-Method`, counts as the class `preflight` when its path matches a route, and as `other` when none does, so it never spends the budget of the route it asks about, and never an account's: a preflight carries no signature. A `HEAD` request counts as the `GET` it runs.
@@ -356,7 +394,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | Class | Routes | Per client | Per account | Why |
 |---|---|---|---|---|
 | `health` | `GET /healthz`, `GET /readyz` | off | | Probes come from the load balancer or orchestrator, often from the proxy's own address or without `X-Forwarded-For`. A client budget for them could be spent by other clients that count under the same key, and a refused probe takes the hub out of rotation. `healthz` does no work. `readyz` answers from a readiness check that ended at most one second ago and runs at most one `SELECT 1` at a time, in a task that a probe going away does not cancel, so a flood of probes costs at most one `SELECT 1` at a time, about one a second. Expose the probe paths only to the orchestrator, or set a budget if they must be public |
-| `other` | `/openapi.json`, unmatched paths, 405, `OPTIONS` | 600/60 | | Cheap answers. 10 a second per address leaves room for many users of one address and caps scanners |
+| `other` | `/openapi.json`, `/robots.txt`, unmatched paths, 405, `OPTIONS` | 600/60 | | Cheap answers. 10 a second per address leaves room for many users of one address and caps scanners |
 | `preflight` | CORS preflights to a route's path | 6000/60 | | A browser sends one before each request with a signature, a JSON body or the method `PUT` or `DELETE`, to each URL it has not asked about in the last two hours, and a page that scrolls through posts and profiles asks about many URLs, so the budget matches the signed routes'. A preflight answer is as cheap as a 404. A flood of preflights from one address can use up this budget for everyone behind that address, which stops their browsers' cross-origin requests that need a new preflight, for at most a minute after the flood ends; the budgets of the routes, the accounts, native apps and pages served from the hub's own origin are untouched |
 | `account_creation` | `POST /identity/reservations`, `POST /identity/accounts` | 100/600 | | Each reservation is a row for 600 seconds and an ML-DSA-87 check follows. No account exists yet, so only the address counts. 100 per 10 minutes lets a carrier address sign up 10 users a minute. One IPv6 /48 gets 16 times that, not 65536 times. An attacker with many IPv4 addresses gets 100 per address |
 | `device_keys` | `POST /identity/accounts/{account}/certificates`, `/revocations`, `/sign-outs` | 6000/60 | 10/3600 | Each verifies an ML-DSA signature. An enrolment of a device key the account does not have yet spends the account budget, 10 new devices an hour; a replayed enrolment spends nothing. Revocations and sign-outs are signed in the body and spend no account budget, so no budget can delay revoking a lost device |
@@ -558,7 +596,7 @@ The social module in `crates/modules/social` keeps the follow graph, blocks and 
 | `GET /social/post-likes` | Whether the caller likes each of up to 50 posts |
 | `GET /social/post-likes/{post_id}/likers` | For the post's author only: the total and the accounts that like it, newest like first, in pages |
 
-Counts and lists are visible to their own account and to nobody else. An account follows at most 5,000 accounts and cannot follow itself. A block ends both follows between the two accounts and prevents either from following the other; a follow that a block forbids is refused with `follow_not_allowed` (409) in both directions, which names no reason and not who blocked whom. Only the blocker reads their blocks. Pages take an opaque `cursor` and a `limit` of 1 to 100, 50 by default. The module cannot check that a followed or blocked account exists, so a follow or block of an id that no account has is inert. A like is a statement to the post's author: the liker sees its own like, the author sees the total and who liked, and nobody else sees either. A like publishes no event, and the likes of a post go when the post or its author goes. `crates/modules/social/README.md` lists each decision and why.
+Counts and lists are visible to their own account and to nobody else. An account follows at most 5,000 accounts and cannot follow itself. A block ends both follows between the two accounts and prevents either from following the other; a follow that a block forbids is refused with `follow_not_allowed` (409) in both directions, which names no reason and not who blocked whom. It also removes the likes between the two, refuses new ones with `like_not_allowed` and comments with `comment_not_allowed`, and hides the blocked account's comments under the blocker's posts. Only the blocker reads their blocks. Pages take an opaque `cursor` and a `limit` of 1 to 100, 50 by default. The module cannot check that a followed or blocked account exists, so a follow or block of an id that no account has is inert. A like is a statement to the post's author: the liker sees its own like, the author sees the total and who liked, and nobody else sees either. A like publishes no event, and the likes of a post go when the post or its author goes. `crates/modules/social/README.md` lists each decision and why.
 
 ## Posts
 
