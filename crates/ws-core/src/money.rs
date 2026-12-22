@@ -168,7 +168,7 @@ provider_id! {
     RefundId,
     /// A dispute on a charge.
     DisputeId,
-    /// A payout from the platform's balance.
+    /// A payout from a balance to its owner's bank.
     PayoutId,
     /// A webhook event from the provider.
     WebhookEventId,
@@ -180,11 +180,14 @@ provider_id! {
 /// `Display` prints them, so its text is for logs too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderError {
-    /// The call may or may not have taken effect, and a retry may succeed.
-    /// Retry with the same idempotency key.
+    /// The call may or may not have taken effect. A repeat under the same
+    /// idempotency key is safe, but the provider can keep this error under
+    /// the key and answer it again: then look for the object, and use a new
+    /// key once it is certain that nothing was made.
     Transient(String),
     /// The provider refused the call, which had no effect. A retry helps only
-    /// once the cause is gone.
+    /// once the cause is gone, and under a new idempotency key: the old one
+    /// answers the refusal again.
     Refused(String),
     /// The idempotency key was used with different parameters.
     IdempotencyConflict,

@@ -33,6 +33,7 @@ import { delistedOf } from "../../moderation/images";
 import { useImageFrames } from "../../moderation/PostImages";
 import { useQueue } from "../../moderation/queue";
 import {
+  authorOf,
   type CaseView,
   type CommentShown,
   closed,
@@ -249,11 +250,12 @@ function CaseBody({
   const named = kindOf(view.content);
   const kind = named !== null && caseOutcomesFor(startedBy, named).length > 0 ? named : null;
   const isAppeal = startedBy === "appeal";
-  const { post_id: postId, author } = view.content;
+  const postId = view.content.post_id;
+  const author = authorOf(view.content);
   const { read: post, open } = usePost(
     hub,
     kind === null ? null : postId,
-    kind === "post" ? author : null,
+    kind === "post" ? (view.content.author ?? null) : null,
     reversed,
   );
   const decision = view.decision ?? null;

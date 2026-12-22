@@ -178,14 +178,15 @@ export class StaffClient {
    * case, in any state, verified with `viewer` as a comment of the post's
    * list is (`verifyComments`), and only as the comment `commentId` of the
    * writer `writer` under the post `postId`, all hex, as the case names
-   * them. `directory` reads the writer's root key statement, unsigned. The
+   * them; a case whose writer's account was deleted names none, and its
+   * comment is gone. `directory` reads the writer's root key statement, unsigned. The
    * hub writes each read to the staff log as `case_read`.
    */
   async caseComment(options: {
     readonly caseId: string;
     readonly postId: string;
     readonly commentId: string;
-    readonly writer: string;
+    readonly writer: string | null;
     readonly viewer: ViewerState;
     readonly directory: ApiClient;
     readonly signal?: AbortSignal;

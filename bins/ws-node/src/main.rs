@@ -3,6 +3,8 @@
 //!
 //! `ws-node --adopt-storage` adopts existing unbound storage and exits.
 //! `ws-node --print-provider-id` prints the provider id and exits.
+//! `ws-node --connect` records an account the node serves, prints the
+//! connect code and exits.
 
 #![expect(
     clippy::print_stdout,
@@ -13,12 +15,18 @@
 use std::error::Error;
 use std::future::Future;
 use std::process::ExitCode;
+use std::time::Duration;
 
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use ws_node::NodeError;
 use ws_node::config::Config;
 use ws_process::config::{CommonConfig, Vars};
+use ws_protocol::UnixTime;
+use ws_protocol::limits::MAX_CONNECTION_AGE_SECS;
 
-const USAGE: &str = "usage: ws-node [--adopt-storage | --print-provider-id]";
+const USAGE: &str = "usage: ws-node [--adopt-storage | --print-provider-id | \
+                     --connect <hub root key id> <account id> <https base URL>]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -31,6 +39,7 @@ fn main() -> ExitCode {
         ["--print-provider-id"] => CommonConfig::from_vars(&Vars::from_process())
             .map_err(Into::into)
             .and_then(|common| block_on(print_provider_id(common))),
+        ["--connect", hub, account, url] => connect(hub, account, url),
         ["--help" | "-h"] => {
             println!("{USAGE}");
             Ok(())
@@ -89,7 +98,29 @@ async fn print_provider_id(common: CommonConfig) -> Result<(), NodeError> {
     let pool = ws_process::connect(&common, "ws-node-id").await?;
     let id = ws_node::provider_id(&pool).await?;
     pool.close().await;
-    let hex: String = id.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
-    println!("{hex}");
+    println!("{}", ws_node::hex(id.as_bytes()));
+    Ok(())
+}
+
+/// Prints the code to standard output and the rest to standard error, so
+/// that a pipe carries the code alone.
+fn connect(hub: &str, account: &str, url: &str) -> Result<(), Box<dyn Error>> {
+    let now = OffsetDateTime::now_utc().replace_nanosecond(0)?;
+    let until = now + Duration::from_secs(MAX_CONNECTION_AGE_SECS);
+    let until = until.format(&Rfc3339)?;
+    let now = UnixTime::from_secs(now.unix_timestamp().try_into()?);
+    let statement = ws_node::connect::statement(hub, account, url, now)?;
+    let common = CommonConfig::from_vars(&Vars::from_process())?;
+    block_on(async {
+        let pool = ws_process::connect(&common, "ws-node-connect").await?;
+        let code = ws_node::connect::connect(&pool, &statement).await?;
+        pool.close().await;
+        println!("{code}");
+        Ok(())
+    })?;
+    eprintln!(
+        "ws-node: this node now serves the account {account}. Paste the connect code in the \
+         app. It is good until {until}."
+    );
     Ok(())
 }

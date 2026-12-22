@@ -23,6 +23,8 @@ where
     ///
     /// 1. Verifies the lease envelope by section 6.2 with the hub grant
     ///    key, and checks 1 to 4 of section 10.4, at the provider clock.
+    ///    Then checks that the provider stores for the lease's account, by
+    ///    its [`UploadPolicy`](crate::UploadPolicy).
     /// 2. In one atomic step: takes the locks of every listed content id in
     ///    ascending order, checks under them that the backend has a file
     ///    of the recorded length for each attached generation, takes the
@@ -54,15 +56,17 @@ where
     ///   the failed check of sections 6.2 and 10.4, including
     ///   `wrong_signer` if the signing key may no longer sign leases at the
     ///   reading of step 2, and `expired` if check 3 or 4 fails at step 2.
-    /// - [`Refusal::AccountNotServed`] if the hub ended the lease's account
-    ///   at this provider and the provider still keeps it on its list of
-    ///   ended accounts (rule 6 of the state store), checked in step 2.
-    ///   Nothing changed.
+    /// - [`Refusal::AccountNotServed`] if the provider does not store for
+    ///   the lease's account, checked in step 1, or if the hub ended the
+    ///   account at this provider and the provider still keeps it on its
+    ///   list of ended accounts (rule 6 of the state store), checked in
+    ///   step 2. Nothing changed.
     /// - [`Refusal::StorageFull`] if the lease's new holds would take its
     ///   account above the byte limit of the provider's
     ///   [`UploadPolicy`](crate::UploadPolicy), counting pending uploads and
     ///   the capacity its holds reserve for absent objects. Nothing changed.
-    /// - [`ProviderError::Storage`] if the state store fails.
+    /// - [`ProviderError::Storage`] if the state store or the check of the
+    ///   served accounts fails.
     ///
     /// The steps run in a task of their own, which finishes even if this
     /// future is dropped.
@@ -136,9 +140,11 @@ where
         hook!(self.inner.hooks, LeaseVerified);
 
         let contents = lease.contents();
+        let policy = &self.inner.options.uploads;
+        policy.check_served(contents.account()).await?;
         let retain_until = contents.retain_until().unwrap_or(UnixTime::NEVER);
         let eligible = |now: UnixTime| self.signer_eligible(&signer, StructureType::Lease, now);
-        let limits = self.inner.options.uploads.limits();
+        let limits = policy.limits();
         let request = LeaseRequest {
             account: contents.account(),
             objects: contents.objects(),

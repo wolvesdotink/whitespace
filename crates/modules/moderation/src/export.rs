@@ -142,9 +142,10 @@ impl AccountExport for ReportsExport {
     }
 }
 
-/// The handler of `identity.account_deleted`: takes the account off its
-/// reports and its complaints, which stay with their cases. The name is
-/// older than the complaints and stays, since deliveries are kept by it.
+/// The handler of `identity.account_deleted`: takes the account off the
+/// cases about its content, its reports and its complaints, which all stay.
+/// The name is older than the first and the last and stays, since
+/// deliveries are kept by it.
 pub(crate) fn unlink_on_deletion() -> Subscription {
     Subscription::new(
         "unlink_reporter",

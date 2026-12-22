@@ -31,8 +31,10 @@ pub struct PostRemoved {
     pub case_id: String,
     /// The post id, as 66 lowercase hex digits.
     pub post_id: String,
-    /// The account of the post, as 32 lowercase hex digits.
-    pub account: String,
+    /// The account of the post, as 32 lowercase hex digits, or `None` when
+    /// it was deleted before the decision: nobody is told, and the media is
+    /// delisted all the same.
+    pub account: Option<String>,
     /// Whether the moderator chose to delist the post's media: only for a
     /// removal on the ground `illegal`. Absent in events stored before
     /// the choice existed, which is false.
@@ -57,7 +59,9 @@ impl Event for PostRemoved {
     const TOPIC: &'static str = "moderation.post_removed";
 
     fn accounts(&self) -> Vec<AccountId> {
-        crate::usage::parse_account(&self.account)
+        self.account
+            .as_deref()
+            .and_then(crate::usage::parse_account)
             .into_iter()
             .collect()
     }
@@ -69,8 +73,8 @@ impl Event for PostRemoved {
 /// The moderation module publishes it in the transaction that records the
 /// decision and withholds the comment through
 /// [`PublishedComments::withhold`](crate::PublishedComments::withhold), so
-/// the event exists if and only if a decision withheld a comment. It
-/// names nothing else of the comment: the writer reads the statement with
+/// the event exists if and only if a decision withheld a comment of an
+/// account that was not deleted before. It names nothing else of the comment: the writer reads the statement with
 /// this case id at `GET /moderation/statements`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommentRemoved {
