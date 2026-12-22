@@ -17,7 +17,7 @@ use ws_core::{
     AppState, CommentStanding, LimitClass, LookupError, Problem, SignedRequest, StaffRequest,
     limited, require,
 };
-use ws_protocol::ContentId;
+use ws_protocol::{AccountId, ContentId};
 
 use crate::error::{Code, Failure};
 use crate::store::{
@@ -43,14 +43,16 @@ const EMAIL_MAX_CHARS: usize = 254;
 /// with the name of its act, and a bound on what a decision stores.
 const LAW_MAX_CHARS: usize = 200;
 
-/// The routes, with their rate limit classes: a report and a complaint are
-/// `report`, a budget per account, so one person cannot flood the queue;
-/// the staff routes are `staff`, spent against the client address as every staff
-/// route; the author's statements and the reporter's reports are
-/// `account_read`, as every signed read of the caller's own records.
+/// The routes, with their rate limit classes: a report, an appeal and a
+/// complaint are `report`, a budget per account, so one person cannot
+/// flood the queue; the staff routes are `staff`, spent against the
+/// client address as every staff route; the author's statements and the
+/// reporter's reports are `account_read`, as every signed read of the
+/// caller's own records.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(LimitClass::Report, routes!(post_report)))
+        .routes(limited(LimitClass::Report, routes!(post_appeal)))
         .routes(limited(LimitClass::Staff, routes!(list_cases)))
         .routes(limited(LimitClass::Staff, routes!(get_case)))
         .routes(limited(LimitClass::Staff, routes!(get_case_comment)))
@@ -131,10 +133,12 @@ pub struct CaseSummary {
     pub case_id: String,
     /// What the case names.
     pub content: ContentRef,
+    /// What started the case: `report` or `appeal`.
+    pub started_by: StartedBy,
     /// When the case opened, in seconds since the Unix epoch.
     pub opened_at: i64,
     /// How many reports the case holds. Only the queue, which requires
-    /// `moderate`, shows it.
+    /// `moderate`, shows it. Zero for an appeal case.
     pub report_count: i64,
     /// Whether a report of the case says `illegal`.
     pub illegal: bool,
@@ -190,6 +194,10 @@ pub enum CaseCommentState {
     /// Withheld by a moderator's removal: to the writer, and to a
     /// moderator through the case.
     Withheld,
+    /// Held by the reviewer: only the writer sees it.
+    Held,
+    /// Sent back by the reviewer with a reason: only the writer sees it.
+    Rephrase,
     /// To nobody: the writer deleted it, or it went with its post or an
     /// account, the writer's from the moment of its deletion. The answer
     /// holds none of its text.
@@ -220,12 +228,17 @@ pub struct CaseComment {
     pub writer: String,
     /// Who the comment is served to now.
     pub state: CaseCommentState,
+    /// The reviewer's reason for holding or sending back the comment, for
+    /// `held` and `rephrase` only. Null otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// The comment envelope in base64url without padding, null when gone.
     pub comment: Option<String>,
     /// The comment record in base64url without padding, null when gone.
     pub record: Option<String>,
     /// Hub data, outside every signature: when the hub published the
-    /// comment, in seconds since the Unix epoch, null when gone.
+    /// comment, in seconds since the Unix epoch, null when gone or not yet
+    /// published.
     pub published_at: Option<u64>,
     /// The directory answers to verify the comment, empty when gone.
     pub directory: CaseCommentDirectory,
@@ -238,11 +251,13 @@ pub struct CaseView {
     pub case_id: String,
     /// What the case names.
     pub content: ContentRef,
+    /// What started the case: `report` or `appeal`.
+    pub started_by: StartedBy,
     /// Where the case stands.
     pub state: CaseState,
     /// When the case opened, in seconds since the Unix epoch.
     pub opened_at: i64,
-    /// The reports, oldest first.
+    /// The reports, oldest first. Empty for an appeal case.
     pub reports: Vec<ReportView>,
     /// The decision that closed the case, or null while it is open.
     pub decision: Option<DecisionView>,
@@ -481,8 +496,9 @@ pub struct Statement {
     /// Whether automated means decided, or found the content. Always
     /// false: a person reported it and a person decided.
     pub automated: bool,
-    /// Illegal or against the guideline.
-    pub ground: Ground,
+    /// Illegal or against the guideline, for a removal. Null for an
+    /// appeal decision.
+    pub ground: Option<Ground>,
     /// For the ground `illegal`, the law the content breaks; otherwise
     /// null.
     pub law: Option<String>,
@@ -739,6 +755,14 @@ fn parse_decision(body: NewDecision) -> Result<store::Decision, Failure> {
     }
     let ruling = match (body.outcome, body.ground, body.law, body.rule) {
         (Outcome::NoAction, None, None, None) => Ruling::NoAction,
+        (Outcome::AppealUpheld, None, None, None) => Ruling::AppealUpheld,
+        (Outcome::AppealRejected, None, None, None) => Ruling::AppealRejected,
+        (Outcome::AppealUpheld | Outcome::AppealRejected, ..) => {
+            return Err(Failure::invalid_decision(
+                "/ground",
+                "An appeal decision names no ground, law or rule.",
+            ));
+        }
         (Outcome::NoAction, ..) => {
             return Err(Failure::invalid_decision(
                 "/ground",
@@ -915,6 +939,83 @@ async fn post_report(
     })
 }
 
+/// An appeal against the reviewer's verdict on a comment.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewAppeal {
+    /// The comment id, 66 lowercase hex digits.
+    pub comment_id: String,
+}
+
+/// The confirmation of an appeal: the case id and when the hub received
+/// it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AppealReceived {
+    /// The case id, 32 lowercase hex digits.
+    pub case_id: String,
+    /// When the hub received the appeal, in seconds since the Unix epoch.
+    pub received_at: i64,
+}
+
+/// Appeal a reviewer's verdict on a comment.
+///
+/// The writer of a comment in `held` or `rephrase` state appeals against
+/// the reviewer's verdict. The appeal opens a case that a moderator
+/// reads and decides. One appeal per comment: appealing again answers the
+/// first, unchanged. The rate limit class is `report`.
+#[utoipa::path(
+    post,
+    path = "/appeals",
+    tag = "moderation",
+    request_body = NewAppeal,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 201, description = "The hub took the appeal now.", body = AppealReceived),
+        (status = 200, description = "The caller appealed this comment before: the first case, unchanged.", body = AppealReceived),
+        (status = 400, description = "`malformed`: the body is not JSON of this shape, or the comment id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`comment_not_found`: no comment of this account in held or rephrase state has this id.", body = Problem, content_type = PROBLEM),
+        (status = 410, description = "`account_deleted`: the hub deleted the caller's account.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+async fn post_appeal(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Response, Failure> {
+    if !signed.query_pairs().is_empty() {
+        return Err(malformed("This route takes no query."));
+    }
+    let body: NewAppeal = signed.json()?;
+    let comment_id = ContentId::from_text(&body.comment_id)
+        .map_err(|_| malformed("comment_id is 66 lowercase hex digits."))?;
+    let comments = wired(
+        state.published_comments(),
+        "the app has no published comments",
+    )?;
+    let standing = wired(state.account_standing(), "the app has no account standing")?;
+    let account = signed.caller().account();
+    let outcome = store::appeal(
+        state.pool(),
+        comments,
+        standing,
+        &account,
+        &comment_id,
+    )
+    .await?;
+    let (status, received) = match outcome {
+        Written::New(new) => (StatusCode::CREATED, new),
+        Written::Existing(old) => (StatusCode::OK, old),
+    };
+    Ok((
+        status,
+        Json(AppealReceived {
+            case_id: hex(&received.case_id),
+            received_at: received.received_at,
+        }),
+    )
+        .into_response())
+}
+
 /// The 1 byte of the group, 1 for cases with an `illegal` report, and the
 /// 8 bytes of the seq of the last case a page served, in hex.
 fn cursor((illegal, seq): Position) -> String {
@@ -984,6 +1085,7 @@ async fn list_cases(
         .map(|case| CaseSummary {
             case_id: hex(&case.case_id),
             content: content_ref(&case.content),
+            started_by: case.started_by,
             opened_at: case.opened_at,
             report_count: case.reports,
             illegal: case.illegal,
@@ -1026,6 +1128,7 @@ async fn get_case(
     Ok(Json(CaseView {
         case_id: hex(&case.case_id),
         content: content_ref(&case.content),
+        started_by: case.started_by,
         state: case.state,
         opened_at: case.opened_at,
         reports: case
@@ -1089,7 +1192,7 @@ async fn get_case_comment(
         "the app has no published comments",
     )?;
     let standing = wired(state.account_standing(), "the app has no account standing")?;
-    let (writer, held) = store::read_case_comment(
+    let read = store::read_case_comment(
         state.pool(),
         log,
         comments,
@@ -1098,24 +1201,67 @@ async fn get_case_comment(
         case_id,
     )
     .await?;
-    let writer = hex(writer.as_bytes());
     let base64 = |bytes: &[u8]| URL_SAFE_NO_PAD.encode(bytes);
-    let Some(held) = held else {
-        return Ok(Json(CaseComment {
-            writer,
+    let gone = |writer: AccountId| {
+        CaseComment {
+            writer: hex(writer.as_bytes()),
             state: CaseCommentState::Gone,
+            reason: None,
             comment: None,
             record: None,
             published_at: None,
             directory: CaseCommentDirectory::default(),
-        }));
+        }
+    };
+    let (_writer_id, signer_key_id, media_key_id, view) = match read {
+        store::CaseCommentRead::Report(writer, None) => return Ok(Json(gone(writer))),
+        store::CaseCommentRead::Appeal(writer, None) => return Ok(Json(gone(writer))),
+        store::CaseCommentRead::Report(writer, Some(held)) => {
+            let comment_state = match held.standing {
+                CommentStanding::Published => CaseCommentState::Published,
+                CommentStanding::Hidden => CaseCommentState::Hidden,
+                CommentStanding::Withheld => CaseCommentState::Withheld,
+            };
+            (
+                writer,
+                held.signer_key_id,
+                held.media_key_id,
+                CaseComment {
+                    writer: hex(writer.as_bytes()),
+                    state: comment_state,
+                    reason: None,
+                    comment: Some(base64(&held.envelope)),
+                    record: Some(base64(&held.record)),
+                    published_at: Some(held.published_at.as_secs()),
+                    directory: CaseCommentDirectory::default(),
+                },
+            )
+        }
+        store::CaseCommentRead::Appeal(writer, Some(appeal)) => (
+            writer,
+            appeal.signer_key_id,
+            appeal.media_key_id,
+            CaseComment {
+                writer: hex(writer.as_bytes()),
+                state: if appeal.held {
+                    CaseCommentState::Held
+                } else {
+                    CaseCommentState::Rephrase
+                },
+                reason: appeal.reason,
+                comment: Some(base64(&appeal.envelope)),
+                record: Some(base64(&appeal.record)),
+                published_at: None,
+                directory: CaseCommentDirectory::default(),
+            },
+        ),
     };
     let hub = wired(
         state.hub_directory(),
         "the app has no key directory that signs",
     )?;
     let answers = hub
-        .answers(&state, &[held.signer_key_id], &[held.media_key_id])
+        .answers(&state, &[signer_key_id], &[media_key_id])
         .await
         .map_err(|error| match error {
             LookupError::Busy => Failure::Busy,
@@ -1126,25 +1272,15 @@ async fn get_case_comment(
             ),
             LookupError::Database(_) | LookupError::Internal(_) => Failure::from(error),
         })?;
-    Ok(Json(CaseComment {
-        writer,
-        state: match held.standing {
-            CommentStanding::Published => CaseCommentState::Published,
-            CommentStanding::Hidden => CaseCommentState::Hidden,
-            CommentStanding::Withheld => CaseCommentState::Withheld,
-        },
-        comment: Some(base64(&held.envelope)),
-        record: Some(base64(&held.record)),
-        published_at: Some(held.published_at.as_secs()),
-        directory: CaseCommentDirectory {
-            key_standings: answers.key_standings.iter().map(|b| base64(b)).collect(),
-            hub_key_certificates: answers
-                .hub_key_certificates
-                .iter()
-                .map(|b| base64(b))
-                .collect(),
-        },
-    }))
+    let directory = CaseCommentDirectory {
+        key_standings: answers.key_standings.iter().map(|b| base64(b)).collect(),
+        hub_key_certificates: answers
+            .hub_key_certificates
+            .iter()
+            .map(|b| base64(b))
+            .collect(),
+    };
+    Ok(Json(CaseComment { directory, ..view }))
 }
 
 fn case_id_of(path: Result<Path<String>, PathRejection>) -> Result<[u8; 16], Failure> {
@@ -1208,6 +1344,7 @@ async fn decide_case(
         "the app has no published comments",
     )?;
     let delisting = wired(state.media_delisting(), "the app has no delist list")?;
+    let standing = wired(state.account_standing(), "the app has no account standing")?;
     let log = wired(state.staff_log(), "the app has no staff log")?;
     let caller = staff.caller();
     Ok(
@@ -1217,6 +1354,7 @@ async fn decide_case(
                 posts,
                 comments,
                 delisting,
+                standing,
             },
             log,
             caller,
@@ -1276,7 +1414,7 @@ fn statement_view(statement: store::Statement) -> Result<Statement, Failure> {
         decided_at: decided.decided_at,
         started_by: decided.started_by,
         automated: decided.automated,
-        ground: ground.ok_or(Failure::Internal("a removal without a ground"))?,
+        ground,
         law: law.map(str::to_owned),
         rule,
         explanation: decided.decision.explanation,
@@ -1621,6 +1759,7 @@ async fn decide_complaint(
         "the app has no published comments",
     )?;
     let delisting = wired(state.media_delisting(), "the app has no delist list")?;
+    let standing = wired(state.account_standing(), "the app has no account standing")?;
     let log = wired(state.staff_log(), "the app has no staff log")?;
     let written = store::decide_complaint(
         state.pool(),
@@ -1628,6 +1767,7 @@ async fn decide_complaint(
             posts,
             comments,
             delisting,
+            standing,
         },
         log,
         staff.caller(),
