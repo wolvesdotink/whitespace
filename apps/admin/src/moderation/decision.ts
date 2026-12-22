@@ -116,43 +116,40 @@ export function outcomeHintOf(t: Format, outcome: Outcome, content: Shown): stri
   }
   if (outcome !== "removed" || content.kind !== "story") return null;
   const { shown } = content;
-  const state = shown?.kind === "story" ? shown.state : (shown?.kind ?? "loading");
+  const state = shown === null ? "loading" : "state" in shown ? shown.state : shown.kind;
   return t("decide.outcome_removed_story_hint", { state });
-}
-
-/** Whether a removal of content of `kind` can delist media: a comment has none. */
-function hasMedia(kind: Kind): boolean {
-  switch (kind) {
-    case "post":
-    case "story":
-      return true;
-    case "comment":
-      return false;
-  }
 }
 
 /**
  * Whether the form offers to delist the media of `content`. Not for a
- * story the page knows to hold no picture, or to have ended or gone: the
- * hub then delists nothing.
+ * comment, which has none, nor for a story the page knows to hold no
+ * picture, or to have ended or gone: the hub then delists nothing.
  */
 export function offersDelisting(content: Shown): boolean {
-  if (content.kind !== "story") return hasMedia(content.kind);
-  const { shown } = content;
-  if (shown?.kind !== "story") return shown !== null && shown.kind !== "gone";
-  return shown.state !== "ended" && shown.story.content.kind === "image";
+  switch (content.kind) {
+    case "post":
+      return true;
+    case "comment":
+      return false;
+    case "story": {
+      const { shown } = content;
+      if (shown === null || shown.kind === "gone") return false;
+      if ("state" in shown && shown.state === "ended") return false;
+      return shown.kind !== "story" || shown.story.content.kind === "image";
+    }
+  }
 }
 
 /**
- * The body for `draft` on content of `kind`, holding only the members its
- * outcome and ground take, since the hub refuses a member that does not
- * belong: a comment has no media, so its removal never holds
- * `delist_media`. An appeal outcome takes only an explanation. Or the
- * fields that break a rule of section 4.
+ * The body for `draft` on `content`, holding only the members its outcome
+ * and ground take, since the hub refuses a member that does not belong,
+ * and `delist_media` only where the form offers it now: a box ticked
+ * before a later read of the content counts for nothing. An appeal outcome
+ * takes only an explanation. Or the fields that break a rule of section 4.
  */
 export function bodyOf(
   draft: Draft,
-  kind: Kind,
+  content: Shown,
 ):
   | { readonly ok: true; readonly body: NewDecision }
   | { readonly ok: false; readonly fields: Field[] } {
@@ -167,25 +164,25 @@ export function bodyOf(
   if (fields.length > 0 || outcome === null) return { ok: false, fields };
   if (outcome !== "removed") return { ok: true, body: { outcome, explanation } };
   if (ground === "illegal") {
-    const delist = hasMedia(kind) ? { delist_media: draft.delist } : {};
+    const delist = offersDelisting(content) ? { delist_media: draft.delist } : {};
     return { ok: true, body: { outcome, ground, law, ...delist, explanation } };
   }
   return { ok: true, body: { outcome, ground, rule, explanation } };
 }
 
 /**
- * The members of a removal for `draft` on content of `kind`, whatever
+ * The members of a removal for `draft` on `content`, whatever
  * outcome it holds, as a reversal of a reporter's complaint sends them
  * (section 8.4), checked by the rules of a case's removal; or the fields
  * that break one.
  */
 export function removalOf(
   draft: Draft,
-  kind: Kind,
+  content: Shown,
 ):
   | { readonly ok: true; readonly removal: NewRemoval }
   | { readonly ok: false; readonly fields: Field[] } {
-  const checked = bodyOf({ ...draft, outcome: "removed" }, kind);
+  const checked = bodyOf({ ...draft, outcome: "removed" }, content);
   if (!checked.ok) return checked;
   const { outcome: _removed, ...removal } = checked.body;
   return { ok: true, removal };

@@ -206,7 +206,7 @@ export type StoryShown =
     }
   | { readonly kind: "gone" }
   /** It names a picture whose manifest the hub no longer holds, so nothing can check it. */
-  | { readonly kind: "no_manifest" }
+  | { readonly kind: "no_manifest"; readonly state: string }
   | { readonly kind: "unverified" }
   | { readonly kind: "failed"; readonly refusal: Refusal };
 
@@ -215,7 +215,7 @@ export function storyShown(read: CaseStoryRead): StoryShown {
   const { state, story, delisted } = read;
   if (state === "gone") return { kind: "gone" };
   if (story !== null) return { kind: "story", story, state, delisted };
-  return { kind: read.withoutManifest ? "no_manifest" : "unverified" };
+  return read.withoutManifest ? { kind: "no_manifest", state } : { kind: "unverified" };
 }
 
 /** The sentence the page shows with the story, or in its place. */

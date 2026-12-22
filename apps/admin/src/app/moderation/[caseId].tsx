@@ -245,7 +245,7 @@ function CaseBody({
   const author = authorOf(view.content);
   const { read: post, open: openPost } = usePost(
     hub,
-    kind === null ? null : postId,
+    kind === "post" || kind === "comment" ? postId : null,
     kind === "post" ? (view.content.author ?? null) : null,
     reversed,
   );
@@ -253,9 +253,9 @@ function CaseBody({
   const comment = useComment(client, hub, kind === "comment" ? view : null, reversed);
   const story = useStory(client, hub, kind === "story" ? view : null, reversed);
   // A case shows the images of a post or of a story, never of both.
-  const pictured = post ?? story.shown;
+  const pictured = kind === "story" ? story.shown : post;
   const delisted = useMemo(() => delistedOf(pictured, decision), [pictured, decision]);
-  const frames = useImageFrames(openPost ?? story.open, delisted);
+  const frames = useImageFrames(kind === "story" ? story.open : openPost, delisted);
   const { seen } = frames;
   const shown = ((): Shown | null => {
     switch (kind) {

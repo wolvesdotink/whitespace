@@ -466,7 +466,7 @@ impl ViewerState {
     /// case names, for its moderator: as
     /// [`verify_story`](Self::verify_story), but also after the story's
     /// end, with the record's publication time in place of the clock for
-    /// the end and the manifest's expiry (moderation section 3.2). Never
+    /// the end and the manifest's times (moderation section 3.2). Never
     /// for a reader: what it returns may have ended.
     ///
     /// # Errors

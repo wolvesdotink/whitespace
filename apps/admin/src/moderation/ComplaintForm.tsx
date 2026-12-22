@@ -157,7 +157,7 @@ export function ComplaintForm({
         values={{ kind }}
         name={name}
         onSubmit={() => {
-          const checked = complaintBodyOf(outcome, reasons, reversal, removal, kind);
+          const checked = complaintBodyOf(outcome, reasons, reversal, removal, content);
           if (!checked.ok) return setErrors(checked.fields);
           setErrors([]);
           sending.ask({ body: checked.body, reversal });

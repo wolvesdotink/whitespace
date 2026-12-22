@@ -55,6 +55,7 @@ import {
   type Decision,
   decisionNotes,
   type Kind,
+  type Shown,
   storySentence,
   storyShown,
 } from "../moderation/words";
@@ -66,8 +67,24 @@ const why = "The post calls for violence.";
 const draft = (fields: Partial<Draft>): Draft => ({ ...EMPTY_DRAFT, explanation: why, ...fields });
 const illegal = { outcome: "removed", ground: "illegal", law: "Section 130" } as const;
 
+const readStory = (state: string, kind: "text" | "image" | null, withoutManifest = false) =>
+  ({
+    ok: true,
+    state,
+    story: kind === null ? null : ({ content: { kind } } as VerifiedStory),
+    withoutManifest,
+    delisted: [],
+  }) as CaseStoryRead;
+const aPost: Shown = { kind: "post", read: null, seen: 0 };
+const aComment: Shown = { kind: "comment", shown: null };
+const aStory = (state: string, kind: "text" | "image" | null): Shown => ({
+  kind: "story",
+  shown: storyShown(readStory(state, kind)),
+  seen: 0,
+});
+
 // A row's last column is what the case names, a post when left out.
-test.each<[string, Draft, ReturnType<typeof bodyOf>, Kind?]>([
+test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
   [
     "no action, with whatever a removal would take left over",
     draft({ outcome: "no_action", ground: "illegal", law: "x", rule: "hate", delist: true }),
@@ -87,13 +104,19 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Kind?]>([
     "a comment's removal against the law, which holds no delisting",
     draft({ ...illegal, delist: true }),
     { ok: true, body: { ...illegal, explanation: why } },
-    "comment",
+    aComment,
   ],
   [
     "a story's removal against the law, with delisting",
     draft({ ...illegal, delist: true }),
     { ok: true, body: { ...illegal, delist_media: true, explanation: why } },
-    "story",
+    aStory("live", "image"),
+  ],
+  [
+    "a text story's removal, with the box ticked before the page could read it",
+    draft({ ...illegal, delist: true }),
+    { ok: true, body: { ...illegal, explanation: why } },
+    aStory("live", "text"),
   ],
   [
     "a removal against the guideline",
@@ -107,13 +130,13 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Kind?]>([
     "appeal upheld, with whatever a removal would take left over",
     draft({ outcome: "appeal_upheld", ground: "illegal", law: "x", rule: "hate", delist: true }),
     { ok: true, body: { outcome: "appeal_upheld", explanation: why } },
-    "comment",
+    aComment,
   ],
   [
     "appeal rejected",
     draft({ outcome: "appeal_rejected" }),
     { ok: true, body: { outcome: "appeal_rejected", explanation: why } },
-    "comment",
+    aComment,
   ],
   [
     "nothing chosen and nothing typed",
@@ -170,8 +193,8 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Kind?]>([
     draft({ outcome: "no_action", explanation: "a\n\tb" }),
     { ok: true, body: { outcome: "no_action", explanation: "a\n\tb" } },
   ],
-])("the form's body for %s", (_, given, expected, kind = "post") => {
-  expect(bodyOf(given, kind)).toEqual(expected);
+])("the form's body for %s", (_, given, expected, content = aPost) => {
+  expect(bodyOf(given, content)).toEqual(expected);
 });
 
 test.each<[string, NewDecision, string, Kind?]>([
@@ -395,14 +418,6 @@ test.each<[string, CaseCommentRead, string, string | null]>([
 // What the case page says of the reported story for each answer of the
 // hub's staff read, what the form says a removal does and was not seen,
 // and whether it offers to delist the picture.
-const readStory = (state: string, kind: "text" | "image" | null, withoutManifest = false) =>
-  ({
-    ok: true,
-    state,
-    story: kind === null ? null : ({ content: { kind } } as VerifiedStory),
-    withoutManifest,
-    delisted: [],
-  }) as CaseStoryRead;
 const unseenPicture =
   "You have not seen the picture of this story here. You decide on less than the whole story.";
 const unseenStory =
@@ -467,9 +482,9 @@ test.each<[string, CaseStoryRead, number, RegExp, RegExp, string | null, boolean
     readStory("ended", null, true),
     0,
     /without the signed record of its picture/,
-    /^Removing takes a live story down/,
+    /^The story has ended .+ Its author gets no statement\./,
     unseenStory,
-    true,
+    false,
   ],
   [
     "not read",
@@ -501,20 +516,22 @@ test.each<[string, string, string | null, readonly string[]]>([
 
 const delists = draft({ ...illegal, delist: true });
 
-test.each<[string, ComplaintOutcome, Reversal, Draft, PostRead | null]>([
-  ["a removal that keeps the media", "reversed", "remove", draft(illegal), posted("image")],
+const unopened: Shown = { kind: "post", read: posted("image"), seen: 0 };
+
+test.each<[string, ComplaintOutcome, Reversal, Draft, Shown]>([
+  ["a removal that keeps the media", "reversed", "remove", draft(illegal), unopened],
   [
     "a guideline removal with the box ticked before",
     "reversed",
     "remove",
     draft({ ground: "guideline", delist: true }),
-    posted("image"),
+    unopened,
   ],
-  ["an upheld complaint", "upheld", "remove", delists, posted("image")],
-  ["a later reversal, which takes no removal", "reversed", "repeat", delists, posted("image")],
-  ["a post whose read runs", "reversed", "remove", delists, null],
-])("the complaint's form says nothing unseen for %s", (_, outcome, reversal, removal, post) => {
-  const content = { kind: "post", read: post, seen: 0 } as const;
+  ["an upheld complaint", "upheld", "remove", delists, unopened],
+  ["a later reversal, which takes no removal", "reversed", "repeat", delists, unopened],
+  ["a post whose read runs", "reversed", "remove", delists, aPost],
+  ["a story that is gone", "reversed", "remove", delists, aStory("gone", null)],
+])("the complaint's form says nothing unseen for %s", (_, outcome, reversal, removal, content) => {
   expect(complaintUnseenOf(t, outcome, reversal, removal, content)).toBeNull();
 });
 
@@ -736,22 +753,22 @@ const spam = draft({ ground: "guideline", rule: "spam" });
 test.each<[string, Parameters<typeof complaintBodyOf>, ReturnType<typeof complaintBodyOf>]>([
   [
     "nothing chosen and nothing written",
-    [null, "", "lift", EMPTY_DRAFT, "post"],
+    [null, "", "lift", EMPTY_DRAFT, aPost],
     { ok: false, fields: ["outcome", "reasons"] },
   ],
   [
     "reasons of 2001 characters",
-    ["upheld", "x".repeat(2001), "lift", EMPTY_DRAFT, "post"],
+    ["upheld", "x".repeat(2001), "lift", EMPTY_DRAFT, aPost],
     { ok: false, fields: ["reasons"] },
   ],
   [
     "the author's reversal with reasons",
-    ["reversed", why, "lift", spam, "post"],
+    ["reversed", why, "lift", spam, aPost],
     { ok: true, body: { outcome: "reversed", reasons: why } },
   ],
   [
     "a reporter's reversal of no action, with a removal against the guideline",
-    ["reversed", "The post is spam.", "remove", spam, "post"],
+    ["reversed", "The post is spam.", "remove", spam, aPost],
     {
       ok: true,
       body: {
@@ -763,7 +780,7 @@ test.each<[string, Parameters<typeof complaintBodyOf>, ReturnType<typeof complai
   ],
   [
     "a reporter's reversal of no action, with a removal against the law",
-    ["reversed", why, "remove", draft({ ...illegal, delist: true }), "post"],
+    ["reversed", why, "remove", draft({ ...illegal, delist: true }), aPost],
     {
       ok: true,
       body: {
@@ -775,27 +792,39 @@ test.each<[string, Parameters<typeof complaintBodyOf>, ReturnType<typeof complai
   ],
   [
     "a reporter's reversal of no action, with nothing of the removal",
-    ["reversed", why, "remove", EMPTY_DRAFT, "post"],
+    ["reversed", why, "remove", EMPTY_DRAFT, aPost],
     { ok: false, fields: ["ground", "explanation"] },
   ],
   [
     "a reporter's complaint against no action upheld, with a removal left over",
-    ["upheld", why, "remove", spam, "post"],
+    ["upheld", why, "remove", spam, aPost],
     { ok: true, body: { outcome: "upheld", reasons: why } },
   ],
   [
     "a reversal of no action another complaint reversed, which takes no removal",
-    ["reversed", why, "repeat", spam, "post"],
+    ["reversed", why, "repeat", spam, aPost],
     { ok: true, body: { outcome: "reversed", reasons: why } },
   ],
   [
     "a reversal this version cannot send",
-    ["reversed", why, "not_built", EMPTY_DRAFT, "post"],
+    ["reversed", why, "not_built", EMPTY_DRAFT, aPost],
     { ok: false, fields: ["outcome"] },
   ],
   [
     "a reporter's reversal of no action on a comment, with a removal against the law",
-    ["reversed", why, "remove", draft({ ...illegal, delist: true }), "comment"],
+    ["reversed", why, "remove", draft({ ...illegal, delist: true }), aComment],
+    {
+      ok: true,
+      body: {
+        outcome: "reversed",
+        reasons: why,
+        removal: { ground: "illegal", law: "Section 130", explanation: why },
+      },
+    },
+  ],
+  [
+    "a reporter's reversal on a text story, with the box ticked before the page could read it",
+    ["reversed", why, "remove", draft({ ...illegal, delist: true }), aStory("live", "text")],
     {
       ok: true,
       body: {

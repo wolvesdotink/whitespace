@@ -481,7 +481,7 @@ impl PublishedStory {
     /// As [`verify_bytes`](Self::verify_bytes), for the moderator of a case
     /// about the story, who reads it after its end too (section 3.2 of
     /// `docs/protocol/moderation.md`): the story's end and the manifest's
-    /// expiry are checked at the record's publication time, every other
+    /// times are checked at the record's publication time, every other
     /// time at `now`. What it answers may have ended, so it never goes to
     /// a reader.
     ///

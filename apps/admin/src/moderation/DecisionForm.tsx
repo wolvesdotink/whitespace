@@ -61,7 +61,7 @@ export function DecisionForm({
     sending.clear();
   };
   const ask = () => {
-    const checked = bodyOf(draft, kind);
+    const checked = bodyOf(draft, content);
     if (!checked.ok) return setErrors(checked.fields);
     setErrors([]);
     sending.ask(checked.body);

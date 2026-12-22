@@ -11,6 +11,7 @@ import {
   type Field,
   type Format,
   fieldAt,
+  offersDelisting,
   removalOf,
   type Sent,
   sentWith,
@@ -89,22 +90,22 @@ export function outcomesFor(reversal: Reversal): readonly ComplaintOutcome[] {
 
 /**
  * The body for what the moderator chose and wrote, or the fields that
- * break a rule of section 8.4. A reversal that removes the content, of
- * `kind`, holds the members of `removal`, by the rules of a case's removal.
+ * break a rule of section 8.4. A reversal that removes `content` holds the
+ * members of `removal`, by the rules of a case's removal.
  */
 export function complaintBodyOf(
   outcome: ComplaintOutcome | null,
   reasons: string,
   reversal: Reversal,
   removal: Draft,
-  kind: Kind,
+  content: Shown,
 ):
   | { readonly ok: true; readonly body: NewComplaintDecision }
   | { readonly ok: false; readonly fields: ComplaintField[] } {
   const fields: ComplaintField[] = [];
   if (outcome === null || !outcomesFor(reversal).includes(outcome)) fields.push("outcome");
   const removing =
-    outcome === "reversed" && reversal === "remove" ? removalOf(removal, kind) : null;
+    outcome === "reversed" && reversal === "remove" ? removalOf(removal, content) : null;
   if (removing?.ok === false) fields.push(...removing.fields);
   if (!explanationFits(reasons)) fields.push("reasons");
   if (fields.length > 0 || outcome === null) return { ok: false, fields };
@@ -130,7 +131,8 @@ export function complaintUnseenOf(
     outcome === "reversed" &&
     reversal === "remove" &&
     removal.ground === "illegal" &&
-    removal.delist;
+    removal.delist &&
+    offersDelisting(content);
   return delists ? unseenOf(t, content) : null;
 }
 

@@ -1234,7 +1234,7 @@ export class ViewerState {
    * Verifies the story `requestedStory` that a moderation case names, for
    * its moderator: as `verifyStory`, but also after the story's end, with
    * the record's publication time in place of the clock for the end and the
-   * manifest's expiry (moderation protocol section 3.2). Never show a
+   * manifest's times (moderation protocol section 3.2). Never show a
    * reader what this returns: it may have ended.
    */
   verifyStoryForCase(
