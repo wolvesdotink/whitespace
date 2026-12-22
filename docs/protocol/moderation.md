@@ -37,6 +37,22 @@ Section 7 gives what became of the report.
 | `account_deleted` | 410 | The hub deleted the reporter's account |
 | `invalid_report` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/good_faith`, `/name` or `/email` |
 
+### 1.1 Appealing a held or rephrase comment
+
+`POST /moderation/appeals`, signed by the writer's account:
+
+```json
+{"comment_id": "01d6...0c"}
+```
+
+The writer of a comment in `held` or `rephrase` state appeals the reviewer's verdict. The hub opens an appeal case that names the comment, with `started_by: "appeal"`. The appeal carries no text: the comment and the reviewer's reason are what the moderator reads. A repeat by the same writer for the same comment, also after a rejection, answers 200 with the first case unchanged.
+
+| Code | Status | When |
+|---|---|---|
+| `malformed` | 400 | The body is not JSON of this shape, or the comment id is not 66 lowercase hex digits |
+| `comment_not_found` | 404 | The caller has no held or rephrase comment of this id, or any other state |
+| `account_deleted` | 410 | The hub deleted the caller's account |
+
 ## 2. The queue
 
 `GET /moderation/cases`, with the optional query `cursor`, the `next_cursor` of the page before. Open cases, 50 a page, those with an `illegal` report first, then oldest first:
@@ -95,7 +111,7 @@ A case of a comment names the comment's writer as `author`, the post it stands u
  "delist_media": true, "explanation": "The post calls for violence against a group."}
 ```
 
-- `outcome` is `no_action` or `removed`, the content is no longer shown.
+- `outcome` is `no_action` or `removed` for a report case, the content is no longer shown; `appeal_upheld` or `appeal_rejected` for an appeal case (see section 4.1). An appeal case takes only appeal outcomes and a report case only report outcomes; the wrong family is refused with `invalid_decision`.
 - `ground` is sent with `removed` only, and is then required: `illegal` or `guideline`.
 - `law` is sent with the ground `illegal` only, and is then required: the law the content breaks, 1 to 200 characters on one line, not only white space, with no control character and no line or paragraph separator.
 - `rule` is sent with the ground `guideline` only, and is then required: the guideline rule the content breaks, one of the categories of section 1.
@@ -121,9 +137,14 @@ A removed comment is served to nobody but its writer, and to staff through its c
 | `malformed` | 400 | The case id does not parse, or the body is not JSON of this shape, has another member, or names an unknown outcome, ground or rule |
 | `case_not_found` | 404 | No case has this id |
 | `case_closed` | 409 | A moderator decided this case before, and this is not the same decision of the same moderator; a decision that differs only in `delist_media` is another decision |
-| `invalid_decision` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/ground`, `/law`, `/rule` or `/delist_media`, which a case of a comment refuses as true whatever its state |
+| `cannot_publish` | 409 | An `appeal_upheld` decision on a comment that can no longer be published: the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post. The case stays open so the moderator can reject the appeal |
+| `invalid_decision` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/ground`, `/law`, `/rule` or `/delist_media`, which a case of a comment refuses as true whatever its state. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report case's outcomes, and the reverse |
 
 Each decision writes an entry `case_decide` to the staff log, and one with `delist_media` that withheld the post a second entry, `media_delist`, both naming the case; a repeated decision writes none. The route also answers the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the decision's entry was written, and the decision is then not recorded.
+
+### 4.1 Deciding an appeal
+
+An appeal case takes `appeal_upheld` or `appeal_rejected`, with an `explanation` for the writer and no other member. `appeal_upheld` publishes the comment now, by the same step as the review's pass: the comment gets its position and publication time, and the writer's view no longer shows an appeal. If the comment can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post), the decision is refused with 409 `cannot_publish` and the case stays open so the moderator can reject it. `appeal_rejected` leaves the comment as it is and sets the writer's appeal to `rejected`. One appeal per comment, ever: a writer who rephrases sends a new comment with a new id, and that one can be appealed once. The decision's statement has `complaint: {"state": "not_available"}`: the appeal was the complaint against the reviewer's verdict, and the platform does not take another. No complaint against an appeal's decision (`POST /moderation/complaints` refuses the case with `decision_not_found`).
 
 ## 5. Delisting a removed post's media
 

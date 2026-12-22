@@ -323,7 +323,6 @@ impl PublishedComments for Comments {
             Ok(row.and_then(|post_id| {
                 Some(AppealableComment {
                     post_id: ContentId::from_bytes(&post_id).ok()?,
-                    held: true,
                 })
             }))
         })
@@ -333,23 +332,16 @@ impl PublishedComments for Comments {
         &'a self,
         _conn: &'a mut PgConnection,
         _comment_id: &'a ContentId,
-        _published_at: i64,
+        _directory: &'a dyn ws_core::KeyDirectory,
     ) -> LookupFuture<'a, bool> {
         Box::pin(async { Ok(true) })
     }
 
-    fn set_appeal_open<'a>(
+    fn set_appeal<'a>(
         &'a self,
         _conn: &'a mut PgConnection,
         _comment_id: &'a ContentId,
-    ) -> LookupFuture<'a, ()> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn set_appeal_rejected<'a>(
-        &'a self,
-        _conn: &'a mut PgConnection,
-        _comment_id: &'a ContentId,
+        _appeal: &'a str,
     ) -> LookupFuture<'a, ()> {
         Box::pin(async { Ok(()) })
     }
@@ -433,6 +425,47 @@ impl AccountStanding for Standings {
     }
 }
 
+/// A stand-in key directory that is never called: the test's
+/// `publish_on_appeal` ignores it, and no other path needs it.
+struct KeyDir;
+
+#[expect(
+    clippy::unimplemented,
+    reason = "the test's publish_on_appeal ignores the directory"
+)]
+impl ws_core::KeyDirectory for KeyDir {
+    fn lock_device_key<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a KeyId,
+    ) -> LookupFuture<'a, Option<ws_core::DeviceKeyRecord>> {
+        unimplemented!()
+    }
+    fn device_keys<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<(KeyId, ws_core::DeviceKeyRecord)>> {
+        unimplemented!()
+    }
+    fn hub_clock<'a>(&'a self, _: &'a mut PgConnection) -> LookupFuture<'a, ws_protocol::UnixTime> {
+        unimplemented!()
+    }
+    fn peek_hub_clock<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+    ) -> LookupFuture<'a, ws_protocol::UnixTime> {
+        unimplemented!()
+    }
+    fn hub_clock_at_least<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: ws_protocol::UnixTime,
+    ) -> LookupFuture<'a, ws_protocol::UnixTime> {
+        unimplemented!()
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -480,7 +513,8 @@ impl Site {
             .with_published_posts(Posts)
             .with_published_comments(Comments)
             .with_media_delisting(Delisting)
-            .with_account_standing(Standings);
+            .with_account_standing(Standings)
+            .with_key_directory(KeyDir);
         let (router, _) = registry.router().split_for_parts();
         Self {
             router: router.with_state(state.clone()),

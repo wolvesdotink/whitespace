@@ -3805,7 +3805,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3815,7 +3815,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8865,6 +8865,14 @@
           }
         }
       },
+      "Appeal": {
+        "type": "string",
+        "description": "Where a comment's appeal stands.",
+        "enum": [
+          "open",
+          "rejected"
+        ]
+      },
       "AppealReceived": {
         "type": "object",
         "description": "The confirmation of an appeal: the case id and when the hub received\nit.",
@@ -8937,7 +8945,7 @@
               "string",
               "null"
             ],
-            "description": "The reviewer's reason for holding or sending back the comment, for\n`held` and `rephrase` only. Null otherwise."
+            "description": "The reviewer's reason for holding or sending back the comment, for\n`held` and `rephrase` only. Absent otherwise."
           },
           "record": {
             "type": [
@@ -9247,6 +9255,21 @@
                 "type": "string",
                 "enum": [
                   "possible"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The platform does not take a complaint about this decision: an\nappeal's decision, which the appeal itself was the complaint\nagainst the reviewer's verdict.",
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "not_available"
                 ]
               }
             }
@@ -11319,11 +11342,15 @@
         ],
         "properties": {
           "appeal": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Whether the writer lodged an appeal against the reviewer's verdict:\n`open` while a moderator has not decided, `rejected` after\n`appeal_rejected`. Null when no appeal was lodged, and absent once\nthe comment is published (after `appeal_upheld`)."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Appeal",
+                "description": "Whether the writer lodged an appeal against the reviewer's verdict:\n`open` while a moderator has not decided, `rejected` after\n`appeal_rejected`. Absent when no appeal was lodged and once\nthe comment is published (after `appeal_upheld`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "comment": {
             "type": "string",

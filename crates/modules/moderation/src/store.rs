@@ -615,19 +615,25 @@ pub(crate) async fn read_case_comment(
     ))?;
     let is_appeal = started_by == StartedBy::Appeal.as_str();
     let writer_deleted = !standing.deleted(&mut tx, &[named.author]).await?.is_empty();
-    let result = if is_appeal {
-        let held = if writer_deleted {
-            None
+    let result = if writer_deleted {
+        if is_appeal {
+            CaseCommentRead::Appeal(named.author, None)
         } else {
-            comments.comment_for_appeal(&mut tx, &comment_id).await?
-        };
-        CaseCommentRead::Appeal(named.author, held)
+            CaseCommentRead::Report(named.author, None)
+        }
+    } else if is_appeal {
+        // An appeal case answers the comment in whatever state it now
+        // has: published, hidden, withheld after a later removal, or
+        // still held or rephrase. Gone only when deleted or replaced.
+        let published = comments.held_comment(&mut tx, &comment_id).await?;
+        if published.is_some() {
+            CaseCommentRead::Report(named.author, published)
+        } else {
+            let held = comments.comment_for_appeal(&mut tx, &comment_id).await?;
+            CaseCommentRead::Appeal(named.author, held)
+        }
     } else {
-        let held = if writer_deleted {
-            None
-        } else {
-            comments.held_comment(&mut tx, &comment_id).await?
-        };
+        let held = comments.held_comment(&mut tx, &comment_id).await?;
         CaseCommentRead::Report(named.author, held)
     };
     let entry = StaffLogEntry {
@@ -859,6 +865,7 @@ pub(crate) struct Restrictions<'a> {
     pub(crate) comments: &'a dyn PublishedComments,
     pub(crate) delisting: &'a dyn MediaDelisting,
     pub(crate) standing: &'a dyn AccountStanding,
+    pub(crate) directory: &'a dyn ws_core::KeyDirectory,
 }
 
 /// Decides the case `case_id` for `caller`: for a removal withholds the
@@ -900,8 +907,25 @@ pub(crate) async fn decide(
         StartedBy::parse(&started_by).ok_or(Failure::Internal("a stored started_by is unknown"))?;
     refuse_outcome_family(started_by, &decision.ruling)?;
     refuse_delisting(&content, decision, "/delist_media")?;
-    // The post id, or the comment's row, before the case row, as a report
-    // takes the post id. A decision that does not commit withholds nothing.
+    // An appeal decision locks the case row first and reads decision_of,
+    // so a repeated decision or a closed case answers the repeat rule
+    // before the publish step runs. A report decision locks the post id
+    // or the comment's row first, as a report takes the post id.
+    if decision.ruling.is_appeal() {
+        sqlx::query("SELECT 1 FROM moderation.cases WHERE case_id = $1 FOR UPDATE")
+            .bind(&case_id[..])
+            .execute(&mut *tx)
+            .await?;
+        if let Some(earlier) = decision_of(&mut tx, case_id).await? {
+            if earlier.staff == caller.staff() && earlier.decision == *decision {
+                return Ok(Written::Existing(earlier));
+            }
+            return Err(Failure::refuse(
+                Code::CaseClosed,
+                "A moderator decided this case before, and it is closed.",
+            ));
+        }
+    }
     let withheld = match (&decision.ruling, content.comment_id) {
         (Ruling::Removed(_), None) => {
             with.posts
@@ -918,34 +942,27 @@ pub(crate) async fn decide(
             let comment_id = content
                 .comment_id
                 .ok_or(Failure::Internal("an appeal case names no comment"))?;
-            // Check the post and standings before publishing.
-            let post_gone = with
-                .posts
-                .lock_post(&mut tx, &content.post_id)
-                .await?
-                .is_none();
-            if post_gone {
+            let post_author = with.posts.lock_post(&mut tx, &content.post_id).await?;
+            let gone = match post_author {
+                None => true,
+                Some(post_author) => {
+                    let standings = with
+                        .standing
+                        .lock_standing(&mut tx, &[content.author, post_author])
+                        .await?;
+                    standings.contains(&Standing::Deleted)
+                }
+            };
+            if gone {
                 return Err(Failure::refuse(
                     Code::CannotPublish,
-                    "The post is gone: the comment can no longer be published. \
-                     Reject the appeal instead.",
-                ));
-            }
-            let standings = with
-                .standing
-                .lock_standing(&mut tx, &[content.author])
-                .await?;
-            if standings.contains(&Standing::Deleted) {
-                return Err(Failure::refuse(
-                    Code::CannotPublish,
-                    "The writer's account was deleted: the comment can no longer \
+                    "The post or an account is gone: the comment can no longer \
                      be published. Reject the appeal instead.",
                 ));
             }
-            let now = db_now(&mut tx).await?;
             let published = with
                 .comments
-                .publish_on_appeal(&mut tx, &comment_id, now)
+                .publish_on_appeal(&mut tx, &comment_id, with.directory)
                 .await?;
             if !published {
                 return Err(Failure::refuse(
@@ -962,7 +979,7 @@ pub(crate) async fn decide(
                 .comment_id
                 .ok_or(Failure::Internal("an appeal case names no comment"))?;
             with.comments
-                .set_appeal_rejected(&mut tx, &comment_id)
+                .set_appeal(&mut tx, &comment_id, "rejected")
                 .await?;
             false
         }
@@ -974,18 +991,22 @@ pub(crate) async fn decide(
             .delist_post_media(&mut tx, &content.post_id)
             .await?;
     }
-    sqlx::query("SELECT 1 FROM moderation.cases WHERE case_id = $1 FOR UPDATE")
-        .bind(&case_id[..])
-        .execute(&mut *tx)
-        .await?;
-    if let Some(earlier) = decision_of(&mut tx, case_id).await? {
-        if earlier.staff == caller.staff() && earlier.decision == *decision {
-            return Ok(Written::Existing(earlier));
+    // A report decision takes the case row here, after the post id or
+    // the comment's row. An appeal decision took it above.
+    if !decision.ruling.is_appeal() {
+        sqlx::query("SELECT 1 FROM moderation.cases WHERE case_id = $1 FOR UPDATE")
+            .bind(&case_id[..])
+            .execute(&mut *tx)
+            .await?;
+        if let Some(earlier) = decision_of(&mut tx, case_id).await? {
+            if earlier.staff == caller.staff() && earlier.decision == *decision {
+                return Ok(Written::Existing(earlier));
+            }
+            return Err(Failure::refuse(
+                Code::CaseClosed,
+                "A moderator decided this case before, and it is closed.",
+            ));
         }
-        return Err(Failure::refuse(
-            Code::CaseClosed,
-            "A moderator decided this case before, and it is closed.",
-        ));
     }
     let decided_at =
         record_decision(&mut tx, caller, case_id, &content, decision, withheld).await?;
@@ -1272,7 +1293,12 @@ pub(crate) async fn statements(
                 decided_at,
                 delist_media,
             )| {
-                let complaint = complaint(lodged.get(&case_id).cloned());
+                let is_appeal = started_by == StartedBy::Appeal.as_str();
+                let complaint = if is_appeal {
+                    Complaint::NotAvailable
+                } else {
+                    complaint(lodged.get(&case_id).cloned())
+                };
                 let reversed_at = reversed.get(&case_id).copied();
                 Ok(Statement {
                     reversed_at,
@@ -2131,6 +2157,7 @@ pub(crate) async fn appeal(
     comment_id: &ContentId,
 ) -> Result<Written<AppealReceived>, Failure> {
     let mut tx = begin(pool).await?;
+    lock_active(&mut tx, standing, appellant, &[]).await?;
     let found = comments
         .appealable_comment(&mut tx, comment_id, appellant)
         .await?;
@@ -2140,14 +2167,16 @@ pub(crate) async fn appeal(
             "No comment of this account in held or rephrase state has this id.",
         ));
     };
-    lock_active(&mut tx, standing, appellant, &[]).await?;
     let now = db_now(&mut tx).await?;
     let new_id = random_id()?;
+    // One appeal per comment, ever: the unique index on (kind,
+    // content_id) WHERE started_by = 'appeal' catches both open and
+    // closed cases, so a second appeal answers the first unchanged.
     let case_id: Vec<u8> = sqlx::query_scalar(
         "INSERT INTO moderation.cases
-             (case_id, kind, author, content_id, post_id, state, opened_at, started_by, appellant)
-         VALUES ($1, 'comment', $2, $3, $4, 'open', $5, 'appeal', $6)
-         ON CONFLICT (kind, content_id) WHERE state = 'open'
+             (case_id, kind, author, content_id, post_id, state, opened_at, started_by)
+         VALUES ($1, 'comment', $2, $3, $4, 'open', $5, 'appeal')
+         ON CONFLICT (kind, content_id) WHERE started_by = 'appeal'
          DO UPDATE SET state = moderation.cases.state
          RETURNING case_id",
     )
@@ -2156,12 +2185,11 @@ pub(crate) async fn appeal(
     .bind(&comment_id.to_bytes()[..])
     .bind(&info.post_id.to_bytes()[..])
     .bind(now)
-    .bind(&appellant.as_bytes()[..])
     .fetch_one(&mut *tx)
     .await?;
     let case_id = id16(case_id)?;
     if case_id == new_id {
-        comments.set_appeal_open(&mut tx, comment_id).await?;
+        comments.set_appeal(&mut tx, comment_id, "open").await?;
         tx.commit().await?;
         Ok(Written::New(AppealReceived {
             case_id,

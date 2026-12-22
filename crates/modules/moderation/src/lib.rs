@@ -236,6 +236,10 @@ pub enum Complaint {
     /// The reader can lodge a complaint at `POST /moderation/complaints`.
     /// The hub takes it at any time.
     Possible,
+    /// The platform does not take a complaint about this decision: an
+    /// appeal's decision, which the appeal itself was the complaint
+    /// against the reviewer's verdict.
+    NotAvailable,
     /// The hub received the reader's complaint, and no moderator has
     /// decided it yet.
     Lodged {

@@ -229,7 +229,7 @@ pub struct CaseComment {
     /// Who the comment is served to now.
     pub state: CaseCommentState,
     /// The reviewer's reason for holding or sending back the comment, for
-    /// `held` and `rephrase` only. Null otherwise.
+    /// `held` and `rephrase` only. Absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// The comment envelope in base64url without padding, null when gone.
@@ -1318,8 +1318,8 @@ fn case_id_of(path: Result<Path<String>, PathRejection>) -> Result<[u8; 16], Fai
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the decision's log entry.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case has this id.", body = Problem, content_type = PROBLEM),
-        (status = 409, description = "`case_closed`: a moderator decided this case before, other than this.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case.", body = Problem, content_type = PROBLEM),
+        (status = 409, description = "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
     ),
 )]
 async fn decide_case(
@@ -1336,6 +1336,7 @@ async fn decide_case(
     )?;
     let delisting = wired(state.media_delisting(), "the app has no delist list")?;
     let standing = wired(state.account_standing(), "the app has no account standing")?;
+    let directory = wired(state.key_directory(), "the app has no key directory")?;
     let log = wired(state.staff_log(), "the app has no staff log")?;
     let caller = staff.caller();
     Ok(
@@ -1346,6 +1347,7 @@ async fn decide_case(
                 comments,
                 delisting,
                 standing,
+                directory,
             },
             log,
             caller,
@@ -1751,6 +1753,7 @@ async fn decide_complaint(
     )?;
     let delisting = wired(state.media_delisting(), "the app has no delist list")?;
     let standing = wired(state.account_standing(), "the app has no account standing")?;
+    let directory = wired(state.key_directory(), "the app has no key directory")?;
     let log = wired(state.staff_log(), "the app has no staff log")?;
     let written = store::decide_complaint(
         state.pool(),
@@ -1759,6 +1762,7 @@ async fn decide_complaint(
             comments,
             delisting,
             standing,
+            directory,
         },
         log,
         staff.caller(),

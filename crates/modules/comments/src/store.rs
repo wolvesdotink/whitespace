@@ -93,8 +93,9 @@
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, AppealableComment, CommentStanding, DeviceKeyRecord, HeldComment,
-    HubDirectory, HubRecordSigner, KeyDirectory, PublishedPosts, ReviewReason, Standing, Verdict,
+    AccountStanding, AppealCaseComment, AppealableComment, CommentStanding, DeviceKeyRecord,
+    HeldComment, HubDirectory, HubRecordSigner, KeyDirectory, PublishedPosts, ReviewReason,
+    Standing, Verdict,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::comment::{CommentRecord, SignedComment};
@@ -763,7 +764,7 @@ async fn tombstone(conn: &mut PgConnection, id: &ContentId) -> Result<(), Failur
          SET state = 'deleted', envelope = NULL, signer_key_id = NULL, record = NULL,
              media_key_id = NULL, reason = NULL, position = NULL, published_at = NULL,
              replaces = NULL, review_after = 0, failed_reviews = 0, counted_failures = 0,
-             withheld_by = NULL, withheld_hidden = NULL
+             withheld_by = NULL, withheld_hidden = NULL, appeal = NULL
          WHERE comment_id = $1",
     )
     .bind(&id.to_bytes()[..])
@@ -1328,28 +1329,9 @@ pub(crate) async fn apply(
     }
     match verdict {
         Verdict::Pass => {
-            let position: i64 = sqlx::query_scalar(
-                "INSERT INTO comments.commented_posts (post_id, post_account, last_position)
-                 SELECT post_id, post_account, 1 FROM comments.comments WHERE comment_id = $1
-                 ON CONFLICT (post_id)
-                 DO UPDATE SET last_position = comments.commented_posts.last_position + 1
-                 RETURNING last_position",
-            )
-            .bind(&due.comment_id.to_bytes()[..])
-            .fetch_one(&mut *tx)
-            .await?;
             let received_at = UnixTime::from_secs(text::u64_from_db(received_at)?);
             let now = directory.hub_clock_at_least(&mut tx, received_at).await?;
-            sqlx::query(
-                "UPDATE comments.comments
-                 SET state = 'published', position = $2, published_at = $3
-                 WHERE comment_id = $1",
-            )
-            .bind(&due.comment_id.to_bytes()[..])
-            .bind(position)
-            .bind(text::u64_to_db(now.as_secs())?)
-            .execute(&mut *tx)
-            .await?;
+            publish_comment(&mut tx, &due.comment_id, text::u64_to_db(now.as_secs())?).await?;
         }
         Verdict::Rephrase(reason) | Verdict::Hold(reason) => {
             let state = if matches!(verdict, Verdict::Rephrase(_)) {
@@ -1740,8 +1722,8 @@ pub(crate) async fn appealable(
     id: &ContentId,
     account: &AccountId,
 ) -> Result<Option<AppealableComment>, Failure> {
-    let row: Option<(String, Vec<u8>)> = sqlx::query_as(
-        "SELECT state, post_id FROM comments.comments
+    let row: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT post_id FROM comments.comments
          WHERE comment_id = $1 AND account = $2 AND state IN ('held', 'rephrase')
          FOR UPDATE",
     )
@@ -1749,42 +1731,25 @@ pub(crate) async fn appealable(
     .bind(&account.as_bytes()[..])
     .fetch_optional(conn)
     .await?;
-    let Some((state, post_id)) = row else {
+    let Some(post_id) = row else {
         return Ok(None);
     };
     Ok(Some(AppealableComment {
         post_id: text::id_from_db(&post_id)?,
-        held: State::from_db(&state)? == State::Held,
     }))
 }
 
-/// Publishes the comment `id` on a moderator's upheld appeal, exactly as
-/// a pass of the review would. The caller checked post and standings.
-/// See [`ws_core::PublishedComments::publish_on_appeal`].
-pub(crate) async fn publish_appealed(
+/// Takes the next position of the comment's post and sets the comment to
+/// `published` with that position and `published_at`, clearing `reason`
+/// and `appeal`. Both the review's pass and an upheld appeal call it, so
+/// the publish step cannot drift between the two. The caller holds the
+/// switch lock shared and the comment row locked, and checked that the
+/// post, the standings and the switch allow a publication.
+async fn publish_comment(
     conn: &mut PgConnection,
     id: &ContentId,
     published_at: i64,
-) -> Result<bool, Failure> {
-    let row: Option<(Vec<u8>, String)> = sqlx::query_as(
-        "SELECT post_id, state FROM comments.comments
-         WHERE comment_id = $1 FOR UPDATE",
-    )
-    .bind(&id.to_bytes()[..])
-    .fetch_optional(&mut *conn)
-    .await?;
-    let Some((post_id_bytes, state)) = row else {
-        return Ok(false);
-    };
-    let state = State::from_db(&state)?;
-    if state != State::Held && state != State::Rephrase {
-        return Ok(false);
-    }
-    let post_id = text::id_from_db(&post_id_bytes)?;
-    lock_switch_shared(&mut *conn, &post_id).await?;
-    if is_closed(&mut *conn, &post_id).await? {
-        return Ok(false);
-    }
+) -> Result<(), Failure> {
     let position: i64 = sqlx::query_scalar(
         "INSERT INTO comments.commented_posts (post_id, post_account, last_position)
          SELECT post_id, post_account, 1 FROM comments.comments WHERE comment_id = $1
@@ -1797,7 +1762,8 @@ pub(crate) async fn publish_appealed(
     .await?;
     sqlx::query(
         "UPDATE comments.comments
-         SET state = 'published', position = $2, published_at = $3, appeal = NULL
+         SET state = 'published', reason = NULL, position = $2,
+             published_at = $3, appeal = NULL
          WHERE comment_id = $1",
     )
     .bind(&id.to_bytes()[..])
@@ -1805,20 +1771,62 @@ pub(crate) async fn publish_appealed(
     .bind(published_at)
     .execute(conn)
     .await?;
+    Ok(())
+}
+
+/// Publishes the comment `id` on a moderator's upheld appeal, exactly as
+/// a pass of the review would: takes the switch lock shared, checks that
+/// comments are not closed, then calls [`publish_comment`]. The caller
+/// checked the post and standings and holds the comment row locked.
+/// See [`ws_core::PublishedComments::publish_on_appeal`].
+pub(crate) async fn publish_appealed(
+    conn: &mut PgConnection,
+    directory: &dyn KeyDirectory,
+    id: &ContentId,
+) -> Result<bool, Failure> {
+    let row: Option<(Vec<u8>, String, i64)> = sqlx::query_as(
+        "SELECT post_id, state, received_at FROM comments.comments
+         WHERE comment_id = $1 FOR UPDATE",
+    )
+    .bind(&id.to_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((post_id_bytes, state, received_at)) = row else {
+        return Ok(false);
+    };
+    let state = State::from_db(&state)?;
+    if state != State::Held && state != State::Rephrase {
+        return Ok(false);
+    }
+    let post_id = text::id_from_db(&post_id_bytes)?;
+    lock_switch_shared(&mut *conn, &post_id).await?;
+    if is_closed(&mut *conn, &post_id).await? {
+        return Ok(false);
+    }
+    let received_at = UnixTime::from_secs(text::u64_from_db(received_at)?);
+    let now = directory
+        .hub_clock_at_least(&mut *conn, received_at)
+        .await?;
+    publish_comment(&mut *conn, id, text::u64_to_db(now.as_secs())?).await?;
     Ok(true)
 }
 
-/// Marks the comment `id` as having an open appeal.
+/// Marks the comment `id` as having the appeal state `appeal`, which the
+/// writer's view shows. Changes only a comment in `held` or `rephrase`,
+/// since the migration's check forbids `appeal` on other states.
 pub(crate) async fn set_appeal(
     conn: &mut PgConnection,
     id: &ContentId,
     appeal: &str,
 ) -> Result<(), Failure> {
-    sqlx::query("UPDATE comments.comments SET appeal = $2 WHERE comment_id = $1")
-        .bind(&id.to_bytes()[..])
-        .bind(appeal)
-        .execute(conn)
-        .await?;
+    sqlx::query(
+        "UPDATE comments.comments SET appeal = $2
+         WHERE comment_id = $1 AND state IN ('held', 'rephrase')",
+    )
+    .bind(&id.to_bytes()[..])
+    .bind(appeal)
+    .execute(conn)
+    .await?;
     Ok(())
 }
 
@@ -1828,7 +1836,7 @@ pub(crate) async fn set_appeal(
 pub(crate) async fn comment_for_appeal(
     conn: &mut PgConnection,
     id: &ContentId,
-) -> Result<Option<AppealedComment>, Failure> {
+) -> Result<Option<AppealCaseComment>, Failure> {
     type Row = (String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, Option<String>);
     let row: Option<Row> = sqlx::query_as(
         "SELECT state, envelope, record, signer_key_id, media_key_id, reason
@@ -1841,7 +1849,7 @@ pub(crate) async fn comment_for_appeal(
     let Some((state, envelope, record, signer, media, reason)) = row else {
         return Ok(None);
     };
-    Ok(Some(AppealedComment {
+    Ok(Some(AppealCaseComment {
         held: State::from_db(&state)? == State::Held,
         reason,
         envelope,
@@ -1849,24 +1857,6 @@ pub(crate) async fn comment_for_appeal(
         signer_key_id: text::key_id_from_db(&signer)?,
         media_key_id: text::key_id_from_db(&media)?,
     }))
-}
-
-/// A comment in `held` or `rephrase` state as the appeal case's comment
-/// read answers it.
-#[derive(Debug, Clone)]
-pub struct AppealedComment {
-    /// True for `held`, false for `rephrase`.
-    pub held: bool,
-    /// The reviewer's reason code, if any.
-    pub reason: Option<String>,
-    /// The comment envelope as received.
-    pub envelope: Vec<u8>,
-    /// The comment record the hub media key signed.
-    pub record: Vec<u8>,
-    /// The device key that signed the envelope.
-    pub signer_key_id: KeyId,
-    /// The hub media key that signed the record.
-    pub media_key_id: KeyId,
 }
 
 /// Removes every comment of `account`, in every state, its deleted ones

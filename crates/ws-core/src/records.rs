@@ -579,8 +579,6 @@ pub struct HeldComment {
 pub struct AppealableComment {
     /// The post the comment stands under.
     pub post_id: ContentId,
-    /// Whether the reviewer held the comment or sent it back.
-    pub held: bool,
 }
 
 /// A comment in `held` or `rephrase` state, as a moderator reads it for
@@ -696,36 +694,32 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
 
     /// Publishes `comment_id` on a moderator's `appeal_upheld` decision,
     /// exactly as a pass of the review would: takes the next position of
-    /// its post and sets the comment to `published` with the given time.
-    /// The caller checked that the post, the writer and the post's account
-    /// exist and that comments are not closed for the post. Returns whether
-    /// the comment was published; false when the comment left its state
-    /// another way (the writer deleted or replaced it).
+    /// its post, reads the hub clock through `directory` with the comment's
+    /// receipt time, and sets the comment to `published`. The caller checked
+    /// that the post, the writer and the post's account exist. Returns
+    /// whether the comment was published; false when the comment left its
+    /// state another way (the writer deleted or replaced it, or comments
+    /// are closed for the post).
     ///
-    /// Locks the comment's row, the switch lock shared and the post's
-    /// position row, as a pass does.
+    /// Locks the comment's row, the switch lock shared, the post's
+    /// position row and the hub clock row, as a pass does.
     fn publish_on_appeal<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
-        published_at: i64,
+        directory: &'a dyn KeyDirectory,
     ) -> LookupFuture<'a, bool>;
 
-    /// Marks `comment_id` as having an open appeal, so the writer's view
-    /// says so. The caller holds the comment's row locked from
-    /// [`appealable_comment`](Self::appealable_comment).
-    fn set_appeal_open<'a>(
+    /// Marks `comment_id` as having the appeal state `appeal`, so the
+    /// writer's view says so: `"open"` when the writer lodges the appeal,
+    /// `"rejected"` on `appeal_rejected`. Changes only a comment in
+    /// `held` or `rephrase`. The caller holds the comment's row locked
+    /// from [`appealable_comment`](Self::appealable_comment) for `"open"`.
+    fn set_appeal<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
-    ) -> LookupFuture<'a, ()>;
-
-    /// Marks `comment_id` as having a rejected appeal, so the writer's
-    /// view says so.
-    fn set_appeal_rejected<'a>(
-        &'a self,
-        conn: &'a mut PgConnection,
-        comment_id: &'a ContentId,
+        appeal: &'a str,
     ) -> LookupFuture<'a, ()>;
 
     /// The comment `comment_id` in `held` or `rephrase` state, with its

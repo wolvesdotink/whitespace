@@ -182,10 +182,20 @@ pub struct OwnComment {
     pub record: Option<String>,
     /// Whether the writer lodged an appeal against the reviewer's verdict:
     /// `open` while a moderator has not decided, `rejected` after
-    /// `appeal_rejected`. Null when no appeal was lodged, and absent once
+    /// `appeal_rejected`. Absent when no appeal was lodged and once
     /// the comment is published (after `appeal_upheld`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub appeal: Option<String>,
+    pub appeal: Option<Appeal>,
+}
+
+/// Where a comment's appeal stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Appeal {
+    /// The writer lodged an appeal and a moderator has not decided.
+    Open,
+    /// A moderator rejected the appeal: the reviewer's verdict stands.
+    Rejected,
 }
 
 /// One of the caller's comments that a moderator removed, as only its
@@ -451,7 +461,11 @@ fn own_view(own: &Own) -> Result<OwnComment, Failure> {
         replaces: own.replaces.map(|id| id.to_text()),
         comment: text::base64(&own.envelope),
         record: own.record.as_deref().map(text::base64),
-        appeal: own.appeal.clone(),
+        appeal: match own.appeal.as_deref() {
+            Some("open") => Some(Appeal::Open),
+            Some("rejected") => Some(Appeal::Rejected),
+            _ => None,
+        },
     })
 }
 

@@ -109,6 +109,8 @@ export function complaintText(complaint: ComplaintState): ComplaintText | null {
   const only = (line: Line): ComplaintText => ({ lines: [line], reasons: null, after: [] });
   // A newer hub may send a state the generated types do not name: it falls through.
   switch (complaint.state) {
+    case "not_available":
+      return only({ id: "statements.complaintNotAvailable" });
     case "possible":
       return only({ id: "statements.complaintPossible" });
     case "lodged":
@@ -181,14 +183,37 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
 export function statementText(statement: Statement): StatementText {
   // Read as strings: a newer hub may send what the generated types do not name.
   const reach: string = statement.reach;
-  const ground: string = statement.ground;
+  const ground: string | null = statement.ground ?? null;
   const startedBy: string = statement.started_by;
+  const outcome: string = statement.outcome;
   const reversedAt = statement.reversed_at ?? null;
   const known: boolean[] = [onlyKnownMembers(statement, STATEMENT_MEMBERS)];
   const decision: Line[] = [];
+  const facts: Line[] = [];
+
+  // An appeal's decision: one sentence for each outcome.
+  if (outcome === "appeal_upheld" || outcome === "appeal_rejected") {
+    const id: MessageId =
+      outcome === "appeal_upheld"
+        ? "statements.appealUpheld"
+        : "statements.appealRejected";
+    decision.push({ id, values: { date: dateOf(statement.decided_at) } });
+    known.push(startedBy === "appeal");
+    if (startedBy === "appeal") facts.push({ id: "statements.startedByAppeal" });
+    const complaint = complaintText(statement.complaint);
+    known.push(complaint !== null);
+    return {
+      decision,
+      explanation: statement.explanation,
+      facts,
+      complaint,
+      redress: REDRESS,
+      complete: known.every(Boolean),
+    };
+  }
+
   const removal = removedContent(statement);
   known.push(removal !== null);
-  const facts: Line[] = [];
   known.push(startedBy === "report");
   if (startedBy === "report") facts.push({ id: "statements.startedByReport" });
   // Every other sentence of the decision speaks of a removed post or

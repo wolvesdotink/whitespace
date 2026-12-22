@@ -2251,6 +2251,11 @@ export interface components {
             next_cursor?: string | null;
         };
         /**
+         * @description Where a comment's appeal stands.
+         * @enum {string}
+         */
+        Appeal: "open" | "rejected";
+        /**
          * @description The confirmation of an appeal: the case id and when the hub received
          *     it.
          */
@@ -2292,7 +2297,7 @@ export interface components {
             published_at?: number | null;
             /**
              * @description The reviewer's reason for holding or sending back the comment, for
-             *     `held` and `rephrase` only. Null otherwise.
+             *     `held` and `rephrase` only. Absent otherwise.
              */
             reason?: string | null;
             /** @description The comment record in base64url without padding, null when gone. */
@@ -2461,6 +2466,9 @@ export interface components {
         Complaint: {
             /** @enum {string} */
             state: "possible";
+        } | {
+            /** @enum {string} */
+            state: "not_available";
         } | {
             /**
              * @description The complaint id, 32 lowercase hex digits, as the confirmation
@@ -3702,13 +3710,7 @@ export interface components {
         Outcome: "no_action" | "removed" | "appeal_upheld" | "appeal_rejected";
         /** @description One of the caller's comments, as only its writer sees it. */
         OwnComment: {
-            /**
-             * @description Whether the writer lodged an appeal against the reviewer's verdict:
-             *     `open` while a moderator has not decided, `rejected` after
-             *     `appeal_rejected`. Null when no appeal was lodged, and absent once
-             *     the comment is published (after `appeal_upheld`).
-             */
-            appeal?: string | null;
+            appeal?: components["schemas"]["Appeal"] | null;
             /** @description The comment envelope, in base64url without padding. */
             comment: string;
             /** @description The comment id, 66 lowercase hex digits. */
@@ -7446,7 +7448,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `case_closed`: a moderator decided this case before, other than this. */
+            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7455,7 +7457,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -41,18 +41,18 @@ use sqlx::PgConnection;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AppState, AppealCaseComment, AppealableComment, CommentOf, HeldComment,
-    LookupError, LookupFuture, Migration, Module, PublishedComments, Subscription, Task,
+    KeyDirectory, LookupError, LookupFuture, Migration, Module, PublishedComments, Subscription,
+    Task,
 };
 use ws_protocol::{AccountId, ContentId};
 
 pub use error::Code;
 pub use review::{Round, RoundError, review_round};
 pub use routes::{
-    BODY_LIMIT_BYTES, CommentDirectory, CommentPage, CommentReason, CommentState,
+    Appeal, BODY_LIMIT_BYTES, CommentDirectory, CommentPage, CommentReason, CommentState,
     DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, MyComments, NO_STORE, NewComment, OwnComment,
     PublishedComment, WithheldComment,
 };
-pub use store::AppealedComment;
 
 /// The comments module.
 #[derive(Debug, Default)]
@@ -193,34 +193,23 @@ impl PublishedComments for CommentRecords {
         &'a self,
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
-        published_at: i64,
+        directory: &'a dyn KeyDirectory,
     ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
-            store::publish_appealed(conn, comment_id, published_at)
+            store::publish_appealed(conn, directory, comment_id)
                 .await
                 .map_err(lookup_error)
         })
     }
 
-    fn set_appeal_open<'a>(
+    fn set_appeal<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
+        appeal: &'a str,
     ) -> LookupFuture<'a, ()> {
         Box::pin(async move {
-            store::set_appeal(conn, comment_id, "open")
-                .await
-                .map_err(lookup_error)
-        })
-    }
-
-    fn set_appeal_rejected<'a>(
-        &'a self,
-        conn: &'a mut PgConnection,
-        comment_id: &'a ContentId,
-    ) -> LookupFuture<'a, ()> {
-        Box::pin(async move {
-            store::set_appeal(conn, comment_id, "rejected")
+            store::set_appeal(conn, comment_id, appeal)
                 .await
                 .map_err(lookup_error)
         })
@@ -232,17 +221,9 @@ impl PublishedComments for CommentRecords {
         comment_id: &'a ContentId,
     ) -> LookupFuture<'a, Option<AppealCaseComment>> {
         Box::pin(async move {
-            let held = store::comment_for_appeal(conn, comment_id)
+            store::comment_for_appeal(conn, comment_id)
                 .await
-                .map_err(lookup_error)?;
-            Ok(held.map(|c| AppealCaseComment {
-                held: c.held,
-                reason: c.reason,
-                envelope: c.envelope,
-                record: c.record,
-                signer_key_id: c.signer_key_id,
-                media_key_id: c.media_key_id,
-            }))
+                .map_err(lookup_error)
         })
     }
 }
