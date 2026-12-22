@@ -336,37 +336,37 @@ pub(crate) async fn list(
 
     let fetch = i64::from(limit).saturating_add(1);
 
-    let rows: Vec<(Vec<u8>, String, i16, time::OffsetDateTime)> =
-        if let Some((ts, org_id)) = before {
-            sqlx::query_as(
-                "SELECT o.id, o.name, m.role, m.joined_at
+    let rows: Vec<(Vec<u8>, String, i16, time::OffsetDateTime)> = if let Some((ts, org_id)) = before
+    {
+        sqlx::query_as(
+            "SELECT o.id, o.name, m.role, m.joined_at
                  FROM organisations.members m
                  JOIN organisations.organisations o ON o.id = m.organisation
                  WHERE m.account = $1
                    AND (m.joined_at, m.organisation) < ($2, $3)
                  ORDER BY m.joined_at DESC, m.organisation DESC
                  LIMIT $4",
-            )
-            .bind(id(caller))
-            .bind(ts)
-            .bind(&org_id[..])
-            .bind(fetch)
-            .fetch_all(&mut *tx)
-            .await?
-        } else {
-            sqlx::query_as(
-                "SELECT o.id, o.name, m.role, m.joined_at
+        )
+        .bind(id(caller))
+        .bind(ts)
+        .bind(&org_id[..])
+        .bind(fetch)
+        .fetch_all(&mut *tx)
+        .await?
+    } else {
+        sqlx::query_as(
+            "SELECT o.id, o.name, m.role, m.joined_at
                  FROM organisations.members m
                  JOIN organisations.organisations o ON o.id = m.organisation
                  WHERE m.account = $1
                  ORDER BY m.joined_at DESC, m.organisation DESC
                  LIMIT $2",
-            )
-            .bind(id(caller))
-            .bind(fetch)
-            .fetch_all(&mut *tx)
-            .await?
-        };
+        )
+        .bind(id(caller))
+        .bind(fetch)
+        .fetch_all(&mut *tx)
+        .await?
+    };
 
     tx.commit().await?;
     let more = i64::try_from(rows.len()).unwrap_or(i64::MAX) > i64::from(limit);

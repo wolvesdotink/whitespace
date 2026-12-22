@@ -7678,7 +7678,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrganisationView"];
                 };
             };
-            /** @description `malformed`: the body does not parse, or the creation key is not 32 lowercase hex digits. `name_too_short`, `name_too_long`, `name_bad_characters`: the name is invalid. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the description is invalid. */
+            /** @description `malformed`: the body does not parse, the creation key is not 32 lowercase hex digits, or the request has a query. `name_too_short`, `name_too_long`, `name_bad_characters`: the name is invalid. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the description is invalid. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7755,7 +7755,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrganisationView"];
                 };
             };
-            /** @description `malformed`: the id is not 32 lowercase hex digits. */
+            /** @description `malformed`: the id is not 32 lowercase hex digits, or the request has a query. */
             400: {
                 headers: {
                     [name: string]: unknown;

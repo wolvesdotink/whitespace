@@ -371,11 +371,10 @@ async fn two_owners_erased_at_once_leave_no_ownerless_organisation(pool: PgPool)
 
     // Both owners gone, so the organisation closes: no org, no members.
     assert_eq!(site.org_count().await, 0);
-    let members: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM organisations.members")
-            .fetch_one(&site.pool)
-            .await
-            .unwrap();
+    let members: i64 = sqlx::query_scalar("SELECT count(*) FROM organisations.members")
+        .fetch_one(&site.pool)
+        .await
+        .unwrap();
     assert_eq!(members, 0);
 }
 
@@ -464,9 +463,7 @@ async fn refused_cursors(pool: PgPool) {
         format!("253402300800000000:{zeros}"),
         format!("18446744073709551615:{zeros}"),
     ] {
-        let reply = site
-            .list_mine(alice, &format!("cursor={cursor}"))
-            .await;
+        let reply = site.list_mine(alice, &format!("cursor={cursor}")).await;
         reply.assert_refused(StatusCode::BAD_REQUEST, "invalid_cursor");
     }
 }
@@ -515,11 +512,7 @@ async fn promotion_on_erasure_and_close_without_admin(pool: PgPool) {
     // joined_at, admin_c earlier.
     let early = time::OffsetDateTime::from_unix_timestamp(1_000_000).unwrap();
     let later = time::OffsetDateTime::from_unix_timestamp(2_000_000).unwrap();
-    for (acct, ts) in [
-        (admin_c, early),
-        (admin_a, later),
-        (admin_b, later),
-    ] {
+    for (acct, ts) in [(admin_c, early), (admin_a, later), (admin_b, later)] {
         sqlx::query(
             "INSERT INTO organisations.members (organisation, account, role, joined_at)
              VALUES ($1, $2, 2, $3)",
@@ -569,20 +562,18 @@ async fn promotion_on_erasure_and_close_without_admin(pool: PgPool) {
     // the joined_at order because admin_c joined earlier.
 
     // The org with only members (no admin) closes with all its rows.
-    let remaining: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM organisations.organisations WHERE id = $1",
-    )
-    .bind(&org_members_only[..])
-    .fetch_one(&site.pool)
-    .await
-    .unwrap();
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM organisations.organisations WHERE id = $1")
+            .bind(&org_members_only[..])
+            .fetch_one(&site.pool)
+            .await
+            .unwrap();
     assert_eq!(remaining, 0, "org without admin closes");
-    let leftover_members: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM organisations.members WHERE organisation = $1",
-    )
-    .bind(&org_members_only[..])
-    .fetch_one(&site.pool)
-    .await
-    .unwrap();
+    let leftover_members: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM organisations.members WHERE organisation = $1")
+            .bind(&org_members_only[..])
+            .fetch_one(&site.pool)
+            .await
+            .unwrap();
     assert_eq!(leftover_members, 0, "members of closed org are gone");
 }
