@@ -71,6 +71,11 @@ const REVERSED = { reversed_at: DECIDED + 2 * 86_400, complaint: decided("revers
 const COMMENT = `01${"4".repeat(64)}`;
 const COMMENT_REF = { kind: "comment", author: OWN, post_id: POST, comment_id: COMMENT };
 const STORY_REF = { kind: "story", author: OWN, story_id: POST };
+const ABOUT_PROFILE = {
+  content: { kind: "profile", author: OWN },
+  profile: { handle: "moss.eater", display_name: "Moss Eater", bio: "Eats moss." },
+  media_delisted: false,
+};
 /** A statement about a removed comment. */
 const aboutComment = (change: Change = {}) =>
   statement({ case_id: "7".repeat(32), content: COMMENT_REF, media_delisted: false, ...change });
@@ -329,6 +334,7 @@ describe("the page", () => {
 
   it.each<[string, Change, boolean]>([
     ["another outcome", { outcome: "suspended" }, false],
+    ["a removed profile", ABOUT_PROFILE, true],
     ["a removed story", { content: STORY_REF }, true],
     ["a removal that was reversed", REVERSED, true],
   ])("reads no post and shows no removed post for %s", async (_, change, complete) => {
@@ -341,6 +347,24 @@ describe("the page", () => {
     expect(within(panel).queryByText(en["statements.postTitle"])).toBeNull();
     expect(within(panel).getByText(en["statements.courts"])).toBeOnTheScreen();
     expect(memory.count("GET /posts/withheld/")).toBe(0);
+  });
+
+  it("shows the words of a removed profile, and the way back unless it was reversed", async () => {
+    const memory = memoryApi({
+      statements: [
+        statement(ABOUT_PROFILE),
+        statement({ ...ABOUT_PROFILE, ...REVERSED, case_id: "8".repeat(32), decided_at: 1 }),
+      ],
+    });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    const panels = await screen.findAllByTestId("statement");
+    for (const panel of panels) {
+      for (const words of ["Moss Eater", "@moss.eater", "Eats moss."]) {
+        expect(within(panel).getByText(words)).toBeOnTheScreen();
+      }
+    }
+    const ways = panels.map((it) => within(it).queryByText(en["statements.profileWayBack"]));
+    expect(ways.map((way) => way === null)).toEqual([false, true]);
   });
 
   it.each<[string, WithheldComment | null, Problem | null, string]>([

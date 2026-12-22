@@ -2399,6 +2399,11 @@ async fn a_scan_stores_nothing_after_a_deletion_or_a_delisting(pool: PgPool) {
     assert!(world.scan().await);
     let delisted = json!(["stopped", "delisted"]);
     assert_eq!(world.video(&wren, "GET", id).await, delisted);
+    // Why it stopped is nobody else's to know.
+    world.upload(&quill, &clean_copy("no_audio.mp4")).await;
+    let path = format!("/media/scans/16/{}", id.to_text());
+    let other = world.site.call("GET", &path, Some(quill.account)).await;
+    other.assert_refused(StatusCode::NOT_FOUND, "scan_not_found");
 
     world.report(&quill, &clean_copy("good.mp4")).await;
     world.site.delete_account(quill.account).await;

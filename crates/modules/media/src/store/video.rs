@@ -4,8 +4,8 @@
 //! A process takes a waiting job by moving its `free_at` on, and keeps doing
 //! so while it works, so no two processes work on one job and none keeps it
 //! after it stopped. The times are those of the database, one clock for every
-//! process. A write of a process that lost the job, also because the erasure
-//! of the account removed it, changes nothing.
+//! process. Each claim has a random id, so a write of a process that lost the
+//! job changes nothing, also when the job was erased or began anew.
 //!
 //! A verdict depends on the bytes alone, so it holds for every account. What
 //! stopped a scan can depend on the account that reported it, and only that
@@ -23,7 +23,7 @@ const CLAIM_LOCK: i64 = 0x6d64_7673;
 pub(crate) const CLAIM_SECS: i32 = 60;
 
 /// How often a job may be taken, also by a process it then takes down.
-const MAX_ATTEMPTS: i32 = 5;
+pub(crate) const MAX_ATTEMPTS: i32 = 5;
 
 /// A scan a process works on.
 #[derive(Debug, Clone)]
@@ -32,7 +32,11 @@ pub(crate) struct Job {
     pub(crate) media_type: MediaType,
     pub(crate) account: AccountId,
     pub(crate) attempt: i32,
+    claim: String,
 }
+
+/// The columns of a [`Job`], in its order.
+type JobRow = (Vec<u8>, i32, Vec<u8>, i32, String);
 
 /// Takes the job that waits longest of the accounts that have none under way
 /// and none that pauses after a failed try, so one account's files never hold
@@ -45,35 +49,37 @@ pub(crate) async fn claim(pool: &PgPool) -> Result<Option<Job>, Failure> {
         .await?;
     sqlx::query(
         "UPDATE media.video_scans SET state = 'stopped', code = $1
-         WHERE state = 'waiting' AND free_at <= now() AND attempts >= $2",
+         WHERE account IS NOT NULL AND state = 'waiting' AND free_at <= now() AND attempts >= $2",
     )
     .bind(Code::ScanFailed.as_str())
     .bind(MAX_ATTEMPTS)
     .execute(&mut *tx)
     .await?;
-    let row: Option<(Vec<u8>, i32, Vec<u8>, i32)> = sqlx::query_as(
+    let row: Option<JobRow> = sqlx::query_as(
         "UPDATE media.video_scans
-         SET attempts = attempts + 1, free_at = now() + make_interval(secs => $2)
+         SET attempts = attempts + 1, claim = gen_random_uuid(),
+             free_at = now() + make_interval(secs => $2)
          WHERE state = 'waiting' AND (content_id, media_type, parser) = (
              SELECT w.content_id, w.media_type, w.parser FROM media.video_scans w
-             WHERE w.state = 'waiting' AND w.parser = $1
+             WHERE w.account IS NOT NULL AND w.state = 'waiting' AND w.parser = $1
                AND NOT EXISTS (SELECT 1 FROM media.video_scans busy
                                WHERE busy.state = 'waiting' AND busy.account = w.account
                                  AND busy.free_at > now())
              ORDER BY w.queued_at LIMIT 1)
-         RETURNING content_id, media_type, account, attempts",
+         RETURNING content_id, media_type, account, attempts, claim::text",
     )
     .bind(PARSER)
     .bind(f64::from(CLAIM_SECS))
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
-    row.map(|(id, media_type, account, attempt)| {
+    row.map(|(id, media_type, account, attempt, claim)| {
         Ok(Job {
             id: text::content_id_from_db(&id)?,
             media_type: media_type_from_db(media_type)?,
             account: text::account_from_db(&account)?,
             attempt,
+            claim,
         })
     })
     .transpose()
@@ -100,13 +106,13 @@ pub(crate) async fn settle(
              object_ids = $9, object_sizes = $10, object_roles = $11,
              duration_ms = $12, width = $13, height = $14, sound = $15
          WHERE content_id = $1 AND media_type = $2 AND parser = $3
-           AND state = 'waiting' AND account = $4 AND attempts = $5",
+           AND state = 'waiting' AND account = $4 AND claim = $5::uuid",
     )
     .bind(&job.id.to_bytes()[..])
     .bind(i32::from(job.media_type.code()))
     .bind(PARSER)
     .bind(&job.account.as_bytes()[..])
-    .bind(job.attempt)
+    .bind(&job.claim)
     .bind(state.as_str())
     .bind(code.map(Code::as_str))
     .bind(f64::from(pause))
@@ -134,6 +140,36 @@ pub(crate) async fn reclaim_scans(pool: &PgPool) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Where a scan stands, why, for one that is refused or stopped, and the
+/// duration in milliseconds of an accepted one.
+pub(crate) type KeptScan = (ScanState, Option<Code>, Option<i64>);
+
+async fn read_scan(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    id: ContentId,
+    media_type: MediaType,
+) -> Result<Option<KeptScan>, Failure> {
+    let row: Option<(String, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT state, code, duration_ms FROM media.video_scans
+             WHERE content_id = $1 AND media_type = $2 AND parser = $3
+               AND (state <> 'stopped' OR account = $4)",
+    )
+    .bind(&id.to_bytes()[..])
+    .bind(i32::from(media_type.code()))
+    .bind(PARSER)
+    .bind(&account.as_bytes()[..])
+    .fetch_optional(conn)
+    .await?;
+    let Some((state, code, duration_ms)) = row else {
+        return Ok(None);
+    };
+    let state = ScanState::ALL.into_iter().find(|s| s.as_str() == state);
+    let state = state.ok_or(Failure::Internal("a scan in an unknown state"))?;
+    let named = |code: String| Code::ALL.into_iter().find(|c| c.as_str() == code);
+    Ok(Some((state, code.and_then(named), duration_ms)))
+}
+
 impl Hub<'_> {
     /// Where the scan of `id` stands for `account`, why, for one that is
     /// refused or stopped, and the duration in milliseconds of an accepted one.
@@ -142,37 +178,20 @@ impl Hub<'_> {
         account: &AccountId,
         id: ContentId,
         media_type: MediaType,
-    ) -> Result<Option<(ScanState, Option<Code>, Option<i64>)>, Failure> {
-        let row: Option<(String, Option<String>, Option<i64>)> = sqlx::query_as(
-            "SELECT state, code, duration_ms FROM media.video_scans
-             WHERE content_id = $1 AND media_type = $2 AND parser = $3
-               AND (state <> 'stopped' OR account = $4)",
-        )
-        .bind(&id.to_bytes()[..])
-        .bind(i32::from(media_type.code()))
-        .bind(PARSER)
-        .bind(&account.as_bytes()[..])
-        .fetch_optional(self.pool)
-        .await?;
-        let Some((state, code, duration_ms)) = row else {
-            return Ok(None);
-        };
-        let state = ScanState::ALL.into_iter().find(|s| s.as_str() == state);
-        let state = state.ok_or(Failure::Internal("a scan in an unknown state"))?;
-        let named = |code: String| Code::ALL.into_iter().find(|c| c.as_str() == code);
-        Ok(Some((state, code.and_then(named), duration_ms)))
+    ) -> Result<Option<KeptScan>, Failure> {
+        read_scan(&mut *self.pool.acquire().await?, account, id, media_type).await
     }
 
-    /// Records a scan of `id` for `account`, or starts a stopped one again.
-    /// With `again`, also one that was accepted, because the provider no
-    /// longer holds what it stored.
+    /// Records a scan of `id` for `account`, or starts a stopped one again,
+    /// and answers where it stands. With `again`, also one that was accepted,
+    /// because the provider no longer holds what it stored.
     pub(crate) async fn queue_scan(
         &self,
         account: AccountId,
         id: ContentId,
         media_type: MediaType,
         again: bool,
-    ) -> Result<(), Failure> {
+    ) -> Result<KeptScan, Failure> {
         let mut tx = begin(self.pool).await?;
         // So the erasure of the account finds the row.
         lock_standing(&mut tx, self.accounts, &account).await?;
@@ -192,8 +211,11 @@ impl Hub<'_> {
         .bind(again)
         .execute(&mut *tx)
         .await?;
+        // The insert locks a row it leaves as it is too, so no scan of
+        // another account stops or goes before this read.
+        let kept = read_scan(&mut tx, &account, id, media_type).await?;
         tx.commit().await?;
-        Ok(())
+        kept.ok_or(Failure::Internal("a scan just queued is gone"))
     }
 
     /// Refuses `videos` of `account` unless each has a good verdict, and one

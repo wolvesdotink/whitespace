@@ -10,7 +10,7 @@ use common::{
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use ws_protocol::AccountId;
+use ws_protocol::{AccountId, ContentId};
 
 #[sqlx::test(migrations = false)]
 async fn the_author_and_a_reporter_complain_about_their_own_decision_and_only_staff_see_it(
@@ -170,18 +170,20 @@ async fn a_moderator_decides_a_complaint_once_and_a_reversal_serves_the_post_aga
     };
 
     // Staff with `moderate` list the open complaints, oldest first,
-    // without their text or an account.
+    // without their text or the complainant's account.
     let listed = open_complaints(&site).await;
-    let summary = |answer: &Value, case_id: &str, party: &str| {
+    let summary = |answer: &Value, case_id: &str, post_id: ContentId, party: &str| {
         json!({"complaint_id": answer["complaint_id"], "case_id": case_id, "party": party,
+               "content": {"kind": "post", "author": hex(author.as_bytes()),
+                           "post_id": post_id.to_text()},
                "received_at": answer["received_at"]})
     };
     assert_eq!(
         listed,
         [
-            summary(&to_reverse, &reversed_case, "author"),
-            summary(&to_uphold, &upheld_case, "author"),
-            summary(&reporters, &reversed_case, "reporter"),
+            summary(&to_reverse, &reversed_case, reversed, "author"),
+            summary(&to_uphold, &upheld_case, upheld, "author"),
+            summary(&reporters, &reversed_case, reversed, "reporter"),
         ]
     );
     let logged = site.logged().await;

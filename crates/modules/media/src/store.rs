@@ -380,7 +380,7 @@ use crate::text;
 use crate::video::VIDEO_TYPES;
 
 pub(crate) use derivation::{Hub, ServedDerivation};
-pub(crate) use video::{CLAIM_SECS, Job, claim, reclaim_scans, settle};
+pub(crate) use video::{CLAIM_SECS, Job, KeptScan, MAX_ATTEMPTS, claim, reclaim_scans, settle};
 
 /// The first key of every advisory lock of this module, "mdia" in ASCII.
 /// The second key comes from the manifest id, see [`manifest_lock_key`].

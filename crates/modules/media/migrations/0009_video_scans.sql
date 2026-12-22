@@ -17,6 +17,8 @@ CREATE TABLE video_scans (
     -- that has it moves this on while it works.
     attempts   integer NOT NULL DEFAULT 0,
     free_at    timestamptz NOT NULL DEFAULT now(),
+    -- The claim under which a process works on the job.
+    claim      uuid,
     -- The derived objects of an accepted scan, in the order of the derivation.
     object_ids   bytea[],
     object_sizes bigint[],

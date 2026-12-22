@@ -4,7 +4,7 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { languageName } from "../compose/rules";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
-import type { AccountApi } from "../session/controller";
+import type { AccountApi, Statement } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
 import { Complaint } from "./Complaint";
@@ -64,6 +64,7 @@ function StatementPanel({
       {text.facts.map((line) => (
         <Text key={line.id}>{say(intl, line)}</Text>
       ))}
+      {entry.statement.profile != null && <RemovedProfile words={entry.statement.profile} />}
       {entry.content.kind !== "none" && (
         <>
           <Text variant="label" level={3}>
@@ -101,6 +102,21 @@ function StatementPanel({
         {intl.formatMessage({ id: "statements.reference" }, { caseId: entry.id })}
       </Text>
     </Panel>
+  );
+}
+
+/** The words a decision removed, whatever the profile says by now. */
+function RemovedProfile({ words }: { words: NonNullable<Statement["profile"]> }) {
+  const intl = useIntl();
+  return (
+    <>
+      <Text variant="label" level={3}>
+        {intl.formatMessage({ id: "statements.profileTitle" })}
+      </Text>
+      <Text {...UNKNOWN_LANGUAGE}>{words.display_name}</Text>
+      <Text tone="muted" {...UNKNOWN_LANGUAGE}>{`@${words.handle}`}</Text>
+      {words.bio != null && <Text {...UNKNOWN_LANGUAGE}>{words.bio}</Text>}
+    </>
   );
 }
 

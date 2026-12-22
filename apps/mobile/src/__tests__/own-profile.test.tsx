@@ -162,6 +162,18 @@ describe("the header", () => {
     expect(screen.getByTestId("profile-header")).not.toHaveTextContent(/null|undefined/);
   });
 
+  it.each([
+    ["1d".repeat(16), true],
+    [null, false],
+  ])("says whether a decision removed the profile, for the case %s", async (removed, said) => {
+    const { api } = fakeApi({
+      profile: [{ ok: true, value: profile({ removed_by_case: removed }) }],
+    });
+    await renderProfile(api);
+    await screen.findByRole("heading", { name: "Quill" });
+    expect(screen.queryAllByText(en["ownProfile.removed"])).toHaveLength(said ? 1 : 0);
+  });
+
   it("shows the owner's numbers with a note that only the owner sees them", async () => {
     const { api } = fakeApi({});
     await renderProfile(api);

@@ -310,6 +310,14 @@ export const operationTable = {
       }
     }
   },
+  "/messaging/groups/{group}/messages": {
+    "post": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/messaging/key-packages": {
     "get": {
       "signed": true,
@@ -401,6 +409,14 @@ export const operationTable = {
       "success": {
         "200": "json",
         "201": "json"
+      }
+    }
+  },
+  "/moderation/cases/{case_id}/profile": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
       }
     }
   },

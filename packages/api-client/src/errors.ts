@@ -652,6 +652,7 @@ export const moderationProblemCodes = [
   "comment_not_found",
   "cannot_publish",
   "story_not_found",
+  "profile_not_found",
 ] as const;
 
 /**
@@ -738,6 +739,7 @@ export const messagingProblemCodes = [
   "too_many_devices",
   "direct_chat_full",
   "not_reachable",
+  "fell_behind",
   "welcome_not_found",
   "over_limit",
   "epoch_conflict",
