@@ -1,20 +1,15 @@
 // Each onboarding screen and the profile form on their own, in each state,
 // in both languages and both schemes, with worst-case content.
 
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen, within } from "@testing-library/react-native";
 import { MESSAGES } from "@whitespace/i18n";
 import { palettes, ThemeProvider } from "@whitespace/ui";
 import type { ReactElement } from "react";
 import { IntlProvider } from "react-intl";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import {
-  Damaged,
-  Pending,
-  Recovery,
-  SignedOut,
-  StoreFailed,
-  Welcome,
-} from "../onboarding/OnboardingScreens";
+import { KeepPhrase } from "../onboarding/KeepPhrase";
+import { Damaged, Pending, SignedOut, StoreFailed, Welcome } from "../onboarding/OnboardingScreens";
+import { SignIn } from "../onboarding/SignIn";
 import { ProfileForm } from "../profile/ProfileForm";
 import type { AccountApi, OwnProfile, ProfileInput } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
@@ -52,6 +47,9 @@ const COMBINATIONS = [
 ] as const;
 
 const noop = () => {};
+const signedOut = { busy: false, problem: null, read: jest.fn(), onKept: jest.fn() };
+
+const WORDS = [..."abcdefghijklmnopqrstuvw"].map((letter) => `${letter}word`).concat("zone");
 
 describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
   const m = MESSAGES[locale];
@@ -87,7 +85,14 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
 
   it("explains a creation that never reached the hub", async () => {
     await renderIn(
-      <Pending busy={false} attempts={0} problem={null} onResume={noop} onDiscard={noop} />,
+      <Pending
+        busy={false}
+        attempts={0}
+        signIn={false}
+        problem={null}
+        onResume={noop}
+        onDiscard={noop}
+      />,
       locale,
       scheme,
     );
@@ -107,6 +112,7 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
       <Pending
         busy={false}
         attempts={attempts}
+        signIn={false}
         problem={null}
         onResume={noop}
         onDiscard={onDiscard}
@@ -140,6 +146,7 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
       <Pending
         busy={false}
         attempts={1}
+        signIn={false}
         problem={{ kind: "creation_refused" }}
         onResume={noop}
         onDiscard={onDiscard}
@@ -176,6 +183,7 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
       <Pending
         busy
         attempts={2}
+        signIn={false}
         problem={{ kind: "unreachable" }}
         onResume={noop}
         onDiscard={noop}
@@ -203,43 +211,103 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
     expect(onRemove).toHaveBeenCalledTimes(1);
   });
 
-  it("explains the recovery situation and asks for a tick", async () => {
-    const onConfirm = jest.fn();
-    await renderIn(<Recovery storageKept={null} onConfirm={onConfirm} />, locale, scheme);
-    for (const id of [
-      "recovery.pointClear",
-      "recovery.pointLose",
-      "recovery.pointEvict",
-      "recovery.pointNobody",
-      "recovery.pointLater",
-    ] as const) {
-      expect(screen.getByText(m[id])).toBeOnTheScreen();
+  it("shows the words on a press only, and takes nothing but the whole phrase back", async () => {
+    const read = jest.fn(async () => ({ ok: true as const, value: WORDS }));
+    const onKept = jest.fn(async () => null);
+    await renderIn(
+      <KeepPhrase read={read} storageKept={false} onKept={onKept} onLater={noop} askLater />,
+      locale,
+      scheme,
+    );
+    expect(screen.getByText(m["recovery.notKept"])).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: m["recovery.written"] })).toBeDisabled();
+    expect(read).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: m["recovery.show"] }));
+    expect(within(screen.getByTestId("recovery-words")).getAllByText(/^[a-z]+$/)).toHaveLength(24);
+    await fireEvent.press(screen.getByRole("button", { name: m["recovery.written"] }));
+    expect(screen.queryByText("zone")).toBeNull();
+    const check = async (typed: string) => {
+      await fireEvent.changeText(screen.getByTestId("phrase"), typed);
+      await fireEvent.press(screen.getByRole("button", { name: m["recovery.finish"] }));
+    };
+    const wrongAt = (number: number) => m["recovery.checkWrong"].replace("{number}", `${number}`);
+    const cases = [
+      ["another word", [...WORDS.slice(0, 6), "zoo", ...WORDS.slice(7)], 7],
+      ["a missing last word", WORDS.slice(0, 23), 24],
+      ["one word too many", [...WORDS, "zone"], 25],
+    ] as const;
+    for (const [label, words, at] of cases) {
+      await check(words.join(" "));
+      expect([label, screen.queryByText(wrongAt(at)) !== null]).toEqual([label, true]);
     }
-    const box = screen.getByRole("checkbox", { name: m["recovery.confirm"] });
-    expect(box).not.toBeChecked();
-    await fireEvent.press(box);
-    expect(box).toBeChecked();
-    await fireEvent.press(screen.getByRole("button", { name: m["recovery.continue"] }));
-    expect(onConfirm).toHaveBeenCalledTimes(1);
-    // The browser did not say no, so there is no line about it.
-    expect(screen.queryByText(m["recovery.notKept"])).toBeNull();
-    // The bullets are drawing, not words: screen readers do not find them.
-    expect(screen.queryAllByText("•")).toEqual([]);
-    expect(screen.getAllByText("•", { includeHiddenElements: true })).toHaveLength(5);
+    expect(onKept).not.toHaveBeenCalled();
+    await check(` ${WORDS.join("  ").toUpperCase()}\n`);
+    expect(onKept).toHaveBeenCalledTimes(1);
   });
 
-  it("says when the browser did not agree to keep the site's data", async () => {
-    await renderIn(<Recovery storageKept={false} onConfirm={noop} />, locale, scheme);
-    expect(screen.getByText(m["recovery.notKept"])).toBeOnTheScreen();
+  it("says what is at risk before it goes on without the words", async () => {
+    const onLater = jest.fn();
+    await renderIn(
+      <KeepPhrase
+        read={jest.fn()}
+        storageKept={null}
+        onKept={jest.fn()}
+        onLater={onLater}
+        askLater
+      />,
+      locale,
+      scheme,
+    );
+    await fireEvent.press(screen.getByRole("button", { name: m["recovery.later"] }));
+    expect(screen.getByText(m["recovery.confirmLater"])).toBeOnTheScreen();
+    expect(onLater).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: m["recovery.confirmGoOn"] }));
+    expect(onLater).toHaveBeenCalledTimes(1);
+  });
+
+  it("says what to do about each sign-in that fails, at the field that has to change", async () => {
+    const problems: Problem[] = [
+      { kind: "phrase", fault: { kind: "wrong_word", position: 7 } },
+      { kind: "phrase", fault: { kind: "wrong_count" } },
+      { kind: "phrase", fault: { kind: "wrong_checksum" } },
+      { kind: "sign_in", why: "other_root_key" },
+      { kind: "sign_in", why: "no_account" },
+      { kind: "sign_in", why: "unverified" },
+      { kind: "sign_in", why: "deleted" },
+      { kind: "unreachable" },
+    ];
+    let next: Problem | null = null;
+    await renderIn(<SignIn onSignIn={async () => next} onBack={noop} />, locale, scheme);
+    const phrase = screen.getByTestId("phrase");
+    expect(phrase).toHaveProp("autoComplete", "off");
+    expect(phrase).toHaveProp("autoCorrect", false);
+    expect(phrase).toHaveProp("spellCheck", false);
+    await fireEvent.changeText(screen.getByTestId("sign-in-handle"), "@Quill");
+    await fireEvent.changeText(phrase, "words");
+    const said = [];
+    for (next of problems) {
+      await fireEvent.press(screen.getByRole("button", { name: m["signIn.submit"] }));
+      const { id, values } = messageOf(next);
+      const text = m[id].replace("{number}", String(values?.["number"]));
+      said.push([
+        screen.getAllByText(text).length,
+        phrase.props["aria-invalid"],
+        screen.getByTestId("sign-in-handle").props["aria-invalid"],
+      ]);
+    }
+    const [atPhrase, atHandle, below] = [
+      [1, true, false],
+      [1, false, true],
+      [1, false, false],
+    ];
+    expect(said).toEqual([atPhrase, atPhrase, atPhrase, atPhrase, atHandle, below, below, below]);
+    // A failed try keeps what was typed.
+    expect(phrase).toHaveProp("value", "words");
   });
 
   it("asks before removing the signed-out account, in the action bar", async () => {
     const onRemove = jest.fn();
-    await renderIn(
-      <SignedOut gone={null} busy={false} problem={null} onRemove={onRemove} />,
-      locale,
-      scheme,
-    );
+    await renderIn(<SignedOut {...signedOut} gone={null} onRemove={onRemove} />, locale, scheme);
     await fireEvent.press(screen.getByRole("button", { name: m["signedOut.remove"] }));
     expect(screen.getByText(m["signedOut.confirm"])).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: m["signedOut.remove"] })).toBeNull();
@@ -265,15 +333,13 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
   ] as const)(
     "names the action and says only what the hub answered on %s",
     async (gone, title, body) => {
-      await renderIn(
-        <SignedOut gone={gone} busy={false} problem={null} onRemove={noop} />,
-        locale,
-        scheme,
-      );
+      await renderIn(<SignedOut {...signedOut} gone={gone} onRemove={noop} />, locale, scheme);
       expect(screen.getByRole("heading", { name: m[title] })).toBeOnTheScreen();
       expect(screen.getByText(m[body])).toBeOnTheScreen();
-      // Neither "not in this version yet" nor "your posts stay" holds here.
-      expect(screen.queryByText(m["signedOut.notYet"])).toBeNull();
+      // The words are of use only if the hub may have the account after all.
+      expect(screen.queryAllByRole("button", { name: m["account.phraseWrite"] })).toHaveLength(
+        gone === "unknown_account" ? 1 : 0,
+      );
       await fireEvent.press(screen.getByRole("button", { name: m["signedOut.remove"] }));
       expect(screen.getByText(m["signedOut.goneConfirm"])).toBeOnTheScreen();
       expect(screen.queryByText(m["signedOut.confirm"])).toBeNull();

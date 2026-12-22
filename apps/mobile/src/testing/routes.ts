@@ -29,10 +29,12 @@ import OrganisationPageScreen from "../app/organisation-page/[organisation]";
 import CostsScreen from "../app/platform-costs";
 import CommentsScreen from "../app/post-comments/[post]";
 import ProjectScreen from "../app/project/[project]";
+import RecoveryPhraseScreen from "../app/recovery-phrase";
 import ReportScreen from "../app/report/[post]";
 import ReportStoryScreen from "../app/report/story/[story]";
 import OpenReportScreen from "../app/report-content";
 import ReportsScreen from "../app/reports";
+import SignInScreen from "../app/sign-in-with-phrase";
 import AccountPageScreen from "../app/u/[handle]";
 import WelcomeScreen from "../app/welcome";
 import OrganisationsScreen from "../app/your-organisations";
@@ -74,6 +76,8 @@ export const ROUTES = {
   reports: ReportsScreen,
   inbox: NotificationsScreen,
   "delete-account": DeleteAccountScreen,
+  "recovery-phrase": RecoveryPhraseScreen,
+  "sign-in-with-phrase": SignInScreen,
   welcome: WelcomeScreen,
   "+not-found": NotFoundScreen,
 };

@@ -1,20 +1,23 @@
-//! The handlers of the events that make notifications and of an account
-//! deletion, and the module's section of the account export.
+//! The handlers of the events that make notifications, that wake devices
+//! and that remove what the module keeps, and the module's section of the
+//! account export.
 
 use std::marker::PhantomData;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::PgConnection;
 use tracing::warn;
 use ws_core::{
-    AccountDeleted, AccountExport, AccountStanding, AccountSuspended, AppState, BlockCheck,
-    CommentRemoved, ComplaintDecided, Delivery, Event, ExportError, ExportFuture, ExportSink,
-    HandlerError, PostRemoved, ProfileRemoved, ReportDecided, StoryRemoved, Subscription,
+    AccountDeleted, AccountExport, AccountKeysChanged, AccountStanding, AccountSuspended, AppState,
+    BlockCheck, CommentRemoved, ComplaintDecided, Delivery, DeviceRevoked, Event, ExportError,
+    ExportFuture, ExportSink, HandlerError, PostRemoved, ProfileRemoved, ReportDecided,
+    StoryRemoved, Subscription,
 };
 use ws_protocol::AccountId;
 
 use crate::error::{Failure, loggable};
+use crate::push;
 use crate::routes::view;
 use crate::store::{self, Subject};
 
@@ -144,8 +147,39 @@ pub(crate) fn notify<E: Notice>(name: &'static str) -> Subscription {
     )
 }
 
+/// The handler of `identity.account_keys_changed`: marks the account's
+/// other devices to be woken. The device the change is about is left out by
+/// its key, so it is not woken if it registered before this ran.
+pub(crate) fn wake_on_changed_keys() -> Subscription {
+    Subscription::new(
+        "wake_devices",
+        |state: AppState, delivery: Delivery<AccountKeysChanged>| async move {
+            let ids = delivery.event.ids();
+            let (account, device) = ids.ok_or("the event names no device")?;
+            push::mark(state.pool(), &account, &device)
+                .await
+                .map_err(|err| handler_error(&err.into()))
+        },
+    )
+}
+
+/// The handler of `identity.device_revoked`: removes the push target of a
+/// device that signed out, and has a revoked one woken a last time.
+pub(crate) fn end_target_on_revocation() -> Subscription {
+    Subscription::new(
+        "end_push_target",
+        |state: AppState, delivery: Delivery<DeviceRevoked>| async move {
+            let ids = delivery.event.ids();
+            let (_, device) = ids.ok_or("the revocation event names no device")?;
+            push::end(&state, &device, delivery.event.signed_out)
+                .await
+                .map_err(|err| handler_error(&err.into()))
+        },
+    )
+}
+
 /// The handler of `identity.account_deleted`: removes the account's
-/// notifications.
+/// notifications and push targets.
 pub(crate) fn erase_on_deletion() -> Subscription {
     Subscription::new(
         "erase_account",
@@ -162,7 +196,9 @@ pub(crate) fn erase_on_deletion() -> Subscription {
 }
 
 /// The section `notifications`: one record of kind `notification` per
-/// notification the hub keeps, oldest first, as the route answers it.
+/// notification the hub keeps, oldest first, as the route answers it, and
+/// one of kind `push_target` per device the hub wakes. That one leaves the
+/// address out: whoever has it could be the one to wake the device.
 pub(crate) struct NotificationsExport;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -189,9 +225,14 @@ async fn write(
             sink.record("notification", &view(stored)).await?;
         }
         if !full {
-            return Ok(());
+            break;
         }
     }
+    for (device, kind) in push::registered(conn, account).await? {
+        let target = json!({"device_key_id": ws_core::hex(&device), "kind": kind});
+        sink.record("push_target", &target).await?;
+    }
+    Ok(())
 }
 
 impl AccountExport for NotificationsExport {

@@ -77,6 +77,9 @@ pub enum StructureType {
     DeviceRevocation,
     /// A sign-out, signed by the device key it revokes. Code 18.
     SignOut,
+    /// A root key change, signed by the old account root key, with the new
+    /// one's signature inside. Code 20.
+    RootKeyChange,
     /// An account deletion, signed by an account root key. Code 21.
     AccountDeletion,
     /// The header of a sealed account export, signed by the hub directory
@@ -123,6 +126,7 @@ impl StructureType {
             Self::DeviceCertificate => 16,
             Self::DeviceRevocation => 17,
             Self::SignOut => 18,
+            Self::RootKeyChange => 20,
             Self::AccountDeletion => 21,
             Self::ExportHeader => 22,
             Self::Post => 32,
@@ -154,6 +158,7 @@ impl StructureType {
                 SigningContext::new(b"whitespace/identity/v1/device-revocation")
             }
             Self::SignOut => SigningContext::new(b"whitespace/identity/v1/sign-out"),
+            Self::RootKeyChange => SigningContext::new(b"whitespace/identity/v1/root-key-change"),
             Self::AccountDeletion => {
                 SigningContext::new(b"whitespace/identity/v1/account-deletion")
             }
@@ -187,6 +192,7 @@ impl StructureType {
         match self {
             Self::DeviceCertificate
             | Self::DeviceRevocation
+            | Self::RootKeyChange
             | Self::AccountDeletion
             | Self::HubKeyCertificate => SignatureAlgorithm::MlDsa87,
             Self::MediaManifest
@@ -229,7 +235,7 @@ pub(crate) trait Codec: Sized {
 
 /// A structure that travels in a signed envelope: [`Manifest`],
 /// [`UploadGrant`], [`Derivation`], [`Lease`], [`DelistPage`], one of the identity structures
-/// [`DeviceCertificate`], [`DeviceRevocation`], [`SignOut`], [`AccountDeletion`] and
+/// [`DeviceCertificate`], [`DeviceRevocation`], [`SignOut`], [`RootKeyChange`], [`AccountDeletion`] and
 /// [`ExportHeader`], a
 /// [`Post`], a [`Publication`], a [`Story`], a [`Comment`], a [`CommentRecord`], or one
 /// of the directory structures
@@ -256,6 +262,7 @@ pub(crate) trait Codec: Sized {
 /// [`DeviceCertificate`]: crate::identity::DeviceCertificate
 /// [`DeviceRevocation`]: crate::identity::DeviceRevocation
 /// [`SignOut`]: crate::identity::SignOut
+/// [`RootKeyChange`]: crate::identity::RootKeyChange
 /// [`AccountDeletion`]: crate::identity::AccountDeletion
 /// [`ExportHeader`]: crate::identity::ExportHeader
 /// [`Post`]: crate::post::Post
@@ -473,15 +480,20 @@ pub(crate) fn open_parsed<T: Structure + Codec, E: From<Error>>(
     parse(signed.payload()?)
 }
 
-/// Checks the structure type of `signed` and parses its payload without
-/// checking the signature. Only for stored evidence whose meaning rests on
+/// Checks the structure type and the algorithm of `signed`, as [`open`] does
+/// first, and parses its payload without checking the signature. Only for stored evidence whose meaning rests on
 /// other signatures inside the payload, which the caller verifies: the
 /// device certificate and revocation inside a key standing answer that a
-/// verifier kept as proof of a revocation. And the manifest id of a post,
-/// which a hub reads only to choose a lock before it verifies the post.
+/// verifier kept as proof of a revocation. The old root key of a root key
+/// change, which a verifier needs to verify it. And the manifest id of a
+/// post, which a hub reads only to choose a lock before it verifies the
+/// post.
 pub(crate) fn read_unverified<T: Structure + Codec>(signed: &Signed<T>) -> Result<T, Error> {
     if signed.structure_type_code() != T::STRUCTURE_TYPE.code() {
         return Err(Error::WrongStructureType);
+    }
+    if signed.signature.algorithm() != T::STRUCTURE_TYPE.signature_algorithm() {
+        return Err(Error::UnsupportedAlgorithm);
     }
     T::read_payload(signed.payload()?)
 }

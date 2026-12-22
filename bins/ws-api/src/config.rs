@@ -22,6 +22,7 @@
 //! | `WS_API_RATE_LIMIT_MAX_KEYS` | 100000 | Most keys each rate limit table tracks, 1000 to 10000000. See [`RateLimits::max_keys`] |
 //! | `WS_API_RATE_LIMIT_<CLASS>` | per class | The budgets of one rate limit class, such as `client=6000/60,account=10/600`, or `off`. See [`RateLimits`] |
 //! | `WS_STAFF_FIRST_OWNER_KEY` | unset | The staff key of the first owner. See [`Config::first_owner`] |
+//! | `WS_WEB_PUSH_KEY`, `WS_WEB_PUSH_CONTACT` | unset: no web push | The key and the contact the push services of browsers know the hub by. See [`Config::web_push`] |
 
 //!
 //! Hosted storage, see [`HostedConfig`]. With none of the twelve settings
@@ -60,6 +61,7 @@ use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
 use ws_media::GrantKey;
 use ws_protocol::identity::Audience;
 use ws_protocol::{KeyId, ProviderId, UnixTime, check_base_url};
+use ws_web_push::WebPush;
 use zeroize::Zeroizing;
 
 /// Limits applied to every request.
@@ -292,6 +294,7 @@ pub fn class_var(class: LimitClass) -> &'static str {
         LimitClass::HandleLookup => "WS_API_RATE_LIMIT_HANDLE_LOOKUP",
         LimitClass::ProfileWrite => "WS_API_RATE_LIMIT_PROFILE_WRITE",
         LimitClass::AccountRead => "WS_API_RATE_LIMIT_ACCOUNT_READ",
+        LimitClass::PushTarget => "WS_API_RATE_LIMIT_PUSH_TARGET",
         LimitClass::Follow => "WS_API_RATE_LIMIT_FOLLOW",
         LimitClass::Block => "WS_API_RATE_LIMIT_BLOCK",
         LimitClass::Like => "WS_API_RATE_LIMIT_LIKE",
@@ -342,6 +345,7 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
         LimitClass::HandleLookup => (Some(Quota::of(3000, 60)), None),
         LimitClass::ProfileWrite => (SIGNED, Some(Quota::of(10, 600))),
         LimitClass::AccountRead => (SIGNED, Some(Quota::of(120, 60))),
+        LimitClass::PushTarget => (SIGNED, Some(Quota::of(20, 3600))),
         LimitClass::Follow => (SIGNED, Some(Quota::of(60, 600))),
         LimitClass::Block => (SIGNED, Some(Quota::of(60, 600))),
         LimitClass::Like => (SIGNED, Some(Quota::of(120, 600))),
@@ -523,6 +527,10 @@ pub struct Config {
     /// [`ws_staff::parse_staff_key`] reads it. The hub enrols it at start
     /// while it has no staff member, see [`ws_staff::enrol_first_owner`].
     pub first_owner: Option<VerifyingKey>,
+    /// `WS_WEB_PUSH_KEY` and `WS_WEB_PUSH_CONTACT`: the sender of web
+    /// pushes, which here checks endpoints and names its public key, or
+    /// `None` when no browser may register.
+    pub web_push: Option<WebPush>,
 }
 
 /// The path the hub serves its hosted provider under. The base URL must
@@ -664,6 +672,7 @@ impl Config {
                 Self::DEFAULT_SHUTDOWN_TIMEOUT,
             )?,
             first_owner: first_owner(vars)?,
+            web_push: ws_app::config::web_push(vars)?,
         })
     }
 }

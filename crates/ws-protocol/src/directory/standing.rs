@@ -7,11 +7,14 @@ use ws_crypto::{SigningKey, VerifyingKey};
 use crate::{
     AccountId, Error, KeyId, UnixTime,
     codec::{Reader, Writer, narrow},
-    directory::{HubKeyRole, HubKeyStanding, HubKeyring, RootKeyPins, check_fresh},
+    directory::{
+        HubKeyRole, HubKeyStanding, HubKeyring, RootKeyPins, check_fresh, root_key::follow_device,
+    },
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     identity::{
-        SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut, VerifiedDeviceCertificate,
-        VerifiedDeviceRevocation, VerifiedSignOut,
+        SignedDeviceCertificate, SignedDeviceRevocation, SignedRootKeyChange, SignedSignOut,
+        VerifiedDeviceCertificate, VerifiedDeviceRevocation, VerifiedRootKeyChange,
+        VerifiedSignOut,
     },
     ids::check_not_future,
     limits::MAX_ENVELOPE_LEN,
@@ -32,6 +35,8 @@ pub enum Revocation {
     /// A sign-out signed by the revoked device key itself, structure type
     /// 18.
     SignOut(SignedSignOut),
+    /// A root key change that ended the device key, structure type 20.
+    RootKeyChange(SignedRootKeyChange),
 }
 
 impl Revocation {
@@ -40,6 +45,7 @@ impl Revocation {
         match self {
             Self::Device(r) => r.as_bytes(),
             Self::SignOut(s) => s.as_bytes(),
+            Self::RootKeyChange(c) => c.as_bytes(),
         }
     }
 }
@@ -47,18 +53,22 @@ impl Revocation {
 /// A revocation envelope that verified against the account's keys.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VerifiedRevocation {
-    /// A device revocation, verified with the account's root key.
+    /// A device revocation, verified with the root key that could revoke
+    /// the device key.
     Device(VerifiedDeviceRevocation),
     /// A sign-out, verified with the revoked device key.
     SignOut(VerifiedSignOut),
+    /// The root key change of the pinned chain that ended the device key.
+    RootKeyChange(VerifiedRootKeyChange),
 }
 
 /// The directory's answer for one device key. Structure type 49, signed
 /// by the hub directory key. Section 7 of the specification.
 ///
 /// It carries the device certificate exactly as the hub recorded it, when
-/// the hub recorded it, and, for a revoked key, the revocation or
-/// sign-out exactly as the hub received it with the hub's receipt time R.
+/// the hub recorded it, and, for a revoked key, the revocation, sign-out or
+/// root key change exactly as the hub received it with the hub's receipt
+/// time R.
 /// One answer covers one key: a verifier that needs several keys gets
 /// several answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -241,6 +251,9 @@ impl Codec for KeyStanding {
                         Revocation::Device(SignedDeviceRevocation::from_bytes(bytes)?)
                     }
                     c if c == StructureType::SignOut.code() => Revocation::SignOut(layout),
+                    c if c == StructureType::RootKeyChange.code() => {
+                        Revocation::RootKeyChange(SignedRootKeyChange::from_bytes(bytes)?)
+                    }
                     _ => return Err(Error::WrongStructureType),
                 };
                 Some((revoked_at, revocation))
@@ -329,7 +342,7 @@ impl VerifiedKeyStanding {
         &self.certificate
     }
 
-    /// The verified revocation or sign-out, or `None`.
+    /// The verified revocation, sign-out or root key change, or `None`.
     pub fn revocation(&self) -> Option<&VerifiedRevocation> {
         self.revocation.as_ref()
     }
@@ -338,8 +351,8 @@ impl VerifiedKeyStanding {
 impl Signed<KeyStanding> {
     /// Verifies the answer: the envelope with the hub directory key that
     /// `keyring` lists under its signer key id, its times at `now`, the
-    /// certificate with the root key `pins` holds for its account, and the
-    /// revocation. Section 11.3 of the specification.
+    /// certificate and the revocation with the chain `pins` holds for its
+    /// account. Section 11.3 of the specification.
     ///
     /// # Errors
     ///
@@ -351,8 +364,8 @@ impl Signed<KeyStanding> {
     ///    [`Error::BadSignature`].
     /// 2. The payload errors, including the envelope parse errors of the
     ///    embedded certificate and revocation, and
-    ///    [`Error::WrongStructureType`] for a revocation that is neither a
-    ///    device revocation nor a sign-out.
+    ///    [`Error::WrongStructureType`] for a revocation that is none of a
+    ///    device revocation, a sign-out and a root key change.
     /// 3. [`Error::WrongSigner`] if the directory key is retired, or the
     ///    answered at lies more than the clock skew before the key's
     ///    earliest issued at.
@@ -362,15 +375,21 @@ impl Signed<KeyStanding> {
     ///    the freshness bound plus the clock skew.
     /// 6. [`Error::WrongSigner`] if `pins` holds no root key for the
     ///    account.
-    /// 7. The errors of [`SignedDeviceCertificate::verify`] with that root
-    ///    key and the account, then [`Error::NotYetValid`] if the
+    /// 7. The errors of [`SignedDeviceCertificate::verify`] with the root
+    ///    key of the pinned chain that signed the certificate, and the
+    ///    account; [`Error::WrongSigner`] if none did, if a later change
+    ///    does not list the device key, or if one ended it and the answer
+    ///    has no revocation. Then [`Error::NotYetValid`] if the
     ///    certificate's issued at lies more than the clock skew after the
     ///    answer's certified at.
     /// 8. For a device revocation, the errors of
-    ///    [`SignedDeviceRevocation::verify`] with that root key, then
+    ///    [`SignedDeviceRevocation::verify`] with the root key that was
+    ///    current last while the device key acted, then
     ///    [`Error::RevocationMismatch`] if it names another device key;
     ///    for a sign-out, the errors of [`SignedSignOut::verify`] with the
-    ///    certified device key. Then [`Error::NotYetValid`] if the
+    ///    certified device key; for a root key change,
+    ///    [`Error::WrongSigner`] unless it is the one of the pinned chain
+    ///    that ended the device key. Then [`Error::NotYetValid`] if the
     ///    revocation's signed at lies more than the clock skew after R.
     pub fn verify(
         &self,
@@ -416,7 +435,7 @@ impl Signed<KeyStanding> {
 }
 
 /// Steps 6 to 8 of section 11.3: the certificate and the revocation
-/// inside an answer, against the root key `pins` holds for its account.
+/// inside an answer, against the chain `pins` holds for its account.
 /// They prove on their own that the device key acts for the account and,
 /// if there is a revocation, that it was revoked, whatever the hub's
 /// signature on the answer.
@@ -426,14 +445,23 @@ pub(crate) fn check_embedded(
     now: UnixTime,
 ) -> Result<(VerifiedDeviceCertificate, Option<VerifiedRevocation>), Error> {
     let account = standing.account;
-    let root = pins.root_key(&account).ok_or(Error::WrongSigner)?;
-    let certificate = standing.certificate.verify(root, &account, now)?;
+    let chain = pins.chain(&account).ok_or(Error::WrongSigner)?;
+    let signer = standing.certificate.signer_key_id();
+    // If the signer is not in the chain, the current root key refuses the
+    // certificate, with the error that comes first.
+    let (certifier, changes) = chain.since_key(&signer).unwrap_or((chain.root_key(), &[]));
+    let certificate = standing.certificate.verify(certifier, &account, now)?;
+    let device = certificate.contents().device_key_id();
+    let (revoker, ended_by) = follow_device(&device, certifier, changes)?;
+    if ended_by.is_some() && standing.revocation.is_none() {
+        return Err(Error::WrongSigner);
+    }
     check_not_future(certificate.contents().issued_at(), standing.certified_at)?;
     let revocation = match &standing.revocation {
         None => None,
         Some((revoked_at, Revocation::Device(r))) => {
-            let verified = r.verify(root, &account, now)?;
-            if verified.contents().device_key() != certificate.contents().device_key_id() {
+            let verified = r.verify(revoker, &account, now)?;
+            if verified.contents().device_key() != device {
                 return Err(Error::RevocationMismatch);
             }
             check_not_future(verified.contents().signed_at(), *revoked_at)?;
@@ -443,6 +471,12 @@ pub(crate) fn check_embedded(
             let verified = s.verify(certificate.contents().device_key(), &account, now)?;
             check_not_future(verified.contents().signed_at(), *revoked_at)?;
             Some(VerifiedRevocation::SignOut(verified))
+        }
+        Some((revoked_at, Revocation::RootKeyChange(c))) => {
+            let change = ended_by.filter(|change| change.signed() == c);
+            let change = change.ok_or(Error::WrongSigner)?;
+            check_not_future(change.contents().fields().signed_at, *revoked_at)?;
+            Some(VerifiedRevocation::RootKeyChange(change.clone()))
         }
     };
     Ok((certificate, revocation))
