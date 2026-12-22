@@ -151,9 +151,7 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   // unblock, the read says not blocked.
 
   // Follow again first, to show that the block ends it.
-  await fireEvent.press(
-    await screen.findByRole("button", { name: en["follow.follow"], exact: true }, WAIT),
-  );
+  await fireEvent.press(await button(en["follow.follow"]));
   expect(await text(`You follow ${inSentence("Poster One")}.`)).toBeOnTheScreen();
 
   // The reader, through a second session on the same stored record: its

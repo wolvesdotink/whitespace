@@ -36,10 +36,7 @@ export function BlockControl({
       {state.problem !== null && <ProblemNotice problem={state.problem} />}
       {confirming ? (
         <Confirm
-          question={intl.formatMessage(
-            { id: "block.confirm" },
-            { handle: isolate(handle) },
-          )}
+          question={intl.formatMessage({ id: "block.confirm" }, { handle: isolate(handle) })}
           confirmLabel={intl.formatMessage({ id: "block.block" })}
           cancelLabel={intl.formatMessage({ id: "common.cancel" })}
           onConfirm={() => {

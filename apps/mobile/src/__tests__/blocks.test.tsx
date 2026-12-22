@@ -7,21 +7,13 @@ import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, within } from "expo-router/testing-library";
 import { BlockedList } from "../people/BlockedList";
 import { inSentence, LONG_HANDLE, LONG_NAME, RTL_NAME } from "../testing/fixtures";
-import {
-  deferred,
-  memoryApi,
-  OWN,
-  profileOf,
-  refused,
-  type World,
-} from "../testing/memoryApi";
+import { deferred, memoryApi, OWN, profileOf, refused, type World } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
 const de = MESSAGES.de;
 const B = "b".repeat(32);
 const C = "c".repeat(32);
-const D = "d".repeat(32);
 
 function world(): Partial<World> {
   return {
@@ -74,9 +66,7 @@ describe("the block control on another account's page", () => {
     const memory = memoryApi({ ...world(), following: [C] });
     await openPage(memory, "/u/noa");
     // Before the block, the follow control is there.
-    expect(
-      await screen.findByText(`You follow ${inSentence(RTL_NAME)}.`),
-    ).toBeOnTheScreen();
+    expect(await screen.findByText(`You follow ${inSentence(RTL_NAME)}.`)).toBeOnTheScreen();
     await fireEvent.press(await blockButton());
     const confirm = screen.getByTestId("confirm");
     await fireEvent.press(within(confirm).getByRole("button", { name: en["block.block"] }));
@@ -94,9 +84,7 @@ describe("the block control on another account's page", () => {
     await openPage(memory, "/u/noa");
     await fireEvent.press(await unblockButton());
     expect(await blockButton()).toBeOnTheScreen();
-    expect(
-      await screen.findByRole("button", { name: en["follow.follow"] }),
-    ).toBeOnTheScreen();
+    expect(await screen.findByRole("button", { name: en["follow.follow"] })).toBeOnTheScreen();
     expect(memory.world.blocked).not.toContain(C);
   });
 
@@ -216,9 +204,7 @@ describe("the blocked accounts list", () => {
       "/blocked-accounts",
       { locale: "de" },
     );
-    expect(
-      await screen.findByRole("heading", { name: de["block.listTitle"] }),
-    ).toBeOnTheScreen();
+    expect(await screen.findByRole("heading", { name: de["block.listTitle"] })).toBeOnTheScreen();
     expect(screen.getByText(de["block.emptyTitle"])).toBeOnTheScreen();
   });
 });

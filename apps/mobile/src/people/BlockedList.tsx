@@ -14,9 +14,9 @@ import type { AccountApi, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { type Page, PagedList } from "../state/pagedList";
+import { bylineOf } from "./PeopleList";
 import { pageHref } from "./routes";
 import { useLeave } from "./useLeave";
-import { bylineOf } from "./PeopleList";
 
 type Person = { readonly id: string; readonly byline: Byline };
 
