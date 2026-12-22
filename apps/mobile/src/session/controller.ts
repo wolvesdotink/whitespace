@@ -413,6 +413,8 @@ export interface AccountApi {
   reportPost(report: NewReport): Promise<Outcome<ReportReceipt>>;
   /** One page of another account's posts, newest first. */
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
+  /** One page of the explore sample, the same for everyone. Unsigned. */
+  readExplore(cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the following feed, newest first. */
   readFeed(cursor: string | null): Promise<Outcome<PostsPage>>;
   /**
@@ -1864,6 +1866,22 @@ export class SessionController {
           lookupOf,
         );
       },
+      readExplore: async (cursor) => {
+        const answer = await hub.get("/posts/explore", {
+          query: cursor === null ? {} : { cursor },
+        });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
+        return this.#verifyOthers(
+          env,
+          crypto,
+          hub,
+          answer.data,
+          { own: account, list: null },
+          live,
+          stored,
+          lookupOf,
+        );
+      },
       readFeed: async (cursor) => {
         const answer = await hub.get("/posts/feed", {
           query: cursor === null ? {} : { cursor },
@@ -2539,14 +2557,15 @@ export class SessionController {
       if (!list.ok) return { ok: false, problem: problemOf(list.error) };
       if (!live() || this.#othersPins !== viewer) return unexpected;
       const stories = list.stories
+        .filter((shown) => shown.story.content.kind === "text")
         .map(
-          (verified): Story => ({
-            id: verified.storyIdText,
-            account: verified.accountText,
-            text: verified.text,
-            language: verified.language,
-            publishedAt: verified.publishedAt,
-            expiresAt: verified.expiresAt,
+          (shown): Story => ({
+            id: shown.story.storyIdText,
+            account: shown.story.accountText,
+            text: shown.story.content.kind === "text" ? shown.story.content.text : "",
+            language: shown.story.language,
+            publishedAt: shown.story.publishedAt,
+            expiresAt: shown.story.expiresAt,
           }),
         )
         // The hub lists them newest first; a person reads them as they came.
