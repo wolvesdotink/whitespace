@@ -40,6 +40,12 @@
       [
         "expo-font",
         {
+          "ios": {
+            "fonts": [
+              "./node_modules/@expo-google-fonts/hanken-grotesk/400Regular/HankenGrotesk_400Regular.ttf",
+              "./node_modules/@expo-google-fonts/hanken-grotesk/500Medium/HankenGrotesk_500Medium.ttf"
+            ]
+          },
           "android": {
             "fonts": [
               {
