@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use ws_core::{
-    AppState, Caller, ModuleRegistry, Problem, RequestVerifier, UnverifiedRequest, VerifyFuture,
+    AppState, BlockCheck, Caller, LookupError, LookupFuture, ModuleRegistry, Problem,
+    RequestVerifier, UnverifiedRequest, VerifyFuture,
 };
 use ws_organisations::Organisations;
 use ws_protocol::{AccountId, KeyId};
@@ -23,6 +24,13 @@ pub fn account(seed: u8) -> AccountId {
 
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn hex_to_bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
 }
 
 /// The stand-in signature header for `account`.
@@ -211,6 +219,61 @@ impl ws_core::AccountStanding for TestStanding {
     }
 }
 
+/// A stand-in for the social module's block check.
+pub struct TestBlockCheck;
+
+impl TestBlockCheck {
+    pub async fn install(pool: &PgPool) {
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS test_social_blocks (
+                 blocker bytea NOT NULL,
+                 blocked bytea NOT NULL,
+                 PRIMARY KEY (blocker, blocked)
+             )",
+        )
+        .execute(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    pub async fn block(pool: &PgPool, blocker: AccountId, blocked: AccountId) {
+        sqlx::query(
+            "INSERT INTO test_social_blocks (blocker, blocked) VALUES ($1, $2)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(&blocker.as_bytes()[..])
+        .bind(&blocked.as_bytes()[..])
+        .execute(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    }
+}
+
+impl BlockCheck for TestBlockCheck {
+    fn blocked_between<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        a: &'a AccountId,
+        b: &'a AccountId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let found: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                     SELECT 1 FROM test_social_blocks
+                     WHERE (blocker = $1 AND blocked = $2)
+                        OR (blocker = $2 AND blocked = $1)
+                 )",
+            )
+            .bind(&a.as_bytes()[..])
+            .bind(&b.as_bytes()[..])
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(LookupError::Database)?;
+            Ok(found)
+        })
+    }
+}
+
 /// The organisations module on a test database.
 #[derive(Clone)]
 pub struct Site {
@@ -230,9 +293,11 @@ impl Site {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         TestStanding::install(&pool).await;
+        TestBlockCheck::install(&pool).await;
         let state = AppState::new(pool.clone())
             .with_request_verifier(TestVerifier)
             .with_account_standing(TestStanding)
+            .with_block_check(TestBlockCheck)
             .with_account_exports(registry.account_exports());
         let (router, _openapi) = registry.router().split_for_parts();
         Self {
@@ -406,6 +471,105 @@ impl Site {
     pub async fn membership_count(&self, account: AccountId) -> i64 {
         sqlx::query_scalar("SELECT count(*) FROM organisations.members WHERE account = $1")
             .bind(&account.as_bytes()[..])
+            .fetch_one(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// `POST /organisations/{org_id}/invitations` as `caller`.
+    pub async fn invite(
+        &self,
+        caller: AccountId,
+        org_id: &str,
+        target: &str,
+        role: &str,
+    ) -> Reply {
+        let body = json!({"account": target, "role": role});
+        self.call(
+            "POST",
+            &format!("/organisations/{org_id}/invitations"),
+            Some(caller),
+            Body::from(serde_json::to_vec(&body).unwrap()),
+        )
+        .await
+    }
+
+    /// `GET /organisations/invitations` as `caller`.
+    pub async fn my_invitations(&self, caller: AccountId, query: &str) -> Reply {
+        let path = if query.is_empty() {
+            "/organisations/invitations".to_owned()
+        } else {
+            format!("/organisations/invitations?{query}")
+        };
+        self.call("GET", &path, Some(caller), Body::empty()).await
+    }
+
+    /// `POST /organisations/invitations/{id}/accept` as `caller`.
+    pub async fn accept(&self, caller: AccountId, inv_id: &str) -> Reply {
+        self.call(
+            "POST",
+            &format!("/organisations/invitations/{inv_id}/accept"),
+            Some(caller),
+            Body::empty(),
+        )
+        .await
+    }
+
+    /// `POST /organisations/invitations/{id}/decline` as `caller`.
+    pub async fn decline(&self, caller: AccountId, inv_id: &str) -> Reply {
+        self.call(
+            "POST",
+            &format!("/organisations/invitations/{inv_id}/decline"),
+            Some(caller),
+            Body::empty(),
+        )
+        .await
+    }
+
+    /// `GET /organisations/{org_id}/members` as `caller`.
+    pub async fn list_members(&self, caller: AccountId, org_id: &str, query: &str) -> Reply {
+        let path = if query.is_empty() {
+            format!("/organisations/{org_id}/members")
+        } else {
+            format!("/organisations/{org_id}/members?{query}")
+        };
+        self.call("GET", &path, Some(caller), Body::empty()).await
+    }
+
+    /// `GET /organisations/{org_id}/invitations` as `caller`.
+    pub async fn list_org_invitations(
+        &self,
+        caller: AccountId,
+        org_id: &str,
+        query: &str,
+    ) -> Reply {
+        let path = if query.is_empty() {
+            format!("/organisations/{org_id}/invitations")
+        } else {
+            format!("/organisations/{org_id}/invitations?{query}")
+        };
+        self.call("GET", &path, Some(caller), Body::empty()).await
+    }
+
+    /// `DELETE /organisations/{org_id}/invitations/{inv_id}` as `caller`.
+    pub async fn withdraw(
+        &self,
+        caller: AccountId,
+        org_id: &str,
+        inv_id: &str,
+    ) -> Reply {
+        self.call(
+            "DELETE",
+            &format!("/organisations/{org_id}/invitations/{inv_id}"),
+            Some(caller),
+            Body::empty(),
+        )
+        .await
+    }
+
+    /// The number of open invitations in the database.
+    pub async fn invitation_count(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM organisations.invitations")
             .fetch_one(&self.pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"))
