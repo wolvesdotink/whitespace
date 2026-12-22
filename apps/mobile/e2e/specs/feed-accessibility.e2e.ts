@@ -47,10 +47,10 @@ test("every screen of the feed, the composer, the pages and the lists passes axe
   await expect(page.getByTestId("home-feed").getByText("A post for the feed.")).toBeVisible();
   await check(page, "feed");
   await openTab(page, "tabs.explore");
-  await page.getByTestId("find-handle").fill("not a handle");
-  await page.getByRole("button", { name: text("find.open") }).click();
-  await expect(page.getByTestId("find-handle")).toHaveAttribute("aria-invalid", "true");
-  await check(page, "explore with an invalid handle");
+  await page.getByTestId("search-field").fill("a");
+  await page.getByRole("button", { name: text("search.go"), exact: true }).click();
+  await expect(page.getByTestId("search-field")).toHaveAttribute("aria-invalid", "true");
+  await check(page, "explore with a short query");
   await openComposer(page);
   await check(page, "composer");
   await page.getByTestId("compose-text").fill("x".repeat(5001));
