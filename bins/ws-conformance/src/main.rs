@@ -1,11 +1,13 @@
 //! Conformance suite for the Whitespace storage protocol HTTP binding.
 //!
-//! Usage: `ws-conformance <base URL> [--print-key]`
+//! Usage: `ws-conformance <base URL>`, `ws-conformance --print-key` or
+//! `ws-conformance --hub <port>`
 //!
 //! The suite holds its own hub grant signing key. Set `WS_CONFORMANCE_SEED`
 //! to 64 hex digits for a repeatable key; without it, a random key is
 //! generated and the verification key is printed first. `--print-key`
-//! prints the verification key and exits.
+//! prints the verification key and exits. `--hub` serves, on 127.0.0.1, the
+//! hub that a `ws-node` under test connects to, until it is stopped.
 
 #![expect(
     clippy::print_stdout,
@@ -37,10 +39,11 @@
 use std::process::ExitCode;
 
 use ws_conformance::Outcome;
+use ws_conformance::hub::Hub;
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey};
 use ws_protocol::UnixTime;
 
-const USAGE: &str = "usage: ws-conformance <base URL> [--print-key]";
+const USAGE: &str = "usage: ws-conformance <base URL> | --print-key | --hub <port>";
 
 fn parse_seed(hex: &str) -> Result<[u8; SIGNING_SEED_LEN], String> {
     const DIGITS: usize = SIGNING_SEED_LEN * 2;
@@ -76,19 +79,43 @@ fn signing_key() -> Result<(SigningKey, bool), String> {
     }
 }
 
+fn now() -> UnixTime {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    UnixTime::from_secs(now.as_secs())
+}
+
+/// Serves the suite's hub until the process ends.
+async fn serve_hub(port: &str) -> Result<(), String> {
+    let port: u16 = port.parse().map_err(|_| USAGE)?;
+    let seed = std::env::var("WS_CONFORMANCE_SEED")
+        .map_err(|_| "--hub needs WS_CONFORMANCE_SEED, the same as the run's")?;
+    let seed = parse_seed(&seed).map_err(|e| format!("bad seed: {e}"))?;
+    // One seed gives unrelated keys of the two parameter sets.
+    let key = |algorithm| SigningKey::from_random_seed(algorithm, &seed);
+    let hub = Hub::new(
+        &key(SignatureAlgorithm::MlDsa87),
+        &key(SignatureAlgorithm::MlDsa65),
+        now(),
+    )
+    .map_err(|e| e.to_string())?;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        .await
+        .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
+    println!("hub root key id: {}", hub.root_key_id());
+    hub.serve(listener).await.map_err(|e| e.to_string())
+}
+
 /// Runs the command line. Returns whether every check passed.
 async fn run() -> Result<bool, String> {
-    let mut base_url = None;
-    let mut print_key = false;
-    for arg in std::env::args().skip(1) {
-        if arg == "--print-key" {
-            print_key = true;
-        } else if !arg.starts_with('-') && base_url.is_none() {
-            base_url = Some(arg);
-        } else {
-            return Err(format!("unknown argument: {arg}\n{USAGE}"));
-        }
-    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let base_url = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["--print-key"] => None,
+        ["--hub", port] => return serve_hub(port).await.map(|()| true),
+        [url] if !url.starts_with('-') => Some(url),
+        _ => return Err(USAGE.into()),
+    };
     let (key, random) = signing_key()?;
     let public: String = key
         .verifying_key()
@@ -96,17 +123,11 @@ async fn run() -> Result<bool, String> {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    if print_key {
+    let Some(base_url) = base_url else {
         println!("{public}");
         return Ok(true);
-    }
-
-    let base_url = base_url.ok_or(USAGE)?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    let now = UnixTime::from_secs(now.as_secs());
-    let results = ws_conformance::run(&base_url, &key, now).await?;
+    };
+    let results = ws_conformance::run(base_url, &key, now()).await?;
 
     // After the run, so a refused address leaves standard output empty.
     if random {

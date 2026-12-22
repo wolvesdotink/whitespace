@@ -10,7 +10,6 @@ Against a local hub:
 export DATABASE_URL=postgres://${USER}:${PASSWORD}@localhost:5432/ws_node
 export WS_NODE_DIR=.node/storage
 export WS_NODE_HUB_BASE=http://127.0.0.1:8080
-export WS_NODE_HUB_GRANT_KEY=<the hub's grant key, as ws-api --print-grant-key prints it>
 cargo run -p ws-node
 ```
 
@@ -35,10 +34,7 @@ Read once at start. `ws-node` stops with a sentence that names the setting if on
 | `RUST_LOG` | `info` | Log filter in `tracing-subscriber` syntax |
 | `WS_NODE_ADDR` | `127.0.0.1:8070` | The address to listen on |
 | `WS_NODE_DIR` | required | The directory of the filesystem backend |
-| `WS_NODE_HUB_BASE` | required | The hub's base URL for the delist poll, a plain `http://` URL |
-| `WS_NODE_HUB_GRANT_KEY` | required | The hub grant key: an ML-DSA-65 verifying key in base64url without padding |
-| `WS_NODE_RETIRED_GRANT_KEY` | none | The retired hub grant key, same encoding as above. With `WS_NODE_GRANT_KEY_ROTATED_AT`, or neither |
-| `WS_NODE_GRANT_KEY_ROTATED_AT` | none | When the retired key stopped signing, seconds since the Unix epoch. Must be in the past |
+| `WS_NODE_HUB_BASE` | required | The hub's base URL, without a slash at the end: `https://`, or `http://` with a loopback address such as `127.0.0.1` for a hub or a proxy on the same machine |
 | `WS_NODE_SWEEP_INTERVAL_SECS` | `300` | How often the provider sweeps, 1 to 600 |
 | `WS_NODE_MAX_ACCOUNT_BYTES` | `10737418240` | The most bytes one account may store, 1 to 2^50 |
 | `WS_NODE_MAX_UPLOADS` | `8` | The most uploads one account may run at once, 1 to 1024 |

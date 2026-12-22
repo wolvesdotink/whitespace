@@ -9,14 +9,18 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 time = { workspace = true, features = ["formatting"] }
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
-tokio-util.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
 tracing.workspace = true
 ws-crypto.workspace = true
-# The rule for a node's address, in one place with the hub's fetcher.
+# The rule for a node's address, in one place with the hub's fetcher, and
+# the client for the hub.
 ws-fetch.workspace = true
 ws-process.workspace = true
 ws-protocol.workspace = true
@@ -26,9 +30,11 @@ ws-storage-http.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
+axum = { workspace = true, features = ["http1", "tokio"] }
 sqlx = { workspace = true, features = ["macros", "migrate"] }
-tokio = { workspace = true, features = ["io-util"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
+# The suite and its hub, for a run against a node.
+ws-conformance = { path = "../ws-conformance" }
 
 [lints]
 workspace = true
