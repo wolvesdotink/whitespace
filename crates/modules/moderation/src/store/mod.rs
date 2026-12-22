@@ -39,9 +39,11 @@
 //!
 //! The decision of an appeal alone takes its case row before the others, so
 //! that a closed case answers before anything is published. That closes no
-//! cycle: only another decision of the same appeal waits for that row, and
-//! it holds nothing yet. No other module takes a lock of this one, but for
-//! the staff log, which every transaction that writes it takes last.
+//! cycle: only another decision of the same appeal and [`unlink`] wait for
+//! that row. The decision holds nothing yet, and [`unlink`] holds only rows
+//! of cases that opened earlier, which this decision never asks for. No other
+//! module takes a lock of this one, but for the staff log, which every
+//! transaction that writes it takes last.
 //!
 //! A comment has no lock like the post id, so [`report`] looks at it again
 //! once it holds the case row, and two reversals that remove one comment

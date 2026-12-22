@@ -187,7 +187,9 @@ pub(crate) async fn decide(
     decision: &Decision,
 ) -> Result<Written<Decided>, Failure> {
     let mut tx = begin(pool).await?;
-    // What a case names never changes, so it is read before the locks.
+    // What a case names never changes, but for the author, which an account
+    // deletion clears: so it is read before the locks, and the author to
+    // tell again after them.
     let row = sqlx::query(
         "SELECT kind, author, content_id, post_id, started_by
          FROM moderation.cases WHERE case_id = $1",

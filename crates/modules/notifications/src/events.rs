@@ -87,8 +87,9 @@ impl<E: Notice> Event for Raw<E> {
 
 /// The handler `name` of `E`: the notification for the account the event
 /// names, pointing to what it names. A redelivery finds the row and adds
-/// nothing, an account that is deleted or unknown gets nothing, and a
-/// payload that names nobody or does not parse is logged and dropped.
+/// nothing, an account that is deleted or unknown gets nothing, and so does
+/// an event whose account is null, since the account was deleted before the
+/// decision. A payload that does not parse is logged and dropped.
 ///
 /// `moderation.post_removed` and `moderation.comment_removed` exist only if
 /// a decision withheld a post or a comment, so a removal of
@@ -102,7 +103,10 @@ pub(crate) fn notify<E: Notice>(name: &'static str) -> Subscription {
         name,
         |state: AppState, delivery: Delivery<Raw<E>>| async move {
             let Some((account, subject)) = delivery.event.parse() else {
-                warn!(event = %delivery.event_id, topic = E::TOPIC, "notifications: an event names nobody to tell or does not parse");
+                let named = delivery.event.payload.get("account");
+                if !named.is_some_and(Value::is_null) {
+                    warn!(event = %delivery.event_id, topic = E::TOPIC, "notifications: an event does not parse");
+                }
                 return Ok(());
             };
             let standing = state
