@@ -726,7 +726,7 @@ The vectors cover the bodies, not the behaviour of a provider. The conformance s
 
 This section is informative. It says what the provider in this repository does today, and what is still open.
 
-`crates/ws-storage` implements storage sections 10.3 to 17 without HTTP. `crates/ws-storage-http` serves this binding over it: an axum router with every endpoint, a connection loop, and the delist poller of section 7.1.
+`crates/ws-storage` implements storage sections 10.3 to 17 without HTTP. `crates/ws-storage-http` serves this binding over it: an axum router with every endpoint, a connection loop, and the delist poller of section 7.1. `bins/ws-conformance` tests any implementation of this binding over HTTP, including the reference provider: its checks cover the description (3.2, 3.3), uploads and their refusals (5, 5.3, 5.4), leases and their acknowledgements (6, 6.3), downloads with ranges, conditionals and headers (8, 8.1, 8.2, 8.3, 8.4), CORS preflights and answer headers (3.4) and error responses (9).
 
 What the provider does that this binding relies on:
 

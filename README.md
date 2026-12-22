@@ -22,6 +22,7 @@ bins/         Rust binaries
   ws-worker   Background work: delivers outbox events and runs the modules' tasks, such as the review of comments
   ws-node     Self-hostable storage provider: serves the storage protocol's HTTP binding for one hub: see bins/ws-node/README.md
   ws-ops      Holds the provider's API token, lists the servers and volumes for operators and reboots a server: see bins/ws-ops/README.md
+  ws-conformance  Conformance suite for the storage protocol HTTP binding: see bins/ws-conformance/README.md
 crates/       Rust library crates
   ws-core     Module trait, migrations and event outbox
   ws-app      Module list; passes on the process setup of ws-process under its old names
