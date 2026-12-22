@@ -12,7 +12,9 @@ publish.workspace = true
 axum = { workspace = true, features = ["json"] }
 serde.workspace = true
 serde_json.workspace = true
-sqlx.workspace = true
+# push.rs names a wake-up by a random id.
+sqlx = { workspace = true, features = ["uuid"] }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
 tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
@@ -22,7 +24,7 @@ ws-protocol.workspace = true
 [dev-dependencies]
 # sqlx::test needs "migrate" even with `migrations = false`. Tests only.
 sqlx = { workspace = true, features = ["macros", "migrate"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 tower = { workspace = true, features = ["util"] }
 
 [lints]

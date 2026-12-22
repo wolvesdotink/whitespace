@@ -39,6 +39,8 @@ export interface Sending<B> {
   send(body: B, asked: boolean): Promise<void>;
   readonly question: RefObject<ComponentRef<typeof View> | null>;
   readonly button: RefObject<ComponentRef<typeof Pressable> | null>;
+  /** The button of a refusal's way out, which takes focus in place of `button` while it shows. */
+  readonly wayOut: RefObject<ComponentRef<typeof Pressable> | null>;
 }
 
 export function useSending<B, F, D>(
@@ -59,6 +61,7 @@ export function useSending<B, F, D>(
   const [stage, setStage] = useState<Stage<B>>({ kind: "editing", refusal: null });
   const question = useRef<ComponentRef<typeof View>>(null);
   const button = useRef<ComponentRef<typeof Pressable>>(null);
+  const wayOut = useRef<ComponentRef<typeof Pressable>>(null);
   // Set when the button that decides is to take focus once it shows again.
   const toButton = useRef(false);
   // A second press can arrive before the disabled button is drawn.
@@ -67,7 +70,7 @@ export function useSending<B, F, D>(
   useEffect(() => () => abort.current.abort(), []);
   useEffect(() => {
     if (stage.kind === "asking") webElement(question.current)?.focus();
-    else if (toButton.current) webElement(button.current)?.focus();
+    else if (toButton.current) webElement(wayOut.current ?? button.current)?.focus();
     toButton.current = false;
   }, [stage]);
 
@@ -118,6 +121,7 @@ export function useSending<B, F, D>(
     send,
     question,
     button,
+    wayOut,
   };
 }
 
@@ -133,13 +137,14 @@ export interface SendWords {
  * The end of a form: the lost answer and a refusal, then either the button
  * that checks the form and asks, or the question with its two buttons.
  * `name` gives each button the name screen readers hear, and a refusal's
- * sentence is formatted with `values`.
+ * sentence is formatted with `values` and followed by its `wayOut`, if any.
  */
 export function SendControls<B>({
   sending,
   question,
   words,
   values,
+  wayOut,
   name = (label) => label,
   onSubmit,
 }: {
@@ -147,6 +152,7 @@ export function SendControls<B>({
   question: (body: B) => string;
   words: SendWords;
   values: Record<string, string>;
+  wayOut?: (refusal: AdminMessageId) => { label: string; onPress: () => void } | null;
   name?: (label: string) => string;
   /** Checks the form and calls `sending.ask` with its body. */
   onSubmit: () => void;
@@ -156,11 +162,16 @@ export function SendControls<B>({
   const { stage } = sending;
   const kept = stage.kind === "lost" || (stage.kind === "sending" && !stage.asked);
   const button = (label: string) => ({ label, name: name(label) });
+  const refusal = stage.kind === "editing" || stage.kind === "lost" ? stage.refusal : null;
+  const way = refusal === null ? null : wayOut?.(refusal);
   return (
     <>
       {kept && <Notice text={t(words.lost)} />}
-      {(stage.kind === "editing" || stage.kind === "lost") && stage.refusal !== null && (
-        <Notice text={t(stage.refusal, values)} />
+      {refusal !== null && (
+        <Notice
+          text={t(refusal, values)}
+          {...(way != null && { action: { ...way, ref: sending.wayOut } })}
+        />
       )}
       {stage.kind === "asking" || (stage.kind === "sending" && stage.asked) ? (
         <View style={{ gap: theme.space.md }}>

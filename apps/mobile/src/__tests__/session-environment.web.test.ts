@@ -109,14 +109,14 @@ describe("the channel between tabs", () => {
       if (a === undefined || b === undefined) throw new Error("expected channels");
       const heardByA = jest.fn();
       const stopA = a.listen(heardByA);
-      const heard = new Promise<void>((resolve) => {
-        const stopB = b.listen(() => {
+      const heard = new Promise<unknown>((resolve) => {
+        const stopB = b.listen((ended) => {
           stopB();
-          resolve();
+          resolve(ended);
         });
       });
-      a.post();
-      await heard;
+      a.post("signed_out");
+      expect(await heard).toBe("signed_out");
       stopA();
       expect(heardByA).not.toHaveBeenCalled();
     } finally {

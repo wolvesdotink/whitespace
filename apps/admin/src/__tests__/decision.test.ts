@@ -44,6 +44,7 @@ import {
   questionOf,
   type Sent,
   sentOf,
+  suspensionEnd,
   unseenOf,
 } from "../moderation/decision";
 import type { Stage } from "../moderation/form";
@@ -63,12 +64,17 @@ import {
   storyShown,
 } from "../moderation/words";
 
-const intl = createIntl({ locale: "en", messages: ADMIN_MESSAGES.en });
+const intl = createIntl({ locale: "en", timeZone: "UTC", messages: ADMIN_MESSAGES.en });
 const t: Format = (id, values) => intl.formatMessage({ id }, values);
 
 const why = "The post calls for violence.";
 const draft = (fields: Partial<Draft>): Draft => ({ ...EMPTY_DRAFT, explanation: why, ...fields });
 const illegal = { outcome: "removed", ground: "illegal", law: "Section 130" } as const;
+const suspends = { suspend: true, days: "9" };
+
+/** 1 January 2026, 00:00 UTC, when the forms of these tests are decided. */
+const NOW = 1767225600;
+const DAY = 86_400;
 
 const readStory = (state: string, kind: "text" | "image" | null, withoutManifest = false) =>
   ({
@@ -104,6 +110,17 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
     { ok: true, body: { ...illegal, delist_media: true, explanation: why } },
   ],
   [
+    "a comment's removal against the law that suspends its writer",
+    draft({ ...illegal, ...suspends }),
+    { ok: true, body: { ...illegal, suspend_until: NOW + 9 * DAY, explanation: why } },
+    aComment,
+  ],
+  [
+    "a suspension chosen without its days",
+    draft({ ...illegal, suspend: true }),
+    { ok: false, fields: ["suspend_until"] },
+  ],
+  [
     "a comment's removal against the law, which holds no delisting",
     draft({ ...illegal, delist: true }),
     { ok: true, body: { ...illegal, explanation: why } },
@@ -128,8 +145,8 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
     aStory("live", "text"),
   ],
   [
-    "a removal against the guideline",
-    draft({ outcome: "removed", ground: "guideline", law: "x", rule: "spam", delist: true }),
+    "a removal against the guideline, with whatever one against the law takes left over",
+    draft({ ...illegal, ...suspends, ground: "guideline", rule: "spam", delist: true }),
     {
       ok: true,
       body: { outcome: "removed", ground: "guideline", rule: "spam", explanation: why },
@@ -203,7 +220,19 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
     { ok: true, body: { outcome: "no_action", explanation: "a\n\tb" } },
   ],
 ])("the form's body for %s", (_, given, expected, content = aPost) => {
-  expect(bodyOf(given, content)).toEqual(expected);
+  expect(bodyOf(given, content, NOW)).toEqual(expected);
+});
+
+test.each<[string, number | null]>([
+  [" 9 ", 9 * DAY],
+  // The hub measures the shortest and the longest when the decision arrives.
+  ["1", DAY + 900],
+  ["184", 184 * DAY - 900],
+  ["185", null],
+  ["0", null],
+  ["9.0", null],
+])("%j days, decided now, end this many seconds later: %s", (days, seconds) => {
+  expect(suspensionEnd(days, NOW)).toBe(seconds === null ? null : NOW + seconds);
 });
 
 test.each<[string, NewDecision, string, Kind?]>([
@@ -254,6 +283,12 @@ test.each<[string, NewDecision, string, Kind?]>([
     "Decide: remove the post as against the law, and take its media off the platform for good.",
   ],
   [
+    "a comment's removal against the law that suspends its writer",
+    { ...illegal, suspend_until: NOW + 9 * DAY, explanation: why },
+    "Decide: remove the comment as against the law. Also suspend the account of the comment's writer for 9 days, until Saturday, January 10, 2026, 12:00 AM.",
+    "comment",
+  ],
+  [
     "a profile's removal against the guideline",
     { outcome: "removed", ground: "guideline", rule: "spam", explanation: why },
     "Decide: remove the profile as against the guideline, rule: spam. This removes neither the account nor its posts.",
@@ -266,7 +301,7 @@ test.each<[string, NewDecision, string, Kind?]>([
     "story",
   ],
 ])("the question before %s repeats it and says it is final", (_, body, decision, kind = "post") => {
-  expect(questionOf(t, body, kind)).toBe(
+  expect(questionOf(t, body, kind, "9")).toBe(
     `${decision} A case is decided once: this version of the admin app cannot change or lift a decision.`,
   );
 });
@@ -290,7 +325,12 @@ test.each<[string, ApiError, Sent<Field>]>([
     problem(409, "cannot_publish"),
     { kind: "refused", refusal: "decide.cannot_publish", certain: true },
   ],
-  ...(["explanation", "ground", "law", "rule", "delist_media"] as const).map(
+  [
+    "no_prior_warning, which proves the case is still open",
+    problem(409, "no_prior_warning"),
+    { kind: "refused", refusal: "decide.no_prior_warning", certain: true },
+  ],
+  ...(["explanation", "ground", "law", "rule", "delist_media", "suspend_until"] as const).map(
     (field): [string, ApiError, Sent<Field>] => [
       `invalid_decision at /${field}`,
       problem(422, "invalid_decision", `/${field}`),
@@ -514,7 +554,7 @@ test.each<[string, CaseStoryRead, number, RegExp, RegExp, string | null, boolean
   const shown = storyShown(read);
   const content = { kind: "story", shown, seen } as const;
   expect(t(...storySentence(shown))).toMatch(page);
-  expect(outcomeHintOf(t, "removed", content)).toMatch(removing);
+  expect(outcomeHintOf(t, "removed", content, false)).toMatch(removing);
   expect([unseenOf(t, content), offersDelisting(content)]).toEqual([unseen, delisting]);
 });
 
@@ -550,11 +590,19 @@ test.each<[string, ProfileRead, RegExp, ProfileWords | null, RegExp, boolean]>([
   const content = { kind: "profile", shown } as const;
   expect(t(...profileSentence(shown))).toMatch(page);
   expect(shown.kind === "profile" ? shown.changed : null).toEqual(changed);
-  expect(outcomeHintOf(t, "removed", content)).toMatch(removing);
+  expect(outcomeHintOf(t, "removed", content, false)).toMatch(removing);
   expect(unseenOf(t, content)?.includes("without having seen the reported words") ?? false).toBe(
     unseen,
   );
 });
+
+test.each([[true], [false]])(
+  "a hint names a suspension only while one is on offer: %s",
+  (offered) => {
+    const hint = outcomeHintOf(t, "removed", { kind: "profile", shown: { kind: "gone" } }, offered);
+    expect(hint?.includes("no statement, unless you also suspend them.")).toBe(offered);
+  },
+);
 
 test.each<[string, string, string | null, readonly string[]]>([
   ["a report case", "report", "post", ["no_action", "removed"]],
@@ -643,20 +691,22 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
     "story",
   ],
   [
-    "a removal of a story, reversed by a complaint",
-    decision({ outcome: "removed", withheld: true, delist_media: false }),
+    "a removal of a story that suspended its author, reversed by a complaint",
+    decision({ outcome: "removed", withheld: true, suspended_until: NOW }),
     true,
     [
       "A complaint reversed this decision: it no longer applies, and the hub serves the story again until its end, if it still exists.",
+      "With this decision the hub had suspended the account of the story's author until Thursday, January 1, 2026, 12:00 AM. The reversal ended that suspension.",
     ],
     "story",
   ],
   [
-    "a removal of a profile that says other words",
-    decision({ outcome: "removed", withheld: false, delist_media: false }),
+    "a removal of a profile that says other words, which suspended its owner",
+    decision({ outcome: "removed", withheld: false, suspended_until: NOW }),
     false,
     [
       "Nothing was withheld: the profile no longer had the reported words, or was gone, when the case was decided.",
+      "With this decision the hub suspended the account of the profile's owner until Thursday, January 1, 2026, 12:00 AM.",
     ],
     "profile",
   ],
@@ -1022,7 +1072,19 @@ test.each<[string, NewComplaintDecision, Party, Reversal, boolean, string, Kind?
 ])(
   "the question before %s says what happens",
   (_, body, party, reversal, first, expected, kind = "post") => {
-    expect(complaintQuestionOf(t, body, party, reversal, first, kind)).toBe(expected);
+    expect(complaintQuestionOf(t, body, party, reversal, first, kind, false)).toBe(expected);
+  },
+);
+
+test.each<[ComplaintOutcome, boolean]>([
+  ["reversed", true],
+  ["upheld", false],
+])(
+  "the question before %s for a suspended writer names the suspension's end: %s",
+  (outcome, ends) => {
+    const body = { outcome, reasons: why };
+    const question = complaintQuestionOf(t, body, "author", "lift", false, "comment", true);
+    expect(question.includes("ends the suspension of the comment's writer")).toBe(ends);
   },
 );
 
