@@ -232,13 +232,13 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
         ),
         (
             name = "posts",
-            description = "Posts with text and images: publishing, reading, deleting, a creator's posts and the \
-                           following feed. See docs/protocol/posts.md. How this is sorted: every \
-                           list is newest first by the hub's publication time, and among posts of \
-                           the same second the one the hub published later first. Nothing else \
-                           counts and nothing is inserted. Each page names this rule in `rule` as \
-                           `newest_first`. A post with images is served with the manifest it \
-                           names and the display hints of its originals.",
+            description = "Posts with text and images: publishing, reading, deleting, a creator's posts, the \
+                           following feed and the explore sample. See docs/protocol/posts.md. \
+                           How this is sorted: a creator's posts and the feed are newest first by \
+                           publication time, as `newest_first`; the explore sample is a random \
+                           order the hub draws once per period, as `explore_sample`. Each page \
+                           names its rule in `rule`. A post with images is served with the \
+                           manifest it names and the display hints of its originals.",
         ),
         (
             name = "stories",

@@ -335,7 +335,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `follow` | `PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}`, `PUT` and `DELETE /social/blocks/{account}` | 6000/60 | 60/600 | Follows and blocks change the graph and publish events inside the hub. 60, then one every 10 seconds, covers following friends after sign-up and stops follow spam from one account |
 | `like` | `PUT` and `DELETE /social/post-likes/{post_id}` | 6000/60 | 120/600 | A like writes two rows and sends no event. 120, then one every 5 seconds, covers liking while scrolling a feed, whose pages come at most one a second, and bounds the rows one account adds |
 | `post_write` | `PUT` and `DELETE /posts/{post_id}`, `PUT` and `DELETE /stories/{story_id}` | 6000/60 | 30/600 | Each publication verifies a signature and is signed by the hub media key. 30, then one every 20 seconds per account |
-| `post_read` | `GET /posts/{post_id}`, `GET /posts/by-account/{account}`, `GET /comments/by-post/{post_id}`, `GET /stories/by-account/{account}` | 6000/60 | | Public reads that a scrolling viewer makes many of, without signing in. 100 a second per address serves many viewers of one carrier address |
+| `post_read` | `GET /posts/{post_id}`, `GET /posts/by-account/{account}`, `GET /posts/explore`, `GET /comments/by-post/{post_id}`, `GET /stories/by-account/{account}` | 6000/60 | | Public reads that a scrolling viewer makes many of, without signing in. 100 a second per address serves many viewers of one carrier address |
 | `feed` | `GET /posts/feed`, `GET /stories/following` | 6000/60 | 60/60 | One page a second per account, with a burst for fast scrolling. The story row is read with the feed and shares its budget |
 | `key_directory` | every `GET /directory/...` | 6000/60 | | A viewer checks the keys of every author it shows, so a shared address needs many. The directory also caps the lookups that run at once (503 `busy`) and caches signed answers; this budget caps one address on top |
 | `media_grant` | `POST /media/grants` | 6000/60 | 120/600 | The media module allows an account at most 64 unexpired grants, each at least 900 seconds long, but counts only the grants it issues. The account budget also bounds the requests it refuses, each a signature check and a database read: 120, then one every 5 seconds |
@@ -509,6 +509,7 @@ The posts module in `crates/modules/posts` publishes, serves and deletes text po
 | `GET /posts/{post_id}` | no | The post and its publication record |
 | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller. Idempotent. The post id is never published again |
 | `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages |
+| `GET /posts/explore` | no | A random sample of recent posts, the same for everyone in the same hour, in pages |
 | `GET /posts/feed` | yes | The posts of the accounts the caller follows, newest first, in pages, with a mark that tells, on a later walk, which posts are new |
 | `GET /posts/withheld/{post_id}` | yes | For its author only: a post of the caller that a moderator removed, with the case id, which every other route answers as deleted |
 
