@@ -312,8 +312,18 @@ type OwnRow = (
 /// The writer's view of a row read with `own_columns!`. A deleted row
 /// has no view.
 fn own(row: OwnRow) -> Result<Option<Own>, Failure> {
-    let (comment_id, post_id, state, reason, received_at, published_at, replaces, envelope, record, appeal) =
-        row;
+    let (
+        comment_id,
+        post_id,
+        state,
+        reason,
+        received_at,
+        published_at,
+        replaces,
+        envelope,
+        record,
+        appeal,
+    ) = row;
     let state = State::from_db(&state)?;
     let Some(envelope) = envelope else {
         return Ok(None);

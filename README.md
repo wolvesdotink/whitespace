@@ -344,7 +344,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `comment_write` | `PUT` and `DELETE /comments/{comment_id}` | 6000/60 | 20/600 | Each comment sent verifies a signature, is signed by the hub media key and costs a call to the reviewer, the hub's main cost per comment. 20, then one every 30 seconds per account, covers a lively conversation and bounds what one account costs in reviews. A retried send of a comment the hub holds costs no review but spends the budget, and so does a refused one |
 | `comment_hide` | `PUT` and `DELETE /comments/{comment_id}/hidden`, `PUT` and `DELETE /comments/by-post/{post_id}/closed` | 6000/60 | 120/600 | A post's author hiding a comment, showing it again, or toggling the comments switch changes one row and costs no review. 120, then one every 5 seconds, lets an author clear a pile of comments under a post without spending the budget for writing comments |
 | `staff` | every `GET`, `POST`, `PUT` and `DELETE /staff/...`, `GET /moderation/cases`, `GET /moderation/cases/{case_id}`, `GET /moderation/cases/{case_id}/comment`, `POST /moderation/cases/{case_id}/decision`, `GET /moderation/complaints`, `POST /moderation/complaints/{complaint_id}/decision`, `POST /costs/entries` | 600/60 | | Staff requests, signed by staff keys. Staff are not accounts, so the budget is spent against the client address alone. A handful of staff make few requests, so 10 a second per address leaves room for an office behind one address and bounds the signature checks one address can cause |
-| `report` | `POST /moderation/reports`, `POST /moderation/complaints` | 6000/60 | 10/3600 | Each report or complaint is a row a moderator reads. A person reports a few posts a day at most; 10, then one every 6 minutes per account, leaves room for a bad day and stops one account from flooding the queue. A repeated report of the same post spends the budget too |
+| `report` | `POST /moderation/reports`, `POST /moderation/appeals`, `POST /moderation/complaints` | 6000/60 | 10/3600 | Each report, appeal or complaint is a row a moderator reads. A person reports a few posts a day at most; 10, then one every 6 minutes per account, leaves room for a bad day and stops one account from flooding the queue. A repeated report of the same post spends the budget too |
 
 Existing limits stay where they are: the export slots, the media module's `rate_limited` for concurrent uploads and unexpired grants, the hosted provider's own upload limits and its connection admission.
 
@@ -592,6 +592,7 @@ The moderation module in `crates/modules/moderation` holds reports and the cases
 | Route | Signed | Does |
 |---|---|---|
 | `POST /moderation/reports` | yes | Report a post or a comment. The answer is the reporter's confirmation; the same report again answers the first |
+| `POST /moderation/appeals` | yes | Appeal a held or rephrase comment. The appeal opens a case a moderator decides |
 | `GET /moderation/cases` | by a moderator | The open cases, those with an `illegal` report first, then oldest first, in pages |
 | `GET /moderation/cases/{case_id}` | by a moderator | One case with its reports, and an entry in the staff log |
 | `GET /moderation/cases/{case_id}/comment` | by a moderator | The comment a case names, in any state, or that it is gone, and an entry in the staff log |

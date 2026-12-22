@@ -258,7 +258,7 @@ Comments of others on the account's posts are not in its export: they are their 
 ## Not here yet
 
 - The reviewer service and its HTTP adapter, the guideline, the prompt and the test corpus.
-- Appeals, and a moderator's view of comments that no case names.
+- A moderator's view of comments that no case names.
 - Pinning, and blocking an account.
 - Comments for followers only.
 - Notifications of comments.

@@ -3333,11 +3333,13 @@ async fn a_writer_appeals_a_held_comment_and_the_moderator_decides(pool: PgPool)
     assert_eq!(case["state"], "open");
 
     // A report-case outcome on an appeal case is refused.
-    let (status, answer) = site.decide(
-        &case_id,
-        "staff moderate",
-        &json!({"outcome": "no_action", "explanation": "Fine."}),
-    ).await;
+    let (status, answer) = site
+        .decide(
+            &case_id,
+            "staff moderate",
+            &json!({"outcome": "no_action", "explanation": "Fine."}),
+        )
+        .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
     assert_eq!(answer["code"], "invalid_decision");
 
@@ -3350,11 +3352,13 @@ async fn a_writer_appeals_a_held_comment_and_the_moderator_decides(pool: PgPool)
     assert_eq!(answer["code"], "invalid_decision");
 
     // appeal_rejected keeps the comment as it is.
-    let (status, decision) = site.decide(
-        &case_id,
-        "staff moderate",
-        &json!({"outcome": "appeal_rejected", "explanation": "The reviewer was right."}),
-    ).await;
+    let (status, decision) = site
+        .decide(
+            &case_id,
+            "staff moderate",
+            &json!({"outcome": "appeal_rejected", "explanation": "The reviewer was right."}),
+        )
+        .await;
     assert_eq!(status, StatusCode::CREATED, "{decision}");
     assert_eq!(decision["outcome"], "appeal_rejected");
     assert_eq!(decision["started_by"], "appeal");
@@ -3363,20 +3367,18 @@ async fn a_writer_appeals_a_held_comment_and_the_moderator_decides(pool: PgPool)
     assert!(site.queue().await.is_empty());
 
     // The staff log holds case_read and case_decide.
-    let log: Vec<String> = sqlx::query_scalar(
-        "SELECT action FROM test_staff.log ORDER BY seq",
-    )
-    .fetch_all(&site.pool)
-    .await
-    .unwrap();
+    let log: Vec<String> = sqlx::query_scalar("SELECT action FROM test_staff.log ORDER BY seq")
+        .fetch_all(&site.pool)
+        .await
+        .unwrap();
     assert!(log.contains(&"case_read".to_owned()));
     assert!(log.contains(&"case_decide".to_owned()));
 
     // The writer reads the rejection as a statement.
     let sig = format!("test {}", hex(writer.as_bytes()));
-    let (status, statements) = site.send(
-        "GET", "/moderation/statements", &sig, Vec::new(),
-    ).await;
+    let (status, statements) = site
+        .send("GET", "/moderation/statements", &sig, Vec::new())
+        .await;
     assert_eq!(status, StatusCode::OK, "{statements}");
     let comment_stmts = statements["comment_statements"].as_array();
     assert_eq!(comment_stmts.map(Vec::len), Some(1));
@@ -3400,11 +3402,13 @@ async fn appeal_upheld_publishes_the_comment(pool: PgPool) {
     let case_id = received["case_id"].as_str().unwrap_or_default().to_owned();
 
     // appeal_upheld publishes the comment (the stand-in returns true).
-    let (status, decision) = site.decide(
-        &case_id,
-        "staff moderate",
-        &json!({"outcome": "appeal_upheld", "explanation": "The reviewer was wrong."}),
-    ).await;
+    let (status, decision) = site
+        .decide(
+            &case_id,
+            "staff moderate",
+            &json!({"outcome": "appeal_upheld", "explanation": "The reviewer was wrong."}),
+        )
+        .await;
     assert_eq!(status, StatusCode::CREATED, "{decision}");
     assert_eq!(decision["outcome"], "appeal_upheld");
 
@@ -3416,11 +3420,13 @@ async fn appeal_upheld_publishes_the_comment(pool: PgPool) {
     site.publish(other_post, author).await;
     site.report(account(10), &guideline(other_post)).await;
     let report_case = site.first_case().await;
-    let (status, answer) = site.decide(
-        &report_case,
-        "staff moderate",
-        &json!({"outcome": "appeal_upheld", "explanation": "Wrong."}),
-    ).await;
+    let (status, answer) = site
+        .decide(
+            &report_case,
+            "staff moderate",
+            &json!({"outcome": "appeal_upheld", "explanation": "Wrong."}),
+        )
+        .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
     assert_eq!(answer["code"], "invalid_decision");
 }

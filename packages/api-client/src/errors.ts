@@ -633,6 +633,7 @@ export const moderationProblemCodes = [
   "complaint_decided",
   "reversal_not_built",
   "comment_not_found",
+  "cannot_publish",
 ] as const;
 
 /**

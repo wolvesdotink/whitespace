@@ -994,14 +994,7 @@ async fn post_appeal(
     )?;
     let standing = wired(state.account_standing(), "the app has no account standing")?;
     let account = signed.caller().account();
-    let outcome = store::appeal(
-        state.pool(),
-        comments,
-        standing,
-        &account,
-        &comment_id,
-    )
-    .await?;
+    let outcome = store::appeal(state.pool(), comments, standing, &account, &comment_id).await?;
     let (status, received) = match outcome {
         Written::New(new) => (StatusCode::CREATED, new),
         Written::Existing(old) => (StatusCode::OK, old),
@@ -1202,16 +1195,14 @@ async fn get_case_comment(
     )
     .await?;
     let base64 = |bytes: &[u8]| URL_SAFE_NO_PAD.encode(bytes);
-    let gone = |writer: AccountId| {
-        CaseComment {
-            writer: hex(writer.as_bytes()),
-            state: CaseCommentState::Gone,
-            reason: None,
-            comment: None,
-            record: None,
-            published_at: None,
-            directory: CaseCommentDirectory::default(),
-        }
+    let gone = |writer: AccountId| CaseComment {
+        writer: hex(writer.as_bytes()),
+        state: CaseCommentState::Gone,
+        reason: None,
+        comment: None,
+        record: None,
+        published_at: None,
+        directory: CaseCommentDirectory::default(),
     };
     let (_writer_id, signer_key_id, media_key_id, view) = match read {
         store::CaseCommentRead::Report(writer, None) => return Ok(Json(gone(writer))),
