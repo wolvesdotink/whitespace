@@ -268,7 +268,8 @@ impl World {
         let provider = Provider::with_options(
             PROVIDER,
             backend.clone(),
-            PgStateStore::new(provider_pool.clone()).renewed_by(ws_media::renewed_objects),
+            PgStateStore::new(provider_pool.clone())
+                .renewed_by(PROVIDER, ws_media::renewed_objects),
             HubKeys::new(grant_key.verifying_key().clone()),
             clock.clone(),
             options,
@@ -626,6 +627,15 @@ async fn a_late_renewal_finds_the_photo_and_until_then_nobody_is_served_it(pool:
         .register(&quill, &envelope)
         .await
         .assert_status(StatusCode::CREATED);
+    // Another account publishes the same photo, so one of the two renewals
+    // finds the object live again and not yet charged to its account.
+    let wren = world.site.creator(account(2), 2).await;
+    world.upload(&wren, &bytes).await;
+    world
+        .site
+        .register(&wren, &wren.manifest(&[&bytes]))
+        .await
+        .assert_status(StatusCode::CREATED);
     let mut ends = START + TERM;
     for (case, late, restart, max_stored_bytes) in [
         ("within the skew", 299, true, 1_000_000),
@@ -644,9 +654,10 @@ async fn a_late_renewal_finds_the_photo_and_until_then_nobody_is_served_it(pool:
         assert_eq!(world.stored_files(), 1, "{case}");
 
         let report = world.site.renew().await;
-        assert_eq!((report.renewed, report.incomplete), (1, 0), "{case}");
+        assert_eq!((report.renewed, report.incomplete), (2, 0), "{case}");
         assert!(world.served(id).await, "{case}");
         assert_eq!(world.usage(quill.account).await.stored_bytes, 2500);
+        assert_eq!(world.usage(wren.account).await.stored_bytes, 2500);
         let view = world.site.read(&manifest).await;
         assert_eq!(
             view.assert_status(StatusCode::OK)["objects"][0]["locations"][0]["base_url"],
@@ -684,6 +695,11 @@ async fn photos_wait_while_renewals_fail_unless_their_owner_deletes_them(pool: P
     world.sweep().await;
     assert_eq!(world.stored_files(), 2);
     assert!(!world.served(photos[0].0).await);
+    // A lease at another provider keeps no copy here.
+    let elsewhere = ws_protocol::ProviderId::from_bytes([1; 32]);
+    let mut conn = world.pool.acquire().await.unwrap_or_else(|e| panic!("{e}"));
+    let kept = ws_media::renewed_objects(&mut conn, elsewhere, &[photos[0].0]).await;
+    assert_eq!(kept.unwrap_or_else(|e| panic!("{e}")), []);
 
     world
         .site

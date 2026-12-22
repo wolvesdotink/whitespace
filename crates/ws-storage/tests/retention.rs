@@ -6,12 +6,13 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::*;
 use sqlx::{PgConnection, PgPool};
-use ws_protocol::{ContentId, ObjectState, UnixTime};
+use ws_protocol::{ContentId, ObjectState, ProviderId, UnixTime};
 use ws_storage::{
-    PgStateStore, Provider, ProviderOptions, RenewedFuture, StateStore, UploadPolicy,
+    Decision, PgStateStore, Provider, ProviderOptions, RenewedFuture, StateStore, UploadPolicy,
 };
 
 #[sqlx::test(migrations = false)]
@@ -231,35 +232,72 @@ async fn generations_that_cannot_be_deleted_do_not_hold_up_the_others(pool: PgPo
     );
 }
 
-/// Stands in for a hub that renews every object but one.
-fn all_but_the_deleted<'c>(_: &'c mut PgConnection, ids: &'c [ContentId]) -> RenewedFuture<'c> {
-    Box::pin(async move {
-        let deleted = ContentId::of(b"deleted");
-        Ok(ids.iter().copied().filter(|id| *id != deleted).collect())
-    })
+/// Stands in for a hub that renews the objects [`waits`] names, and counts
+/// the objects it is asked for.
+fn about_half<'c>(
+    _: &'c mut PgConnection,
+    _: ProviderId,
+    ids: &'c [ContentId],
+) -> RenewedFuture<'c> {
+    ASKED.fetch_add(ids.len(), Ordering::Relaxed);
+    Box::pin(async move { Ok(ids.iter().copied().filter(waits).collect()) })
 }
 
-/// More objects wait than one batch holds, and all ended earlier.
-#[sqlx::test(migrations = false)]
-async fn objects_that_wait_for_a_renewal_hide_no_deleted_one(pool: PgPool) {
-    let store = PgStateStore::new(pool.clone()).renewed_by(all_but_the_deleted);
-    store.migrate().await.unwrap();
-    let deleted = ContentId::of(b"deleted");
-    let waiting = (0..10_u8).map(|i| ContentId::of(&[i]));
-    for (ended, id) in (T0..).zip(waiting.chain([deleted])) {
-        sqlx::query("INSERT INTO storage.objects (content_id, retain_until) VALUES ($1, $2)")
-            .bind(id.to_bytes().to_vec())
-            .bind(i64::try_from(ended).unwrap() + i64::MIN)
-            .execute(&pool)
-            .await
-            .unwrap();
-    }
-    let ended = store.deletion_candidates(t(T0 + 1000), 3).await.unwrap();
-    assert_eq!(ended, vec![deleted]);
+static ASKED: AtomicUsize = AtomicUsize::new(0);
+
+fn waits(id: &ContentId) -> bool {
+    id.to_bytes()[32].is_multiple_of(2)
 }
+
+/// Several batches of objects ended at the same second, and about half of
+/// them wait. One sweep deletes the others and looks at each object once,
+/// and once more at each it deletes.
+#[sqlx::test(migrations = false)]
+async fn a_sweep_passes_objects_that_wait_for_a_renewal_once(pool: PgPool) {
+    let setup: Setup = Arc::new(|p: Parts| {
+        let store = p.store.renewed_by(p.id, about_half);
+        Provider::new(p.id, p.backend, store, p.keys, p.clock).expect("the backend is free")
+    });
+    let f = Fixture::with_setup(pool, setup).await;
+    let ids: Vec<ContentId> = (0..1000_u32)
+        .map(|i| ContentId::of(&i.to_be_bytes()))
+        .collect();
+    sqlx::query("INSERT INTO storage.objects (content_id, retain_until) SELECT UNNEST($1), $2")
+        .bind(
+            ids.iter()
+                .map(|id| id.to_bytes().to_vec())
+                .collect::<Vec<_>>(),
+        )
+        .bind(i64::try_from(T0).unwrap() + i64::MIN)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    f.clock.set(t(T0 + 1000));
+    let ended = ids.iter().filter(|id| !waits(id)).count();
+    let report = f.provider.sweep().await.unwrap();
+    assert_eq!(report.retain_untils_removed, ended);
+    assert_eq!(ASKED.load(Ordering::Relaxed), ids.len() + ended);
+    let waiting = ids.iter().find(|id| waits(id)).unwrap();
+    let store = PgStateStore::new(f.pool.clone()).renewed_by(f.provider_id, about_half);
+    let decision = store.decide_deletion(*waiting, &f.clock).await.unwrap();
+    assert_eq!(decision, Decision::Live);
+}
+
+/// Stands in for a hub that renews every object but one.
+fn all_but_the_deleted<'c>(
+    _: &'c mut PgConnection,
+    _: ProviderId,
+    ids: &'c [ContentId],
+) -> RenewedFuture<'c> {
+    let deleted = ContentId::of(DELETED);
+    Box::pin(async move { Ok(ids.iter().copied().filter(|id| *id != deleted).collect()) })
+}
+
+const DELETED: &[u8] = b"deleted";
 
 /// Another account uploads the bytes of an object that waits, and a late
-/// lease of its own fills its byte limit before the upload ends.
+/// lease of its own fills its byte limit before the upload ends. An object
+/// that ended and that nobody renews makes way for an upload.
 #[sqlx::test(migrations = false)]
 async fn an_upload_of_the_same_bytes_does_not_end_an_object_that_waits(pool: PgPool) {
     const OTHER: [u8; 16] = [9; 16];
@@ -268,13 +306,14 @@ async fn an_upload_of_the_same_bytes_does_not_end_an_object_that_waits(pool: PgP
             uploads: UploadPolicy::new().max_stored_bytes(150),
             ..ProviderOptions::default()
         };
-        let store = p.store.renewed_by(all_but_the_deleted);
+        let store = p.store.renewed_by(p.id, all_but_the_deleted);
         Provider::with_options(p.id, p.backend, store, p.keys, p.clock, options)
             .expect("the backend is free")
     });
     let f = Fixture::with_setup(pool, setup).await;
     let (shared, own) = (object(1, 100), object(2, 100));
     let id = f.put(&shared).await;
+    f.put(DELETED).await;
     let grant = |bytes: &[u8]| f.grant_with(GrantSpec::new(&f, bytes).account(OTHER));
     let own_id = f.upload(&grant(&own), &own).await.unwrap().content_id;
     f.clock.set(t(T0 + 86_400));
@@ -288,4 +327,6 @@ async fn an_upload_of_the_same_bytes_does_not_end_an_object_that_waits(pool: PgP
     upload.finish().await.unwrap();
     let late = f.accept(&f.lease(&[id], until)).await;
     assert_eq!(late.unwrap(), [ObjectState::Present]);
+    let again = f.upload(&f.grant(DELETED), DELETED).await.unwrap();
+    assert!(again.attached);
 }

@@ -1,5 +1,6 @@
 //! Retention and record removal, sections 10.3 and 10.4.
 
+use tracing::warn;
 use ws_protocol::GrantId;
 
 use super::{BATCH, Failures, Provider};
@@ -127,11 +128,13 @@ where
         failures: &mut Failures,
     ) -> Result<(), ProviderError> {
         let state = &self.inner.state;
+        let mut after = None;
+        let mut waiting = 0;
         loop {
             let clock = self.provider_clock().await?;
-            let batch = state.deletion_candidates(clock, BATCH).await?;
-            let mut progress = 0;
-            for content_id in &batch {
+            let page = state.deletion_candidates(clock, after, BATCH).await?;
+            waiting += page.waiting;
+            for content_id in &page.ended {
                 match state
                     .decide_deletion(*content_id, &self.inner.clock)
                     .await?
@@ -139,7 +142,6 @@ where
                     Decision::Removed {
                         detached: Some(generation),
                     } => {
-                        progress += 1;
                         report.objects_deleted += 1;
                         // The open downloads of the generation learn at
                         // once that their object ended: before the bytes
@@ -151,16 +153,24 @@ where
                         }
                     }
                     Decision::Removed { detached: None } => {
-                        progress += 1;
                         report.retain_untils_removed += 1;
                     }
                     Decision::Live | Decision::NoObject => {}
                 }
             }
-            if batch.len() < BATCH as usize || progress == 0 {
-                return Ok(());
+            after = page.next;
+            if after.is_none() {
+                break;
             }
         }
+        if waiting > 0 {
+            warn!(
+                objects = waiting,
+                "hosted storage keeps objects whose leases ended until the hub renews them, \
+                 and serves them to nobody"
+            );
+        }
+        Ok(())
     }
 
     /// Section 10.3 "Removing a record".

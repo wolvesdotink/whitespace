@@ -288,10 +288,23 @@ pub type MissingCheck = dyn Fn(
     + Send
     + Sync;
 
+/// A page of [`StateStore::deletion_candidates`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CandidatePage {
+    /// The objects to decide.
+    pub ended: Vec<ContentId>,
+    /// How many ended objects of the page wait for a renewal, see
+    /// [`PgStateStore::renewed_by`].
+    pub waiting: usize,
+    /// What the next page starts after. `None` after the last page.
+    pub next: Option<(UnixTime, ContentId)>,
+}
+
 /// The result of [`StateStore::decide_deletion`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
-    /// The object is live. Nothing changed.
+    /// The object is live, or waits for a renewal, see
+    /// [`PgStateStore::renewed_by`]. Nothing changed.
     Live,
     /// The content id has no retain until. Nothing changed.
     NoObject,
@@ -563,7 +576,8 @@ pub trait StateStore: Send + Sync + 'static {
     /// objects, it changes nothing and returns [`LeaseOutcome::Limited`].
     /// The new holds are counted in the same snapshot as the rest, and a
     /// pending upload of the account for an object that a new hold charges
-    /// counts once.
+    /// counts once. A store with [`PgStateStore::renewed_by`] applies the
+    /// limit only to a conditional lease.
     ///
     /// Otherwise it raises each retain until to the lease's, and decides
     /// each state after the raise. In the same step it raises the hold of
@@ -668,15 +682,16 @@ pub trait StateStore: Send + Sync + 'static {
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<u64, StorageError>> + Send;
 
-    /// Content ids whose retain until passed by `clock`, at most `limit`,
-    /// without those a hub in the same process still renews a lease for,
-    /// see [`PgStateStore::renewed_by`]. The decision checks the retain
-    /// until again under the lock.
+    /// The next `limit` objects whose retain until passed by `clock`, in
+    /// ascending order of retain until and content id, starting after
+    /// `after`. Paging moves past objects that wait for a renewal. The
+    /// decision checks each object again under the lock.
     fn deletion_candidates(
         &self,
         clock: UnixTime,
+        after: Option<(UnixTime, ContentId)>,
         limit: u32,
-    ) -> impl Future<Output = Result<Vec<ContentId>, StorageError>> + Send;
+    ) -> impl Future<Output = Result<CandidatePage, StorageError>> + Send;
 
     /// Section 10.4 "Deleting", the decision, and "Removing a retain until
     /// without an object". Takes the content id lock, then reads the

@@ -844,7 +844,7 @@ The same rule holds for every copy:
 - Caches and replicas. Each copy carries the generation id of the bytes it holds. A cache or replica serves a copy only while that generation is the one attached to the content id, and deletes only the copies of the generations on the list. A copy of a newer generation of the same content id stays.
 - Restart. On restart, before it serves objects, the provider deletes the bytes of every generation on the list, and of every generation that is neither attached nor the undecided staged generation of a completed record, which the restart rules of section 10.3 handle. It never deletes by content id. Then it decides again, with the atomic step above, for every object that is no longer live.
 
-A provider in the hub's own process can read which manifests the hub still renews leases for. It MAY keep an object of such a manifest after the object ended, and let a later lease or an upload of the same bytes keep it as if it had not ended. Until then it MUST NOT serve the object. So a hub that was away for longer than its leases last loses no photo. Every other provider deletes by the rules above.
+A provider in the hub's own process can read which manifests the hub still renews leases for. It MAY keep an object of such a manifest, if the lease is at this provider, after the object ended, and let a later lease or an upload of the same bytes keep it as if it had not ended. Until then it MUST NOT serve the object. So a hub that was away for longer than its leases last loses no photo. Every other provider deletes by the rules above.
 
 A provider SHOULD publish how long its backups keep the bytes of deleted objects.
 
