@@ -1,9 +1,10 @@
-//! Error codes, HTTP statuses and the problem responses built from them.
+//! The refusal codes of the module and their HTTP statuses.
 
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
-use tracing::error;
-use ws_core::Problem;
+use ws_core::RefusalCode;
+
+/// Everything a route can fail with.
+pub(crate) type Failure = ws_core::Failure<Code>;
 
 /// A machine-readable error code, the `code` member of a problem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -58,32 +59,14 @@ pub enum Code {
     LastOwner,
 }
 
-impl Code {
-    /// Every code, for tests and documentation.
-    pub const ALL: [Self; 19] = [
-        Self::Malformed,
-        Self::InvalidCursor,
-        Self::InvalidLimit,
-        Self::NameTooShort,
-        Self::NameTooLong,
-        Self::NameBadCharacters,
-        Self::DescriptionTooLong,
-        Self::DescriptionBadCharacters,
-        Self::TooManyLineBreaks,
-        Self::OrganisationLimitReached,
-        Self::NotFound,
-        Self::AccountDeleted,
-        Self::Forbidden,
-        Self::CannotInviteAccount,
-        Self::AlreadyAMember,
-        Self::InvitationLimitReached,
-        Self::InvitationNotFound,
-        Self::InvalidRole,
-        Self::LastOwner,
-    ];
+impl RefusalCode for Code {
+    const MODULE: &'static str = "organisations";
+    const MALFORMED: Self = Self::Malformed;
+    const INVALID_CURSOR: Self = Self::InvalidCursor;
+    const INVALID_LIMIT: Self = Self::InvalidLimit;
+    const ACCOUNT_DELETED: Self = Self::AccountDeleted;
 
-    /// The code as it appears in the `code` member of a problem.
-    pub const fn as_str(self) -> &'static str {
+    fn as_str(self) -> &'static str {
         match self {
             Self::Malformed => "malformed",
             Self::InvalidCursor => "invalid_cursor",
@@ -107,8 +90,7 @@ impl Code {
         }
     }
 
-    /// The HTTP status of a refusal with this code.
-    pub const fn status(self) -> StatusCode {
+    fn status(self) -> StatusCode {
         match self {
             Self::Malformed
             | Self::InvalidCursor
@@ -119,73 +101,14 @@ impl Code {
             | Self::DescriptionTooLong
             | Self::DescriptionBadCharacters
             | Self::TooManyLineBreaks => StatusCode::BAD_REQUEST,
-            Self::OrganisationLimitReached | Self::InvitationLimitReached => StatusCode::CONFLICT,
             Self::NotFound | Self::InvitationNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::CannotInviteAccount | Self::InvalidRole => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::AlreadyAMember | Self::LastOwner => StatusCode::CONFLICT,
-        }
-    }
-}
-
-/// Everything a route can fail with.
-#[derive(Debug)]
-pub(crate) enum Failure {
-    /// The request breaks a rule. The client gets the code and the detail.
-    Refused { code: Code, detail: &'static str },
-    /// The database failed.
-    Database(sqlx::Error),
-    /// The module's own records are inconsistent.
-    Internal(&'static str),
-}
-
-impl Failure {
-    /// A refusal with `code`, explained by `detail`.
-    pub(crate) const fn refuse(code: Code, detail: &'static str) -> Self {
-        Self::Refused { code, detail }
-    }
-}
-
-impl From<sqlx::Error> for Failure {
-    fn from(error: sqlx::Error) -> Self {
-        Self::Database(error)
-    }
-}
-
-impl IntoResponse for Failure {
-    fn into_response(self) -> Response {
-        match self {
-            Self::Refused { code, detail } => Problem::new(code.status())
-                .with_code(code.as_str())
-                .with_detail(detail)
-                .into_response(),
-            Self::Database(err) => {
-                error!(error = %ws_core::loggable_database_error(&err), "organisations: database error");
-                Problem::new(StatusCode::SERVICE_UNAVAILABLE)
-                    .with_detail("The database did not answer.")
-                    .into_response()
-            }
-            Self::Internal(what) => {
-                error!(what, "organisations: internal error");
-                Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response()
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn codes_are_unique_and_every_status_is_a_client_error() {
-        let mut names: Vec<&str> = Code::ALL.iter().map(|code| code.as_str()).collect();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), Code::ALL.len());
-        for code in Code::ALL {
-            assert!(code.status().is_client_error(), "{code:?}");
+            Self::OrganisationLimitReached
+            | Self::AlreadyAMember
+            | Self::InvitationLimitReached
+            | Self::LastOwner => StatusCode::CONFLICT,
         }
     }
 }

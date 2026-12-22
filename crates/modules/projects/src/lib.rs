@@ -56,11 +56,6 @@
 //! project with no member left goes. When the owner goes and others
 //! remain, the longest-serving admin becomes the owner; with no admin
 //! the project stays without an owner.
-//!
-//! # Tests
-//!
-//! The tests live in `tests/`. They share the helpers in `tests/common`,
-//! which use a stand-in verifier of signed requests.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -97,13 +92,10 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use error::Code;
-pub use invitations::INVITATION_LIMIT;
 pub use routes::{
-    CREATE_BODY_LIMIT, CreateProjectInput, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, NO_STORE,
-    ProjectAcceptView, ProjectEntry, ProjectInvitation, ProjectInvitationPage, ProjectInviteInput,
-    ProjectMemberEntry, ProjectMemberPage, ProjectPage, ProjectViewResponse,
+    CreateProjectInput, ProjectAcceptView, ProjectEntry, ProjectInvitation, ProjectInvitationPage,
+    ProjectInviteInput, ProjectMemberEntry, ProjectMemberPage, ProjectPage, ProjectViewResponse,
 };
-pub use store::OWNER_LIMIT;
 
 /// The projects module.
 #[derive(Default)]
