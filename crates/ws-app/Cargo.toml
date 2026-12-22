@@ -30,6 +30,8 @@ ws-payments.workspace = true
 ws-projects.workspace = true
 ws-reviewer-http.workspace = true
 ws-web-push.workspace = true
+ws-phone-push.workspace = true
+tracing.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

@@ -43,10 +43,10 @@ await created.client.put("/profiles/me", {
 });
 ```
 
-On a device that is new to an existing account, with the handle and the recovery phrase the person typed:
+On a device that is new to an existing account, with the recovery phrase the person typed:
 
 ```ts
-const signedIn = await signInWithPhrase(crypto, { ...options, handle, phrase });
+const signedIn = await signInWithPhrase(crypto, { ...options, phrase });
 ```
 
 Everything after that call is as above: `resumeAccount` at the next start if the answer was lost, `finalizeAccount` once the result is `ok`. The phrase itself comes from the root key, which the device that created the account holds until the person confirmed that they kept the phrase:
@@ -108,15 +108,14 @@ No helper deletes a damaged record on its own. A record that does not read still
 
 ### Signing in with the recovery phrase
 
-`signInWithPhrase` follows identity protocol section 6.3. It takes the options of `createAccount` with `handle` and `phrase`, and the record it writes goes through the same states with the same helpers. A second try is `resumeAccount`, which sends the stored device key again, so one sign-in adds one device. The root key is in memory only until the device key is certified, and is wiped before the enrolment is sent. It throws `StoreOccupiedError` while the store holds any record, a signed-out one that still holds a root key included.
+`signInWithPhrase` follows identity protocol section 6.3. It takes the options of `createAccount` with `phrase`, finds the account by the public half of the phrase's root key, and the record it writes goes through the same states with the same helpers. A second try is `resumeAccount`, which sends the stored device key again, so one sign-in adds one device. The root key is in memory only until the device key is certified, and is wiped before the enrolment is sent. It throws `StoreOccupiedError` while the store holds any record, a signed-out one that still holds a root key included.
 
 | Result (`step`) | Meaning |
 |---|---|
 | `ok: true` | The hub enrolled this device. Call `finalizeAccount`. |
 | `phrase` | The text is no recovery phrase. `fault` is `wrong_word` with its `position` from 1, `wrong_count` or `wrong_checksum`. No request was sent. |
-| `no_account` | The hub shows no account under the handle. A deleted account looks the same, because the hub never says that a handle was used. |
-| `other_root_key` | The phrase is not this account's. It is another account's, that of an account at another hub, or a wallet's. |
-| `unverified` | The hub's root key statement does not verify with `hubRootKey`: another hub answers at `baseUrl`, or the device clock is wrong. `code` says what failed. |
+| `no_account` | No account of this hub has the phrase's root key: a word is wrong, or the phrase is of an account at another hub or of a wallet. A deleted account looks the same. |
+| `unverified` | The hub's signed statement does not confirm the account it named: another hub answers at `baseUrl`, the device clock is wrong, or the statement names another root key. `code` says what failed. |
 | `lookup` | The hub did not answer one of the three reads. |
 | `account` | As for `createAccount`: the record stays `pending`, for `resumeAccount`. |
 | `deleted` | The hub answered the enrolment with `account_deleted`, also in `resumeAccount`. The record is gone. |
@@ -125,7 +124,7 @@ After every result from `phrase` to `lookup` the device has enrolled nothing and
 
 - The body in the record says which route takes it: a creation's names the account, a sign-in's does not. Rejected: a field for the route, a second statement of what the body already says.
 - `account_deleted` removes the record of a sign-in, although the answer is unsigned: the person has the phrase, so nothing is lost if it was forged. Rejected: keeping the record as after a creation, which would leave the device between signed in and signed out until the person discards it.
-- An account without a public profile has no handle to find it by, so it cannot sign in on a new device.
+- The words alone find the account. Rejected: asking for the handle too, which locks out a person without a public profile.
 
 ### Replacing the recovery phrase
 
@@ -166,6 +165,7 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `createViewerState(hubRootKey, clock?)` | An empty directory state for verifying posts. `clock` defaults to `systemClock`. |
 | `restoreViewerState(hubRootKey, stored, clock?)` | A stored viewer state. Only pass bytes from storage this device trusts (directory protocol section 10.4). A stored floor past `maxUnixSeconds` fails with `invalid_input`. |
 | `contentId(data)`, `contentIdText(data)` | The content id of bytes. |
+| `sha256Text(data)` | The SHA-256 of bytes, which is how the hub names a text of its terms. |
 | `postIdText(envelope)` | The post id of a post envelope. |
 | `hubAudience(hubRootKey)` | The audience of a hub. |
 | `checkPostDraft(draft)` | The first fault of a `PostDraft` with its block, or `null`: every check of `signManifest` and `signPost` that needs no key, so the app learns them before it uploads. |
@@ -215,7 +215,7 @@ The account helpers:
 
 | Function | What it does |
 |---|---|
-| `createAccount(crypto, options)` | Creates an account and its record, see "Creating an account safely". |
+| `createAccount(crypto, options)` | Creates an account and its record, see "Creating an account safely". `terms`, the hub's parsed answer to `GET /legal/terms/{language}` as the person saw it and the age they confirmed, goes into the signed request as its SHA-256. A hub that publishes terms refuses the request without it. |
 | `resumeAccount(crypto, options)` | Sends the enrolment of a `pending` or `acknowledged` record again. `null` without such a record. |
 | `signInWithPhrase(crypto, options)` | Signs in to an existing account, see "Signing in with the recovery phrase". |
 | `finalizeAccount(crypto, store, hubRootKey, record)` | Checks the keys, marks a `pending` or `acknowledged` record `finalized` and drops the enrolment body. Returns the finalized record, including an already finalized record with the same ID, or `null` if the requested version is unavailable. |

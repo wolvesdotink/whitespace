@@ -14,6 +14,7 @@ use common::Reply;
 use common::devices::{Device, Setup, hex, request};
 use serde_json::json;
 use sqlx::PgPool;
+use utoipa::openapi::security::SecurityRequirement;
 use ws_api::config::{ClassLimits, Limits, Quota, RateLimits};
 use ws_api::rate_limit::ManualClock;
 use ws_core::LimitClass;
@@ -660,10 +661,11 @@ fn every_documented_route_has_a_class_and_documents_429() {
                 method.parse().unwrap_or_else(|err| panic!("{err}")),
                 path.clone(),
             )];
+            // Taking a reading pass is no signature.
             let signed = operation
                 .security
                 .as_ref()
-                .is_some_and(|security| !security.is_empty());
+                .is_some_and(|security| !security.contains(&SecurityRequirement::default()));
             // Only a signed route of a class with an account budget names
             // the account in its 429.
             let spends = signed && class.has_account_budget();

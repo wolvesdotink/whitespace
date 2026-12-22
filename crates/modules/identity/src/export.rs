@@ -11,8 +11,10 @@ use crate::store::{self, Device};
 use crate::text;
 
 /// Writes what the hub records about the account's keys: the account with
-/// its root key, its suspensions, its root key changes, each device key with its certificate,
-/// its revocation and the one that waits, and the replay records of its keys. The format is in the crate README.
+/// its root key, its suspensions, its root key changes, the terms the person
+/// accepted, each device key with its certificate, its revocation and the one
+/// that waits, and the replay records of its keys. The format is in the crate
+/// README.
 pub(crate) struct IdentityExport;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -65,6 +67,7 @@ async fn write(
             "root_key_id": text::hex(KeyId::of(&root_key).as_bytes()),
             "recorded_at": found.recorded_at,
             "id_issued_at": found.issued_at,
+            "signed_in_only": found.signed_in_only,
         }),
     )
     .await?;
@@ -84,6 +87,27 @@ async fn write(
         let envelope = text::base64(&envelope);
         let record = json!({"number": number, "envelope": envelope, "recorded_at": recorded_at});
         sink.record("root_key_change", &record).await?;
+    }
+
+    if let Some((version, body, minimum_age, accepted_at, request_body, signature)) =
+        store::exported_acceptance(conn, account)
+            .await
+            .map_err(export_error)?
+    {
+        sink.record(
+            "terms",
+            &json!({
+                "version": text::hex(&version),
+                "text": body,
+                "minimum_age": minimum_age,
+                "accepted_at": accepted_at,
+                "request": {
+                    "body": text::base64(&request_body),
+                    "signature": String::from_utf8_lossy(&signature),
+                },
+            }),
+        )
+        .await?;
     }
 
     let mut after: Option<KeyId> = None;

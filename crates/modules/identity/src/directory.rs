@@ -39,10 +39,10 @@ use crate::store::{self, KeyStanding};
 ///   [`KeyDirectory::hub_clock_at_least`] stores a reading no earlier than
 ///   a peeked one.
 ///
-/// It also implements [`ws_core::AccountCount`], [`ws_core::AccountSuspension`]
-/// and [`ws_core::AccountStanding`]: its shared lock on an
-/// account row conflicts with the deletion of the account, which locks the
-/// row first.
+/// It also implements [`ws_core::ReadingAccess`], [`ws_core::AccountCount`],
+/// [`ws_core::AccountSuspension`] and [`ws_core::AccountStanding`]: its
+/// shared lock on an account row conflicts with the deletion of the account,
+/// which locks the row first.
 ///
 /// Locks are taken in the module's order: account rows, then device key
 /// rows, then the clock row.
@@ -62,6 +62,10 @@ impl IdentityDirectory {
             env: Env::new(clock),
         }
     }
+
+    pub(crate) fn env(&self) -> &Env {
+        &self.env
+    }
 }
 
 impl Default for IdentityDirectory {
@@ -76,7 +80,7 @@ impl std::fmt::Debug for IdentityDirectory {
     }
 }
 
-fn lookup_error(failure: Failure) -> LookupError {
+pub(crate) fn lookup_error(failure: Failure) -> LookupError {
     match failure {
         Failure::Database(err) => LookupError::Database(err),
         Failure::Internal(what) => LookupError::Internal(what),

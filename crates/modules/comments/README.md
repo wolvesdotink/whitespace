@@ -17,12 +17,14 @@ Every answer carries `Cache-Control: no-store`, so a deleted comment stops being
 | `GET /comments/withheld/{comment_id}` | yes | One of the caller's comments that a moderator removed, with the case id | 200, 400, 401, 404, 410, 413 |
 | `DELETE /comments/{comment_id}` | yes | Deletes one of the caller's comments, in any state | 204, 400, 401, 404, 410, 413 |
 | `GET /comments/mine` | yes | The caller's comments that are not published, newest first, in pages | 200, 400, 401, 410, 413 |
-| `GET /comments/by-post/{post_id}` | no | The post's published comments, oldest first, in pages, with the directory answers to verify them | 200, 400, 404, 500, 503 |
+| `GET /comments/by-post/{post_id}` | no | The post's published comments, oldest first, in pages, with the directory answers to verify them | 200, 400, 401, 404, 500, 503 |
 | `PUT /comments/{comment_id}/hidden` | yes | The post's author hides a published comment under the post | 204, 400, 401, 404, 410, 413 |
 | `DELETE /comments/{comment_id}/hidden` | yes | The post's author shows a hidden comment again, in its place | 204, 400, 401, 404, 410, 413 |
 | `GET /comments/by-post/{post_id}/hidden` | yes | The comments the caller hid under one of its posts, oldest first, in pages, with the directory answers | 200, 400, 401, 404, 410, 413, 500, 503 |
 | `PUT /comments/by-post/{post_id}/closed` | yes | The post's author turns comments off for the post | 204, 400, 401, 404, 410, 413 |
 | `DELETE /comments/by-post/{post_id}/closed` | yes | The post's author turns comments on again | 204, 400, 401, 404, 410, 413 |
+
+The list of a post takes a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one it answers 401 `sign_in_required` when the post's author closed theirs, and leaves out the comments of other writers who did.
 
 Rate limit classes of `ws-api`: `PUT` and `DELETE /comments/{comment_id}` are `comment_write`, limited per client and per account, because each comment sent costs a review. A refused `PUT` spends the budget as a repeated one does. The four signed reads are `account_read`, the post's list is `post_read`, as the post reads are. Hiding and showing again, and closing and opening comments, are `comment_hide`, limited per client and per account, so an author clearing a pile of comments or toggling the switch spends nothing of the budget for writing them. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers.
 

@@ -1,0 +1,49 @@
+#!/bin/bash
+# Builds one release for one hub: whitespace-<version>.tar.gz and its
+# checksum. The web apps carry the hub's address and root key, so a release
+# belongs to the hub it was built for.
+#
+#   deploy/release.sh <hub-origin> <root.public> <out-dir>
+#
+# Needs the toolchain of rust-toolchain.toml, Node 24 and `pnpm install`.
+# CARGO wraps cargo and pnpm if set, such as in a queue for a shared machine.
+set -euo pipefail
+hub=${1:?hub origin, such as https://hub.example.org} root=$(realpath "${2:?root.public}") out=$(realpath "${3:?output folder}")
+cd "$(dirname "$0")/.."
+version=$(git show -s --format=%cd --date=format:%Y%m%d HEAD)-$(git rev-parse --short=12 HEAD)
+[ -z "$(git status --porcelain)" ] || version=$version-modified
+name=whitespace-$version
+stage=$(mktemp -d "$out/.stage.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+to=$stage/$name
+mkdir -p "$to/bin"
+
+# A panic names the source path of a dependency. The remap keeps the
+# builder's home folder out of the binaries.
+export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+${CARGO:-} cargo build --release --locked ${CARGO_JOBS:+-j "$CARGO_JOBS"} -p ws-api -p ws-worker -p ws-ops -p ws-rootkey
+for bin in ws-api ws-worker ws-ops ws-rootkey; do
+  install -m 755 "${CARGO_TARGET_DIR:-target}/release/$bin" "$to/bin/$bin"
+done
+
+EXPO_PUBLIC_HUB_ROOT_KEY=$(basenc --base64url -w0 "$root" | tr -d =)
+export EXPO_PUBLIC_HUB_ROOT_KEY EXPO_PUBLIC_HUB_URL=$hub EXPO_NO_TELEMETRY=1 CI=1
+# --clear: Metro's cache does not know that an EXPO_PUBLIC_ value changed.
+${CARGO:-} pnpm --filter @whitespace/mobile exec expo export --platform web --clear --output-dir "$to/app"
+${CARGO:-} pnpm --filter @whitespace/admin exec expo export --platform web --clear --output-dir "$to/admin"
+node apps/admin/scripts/policy.js "$to/admin"
+for app in app admin; do
+  grep -rqF "$EXPO_PUBLIC_HUB_ROOT_KEY" "$to/$app/_expo" || { echo "the $app export does not hold the hub's root key" >&2; exit 1; }
+done
+
+cp "$root" "$to/root.public"
+cp LICENSE "$to/"
+cp -r deploy "$to/deploy"
+rm -r "$to/deploy/prove"
+echo "$version" >"$to/VERSION"
+# A checkout or a stage may be private to its owner; Caddy and the services
+# read the release as other users.
+chmod -R u=rwX,go=rX "$to"
+(cd "$to" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS && chmod 644 SHA256SUMS)
+tar -C "$stage" --owner=0 --group=0 -czf "$out/$name.tar.gz" "$name"
+(cd "$out" && sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256")

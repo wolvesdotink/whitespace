@@ -46,9 +46,9 @@ const settings = (store: SecretStore, fetch?: FetchFunction) => ({
 });
 
 /** A signed-in device's store, or the step at which its sign-in ended. */
-async function signIn(handle: string, phrase: string): Promise<MemorySecretStore | string> {
+async function signIn(phrase: string): Promise<MemorySecretStore | string> {
   const store = new MemorySecretStore();
-  const result = await signInWithPhrase(crypto, { ...settings(store), handle, phrase });
+  const result = await signInWithPhrase(crypto, { ...settings(store), phrase });
   if (!result.ok) return result.step;
   await finalizeAccount(crypto, store, hub.rootKey, result.record);
   return store;
@@ -63,12 +63,11 @@ async function threeDevices() {
   if (!created.ok) throw new Error(created.step);
   await finalizeAccount(crypto, first, hub.rootKey, created.record);
   const phrase = (await loadRootKey(crypto, first))?.phrase() ?? "";
-  const handle = `phrase.replaced${++accounts}`;
-  const body = { handle, display_name: "Someone" };
+  const body = { handle: `phrase.replaced${++accounts}`, display_name: "Someone" };
   expect(await created.client.put("/profiles/me", { body })).toMatchObject({ ok: true });
-  const [tablet, laptop] = [await signIn(handle, phrase), await signIn(handle, phrase)];
+  const [tablet, laptop] = [await signIn(phrase), await signIn(phrase)];
   if (typeof tablet === "string" || typeof laptop === "string") throw new Error("not signed in");
-  return { first, tablet, laptop, phrase, handle, next: crypto.generateRootKey().phrase() };
+  return { first, tablet, laptop, phrase, next: crypto.generateRootKey().phrase() };
 }
 
 async function deviceId(store: SecretStore): Promise<string> {
@@ -147,7 +146,7 @@ test.each([
   ],
   ["the new root key was in the record", 2, caching],
 ])("a replacement cut off before %s goes on with the next start", async (_, failing, transport) => {
-  const { first, tablet, laptop, phrase, handle, next } = await threeDevices();
+  const { first, tablet, laptop, phrase, next } = await threeDevices();
   const store = await copyOf(first, new FailingStore());
   const keep = await listed(store, tablet);
   store.arm(failing);
@@ -180,8 +179,8 @@ test.each([
   );
   const change = served.ok ? toHex(fromBase64(served.data.changes[0] ?? "")) : "";
   expect(change).toContain(await deviceId(laptop));
-  expect(await signIn(handle, phrase)).toBe("other_root_key");
-  expect(await signIn(handle, next)).toBeInstanceOf(MemorySecretStore);
+  expect(await signIn(phrase)).toBe("no_account");
+  expect(await signIn(next)).toBeInstanceOf(MemorySecretStore);
 
   // The kept device learns of it, and from then on knows the new phrase.
   const elsewhere = { ok: false, step: "replaced_elsewhere" };

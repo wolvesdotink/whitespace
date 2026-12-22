@@ -10,7 +10,7 @@ The hub signs a header with its directory key that names the account, the reques
 
 Inside, the file is JSON Lines: one JSON object per line. The first line names the format, the account, the hub and the time of the export. Then come the records, grouped by module, and a last line that counts them. A file without that last line, or whose count does not match, is incomplete. It holds:
 
-- Identity contains the account ID, its root public key, its signed device certificates, stored revocations, also one that waits with the time it is due, sign-outs and root key changes, the case id and the end of each suspension that no complaint ended, and the replay records the hub still holds.
+- Identity contains the account ID, its root public key, whether the account shows what it publishes only to people who are signed in, its signed device certificates, stored revocations, also one that waits with the time it is due, sign-outs and root key changes, the case id and the end of each suspension that no complaint ended, and the replay records the hub still holds. It also contains the terms the person accepted when they created the account: the text, its version, the age they confirmed, the time, and the signed request that said so. No route shows this record to anyone else.
 - **Profiles**: the profile (handle, display name, bio, when it was created and changed), when the handle last changed, the handles held for the account after it gave them up, and those a moderator's decision removed, each with its case id.
 - **Social**: the accounts the person follows and the accounts that follow them, newest first; the posts the person likes; and for each of the person's posts, the accounts that like it, newest like first. Deleted accounts are left out.
 - **Posts**: every post as the person signed it, with the hub's publication record and times, and the publication request the hub stored with it. A deleted post shows its id, its times and its request, without the content.
@@ -46,7 +46,7 @@ From the moment the hub accepts the deletion:
 
 A profile found by a public read may be stored by a cache only if the cache asks the hub again before each use (`Cache-Control: public, no-cache`). Answers cached before this rule, with a lifetime of 60 seconds, can be served until that lifetime ends. The posts and social reads are never cached (`no-store`).
 
-The deletion transaction removes the stored root public key and its changes, device keys and certificates, revocations, also those that wait, sign-outs, and remembered requests. It retains the account tombstone and unlinked device key IDs.
+The deletion transaction removes the stored root public key and its changes, device keys and certificates, revocations, also those that wait, sign-outs, remembered requests, and the record of the accepted terms. It retains the account tombstone and unlinked device key IDs.
 
 Then each other module removes its data in the background:
 
@@ -77,6 +77,7 @@ The hub accepts a correctly signed deletion when its clock is within 300 seconds
 | The ids of the account's upload grants, at the hub's storage provider, without the account | So no upload under such a grant completes after the deletion | Until the grant's expiry plus 300 seconds |
 | The account id, on the hub's storage provider's list of ended accounts | So that a lease or an upload grant the hub signed for the account before the deletion, and that reaches the provider after it, is refused and leaves no hold that names the account | Until the provider's sweep reads a time 4200 seconds after the reading of the first sweep that finds the entry: the longest a lease signed before the deletion can still be accepted, its delivery window of 3600 seconds plus twice the clock skew of 300 seconds. With the default sweep interval of 300 seconds, 70 to 80 minutes after the erasure. While the API process is down, or while hosted storage is off on a database that holds provider state, the provider does not sweep, and the entry stays until its sweeps run again |
 | The provider id, key and address of a storage node the account connected, without the account | So an old connect code cannot connect the node again. An address can name a person, such as by their domain | Until 3900 seconds after the time of the node's last connect code, and at most ten minutes more while the API process runs. Longer while another account uploads to the node or a live manifest names it |
+| The text of the terms the person accepted, without the account | It names no account, and other people may have accepted the same text | For good |
 | The record that the hub fetched and verified a content id and size | It names no account, and other manifests may name the same bytes | For good |
 | The provider id of that node, without the account, and which objects the hub granted or leased to a storage provider it does not run, by content id, and which of them it delisted | It names no account. The provider can still hold the bytes, and has to learn of a delisting. The hub sends no media to such a provider yet | For good |
 | Its reports and complaints in moderation, without the account: their text, and the name and email address of a report of illegal content | The decisions rest on them, and a moderator can still decide an open one | No limit is decided yet |
@@ -136,6 +137,10 @@ WHERE kind <> 'profile'
 
 A second run changes nothing. No earlier version had a case of a profile, so the statement leaves those to the erasure handler, which also clears their words. A hub that starts on this version or a later one needs none.
 
+## Backups
+
+A backup taken before a deletion still holds the account's data, encrypted, for at most 22 days. A restore replays the database's log to its end, so the deletion is there again, and the hub removes the account's files at its start. Only a deletion of the last minute before a loss of the database server can be missing from the backups. [deploy.md](deploy.md), "What the backups hold, and for how long", gives the terms.
+
 ## Where it is implemented
 
 | Part | Where |
@@ -164,14 +169,13 @@ Register each new data-owning module, implement its export section, subscribe it
 
 These are not covered yet:
 
-- **Backups.** A backup taken before a deletion still holds the account's data. How long backups are kept, and what happens to deleted accounts in them, is not decided.
 - **Log retention.** Request tracing records route templates, such as `/identity/accounts/{account}/export`, not concrete paths. API route failures, account-erasure handler failures, failed dispatcher rounds and failed writes of delivery results sanitize database messages to the error kind, SQLSTATE and constraint where available. When the lease of a final attempt expires, the dispatcher logs the event, the handler and the attempt count, not the stored `last_error`. Messages from other event handlers, startup failures such as a failed migration, and readiness check failures can include raw database messages. The logs of the hosting provider are not covered here. How long logs are kept is not decided.
 - **Messaging.** Messages wait in the queues of other devices like everything else there, so a deletion leaves the ones the person sent for 30 days at most, and it never reaches copies on other people's devices. A group that nobody changes any more keeps the account id without a limit; [section 17, question 11, of the messaging protocol](protocol/messaging.md) holds what could end such a group.
 - **Media.** The export names the objects of each manifest but does not carry their bytes. A storage provider the hub does not run is not told of a deletion, see "What deletion removes".
 
 ## Decisions to confirm
 
-- The root key alone can delete an account, and a device key cannot.
+- A deletion needs the root key and a device of the account that is not new. Neither can delete the account alone.
 - When a post or its author is deleted, the comments under it go too, those of other writers included. Keeping them without their post would leave answers to nothing; handing them back to their writers would need a place to show them.
 - No waiting period and no undo.
 - A handle stays reserved for nobody for 30 days.

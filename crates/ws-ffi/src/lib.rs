@@ -95,6 +95,7 @@ pub use session::Session;
 pub use staff::StaffKey;
 pub use viewer::ViewerState;
 
+use sha2::{Digest, Sha256};
 use ws_crypto::VerifyingKey;
 use ws_protocol::ContentId;
 
@@ -333,6 +334,12 @@ pub fn content_id(data: &[u8]) -> Vec<u8> {
 /// The content id of `data` as text: 66 lowercase hex digits.
 pub fn content_id_text(data: &[u8]) -> String {
     ContentId::of(data).to_text()
+}
+
+/// The SHA-256 of `data` as text: 64 lowercase hex digits, as the hub names
+/// a text of its terms.
+pub fn sha256_text(data: &[u8]) -> String {
+    encoding::hex(&Sha256::digest(data))
 }
 
 /// The post id of a post envelope, as the hub's paths write it: 66

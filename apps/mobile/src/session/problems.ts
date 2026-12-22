@@ -163,6 +163,11 @@ export type Problem =
   /** The hub refused this device's request. */
   | { readonly kind: "refused" }
   /**
+   * The account shows this only to people who are signed in (401
+   * `sign_in_required`), and the read went without a reading pass.
+   */
+  | { readonly kind: "sign_in_required" }
+  /**
    * The hub answered 429 `rate_limited`: too many requests from this
    * address or this account. `retryAt` is when a new request can pass, in
    * seconds since the Unix epoch, if the hub said.
@@ -180,12 +185,15 @@ export type Problem =
    * again cannot help; only starting over can.
    */
   | { readonly kind: "creation_refused" }
+  /** 409 `terms_not_current`: no account, because the terms the person accepted changed. */
+  | { readonly kind: "terms_changed" }
   /** The text is no recovery phrase (identity protocol section 6.1). */
   | { readonly kind: "phrase"; readonly fault: PhraseFault }
   /**
-   * Why a handle and a recovery phrase sign nobody in: the results of
-   * `signInWithPhrase` by their names, or `refused`, when the hub refused
-   * this device's key for good (the codes of `creation_refused`).
+   * Why a recovery phrase signs nobody in, or does not open this account's
+   * root key: the results of `signInWithPhrase` and `openRootKey` by their
+   * names, or `refused`, when the hub refused this device's key for good
+   * (the codes of `creation_refused`).
    */
   | { readonly kind: "sign_in"; readonly why: SignInFault }
   /** The hub deleted the account. */
@@ -227,6 +235,8 @@ export type Problem =
    * answer does not say which.
    */
   | { readonly kind: "story_gone" }
+  /** The hub shows no profile of the account a report named (404 `profile_not_found`). */
+  | { readonly kind: "profile_gone" }
   /**
    * The comment can no longer be appealed (404 `comment_not_found`): it
    * was published, deleted or replaced. A repeat of an open or rejected
@@ -489,6 +499,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (error.status === 409 && code === "block_limit_reached") {
         return { kind: "block_limit" };
       }
+      if (context === "creation" && error.status === 409 && code === "terms_not_current") {
+        return { kind: "terms_changed" };
+      }
       if (
         (context === "creation" || context === "sign_in") &&
         FINAL_CREATION_REFUSALS.some((r) => r.status === error.status && r.code === code)
@@ -497,6 +510,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
           ? { kind: "creation_refused" }
           : { kind: "sign_in", why: "refused" };
       }
+      if (code === "sign_in_required") return { kind: "sign_in_required" };
       if (error.status === 404 && code === "unknown_account") return { kind: "unknown_account" };
       if (error.status === 404 && code === "post_not_found") return { kind: "post_gone" };
       if (context === "report" && error.status === 404 && code === "comment_not_found") {
@@ -504,6 +518,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (context === "report" && error.status === 404 && code === "story_not_found") {
         return { kind: "story_gone" };
+      }
+      if (context === "report" && error.status === 404 && code === "profile_not_found") {
+        return { kind: "profile_gone" };
       }
       const field = data.pointer === null ? undefined : FIELDS[data.pointer];
       if (field !== undefined && isFieldCode(code)) {
@@ -555,9 +572,14 @@ export function mayBeDeleted(error: ApiError): boolean {
   return error.status >= 500 || error.is("wrong_signer") || error.is("account_deleted");
 }
 
-/** Why `signInWithPhrase`, or the later try of the same sign-in, enrolled nothing. */
+/**
+ * Why `signInWithPhrase`, or the later try of the same sign-in, enrolled
+ * nothing, or why the typed phrase opens no root key.
+ */
 export function problemOfSignIn(
-  result: Exclude<SignInResult, { readonly ok: true } | { readonly step: "account" }>,
+  result:
+    | Exclude<SignInResult, { readonly ok: true } | { readonly step: "account" }>
+    | { readonly step: "other_root_key" },
 ): Problem {
   switch (result.step) {
     case "phrase":
@@ -611,6 +633,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.clock" };
     case "refused":
       return { id: "problem.refused" };
+    case "sign_in_required":
+      return { id: "problem.signInRequired" };
     case "rate_limited":
       return problem.retryAt === undefined
         ? { id: "problem.rateLimited" }
@@ -625,6 +649,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.deviceNotAccepted" };
     case "creation_refused":
       return { id: "problem.creationRefused" };
+    case "terms_changed":
+      return { id: "problem.termsChanged" };
     case "phrase":
       return problem.fault.kind === "wrong_word"
         ? { id: "signIn.error.wrong_word", values: { number: problem.fault.position } }
@@ -654,6 +680,8 @@ export function messageOf(problem: Problem): {
       return { id: "report.commentGone" };
     case "story_gone":
       return { id: "report.storyGone" };
+    case "profile_gone":
+      return { id: "report.profileGone" };
     case "appeal_gone":
       return { id: "comments.appealGone" };
     case "export_busy":

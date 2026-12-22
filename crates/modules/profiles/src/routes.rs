@@ -2,16 +2,19 @@
 
 use axum::extract::path::ErrorKind;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::middleware::map_response;
+use axum::middleware::{Next, from_fn, map_response};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AccountStanding, AppState, LimitClass, Problem, SignedRequest, limited};
+use ws_core::{
+    AccountStanding, AppState, LimitClass, Problem, READING_PASS_HEADER, Reader, SignedRequest,
+    limited,
+};
 
 use crate::env::Env;
 use crate::error::{Code, Failure, Refused};
@@ -42,7 +45,7 @@ pub const PUBLIC_CACHE: &str = "public, max-age=60";
 
 /// `Cache-Control` of every answer to a signed route, and of public reads
 /// that failed for a reason that may pass, such as an unreachable
-/// database.
+/// database, or that carried a reading pass.
 pub const NO_STORE: &str = "no-store";
 
 /// What every handler needs besides the app state.
@@ -69,7 +72,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             LimitClass::ProfileSearch,
             routes!(search::search_profiles),
         ))
-        .layer(map_response(public_cache));
+        .layer(from_fn(public_cache));
     own.merge(public).layer(Extension(Shared { env }))
 }
 
@@ -92,17 +95,30 @@ async fn private_cache(mut response: Response) -> Response {
 /// when the module built it as a refusal, so an error that axum or another
 /// layer builds inside the module, such as an extractor rejection, is
 /// never kept by a shared cache.
-async fn public_cache(mut response: Response) -> Response {
+///
+/// What a reading pass opened is never kept, and `Vary` keeps a cache from
+/// answering a request with a pass from what it kept for one without.
+async fn public_cache(request: Request, next: Next) -> Response {
+    let with_pass = request.headers().contains_key(READING_PASS_HEADER);
+    let mut response = next.run(request).await;
+    let value = if with_pass {
+        NO_STORE
+    } else {
+        cache_control(&response)
+    };
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
+    headers.append(header::VARY, HeaderValue::from_static(READING_PASS_HEADER));
+    response
+}
+
+fn cache_control(response: &Response) -> &'static str {
     let refused = response.extensions().get::<Refused>().is_some();
-    let value = match response.status() {
+    match response.status() {
         StatusCode::OK => PROFILE_CACHE,
         StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND if refused => PUBLIC_CACHE,
         _ => NO_STORE,
-    };
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
-    response
+    }
 }
 
 // Request and response bodies.
@@ -484,31 +500,40 @@ async fn delete_own(
     path = "/{handle}",
     tag = "profiles",
     params(("handle" = String, Path, description = "The handle, in any case.")),
+    security((), ("whitespace_reading_pass" = [])),
     responses(
         (
             status = 200,
             description = "The profile.",
             body = ProfileView,
-            headers(("Cache-Control" = String, description = "`public, no-cache`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, no-cache`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
+        (status = 401, description = ws_core::SIGN_IN_REQUIRED, body = Problem, content_type = "application/problem+json"),
         (
             status = 404,
             description = "`profile_not_found`: no profile has this handle.",
             body = Problem,
             content_type = "application/problem+json",
-            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, max-age=60`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
     ),
 )]
 async fn by_handle(
     State(state): State<AppState>,
+    reader: Reader,
     handle: PathParam,
 ) -> Result<Json<ProfileView>, Failure> {
     let handle = path_text(handle, Failure::not_found)?;
     let Ok(handle) = Handle::parse(&handle) else {
         return Err(Failure::not_found());
     };
-    store::by_handle(state.pool(), standing(&state)?, &handle)
+    store::by_handle(state.pool(), standing(&state)?, &reader, &handle)
         .await?
         .map(|profile| Json(profile_view(profile)))
         .ok_or_else(Failure::not_found)
@@ -522,37 +547,49 @@ async fn by_handle(
     path = "/by-account/{account}",
     tag = "profiles",
     params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
+    security((), ("whitespace_reading_pass" = [])),
     responses(
         (
             status = 200,
             description = "The profile.",
             body = ProfileView,
-            headers(("Cache-Control" = String, description = "`public, no-cache`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, no-cache`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
         (
             status = 400,
             description = "`malformed`: the account id is not 32 lowercase hex digits.",
             body = Problem,
             content_type = "application/problem+json",
-            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, max-age=60`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
+        (status = 401, description = ws_core::SIGN_IN_REQUIRED, body = Problem, content_type = "application/problem+json"),
         (
             status = 404,
             description = "`profile_not_found`: the account has no profile.",
             body = Problem,
             content_type = "application/problem+json",
-            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, max-age=60`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
     ),
 )]
 async fn by_account(
     State(state): State<AppState>,
+    reader: Reader,
     account: PathParam,
 ) -> Result<Json<ProfileView>, Failure> {
     let refused = || Failure::refuse(Code::Malformed, "An account id is 32 lowercase hex digits.");
     let account = path_text(account, refused)?;
     let account = text::parse_account(&account).ok_or_else(refused)?;
-    store::by_account(state.pool(), standing(&state)?, &account)
+    store::by_account(state.pool(), standing(&state)?, &reader, &account)
         .await?
         .map(|profile| Json(profile_view(profile)))
         .ok_or_else(Failure::not_found)
@@ -591,34 +628,26 @@ mod tests {
         assert!(matches!(failure, Some(Failure::Internal(_))), "{failure:?}");
     }
 
-    async fn cache_of(response: Response) -> String {
-        let response = public_cache(response).await;
-        response.headers()[header::CACHE_CONTROL]
-            .to_str()
-            .unwrap_or_default()
-            .to_owned()
-    }
-
-    #[tokio::test]
-    async fn only_the_modules_own_refusals_are_public() {
+    #[test]
+    fn only_the_modules_own_refusals_are_public() {
         assert_eq!(
-            cache_of(StatusCode::OK.into_response()).await,
+            cache_control(&StatusCode::OK.into_response()),
             PROFILE_CACHE
         );
         assert_eq!(
-            cache_of(Failure::not_found().into_response()).await,
+            cache_control(&Failure::not_found().into_response()),
             PUBLIC_CACHE
         );
         assert_eq!(
-            cache_of(Failure::malformed_body().into_response()).await,
+            cache_control(&Failure::malformed_body().into_response()),
             PUBLIC_CACHE
         );
         // Errors that something other than the module built.
         for status in [StatusCode::BAD_REQUEST, StatusCode::NOT_FOUND] {
-            assert_eq!(cache_of(status.into_response()).await, NO_STORE);
+            assert_eq!(cache_control(&status.into_response()), NO_STORE);
         }
         assert_eq!(
-            cache_of(StatusCode::SERVICE_UNAVAILABLE.into_response()).await,
+            cache_control(&StatusCode::SERVICE_UNAVAILABLE.into_response()),
             NO_STORE
         );
     }

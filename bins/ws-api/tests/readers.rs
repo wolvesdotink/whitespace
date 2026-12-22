@@ -1,0 +1,298 @@
+//! What an account keeps for people who are signed in, on a hub with every
+//! module: each unsigned read of an account's content refuses it or leaves
+//! it out without a reading pass, and returns it with one.
+
+mod common;
+
+use std::collections::BTreeSet;
+
+use axum::http::StatusCode;
+use common::comments::{comment, publish, review, send};
+use common::devices::{Device, Setup, hex, request};
+use common::scan::base64_forms;
+use common::staff::{enrolled_owner, staff_call};
+use common::{Reply, stories};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use utoipa::openapi::security::SecurityRequirement;
+use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_protocol::post::TextBlock;
+use ws_protocol::story::StoryContent;
+
+/// The unsigned operations that return nothing an account published. A new
+/// unsigned operation belongs here only if that holds for it. Otherwise it
+/// takes a `ws_core::Reader`, and [`Site::direct`] or [`Site::lists`] names it.
+const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
+    "GET /costs/months",
+    // Keys, and whether the account was deleted: what a verifier needs.
+    "GET /directory/accounts/{account}/key-standings",
+    "GET /directory/accounts/{account}/root-key",
+    "GET /directory/hub-keys",
+    "GET /directory/hub-root-key",
+    "GET /directory/key-standings/{key_id}",
+    "GET /directory/providers/{provider_id}",
+    "GET /identity/accounts/{account}/deletion",
+    "GET /healthz",
+    "GET /legal/{document}/{language}",
+    "GET /readyz",
+    // The account id alone, for a sign-in with the recovery phrase.
+    "POST /identity/account-lookups",
+    "POST /identity/accounts/{account}/sign-outs",
+    "POST /identity/reservations",
+    // A report without an account, and what became of the one a code names.
+    "POST /moderation/open-reports",
+    "POST /moderation/open-reports/state",
+    "POST /payments/webhook",
+    "GET /storage/v1/providers/{provider_id}/delistings",
+];
+
+/// Three accounts, oldest first, each with a profile, a post, a story and a
+/// comment under the first one's post. The second one closes its content.
+struct Site {
+    setup: Setup,
+    people: Vec<Device>,
+    posts: Vec<String>,
+}
+
+impl Site {
+    async fn start(pool: &PgPool) -> Self {
+        let setup = Setup::start(pool.clone()).await;
+        let (mut people, mut posts) = (Vec::new(), Vec::new());
+        for handle in ["fern.a", "fern.b", "fern.c"] {
+            let device = setup.device().await;
+            let profile = json!({"handle": handle, "display_name": "Fern"}).to_string();
+            let saved = setup.signed(&device, "PUT", "/profiles/me", &profile);
+            assert_eq!(setup.send(saved).await.status, StatusCode::CREATED);
+            posts.push(publish(&setup, &device, handle).await);
+            send(&setup, &device, &comment(&device, &posts[0], handle)).await;
+            assert_eq!(review(&setup).await.decided, 1);
+            let text = TextBlock::new(handle).unwrap_or_else(|err| panic!("{err}"));
+            let story = stories::signed(&device, setup.now().as_secs(), StoryContent::Text(text));
+            let put = stories::put(&setup, &device, &story).await;
+            assert_eq!(put.status, StatusCode::CREATED, "{:?}", put.body);
+            people.push(device);
+        }
+        // The explore sample is drawn from the hours before this one.
+        let past = "received_at = received_at - 7200, published_at = published_at - 7200";
+        run(pool, &format!("UPDATE posts.posts SET {past}")).await;
+        Self {
+            setup,
+            people,
+            posts,
+        }
+    }
+
+    /// Who the second account shows what it publishes to.
+    async fn set(&self, readers: &str) {
+        let (device, path) = (&self.people[1], "/identity/readers");
+        let body = json!({ "readers": readers });
+        let put = self.setup.signed(device, "PUT", path, &body.to_string());
+        assert_eq!(self.setup.send(put).await.json(), body);
+        assert_eq!(self.setup.call(device, "GET", path).await.json(), body);
+    }
+
+    async fn pass(&self, setup: &Setup, reader: usize) -> String {
+        let path = "/identity/reading-pass";
+        let answer = setup.call(&self.people[reader], "GET", path).await;
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+        text(&answer.json()["pass"])
+    }
+
+    /// Reads `target`. A cache keeps nothing that a pass opened or that was
+    /// refused, and does not answer a read with a pass from one without.
+    async fn read(&self, target: &str, pass: Option<&str>) -> Reply {
+        let mut request = request("GET", target, String::new(), None);
+        if let Some(pass) = pass.and_then(|pass| pass.parse().ok()) {
+            let headers = request.headers_mut();
+            headers.insert(ws_core::READING_PASS_HEADER, pass);
+        }
+        let answer = self.setup.send(request).await;
+        if pass.is_some() || answer.status == StatusCode::UNAUTHORIZED {
+            assert_eq!(answer.header("cache-control"), "no-store", "{target}");
+        } else if target.starts_with("/profiles/") {
+            assert_eq!(answer.header("vary"), ws_core::READING_PASS_HEADER);
+        }
+        answer
+    }
+
+    /// Each unsigned read of what one account published, as its route and
+    /// what its parameter names, here for the account of `person`.
+    fn direct(&self, person: usize) -> [(&'static str, String); 6] {
+        let account = hex(self.people[person].account.as_bytes());
+        let post = &self.posts[person];
+        let handle = ["fern.a", "fern.b", "fern.c"][person];
+        [
+            ("GET /posts/{post_id}", post.clone()),
+            ("GET /posts/by-account/{account}", account.clone()),
+            ("GET /comments/by-post/{post_id}", post.clone()),
+            ("GET /stories/by-account/{account}", account.clone()),
+            ("GET /profiles/{handle}", handle.to_owned()),
+            ("GET /profiles/by-account/{account}", account),
+        ]
+    }
+
+    /// Each unsigned list of what several accounts published, as its route,
+    /// what its parameter names and the member with the items.
+    fn lists(&self) -> [(&'static str, String, &'static str); 3] {
+        let post = self.posts[0].clone();
+        [
+            ("GET /comments/by-post/{post_id}", post, "comments"),
+            ("GET /posts/explore", String::new(), "posts"),
+            ("GET /profiles/search", String::new(), "profiles"),
+        ]
+    }
+
+    /// The items of the list at `target`, read one by one: how many there
+    /// are, and how many of them are the second account's.
+    async fn walk(&self, target: &str, member: &str, pass: Option<&str>) -> (usize, usize) {
+        let account = self.people[1].account.as_bytes();
+        // An item names its account in hex or in a signed envelope.
+        let mut forms = base64_forms(account);
+        forms.push(hex(account));
+        let query = if member == "profiles" { "q=fern&" } else { "" };
+        let mut items = BTreeSet::new();
+        let mut cursor = String::new();
+        loop {
+            let page = format!("{target}?{query}limit=1{cursor}");
+            let page = self.read(&page, pass).await.json();
+            assert_eq!(page[member].as_array().map(Vec::len), Some(1), "{page:#}");
+            assert!(items.insert(page[member][0].to_string()), "{page:#}");
+            if page["next_cursor"].is_null() {
+                let names = |item: &&String| forms.iter().any(|form| item.contains(form));
+                return (items.len(), items.iter().filter(names).count());
+            }
+            cursor = format!("&cursor={}", text(&page["next_cursor"]));
+        }
+    }
+}
+
+/// The path of `route` with what its parameter names.
+fn target(route: &str, names: &str) -> String {
+    let path = route.trim_start_matches("GET ");
+    path.split('{').next().unwrap_or_default().to_owned() + names
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_owned()
+}
+
+async fn run(pool: &PgPool, sql: &str) {
+    let done = sqlx::query(sqlx::AssertSqlSafe(sql)).execute(pool).await;
+    done.unwrap_or_else(|err| panic!("{err}: {sql}"));
+}
+
+/// Fails also when an unsigned operation is neither read here nor listed
+/// as one without an account's content.
+#[sqlx::test(migrations = false)]
+async fn every_unsigned_read_of_content_asks_who_may_read_it(pool: PgPool) {
+    let site = Site::start(&pool).await;
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    let doc = ws_api::openapi(&registry).unwrap_or_else(|err| panic!("{err}"));
+    let mut unsigned = BTreeSet::new();
+    for (path, item) in &doc.paths.paths {
+        for (method, operation) in ws_core::operations(item) {
+            // A route that also answers without its signature is unsigned.
+            let security = operation.security.as_ref();
+            if security.is_none_or(|all| all.contains(&SecurityRequirement::default())) {
+                unsigned.insert(format!("{method} {path}"));
+            }
+        }
+    }
+    let mut known: BTreeSet<String> = NO_CONTENT_OF_AN_ACCOUNT.iter().map(|&r| r.into()).collect();
+    known.extend(site.direct(1).map(|read| read.0.to_owned()));
+    known.extend(site.lists().map(|read| read.0.to_owned()));
+    assert_eq!(unsigned, known);
+
+    let pass = site.pass(&site.setup, 0).await;
+    for readers in ["signed_in", "everybody"] {
+        site.set(readers).await;
+        for pass in [None, Some(pass.as_str())] {
+            let open = readers == "everybody" || pass.is_some();
+            for (route, names, member) in site.lists() {
+                let target = target(route, &names);
+                let items = site.walk(&target, member, pass).await;
+                let expected = if open { (3, 1) } else { (2, 0) };
+                assert_eq!(items, expected, "{target} {readers} {pass:?}");
+            }
+            // The first account shows what it publishes to everybody.
+            for (person, open) in [(0, true), (1, open)] {
+                for (route, names) in site.direct(person) {
+                    let what = format!("{route} {person} {readers} {pass:?}");
+                    let answer = site.read(&target(route, &names), pass).await;
+                    if open {
+                        assert_eq!(answer.status, StatusCode::OK, "{what}");
+                    } else {
+                        assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{what}");
+                        assert_eq!(answer.json()["code"], "sign_in_required", "{what}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_pass_is_the_same_for_everybody_and_ends(pool: PgPool) {
+    let site = Site::start(&pool).await;
+    site.set("signed_in").await;
+    // Another process of the hub, on the same database.
+    let other = Setup::start(pool.clone()).await;
+    let (first, second) = tokio::join!(site.pass(&site.setup, 0), site.pass(&other, 2));
+    assert_eq!(first, second);
+    let owner = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+    let staff = enrolled_owner(&site.setup, &owner).await;
+    let by = (&owner, staff.as_str());
+    let (_, answer) = staff_call(&other, by, "GET", "/staff/reading-pass", None).await;
+    assert_eq!(text(&answer["pass"]), first);
+
+    let hour_passes = "UPDATE identity.reading_passes SET hour = hour - 1";
+    run(&pool, hour_passes).await;
+    let still = site.read("/profiles/fern.b", Some(&first)).await;
+    assert_eq!(still.status, StatusCode::OK, "{:?}", still.body);
+    assert_ne!(site.pass(&site.setup, 0).await, first);
+    run(&pool, hour_passes).await;
+    // An ended pass is refused also where a read without one is not.
+    let refused = async || {
+        let refused = site.read("/posts/explore", Some(&first)).await;
+        let problem = refused.assert_problem(StatusCode::UNAUTHORIZED);
+        assert_eq!(problem["code"], "reading_pass_refused");
+    };
+    refused().await;
+    // So is one of an hour to come, which a clock that went back leaves.
+    run(&pool, "UPDATE identity.reading_passes SET hour = hour + 4").await;
+    refused().await;
+}
+
+/// Both bounds are 1000. The open items come after more than that.
+#[sqlx::test(migrations = false)]
+async fn a_stranger_cannot_make_one_read_go_through_everything(pool: PgPool) {
+    let site = Site::start(&pool).await;
+    for sql in [
+        "ALTER TABLE identity.accounts DROP CONSTRAINT accounts_creation_key_id_fkey",
+        "CREATE TABLE crowd AS SELECT substr(sha256(n::text::bytea), 1, 16) AS account,
+             'aa' || lpad(n::text, 6, '0') AS handle, n FROM generate_series(1, 2000) n",
+        "INSERT INTO identity.account_ids SELECT account, 0 FROM crowd",
+        "INSERT INTO identity.accounts SELECT account, account, 0, sha256(account), true FROM crowd",
+        "INSERT INTO profiles.accounts SELECT account FROM crowd",
+        "INSERT INTO profiles.handles SELECT handle, account FROM crowd",
+        "INSERT INTO profiles.profiles SELECT account, handle, 'Fern', NULL, 0, 0 FROM crowd",
+        "UPDATE comments.comments SET position = position + 2000",
+        r"INSERT INTO comments.comments (comment_id, account, position, post_id, post_account,
+              state, received_at, envelope, signer_key_id, record, media_key_id, published_at)
+          SELECT '\x01' || sha256(crowd.account), crowd.account, n, post_id, post_account,
+              state, received_at, '', signer_key_id, '', media_key_id, published_at
+          FROM crowd, (SELECT * FROM comments.comments ORDER BY position LIMIT 1) AS one",
+    ] {
+        run(&pool, sql).await;
+    }
+    let comments = format!("/comments/by-post/{}?limit=1", site.posts[0]);
+    let search = "/profiles/search?q=fern&sort=handle&limit=1";
+    for (target, member) in [(search, "profiles"), (&comments, "comments")] {
+        let page = site.read(target, None).await.json();
+        assert_eq!(page[member], json!([]));
+        assert!(page["next_cursor"].is_null(), "{page:#}");
+    }
+    let pass = site.pass(&site.setup, 0).await;
+    let page = site.read(search, Some(&pass)).await.json();
+    assert!(!page["next_cursor"].is_null(), "{page:#}");
+}
