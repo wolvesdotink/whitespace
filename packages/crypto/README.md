@@ -638,7 +638,7 @@ A script that runs in the app, such as a hostile npm package, can sign and seal 
 
 ### Decisions
 
-- UniFFI with the player `@ubjs/react-native`, whose releases are tested with React Native 0.88. Rejected: the C++ that the same generator writes for each library, which would close the way to the memory above, for over ten thousand generated lines to build in both apps; an Expo module over a C interface of our own, which would repeat the interface by hand.
+- UniFFI with the player `@ubjs/react-native`, which works with React Native 0.88 and Expo SDK 58 on both platforms. Rejected: the C++ that the same generator writes for each library, which would close the way to the memory above, for over ten thousand generated lines to build in both apps; an Expo module over a C interface of our own, which would repeat the interface by hand.
 - The attributes of UniFFI are in `ws-ffi`, behind the feature. What its macros expand to is unsafe code, to which rustc does not apply `unsafe_code = "forbid"`, so the rule stays as it is. The one hand-written unsafe entry is in `ws-native`, which cannot inherit the workspace's lints and denies unsafe code outside it. Rejected: wrappers for each type in `ws-native`, which would repeat the interface.
 - `exportForDeviceStorage` returns sealed bytes on a phone, so the account record and `SecretStore` stay as they are. Rejected: a store that keeps the keys apart from the record in native code, which would split one atomic write in two.
 - One storage key for the root key and one for the rest, so the root key can go alone. Rejected: one key for all, under which a deleted root key could be restored from an old copy of the file.
@@ -646,6 +646,7 @@ A script that runs in the app, such as a hostile npm package, can sign and seal 
 
 ## Next steps for the app
 
+- In a debug build each reload of the JavaScript ends the phone app: `@ubjs/react-native` 0.31.0-8 asserts that its root is freed on the JavaScript thread, and Hermes frees it on another. A release build has no such assertion. Start the app again, until a release of the player drops the assertion.
 - On the web, decide whether a session may outlive the page at all. Persisting a key in IndexedDB gives it to any script on the origin.
 - The composer publishes every post, with or without photos, through `preparePost`, `publishPost` and `abandonPost`, and gives a pending post up before a sign-out (`apps/mobile/README.md`). Next: a native picker and encoder behind the app's `pickPhotos` and `encodePhoto`, and a `SavePending` store in IndexedDB if a draft is to outlive the tab, which needs the conformance test below. A manifest registered by a tab that then closed stays registered: a hub route that lists an account's manifests no post names would let the app find and delete it.
 - Resume a download that failed part way with `Range` from the byte it reached, so a slow link does not fetch a large image again from the start. The provider serves ranges; `downloadImage` does not ask for them yet.
