@@ -73,6 +73,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         ))
         .routes(limited(LimitClass::PostRead, routes!(get_post)))
         .routes(limited(LimitClass::PostRead, routes!(list_account_posts)))
+        .routes(limited(LimitClass::PostRead, routes!(get_explore)))
         .routes(limited(LimitClass::Feed, routes!(get_feed)))
         .routes(limited(LimitClass::AccountRead, routes!(get_withheld_post)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
@@ -337,13 +338,15 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
 
 // Cursors and marks.
 //
-// Every list is in the order of the hub's publication sequence numbers,
-// highest first. A cursor names a place in that order, the sequence number
-// of the last post a page served, and a page holds the posts below it. A
-// mark is a sequence number too: the highest one the snapshot of a feed
-// page saw. Neither says anything about who reads them. Any well-formed
-// cursor or mark of the right kind is accepted, one the caller made up
-// included: a cursor only moves the caller through a list it may read
+// A creator's posts and the feed are in the order of the hub's
+// publication sequence numbers, highest first. A cursor names a place
+// in that order, the sequence number of the last post a page served,
+// and a page holds the posts below it. The explore sample uses stored
+// positions. A mark is a sequence number: the highest one the snapshot
+// of a feed page saw. Neither says anything about who reads them. Any
+// well-formed cursor or mark of the right kind is accepted, one the
+// caller made up included: a cursor only moves the caller through a
+// list it may read
 // anyway, and a mark changes no post of a page, only which of them the
 // answer calls new. Every cursor and mark an answer carries is one the
 // server accepts again: it is the number of a post the hub served or the
@@ -364,6 +367,8 @@ enum Kind {
     Feed = 0x02,
     /// The `mark` and `since` of the following feed.
     Mark = 0x03,
+    /// The `cursor` of the explore sample.
+    Explore = 0x04,
 }
 
 /// The largest sequence number a cursor or mark carries: the largest value
@@ -372,7 +377,8 @@ const LARGEST: u64 = i64::MAX.unsigned_abs();
 
 /// A cursor or a mark: the kind and a sequence number as 8 bytes in
 /// big-endian order, as 18 lowercase hex digits. Each value has one
-/// encoding.
+/// encoding. An explore cursor has the same 9 bytes: kind 0x04, the
+/// period number as 4 bytes and the offset as 4 bytes.
 const CURSOR_BYTES: usize = 1 + 8;
 
 fn invalid_cursor() -> Failure {
@@ -405,6 +411,28 @@ fn decode(kind: Kind, value: Option<&[u8]>) -> Result<Option<u64>, Failure> {
             Ok(seq)
         })
         .transpose()
+}
+
+/// An explore cursor: the period and the offset after the last post
+/// served, packed into 8 bytes of a kind-0x04 cursor.
+fn encode_explore(period: u64, offset: u32) -> String {
+    let packed = (period << 32) | u64::from(offset);
+    encode(Kind::Explore, packed)
+}
+
+/// The period and offset from an explore cursor.
+struct ExploreCursor {
+    period: u64,
+    offset: u32,
+}
+
+fn decode_explore(value: Option<&[u8]>) -> Result<Option<ExploreCursor>, Failure> {
+    let Some(packed) = decode(Kind::Explore, value)? else {
+        return Ok(None);
+    };
+    let period = packed >> 32;
+    let offset = u32::try_from(packed & 0xFFFF_FFFF).unwrap_or(u32::MAX);
+    Ok(Some(ExploreCursor { period, offset }))
 }
 
 /// What a feed page says about new posts, given the caller's `since`.
@@ -1158,6 +1186,106 @@ async fn list_account_posts(
     }))
 }
 
+/// Explore: a random sample of recent posts.
+///
+/// A random sample of posts published in the last 24 hours, the same for
+/// everyone who asks in the same hour. Each account contributes at most
+/// three posts, its newest. The hub draws the sample once per period at
+/// random, and nobody can know the order before the period is drawn. The
+/// answer names the rule in `rule`. Nothing about the caller decides the
+/// order: the request is not signed and the hub learns nothing about who
+/// looked.
+///
+/// A cursor from the current period continues where it left off. A
+/// cursor from an earlier period starts the new period from the
+/// beginning.
+#[utoipa::path(
+    get,
+    path = "/explore",
+    tag = "posts",
+    params(
+        ("cursor" = Option<String>, Query, description = "A place in the sample, as the `next_cursor` of the page before gives it. Without it, the first page. A cursor from an earlier period starts the new period from the beginning."),
+        ("limit" = Option<u32>, Query, description = "How many posts a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
+    ),
+    responses(
+        (status = 200, description = "One page of the explore sample.", body = PostPage),
+        (
+            status = 400,
+            description = "`malformed`: the query has another parameter, or one twice. \
+                           `invalid_cursor`: the cursor is malformed or belongs to another list. \
+                           `invalid_limit`: the limit is not a whole number from 1 to 50.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 500,
+            description = "Internal error.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
+        ),
+    ),
+)]
+async fn get_explore(
+    State(state): State<AppState>,
+    query: RawQuery,
+) -> Result<Json<PostPage>, Failure> {
+    let query = unsigned_query(&query)?;
+    let [cursor, limit] = pick(query.pairs(), [b"cursor", b"limit"])?;
+    let explore_cursor = decode_explore(cursor)?;
+    let limit = page_limit(limit)?;
+
+    // Draw the sample for the current period if it has not been drawn
+    // yet, and get the period number.
+    let period = store::draw_explore(state.pool(), directory(&state)?, standing(&state)?).await?;
+
+    let offset = match &explore_cursor {
+        Some(ec) if ec.period == period => ec.offset,
+        _ => 0,
+    };
+
+    let mut found = None;
+    for _ in 0..READ_ATTEMPTS {
+        let ep = store::explore_page(
+            state.pool(),
+            directory(&state)?,
+            hub(&state)?,
+            records(&state)?,
+            standing(&state)?,
+            period,
+            offset,
+            limit,
+        )
+        .await?;
+
+        let answers =
+            directory_answers(&state, &ep.page.served, ep.page.following_post.as_ref()).await?;
+        if let Some(answers) = answers {
+            found = Some((ep, answers));
+            break;
+        }
+    }
+    let (ep, directory) = found.ok_or(Failure::Busy)?;
+
+    let next_cursor = ep.last_position.map(|pos| {
+        let next_offset = u32::try_from(pos).unwrap_or(u32::MAX).saturating_add(1);
+        encode_explore(period, next_offset)
+    });
+
+    Ok(Json(PostPage {
+        posts: post_views(&ep.page.served),
+        directory,
+        next_cursor,
+        rule: Rule::ExploreSample,
+    }))
+}
+
 /// Your following feed.
 ///
 /// The posts of the accounts the caller follows, newest first by the hub's
@@ -1301,7 +1429,7 @@ async fn get_feed(
 mod tests {
     use super::*;
 
-    const KINDS: [Kind; 3] = [Kind::Account, Kind::Feed, Kind::Mark];
+    const KINDS: [Kind; 4] = [Kind::Account, Kind::Feed, Kind::Mark, Kind::Explore];
 
     #[test]
     fn a_cursor_round_trips_in_its_own_kind_only() {
@@ -1395,7 +1523,12 @@ mod tests {
         }
 
         fn kind() -> impl Strategy<Value = Kind> {
-            prop_oneof![Just(Kind::Account), Just(Kind::Feed), Just(Kind::Mark)]
+            prop_oneof![
+                Just(Kind::Account),
+                Just(Kind::Feed),
+                Just(Kind::Mark),
+                Just(Kind::Explore)
+            ]
         }
 
         #[track_caller]
