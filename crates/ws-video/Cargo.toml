@@ -1,6 +1,6 @@
 [package]
 name = "ws-video"
-description = "Reads untrusted MP4 and QuickTime files for the Whitespace hub and writes their clean copy: box structure, codec checks and limits."
+description = "Reads untrusted MP4 and QuickTime files for the Whitespace hub, writes their clean copy and repackages it for streaming: box structure, codec checks and limits."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

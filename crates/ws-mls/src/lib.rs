@@ -4,8 +4,9 @@
 //! `MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87` (code point `0x0022` in
 //! draft-ietf-mls-pq-ciphersuites-08) and ties MLS credentials to the
 //! identity protocol through the MLS key certificate (messaging section
-//! 5.2). It has no storage beyond the in-memory store OpenMLS ships, no
-//! delivery service and no bindings.
+//! 5.2). [`DeviceState`] keeps a device's groups and private keys sealed in
+//! a store of the platform. The crate has no delivery service and no
+//! bindings.
 //!
 //! # What a client must call and in which order
 //!
@@ -30,7 +31,8 @@
 //! Nothing in OpenMLS forces a client to call these. A client that skips
 //! them accepts leaves whose certificates may be invalid.
 //!
-//! The hub calls [`verify_key_package`] on each key package it stores.
+//! The hub calls [`verify_key_package`] on each key package it stores, and
+//! keeps a [`HubGroup`] for each group, which decides what it accepts.
 //!
 //! # Algorithms
 //!
@@ -66,13 +68,20 @@ use openmls::prelude::{
 };
 
 mod guard;
+mod hub_group;
+mod hub_state;
 mod identity;
 mod key_package;
+mod state;
 mod verify;
 
 pub use guard::{ensure_post_quantum, is_post_quantum};
+pub use hub_group::{
+    CheckedCommit, CommitChange, GroupDevice, HubError, HubGroup, UncertifiedCommit,
+};
 pub use identity::{DeviceSigner, MlsIdentity, new_mls_identity};
 pub use key_package::{KeyPackageCheckError, verify_key_package};
+pub use state::{Changes, DeviceState, RecordName, Records, StateError};
 pub use verify::{DeviceKeyAnswer, verify_all_leaves, verify_leaf, verify_staged_commit_leaves};
 
 /// The cipher suite of every Whitespace group.
@@ -95,7 +104,8 @@ pub const CERTIFICATE_EXTENSION_TYPE: ExtensionType = ExtensionType::Unknown(0xF
 /// that take the raw code point.
 const CERTIFICATE_EXTENSION_TYPE_ID: u16 = 0xF001;
 
-/// The OpenMLS provider: libcrux for the algorithms, memory for storage.
+/// The OpenMLS provider of the hub and of tests: libcrux for the algorithms,
+/// memory for storage. A device uses [`DeviceState`].
 pub type Provider = openmls_libcrux_crypto::Provider;
 
 /// Creates a provider with an empty in-memory store.

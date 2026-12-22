@@ -7,7 +7,7 @@ use ws_protocol::ContentId;
 
 use super::bodies::{NewComplaint, NewDecision, NewRemoval, NewReport};
 use crate::error::{Code, Failure};
-use crate::store::{self, Basis, Position, Ruling, TimePosition};
+use crate::store::{self, Basis, Named, Position, Ruling, TimePosition};
 use crate::{Category, Ground, Outcome, hex};
 
 /// The most characters, Unicode scalar values, an explanation may have.
@@ -85,13 +85,29 @@ fn email_form(text: &str) -> bool {
 
 /// The report a body states, or the refusal of its first broken rule.
 pub(super) fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
-    let post_id = ContentId::from_text(&body.post_id)
-        .map_err(|_| malformed("post_id is 66 lowercase hex digits."))?;
-    let comment_id = body
-        .comment_id
-        .map(|id| ContentId::from_text(&id))
-        .transpose()
-        .map_err(|_| malformed("comment_id is 66 lowercase hex digits."))?;
+    let id = |text: &Option<String>| {
+        text.as_deref()
+            .map(ContentId::from_text)
+            .transpose()
+            .map_err(|_| malformed("A post, comment or story id is 66 lowercase hex digits."))
+    };
+    let named = match (
+        id(&body.post_id)?,
+        id(&body.comment_id)?,
+        id(&body.story_id)?,
+    ) {
+        (Some(post_id), None, None) => Named::Post(post_id),
+        (Some(post_id), Some(comment_id), None) => Named::Comment {
+            comment_id,
+            post_id,
+        },
+        (None, None, Some(story_id)) => Named::Story(story_id),
+        _ => {
+            return Err(malformed(
+                "A report names a post, a comment with its post, or a story.",
+            ));
+        }
+    };
     if !bounded(&body.explanation, EXPLANATION_MAX_CHARS) {
         return Err(Failure::invalid(
             "/explanation",
@@ -146,8 +162,7 @@ pub(super) fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
         }
     };
     Ok(store::Report {
-        post_id,
-        comment_id,
+        named,
         category: body.category,
         ground: body.ground,
         explanation: body.explanation,

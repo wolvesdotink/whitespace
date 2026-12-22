@@ -198,9 +198,9 @@ const ATTEMPTS: usize = 3;
 
 /// Decides the complaint `complaint_id` for `caller`, on one transaction:
 /// for a reversal of the author's complaint lifts the case's withholding
-/// of the post or the comment through `with`; for a reversal of a
-/// reporter's complaint against no action removes the post or the
-/// comment as a case's decision does (see
+/// of the content through `with`; for a reversal of a
+/// reporter's complaint against no action removes the
+/// content as a case's decision does (see
 /// [`remove_on_reversal`]); then stores the decision and appends the
 /// staff log entries, `complaint_decide` last. A reporter's complaint
 /// against a removal is refused a reversal with `reversal_not_built`. If
@@ -264,10 +264,11 @@ async fn decide_complaint_once(
     let contested = Outcome::parse(row.try_get("outcome")?)
         .ok_or(Failure::Internal("a stored outcome is unknown"))?;
     let decided: bool = row.try_get("decided")?;
-    // The post id or the comment's row before the case and complaint rows,
-    // as a decision of a case takes it before the case row. A decision that does not commit
-    // lifts and withholds nothing. A decided complaint goes straight to the
-    // complaint row, which answers the repeat or refuses.
+    // The post id or the row of the comment or the story before the case and
+    // complaint rows, as a decision of a case takes it before the case row. A
+    // decision that does not commit lifts and withholds nothing. A decided
+    // complaint goes straight to the complaint row, which answers the repeat
+    // or refuses.
     let removal = match (ruling.outcome, party, contested, &ruling.removal) {
         _ if decided => None,
         (ComplaintOutcome::Upheld, _, _, None) => None,
@@ -295,12 +296,9 @@ async fn decide_complaint_once(
             }
         }
         // An author's complaint is always against a removal that withheld
-        // the post or the comment.
+        // the content.
         (ComplaintOutcome::Reversed, Party::Author, _, None) => {
-            match content.comment_id {
-                Some(comment_id) => with.comments.lift(&mut tx, &comment_id, case_id).await?,
-                None => with.posts.lift(&mut tx, &content.post_id, case_id).await?,
-            }
+            with.lift(&mut tx, content.named, case_id).await?;
             None
         }
         (ComplaintOutcome::Upheld, _, _, Some(_))

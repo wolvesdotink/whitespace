@@ -250,7 +250,7 @@ function CaseBody({
   const named = kindOf(view.content);
   const kind = named !== null && caseOutcomesFor(startedBy, named).length > 0 ? named : null;
   const isAppeal = startedBy === "appeal";
-  const postId = view.content.post_id;
+  const postId = view.content.post_id ?? null;
   const author = authorOf(view.content);
   const { read: post, open } = usePost(
     hub,

@@ -213,6 +213,20 @@ impl From<LookupError> for Failure {
     }
 }
 
+/// For the caller of a trait of `ws-core`, whose reads and writes refuse
+/// nothing.
+impl From<Failure> for LookupError {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Database(err) => Self::Database(err),
+            Failure::HubKeyUnusable(why) => Self::HubKeyUnusable(why),
+            Failure::Busy => Self::Busy,
+            Failure::Internal(what) => Self::Internal(what),
+            Failure::Refused { .. } => Self::Internal("a lookup of stories was refused"),
+        }
+    }
+}
+
 /// What a log line may say about a failure: its kind, and for a database
 /// error only its SQLSTATE, since a message can quote a key such as an
 /// account or story id.

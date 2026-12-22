@@ -201,7 +201,7 @@ describe("the sentences of a statement", () => {
       ["statements.complaintUpheld", "statements.complaintReversed", "statements.complaintFinal"],
     ],
     ["member", { suspended_until: DECIDED }, []],
-    ["content", { content: { kind: "story", author: OWN, post_id: POST } }, REMOVAL],
+    ["content", { content: { kind: "story", author: OWN, story_id: POST } }, REMOVAL],
     [
       "media of a comment",
       { content: COMMENT_REF, media_delisted: true },
@@ -303,7 +303,7 @@ describe("the page", () => {
 
   it.each<[string, Change, boolean]>([
     ["another outcome", { outcome: "suspended" }, false],
-    ["another content", { content: { kind: "story", author: OWN, post_id: POST } }, false],
+    ["another content", { content: { kind: "story", author: OWN, story_id: POST } }, false],
     ["a removal that was reversed", REVERSED, true],
   ])("reads no post and shows no removed post for %s", async (_, change, complete) => {
     const memory = memoryApi({ statements: [statement(change)] });
