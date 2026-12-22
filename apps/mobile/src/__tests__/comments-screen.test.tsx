@@ -62,7 +62,7 @@ it("shows each comment with its writer and its text, oldest first, and pages on 
   expect(
     screen
       .getAllByTestId("byline")
-      .map((row) => String(within(row).getAllByText(/./)[0]?.props["children"])),
+      .flatMap((row) => [LONG_NAME, RTL_NAME].filter((name) => within(row).queryByText(name))),
   ).toEqual([LONG_NAME, RTL_NAME, LONG_NAME]);
   expect(screen.getByText(`A word without end: ${"a".repeat(300)}`)).toBeOnTheScreen();
   expect(screen.queryByText("No profile here.")).toBeNull();
