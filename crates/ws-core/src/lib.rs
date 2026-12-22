@@ -131,6 +131,7 @@ mod records;
 mod review;
 mod staff;
 mod task;
+pub mod text;
 mod usage;
 
 pub use auth::{

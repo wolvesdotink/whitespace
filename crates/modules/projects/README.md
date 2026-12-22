@@ -56,6 +56,7 @@ The `projects` section of the account export lists the account's memberships: th
 - **Private as a boolean column.** `is_private` defaults to true. Publishing and archiving later change this value. Rejected: a state enum now, which adds a migration for each transition; no column, which needs a migration when publishing arrives.
 - **Deletion removes the project when no member remains.** Today the owner is the only member. The later step adds the promotion and archiving rule, in one place in `store::erase`. Rejected: archiving with no readers, which leaves a project nobody can see.
 - **Rate limit class `project_write` with 10/600.** Same budget as `organisation_write`. A class of its own so creating projects does not stop the person from creating organisations. Rejected: sharing `organisation_write`, which ties two unrelated actions.
+- **The name and description rules live in `ws_core::text`, shared with the organisations module.** One set of rules, one place to fix a defect. Each module maps the shared error to its own problem codes. Rejected: a copy per module, which means three places to fix one rule (profiles, organisations, projects).
 - **The crate is in `HOSTILE_CRATES`.** Signed requests come from anyone on the internet, and the module parses the body, the query, the path and the text itself.
 
 ## Tests
