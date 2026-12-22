@@ -62,7 +62,7 @@
 //! | [`suspend`], for another module | | `FOR KEY SHARE`, after the caller's locks | every one `FOR NO KEY UPDATE`, in key id order | the caller's, last | |
 //! | [`lock_recorded_root_key`], for the directory module | | `FOR SHARE`, before any lock of the caller but the configuration row | | the caller's, last | |
 //! | [`delete_account`] | | `FOR UPDATE` | `FOR UPDATE`, in key id order | yes | updates it, last |
-//! | [`lock_for_export`] | first, an advisory lock | `FOR SHARE` | | | `FOR NO KEY UPDATE NOWAIT`, then the directory's configuration row shared, until the header is signed |
+//! | [`lock_for_export`] | first, an advisory lock | `FOR KEY SHARE` | | | `FOR NO KEY UPDATE NOWAIT`, then the directory's configuration row shared, until the header is signed |
 //!
 //! Every transaction takes these locks in the order of the columns, so no
 //! two wait for each other in a cycle. Another module takes its own locks
@@ -77,6 +77,11 @@
 //! takes its time with [`peek_hub_clock`] instead of the clock row. It
 //! holds the configuration row from its check until the header is signed,
 //! and no longer.
+//!
+//! `FOR KEY SHARE` on the account row waits for a deletion and not for a root
+//! key change. An export holds it for as long as a download takes, and reads
+//! one snapshot, which a change does not touch. A thief who exports the
+//! account does not hold up the owner who replaces the root key.
 //!
 //! The export slots are transaction advisory locks `(EXPORT_SLOT_CLASS,
 //! n)` for `n` below [`MAX_EXPORTS`], tried without waiting. Every process
@@ -1800,7 +1805,7 @@ pub(crate) enum ExportLock {
 /// Begins the export transaction for `account` on `conn`, which holds no
 /// transaction: `REPEATABLE READ`, so every section reads one snapshot;
 /// then one free export slot; then the account's standing lock, `FOR
-/// SHARE` on its `accounts` row, so a deletion waits until the export
+/// KEY SHARE` on its `accounts` row, so a deletion waits until the export
 /// ends; then the account's export lock, `FOR NO KEY UPDATE NOWAIT` on its
 /// `account_ids` row, which only another export of the same account holds
 /// at the same time; then, inside the savepoint `export_fence`, the
@@ -1935,7 +1940,7 @@ pub(crate) async fn lock_for_export(
     hook!(env, ExportSnapshot);
     let bytes = &account.as_bytes()[..];
     let found = sqlx::query_scalar::<_, i32>(
-        "SELECT 1 FROM identity.accounts WHERE account = $1 FOR SHARE",
+        "SELECT 1 FROM identity.accounts WHERE account = $1 FOR KEY SHARE",
     )
     .bind(bytes)
     .fetch_optional(&mut *conn)

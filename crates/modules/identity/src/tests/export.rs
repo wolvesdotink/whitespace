@@ -185,8 +185,8 @@ async fn an_export_whose_rows_changed_after_its_snapshot_tries_again(pool: PgPoo
     let snapshot = gates.arm(Point::ExportSnapshot);
     let (recipient, export) = spawn_export(&hub, &account);
     snapshot.reached().await;
-    // A change of the account row that is not a deletion.
-    sqlx::query("UPDATE identity.accounts SET recorded_at = recorded_at WHERE account = $1")
+    // A change of a row the export locks that is not a deletion.
+    sqlx::query("UPDATE identity.account_ids SET issued_at = issued_at WHERE account = $1")
         .bind(&account.id.as_bytes()[..])
         .execute(&hub.pool)
         .await
