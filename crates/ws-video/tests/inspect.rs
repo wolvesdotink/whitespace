@@ -214,7 +214,7 @@ fn refusal_cases() -> Vec<RefusalCase> {
         },
         RefusalCase {
             label: "SPS cut short",
-            code: "malformed",
+            code: "truncated",
             make: || {
                 let mut data = fixture("good.mp4");
                 let avcc_pos = find_box(&data, b"avcC").unwrap();

@@ -34,7 +34,7 @@ ffmpeg -y -f lavfi -i testsrc=duration=1:size=320x240:rate=30 \
   -map_metadata -1 -fflags +bitexact \
   -f mov "$TMP/quicktime.mov"
 
-# with_udta keeps the default ffmpeg output (free and udta present)
+# with_udta keeps the default ffmpeg output (udta and other boxes present)
 ffmpeg -y -f lavfi -i testsrc=duration=1:size=320x240:rate=30 \
   -f lavfi -i sine=duration=1:frequency=440:sample_rate=44100 \
   -c:v libx264 -profile:v high -level 3.1 -pix_fmt yuv420p \
@@ -60,10 +60,10 @@ ffmpeg -y -f lavfi -i testsrc=duration=1:size=240x320:rate=30 \
   -map_metadata -1 -fflags +bitexact \
   -movflags +faststart "$TMP/rotated.mp4"
 
-# -- post-processing: strip free/skip/wide, patch rotation, make co64 --------
+# -- post-processing: strip non-allowlist boxes, patch rotation, make co64 ---
 
 python3 -I - "$TMP" <<'PYEOF'
-import struct, sys, os
+import struct, sys
 
 tmp = sys.argv[1]
 
@@ -79,21 +79,75 @@ def walk_boxes(data, start, end):
         yield pos, sz, bt
         pos += sz
 
-def strip_free(data):
-    """Remove free/skip/wide boxes from top level and inside moov."""
+# Allowlist per container level, matching ws-video's schemas.
+ALLOWLIST = {
+    b"_top":  {b"ftyp", b"moov", b"mdat"},
+    b"moov":  {b"mvhd", b"trak"},
+    b"trak":  {b"tkhd", b"mdia", b"edts"},
+    b"mdia":  {b"mdhd", b"hdlr", b"minf"},
+    b"minf":  {b"vmhd", b"smhd", b"dinf", b"stbl"},
+    b"dinf":  {b"dref"},
+    b"edts":  {b"elst"},
+    b"stbl":  {b"stsd", b"stts", b"ctts", b"stss", b"stsc", b"stsz",
+               b"stco", b"co64"},
+    b"avc1":  {b"avcC", b"colr", b"pasp"},
+    b"mp4a":  {b"esds", b"wave"},
+    b"wave":  {b"esds"},
+}
+CONTAINERS = {b"moov", b"trak", b"mdia", b"minf", b"dinf", b"edts", b"stbl",
+              b"wave"}
+
+# Sample entries have fixed-size headers before their child boxes.
+SAMPLE_ENTRY_HEADER = {b"avc1": 78, b"mp4a": 28}
+
+def strip_non_allowlist(data, start, end, parent_type):
+    """Recursively remove boxes not in the allowlist."""
+    allowed = ALLOWLIST.get(parent_type, set())
     result = bytearray()
-    for pos, sz, bt in walk_boxes(data, 0, len(data)):
-        if bt in (b"free", b"skip", b"wide"):
+    for pos, sz, bt in walk_boxes(data, start, end):
+        if bt not in allowed:
             continue
-        if bt == b"moov":
-            inner = bytearray()
-            for ip, isz, ibt in walk_boxes(data, pos + 8, pos + sz):
-                if ibt not in (b"free", b"skip", b"wide"):
-                    inner.extend(data[ip:ip + isz])
-            result.extend(struct.pack(">I", 8 + len(inner)) + b"moov" + inner)
+        if bt in CONTAINERS:
+            inner = strip_non_allowlist(data, pos + 8, pos + sz, bt)
+            result.extend(struct.pack(">I", 8 + len(inner)) + bt + inner)
+        elif bt == b"stsd":
+            # stsd: version(4) + count(4) + entries; walk each entry
+            result.extend(strip_stsd(data, pos, sz))
         else:
             result.extend(data[pos:pos + sz])
     return bytes(result)
+
+def strip_stsd(data, pos, sz):
+    """Strip non-allowlist children from sample entries inside stsd."""
+    body_start = pos + 8
+    # version(1) + flags(3) + count(4) = 8 bytes of full box header
+    hdr = data[body_start:body_start + 8]
+    entry_start = body_start + 8
+    entry_end = pos + sz
+    result = bytearray()
+    while entry_start + 8 <= entry_end:
+        esz = struct.unpack(">I", data[entry_start:entry_start+4])[0]
+        etype = bytes(data[entry_start+4:entry_start+8])
+        if esz < 8: break
+        if etype in SAMPLE_ENTRY_HEADER:
+            fixed = SAMPLE_ENTRY_HEADER[etype]
+            # For mp4a version 1, the header is 44 bytes
+            if etype == b"mp4a" and entry_start + 8 + 10 <= entry_start + esz:
+                ver = struct.unpack(">H", data[entry_start+8+8:entry_start+8+10])[0]
+                if ver >= 1:
+                    fixed = 44
+            # Keep the fixed header and strip children
+            fixed_data = data[entry_start+8:entry_start+8+fixed]
+            children_start = entry_start + 8 + fixed
+            children_end = entry_start + esz
+            inner = strip_non_allowlist(data, children_start, children_end, etype)
+            new_sz = 8 + fixed + len(inner)
+            result.extend(struct.pack(">I", new_sz) + etype + fixed_data + inner)
+        else:
+            result.extend(data[entry_start:entry_start+esz])
+        entry_start += esz
+    new_stsd_sz = 8 + len(hdr) + len(result)
+    return struct.pack(">I", new_stsd_sz) + b"stsd" + hdr + bytes(result)
 
 def find_mdat_off(data):
     for pos, _, bt in walk_boxes(data, 0, len(data)):
@@ -106,7 +160,7 @@ def find_box(data, tag, start=0, end=None):
     for pos, sz, bt in walk_boxes(data, start, end):
         if bt == tag:
             return pos, sz
-        if bt in (b"moov", b"trak", b"mdia", b"minf", b"stbl"):
+        if bt in CONTAINERS:
             r = find_box(data, tag, pos + 8, pos + sz)
             if r is not None:
                 return r
@@ -128,13 +182,13 @@ def fix_chunk_offsets(data, start, end, delta):
                 off = body + 8 + i * 8
                 val = struct.unpack(">Q", data[off:off+8])[0]
                 data[off:off+8] = struct.pack(">Q", val + delta)
-        elif bt in (b"moov", b"trak", b"mdia", b"minf", b"stbl"):
+        elif bt in CONTAINERS:
             fix_chunk_offsets(data, pos + 8, pos + sz, delta)
 
 def clean_file(src, dst):
     d = open(src, "rb").read()
     old_mdat = find_mdat_off(d)
-    cleaned = bytearray(strip_free(d))
+    cleaned = bytearray(strip_non_allowlist(d, 0, len(d), b"_top"))
     new_mdat = find_mdat_off(bytes(cleaned))
     delta = new_mdat - old_mdat
     if delta != 0:
@@ -142,7 +196,7 @@ def clean_file(src, dst):
     open(dst, "wb").write(bytes(cleaned))
     return delta
 
-# Strip free/skip/wide from clean fixtures
+# Strip non-allowlist boxes from clean fixtures.
 for name in ["good.mp4", "no_audio.mp4", "over_dimension.mp4"]:
     delta = clean_file(tmp + "/" + name, name)
     print(f"  {name}: delta={delta}")
