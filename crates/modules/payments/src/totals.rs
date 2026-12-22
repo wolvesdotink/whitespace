@@ -5,8 +5,8 @@ use time::Date;
 use ws_core::{Currency, Earned, LookupError, LookupFuture, PaymentCosts, PaymentTotals};
 
 /// The fewest parts a total may have. A part is what one recipient got, for
-/// the charges, and one payment for the other totals, because the hub does
-/// not store who gives. With nine others in a total, a person who takes off
+/// the charges, and one payment for the other totals, because nothing stores
+/// who gives to the platform. With nine others in a total, a person who takes off
 /// their own part still learns nobody else's.
 const FEWEST_PARTS: i64 = 10;
 

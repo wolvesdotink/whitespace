@@ -1,0 +1,129 @@
+//! What a deletion leaves to do at the provider: the open sessions of the
+//! account's payments end, and a charge that lands all the same goes back.
+//! Section 9 of `docs/decisions/0006-money.md`, "Deletion".
+//!
+//! The deletion sets `next_try` on each payment that is neither paid nor
+//! ended. A step claims one of them for [`LEASE`] seconds and calls the
+//! provider without a lock. It decides only from what is stored and what the
+//! provider says, so one that died or failed is made again.
+
+use serde::Deserialize;
+use sqlx::PgPool;
+use sqlx::types::Json;
+use uuid::Uuid;
+use ws_core::{ChargeId, CheckoutId, CheckoutState, ProviderError, day_of, format_day};
+use ws_protocol::UnixTime;
+
+use crate::PaymentService;
+use crate::onboarding::CLOCK_MARGIN;
+use crate::store::{Error, Seen, apply, change, seconds};
+use crate::transfers::{DAY, LEASE, ask};
+
+/// A payment the worker has claimed.
+#[derive(Deserialize)]
+struct Due {
+    id: Uuid,
+    opened_at: i64,
+    expires_at: i64,
+    checkout_id: Option<String>,
+    charge_id: Option<String>,
+    /// Whether the charge is in the ledger.
+    entered: bool,
+    give_back: bool,
+    /// Whether the hub knows a refund of the charge.
+    refunded: bool,
+}
+
+/// Does what one payment of a deleted account needs now. Answers `false` if
+/// none needs anything. `now` is the database's time when the step begins.
+pub async fn closing_step(
+    pool: &PgPool,
+    service: &PaymentService,
+    now: UnixTime,
+) -> Result<bool, Error> {
+    let due: Option<Json<Due>> = sqlx::query_scalar(
+        "UPDATE payments.support s SET next_try = $1 + $2 FROM payments.payments p \
+         WHERE p.id = s.payment AND s.payment = ( \
+             SELECT payment FROM payments.support WHERE next_try <= $1 \
+             ORDER BY next_try LIMIT 1 FOR UPDATE SKIP LOCKED) \
+         RETURNING to_jsonb(s) || to_jsonb(p) || jsonb_build_object( \
+             'entered', EXISTS (SELECT 1 FROM payments.entries \
+                 WHERE payment_id = p.id AND kind = 'charge'), \
+             'refunded', EXISTS (SELECT 1 FROM payments.claims \
+                 WHERE payment_id = p.id AND stage IN ('pending', 'taken', 'failed')))",
+    )
+    .bind(seconds(now))
+    .bind(LEASE)
+    .fetch_optional(pool)
+    .await?;
+    let Some(Json(due)) = due else {
+        return Ok(false);
+    };
+    let wait = close(pool, service, &due, now).await?;
+    let store = "UPDATE payments.support SET ended = $2, next_try = $3 WHERE payment = $1";
+    let store = sqlx::query(store).bind(due.id);
+    let store = store.bind(wait.is_none() && due.charge_id.is_none());
+    let next = wait.map(|wait| seconds(now).saturating_add(wait));
+    store.bind(next).execute(pool).await?;
+    Ok(true)
+}
+
+/// Answers in how many seconds the payment needs the next step, or `None` if
+/// it is done: nobody can pay it any more, or its charge stays or went back.
+async fn close(
+    pool: &PgPool,
+    service: &PaymentService,
+    due: &Due,
+    now: UnixTime,
+) -> Result<Option<i64>, Error> {
+    let provider = &*service.provider;
+    let charge = match (&due.charge_id, &due.checkout_id) {
+        (Some(charge), _) => ChargeId::new(charge.clone()),
+        (None, Some(checkout)) => {
+            let id = CheckoutId::new(checkout.clone());
+            let checkout = match ask(provider.expire_checkout(&id)).await {
+                Err(ProviderError::Refused(_)) => ask(provider.read_checkout(&id)).await?,
+                expired => expired?,
+            };
+            match checkout.state {
+                CheckoutState::Expired => return Ok(None),
+                CheckoutState::Paid { charge_id } => charge_id,
+                CheckoutState::Open { .. } | CheckoutState::Unpaid => return Ok(Some(LEASE)),
+            }
+        }
+        // A request may still wait for the provider and store its session.
+        (None, None) => {
+            let left = due.expires_at.saturating_sub(seconds(now));
+            return Ok(Some(left.min(LEASE)).filter(|left| *left > 0));
+        }
+    };
+    if !due.entered {
+        // The ledger takes it once its fee is known.
+        let seen = Seen::Charge(ask(provider.read_charge(&charge)).await?);
+        apply(pool, &*service.rates, None, &seen, now).await?;
+        return Ok(Some(LEASE));
+    }
+    if !due.give_back || due.refunded {
+        return Ok(None);
+    }
+    // The provider forgets a key after a day, so look first. It refuses a
+    // second refund of a charge.
+    let since = due.opened_at.saturating_sub(CLOCK_MARGIN);
+    let mut listed = ask(provider.list_refunds(since)).await?.into_iter();
+    let refund = match listed.find(|refund| refund.charge_id == charge) {
+        Some(refund) => refund,
+        None => {
+            let key = format!("refund-{}-{}", due.id, format_day(day_of(now)));
+            match ask(provider.create_refund(&charge, &key)).await {
+                Err(ProviderError::Refused(_)) => {
+                    let why = "the provider refused to refund a charge after a deletion";
+                    change(pool, due.id, now, |book, _| book.tell(why)).await?;
+                    return Ok(Some(DAY));
+                }
+                refund => refund?,
+            }
+        }
+    };
+    apply(pool, &*service.rates, None, &Seen::Refund(refund), now).await?;
+    Ok(None)
+}

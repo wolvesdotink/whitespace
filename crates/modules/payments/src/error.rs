@@ -17,6 +17,23 @@ pub(crate) enum Code {
     CountryFixed,
     NotStarted,
     ProviderUnavailable,
+    AmountTooSmall,
+    CannotReceive,
+    SupportLimitReached,
+    PaymentIdTaken,
+    SupportClosed,
+    PaymentNotFound,
+}
+
+impl From<crate::Error> for Failure {
+    fn from(error: crate::Error) -> Self {
+        match error {
+            crate::Error::Database(error) => Self::Database(error),
+            crate::Error::Rate(error) => error.into(),
+            crate::Error::Provider(_) => Self::Internal("a call was not answered"),
+            crate::Error::Internal(what) => Self::Internal(what),
+        }
+    }
 }
 
 impl RefusalCode for Code {
@@ -37,6 +54,12 @@ impl RefusalCode for Code {
             Self::CountryFixed => "country_fixed",
             Self::NotStarted => "not_started",
             Self::ProviderUnavailable => "provider_unavailable",
+            Self::AmountTooSmall => "amount_too_small",
+            Self::CannotReceive => "cannot_receive",
+            Self::SupportLimitReached => "support_limit_reached",
+            Self::PaymentIdTaken => "payment_id_taken",
+            Self::SupportClosed => "support_closed",
+            Self::PaymentNotFound => "payment_not_found",
         }
     }
 
@@ -44,8 +67,15 @@ impl RefusalCode for Code {
         match self {
             Self::Malformed => StatusCode::BAD_REQUEST,
             Self::AccountDeleted => StatusCode::GONE,
-            Self::CountryNotSupported => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::WordsOutdated | Self::CountryFixed | Self::NotStarted => StatusCode::CONFLICT,
+            Self::PaymentNotFound => StatusCode::NOT_FOUND,
+            Self::CountryNotSupported | Self::AmountTooSmall => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::WordsOutdated
+            | Self::CountryFixed
+            | Self::NotStarted
+            | Self::CannotReceive
+            | Self::SupportLimitReached
+            | Self::PaymentIdTaken
+            | Self::SupportClosed => StatusCode::CONFLICT,
             Self::PaymentsOff | Self::ProviderUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         }
     }

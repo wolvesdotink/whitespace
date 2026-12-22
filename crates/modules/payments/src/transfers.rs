@@ -21,6 +21,7 @@ use ws_core::{
 use ws_protocol::UnixTime;
 
 use crate::book::{Book, INTENT_METADATA, Order};
+use crate::closing::closing_step;
 use crate::store::{Error, Seen, apply, change, claim, clock, postpone};
 use crate::words::State;
 use crate::{PaymentService, log_word};
@@ -31,15 +32,15 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// For how many seconds a claim keeps the other workers from an intent:
 /// longer than the two calls of a step and its statements. It is also how
 /// long an unknown outcome waits before the worker looks for it.
-const LEASE: i64 = 5 * 60;
+pub(crate) const LEASE: i64 = 5 * 60;
 
 /// How many seconds pass before the worker asks again whether a payee can
 /// receive transfers.
 const ASK_AGAIN: i64 = 60 * 60;
 
-/// How many seconds pass before the worker asks again for a reversal the
-/// provider refused.
-const DAY: i64 = 24 * 60 * 60;
+/// How many seconds pass before the worker asks again for a reversal or a
+/// refund the provider refused, and over how many the caps of support count.
+pub(crate) const DAY: i64 = 24 * 60 * 60;
 
 /// How long the task waits when nothing is due.
 const POLL_INTERVAL: Duration = Duration::from_secs(10);
@@ -189,7 +190,8 @@ impl Step<'_> {
     }
 }
 
-/// The transfer worker, as a task of the worker.
+/// The transfer worker, as a task of the worker. The same task closes what a
+/// deletion left open.
 pub(crate) fn task() -> Task {
     Task::new("transfers", run)
 }
@@ -200,7 +202,10 @@ async fn run(state: AppState, shutdown: CancellationToken) -> TaskExit {
     };
     let pool = state.pool();
     loop {
-        let step = async { transfer_step(pool, service, clock(pool).await?).await };
+        let step = async {
+            let sent = transfer_step(pool, service, clock(pool).await?).await?;
+            Ok::<_, Error>(closing_step(pool, service, clock(pool).await?).await? || sent)
+        };
         let step = tokio::select! {
             () = shutdown.cancelled() => return TaskExit::ShutDown,
             step = step => step,
@@ -208,7 +213,7 @@ async fn run(state: AppState, shutdown: CancellationToken) -> TaskExit {
         match step {
             Ok(true) => continue,
             Ok(false) => {}
-            Err(error) => warn!(error = %error.loggable(), "payments: a transfer step failed"),
+            Err(error) => warn!(error = %error.loggable(), "payments: a step of the worker failed"),
         }
         tokio::select! {
             () = shutdown.cancelled() => return TaskExit::ShutDown,

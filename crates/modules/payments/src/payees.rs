@@ -11,12 +11,17 @@ use sqlx::{Error, PgConnection, PgPool};
 use uuid::Uuid;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AccountStatus, AppState, BlockCheck,
-    ConnectedAccountId, Delivery, ExportFuture, ExportSink, Subscription, loggable_database_error,
+    ConnectedAccountId, Delivery, ExportError, ExportFuture, ExportSink, Subscription, hex,
+    loggable_database_error, parse_hex,
 };
 use ws_protocol::{AccountId, UnixTime};
 
 use crate::book::{NOT_MADE, SAME_KEY};
 use crate::store::seconds;
+use crate::support::{self, Support};
+
+/// How many payments the export reads at once.
+const EXPORT_PAGE: i64 = 100;
 
 /// The row of a person who made the statement.
 #[derive(Deserialize)]
@@ -127,7 +132,9 @@ pub(crate) async fn end_read(
     end.bind(Json(state)).execute(pool).await.map(|_| ())
 }
 
-/// The handler of `identity.account_deleted`: takes the account off its row.
+/// The handler of `identity.account_deleted`: takes the account off its row,
+/// and hands its payments that are still open to the worker, which can wait
+/// for the provider.
 pub(crate) fn erase_on_deletion() -> Subscription {
     let handler = |state: AppState, delivery: Delivery<AccountDeleted>| async move {
         let account = delivery
@@ -136,8 +143,13 @@ pub(crate) fn erase_on_deletion() -> Subscription {
             .ok_or("the event names nobody")?;
         // The event can arrive late, and what fell due meanwhile was not due
         // when the person left.
-        let erase = "UPDATE payments.payees SET account = NULL, deleted_at = $2 \
-                     WHERE account = $1";
+        let erase = "WITH gone AS (UPDATE payments.payees \
+                         SET account = NULL, deleted_at = $2 WHERE account = $1 RETURNING payee) \
+                     UPDATE payments.support s SET next_try = 0 FROM payments.payments p \
+                     WHERE p.id = s.payment AND p.charge_id IS NULL AND NOT s.ended \
+                         AND s.payment IN ( \
+                             SELECT payment FROM payments.support JOIN gone ON giver = payee \
+                             UNION ALL SELECT id FROM payments.payments JOIN gone USING (payee))";
         let erase = sqlx::query(erase).bind(&account.as_bytes()[..]);
         let erase = erase.bind(delivery.occurred_at.unix_timestamp());
         let erased = erase.execute(state.pool()).await.map(|_| ());
@@ -157,20 +169,63 @@ impl AccountExport for PaymentsExport {
     fn export<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        _: &'a dyn AccountStanding,
+        standing: &'a dyn AccountStanding,
         _: Option<&'a dyn BlockCheck>,
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a> {
         Box::pin(async move {
-            let Some(payee) = find(conn, account).await? else {
-                return Ok(());
-            };
-            let data = json!({
-                "stated_at": payee.stated_at, "words": payee.words, "country": payee.country,
-                "connected_account": payee.connected_account, "state": payee.state,
-            });
-            sink.record("recipient", &data).await
+            if let Some(payee) = find(conn, account).await? {
+                let data = json!({
+                    "stated_at": payee.stated_at, "words": payee.words, "country": payee.country,
+                    "connected_account": payee.connected_account, "state": payee.state,
+                });
+                sink.record("recipient", &data).await?;
+            }
+            let mut after = None;
+            loop {
+                let page = support::list(conn, account, after, None, EXPORT_PAGE).await?;
+                let Some(last) = page.last() else {
+                    return Ok(());
+                };
+                after = Some(last.id);
+                for support in &page {
+                    export_support(conn, standing, support, sink).await?;
+                }
+            }
         })
     }
+}
+
+/// Writes a payment for the side that asked.
+async fn export_support(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    support: &Support,
+    sink: &mut ExportSink,
+) -> Result<(), ExportError> {
+    // The hub may have deleted the account and not yet taken it off its row.
+    let other = support.other.as_ref();
+    let other = other.and_then(|hex| parse_hex(hex.as_bytes()));
+    let other = other.map(AccountId::from_bytes);
+    let gone = standing.deleted(conn, other.as_slice()).await?;
+    let other = support.other.as_ref().filter(|_| gone.is_empty());
+    let state = support.state(conn).await?;
+    let (kind, data) = if support.gave {
+        let data = json!({
+            "id": hex(support.id.as_bytes()), "recipient": other, "amount": support.amount,
+            "currency": support.currency, "visibility": support.visibility,
+            "words": support.words, "opened_at": support.opened_at,
+            "expires_at": support.expires_at, "paid_at": support.paid_at,
+            "state": state,
+        });
+        ("support_given", data)
+    } else {
+        let data = json!({
+            "giver": other, "amount": support.amount, "currency": support.currency,
+            "paid_at": support.paid_at, "state": state,
+        });
+        ("support_received", data)
+    };
+    sink.record(kind, &data).await
 }

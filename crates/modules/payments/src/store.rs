@@ -16,11 +16,13 @@ use tracing::warn;
 use uuid::Uuid;
 use ws_core::{
     BalanceTransaction, BalanceTransactionKind, Charge, CommissionRate, Dispute, LookupError,
-    Money, Payout, PayoutStatus, Refund, Transfer, WebhookEventId, loggable_database_error,
+    Money, Payout, PayoutStatus, ProviderError, Refund, Transfer, WebhookEventId,
+    loggable_database_error,
 };
 use ws_protocol::{AccountId, UnixTime};
 
 use crate::book::{Book, Entry};
+use crate::log_word;
 use crate::words::{Account, Kind, State};
 
 /// For how many seconds the hub asks again for a reversal the provider
@@ -36,6 +38,9 @@ pub enum Error {
     /// The commission rate could not be read.
     #[error("commission rate: {0}")]
     Rate(#[from] LookupError),
+    /// The provider gave no answer to work with.
+    #[error("provider: {0}")]
+    Provider(#[from] ProviderError),
     /// The stored records contradict each other.
     #[error("{0}")]
     Internal(&'static str),
@@ -49,6 +54,7 @@ impl Error {
                 loggable_database_error(error)
             }
             Self::Rate(_) => "the commission rate could not be read".to_owned(),
+            Self::Provider(error) => format!("provider: {}", log_word(error)),
             Self::Internal(what) => (*what).to_owned(),
         }
     }
@@ -423,6 +429,11 @@ async fn lock(conn: &mut PgConnection, name: &str) -> Result<Option<(Uuid, Book)
     let Some(id) = locked else {
         return Ok(None);
     };
+    Ok(Some((id, book(conn, id).await?)))
+}
+
+/// Reads the book of a payment that exists.
+pub(crate) async fn book(conn: &mut PgConnection, id: Uuid) -> Result<Book, sqlx::Error> {
     let Json(book) = sqlx::query_scalar(
         "SELECT to_jsonb(p) || jsonb_build_object( \
              'entries', (SELECT coalesce(jsonb_agg(e ORDER BY e.id), '[]') \
@@ -430,13 +441,16 @@ async fn lock(conn: &mut PgConnection, name: &str) -> Result<Option<(Uuid, Book)
              'claims', (SELECT coalesce(jsonb_object_agg(c.id, c.stage), '{}') \
                  FROM payments.claims c WHERE c.payment_id = p.id), \
              'intents', (SELECT coalesce(jsonb_agg(i ORDER BY i.id), '[]') \
-                 FROM payments.transfer_intents i WHERE i.payment_id = p.id)) \
+                 FROM payments.transfer_intents i WHERE i.payment_id = p.id), \
+             'left', EXISTS (SELECT 1 FROM payments.support s JOIN payments.payees y \
+                 ON y.payee IN (s.giver, p.payee) \
+                 WHERE s.payment = p.id AND y.deleted_at IS NOT NULL)) \
          FROM payments.payments p WHERE p.id = $1",
     )
     .bind(id)
     .fetch_one(conn)
     .await?;
-    Ok(Some((id, book)))
+    Ok(book)
 }
 
 /// Writes the book back: the entries after the first `entered`, and the
@@ -455,11 +469,13 @@ async fn save(
     // A later read can find nothing to tell, but only staff know whether an
     // earlier reason is dealt with.
     sqlx::query(
-        "UPDATE payments.payments SET charge_id = $2, staff = coalesce($3, staff) WHERE id = $1",
+        "UPDATE payments.payments SET charge_id = $2, staff = coalesce($3, staff), \
+             give_back = $4 WHERE id = $1",
     )
     .bind(id)
     .bind(&book.charge_id)
     .bind(book.staff)
+    .bind(book.give_back)
     .execute(&mut *conn)
     .await?;
     sqlx::query(
