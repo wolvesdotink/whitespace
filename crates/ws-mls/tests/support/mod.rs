@@ -5,6 +5,8 @@
 
 #![allow(dead_code, reason = "each test target uses part of these helpers")]
 
+pub mod hub;
+
 use openmls::prelude::{
     tls_codec::{Deserialize as _, Serialize as _, VLBytes},
     *,
