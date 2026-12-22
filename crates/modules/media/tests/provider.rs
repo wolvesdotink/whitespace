@@ -268,7 +268,7 @@ impl World {
         let provider = Provider::with_options(
             PROVIDER,
             backend.clone(),
-            PgStateStore::new(provider_pool.clone()),
+            PgStateStore::new(provider_pool.clone()).renewed_by(ws_media::renewed_objects),
             HubKeys::new(grant_key.verifying_key().clone()),
             clock.clone(),
             options,
@@ -610,16 +610,12 @@ async fn the_provider_enforces_the_limits_the_hub_checks_early(pool: PgPool) {
     world.upload(&quill, &object(3, 400_000)).await;
 }
 
-/// Registers a manifest of one uploaded object at [`START`], lets the
-/// renewal loop miss the whole term, moves the clock to `late` seconds
-/// after the lease's end, optionally restarts hub and provider, and runs
-/// one renewal pass.
-async fn renew_late(
-    pool: PgPool,
-    late: u64,
-    restart: bool,
-) -> (World, String, ContentId, ws_media::RenewReport) {
-    let world = World::new(pool).await;
+/// The hub misses the end of a lease, with a restart or without, by a
+/// second less than the clock skew or by weeks, and also after the operator
+/// lowered the byte limit below what the account stores.
+#[sqlx::test(migrations = false)]
+async fn a_late_renewal_finds_the_photo_and_until_then_nobody_is_served_it(pool: PgPool) {
+    let mut world = World::new(pool).await;
     let quill = world.site.creator(account(1), 1).await;
     let bytes = object(1, 2500);
     let id = world.upload(&quill, &bytes).await;
@@ -630,84 +626,82 @@ async fn renew_late(
         .register(&quill, &envelope)
         .await
         .assert_status(StatusCode::CREATED);
-    world.set_clock(START + TERM + late).await;
-    let world = if restart {
-        world.restart().await
-    } else {
+    let mut ends = START + TERM;
+    for (case, late, restart, max_stored_bytes) in [
+        ("within the skew", 299, true, 1_000_000),
+        ("after a restart", 300, true, 1_000_000),
+        ("while it runs", 40 * 86_400, false, 1_000_000),
+        ("over a lowered limit", 300, true, 1000),
+    ] {
+        let now = ends + late;
+        world.set_clock(now).await;
+        world.limits.max_stored_bytes = max_stored_bytes;
+        if restart {
+            world = world.restart().await;
+        }
+        world.sweep().await;
+        assert_eq!(world.served(id).await, late < 300, "{case}");
+        assert_eq!(world.stored_files(), 1, "{case}");
+
+        let report = world.site.renew().await;
+        assert_eq!((report.renewed, report.incomplete), (1, 0), "{case}");
+        assert!(world.served(id).await, "{case}");
+        assert_eq!(world.usage(quill.account).await.stored_bytes, 2500);
+        assert_eq!(
+            world.site.schedule(&manifest).await,
+            Some((now + TERM - TERM / 2 - ws_media::RENEW_MARGIN_SECS, 0))
+        );
+        let view = world.site.read(&manifest).await;
+        assert_eq!(
+            view.assert_status(StatusCode::OK)["objects"][0]["locations"][0]["base_url"],
+            BASE_URL
+        );
+        ends = now + TERM;
+    }
+}
+
+/// The provider clock jumps ahead by weeks and never comes back, so it
+/// refuses every lease the hub signs until the hub's clock is there too.
+/// Such a photo waits, and a deletion by its owner still ends the wait.
+#[sqlx::test(migrations = false)]
+async fn photos_wait_while_renewals_fail_unless_their_owner_deletes_them(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let mut photos = Vec::new();
+    for seed in [1, 2] {
+        let bytes = object(seed, 2500);
+        let id = world.upload(&quill, &bytes).await;
+        let envelope = quill.manifest(&[&bytes]);
         world
-    };
+            .site
+            .register(&quill, &envelope)
+            .await
+            .assert_status(StatusCode::CREATED);
+        photos.push((id, manifest_id(&envelope)));
+    }
+    let jumped = START + 60 * 86_400;
+    world.clock.set(UnixTime::from_secs(jumped));
+    world.sweep().await;
+    world.set_clock(START + TERM).await;
     let report = world.site.renew().await;
-    (world, manifest, id, report)
-}
+    assert_eq!((report.renewed, report.failed), (0, 2));
+    world.sweep().await;
+    assert_eq!(world.stored_files(), 2);
+    assert!(!world.served(photos[0].0).await);
 
-#[sqlx::test(migrations = false)]
-async fn a_renewal_at_the_old_term_plus_299_seconds_keeps_the_object(pool: PgPool) {
-    let (world, manifest, id, report) = renew_late(pool, 299, true).await;
-    assert_eq!((report.renewed, report.incomplete), (1, 0));
-    assert!(world.served(id).await);
-    assert!(world.site.lost(&manifest).await.is_empty());
-    let now = START + TERM + 299;
-    assert_eq!(
-        world.site.schedule(&manifest).await,
-        Some((now + TERM - TERM / 2 - ws_media::RENEW_MARGIN_SECS, 0))
-    );
-    let view = world.site.read(&manifest).await;
-    assert_eq!(
-        view.assert_status(StatusCode::OK)["objects"][0]["locations"][0]["base_url"],
-        BASE_URL
-    );
-}
-
-/// At the old term plus the skew the object has ended. The provider does
-/// not bring it back, and the hub records the loss instead of a healthy
-/// lease: it marks the object lost, names no location for it, and tries
-/// again after a backoff.
-async fn check_lost_at_300(world: &World, manifest: &str, id: ContentId) {
-    let now = START + TERM + 300;
-    assert!(!world.served(id).await);
-    assert_eq!(world.site.lost(manifest).await, vec![id]);
-    assert_eq!(
-        world.site.schedule(manifest).await,
-        Some((now + ws_media::RENEW_RETRY_MIN_SECS, 1))
-    );
-    assert_eq!(
-        world.site.lease(manifest).await,
-        Some((now, now + TERM, true))
-    );
-    let view = world.site.read(manifest).await;
-    let object_view = &view.assert_status(StatusCode::OK)["objects"][0];
-    assert_eq!(object_view["lost"], true);
-    assert_eq!(object_view["locations"], serde_json::json!([]));
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_renewal_at_the_old_term_plus_300_seconds_after_a_restart_reports_the_loss(pool: PgPool) {
-    let (world, manifest, id, report) = renew_late(pool, 300, true).await;
-    assert_eq!((report.renewed, report.incomplete), (0, 1));
-    // Recovery removed the bytes before the provider served anything.
-    assert_eq!(world.stored_files(), 0);
-    check_lost_at_300(&world, &manifest, id).await;
-
-    // The creator uploads the object again under a new grant, and the
-    // next attempt after the backoff finds it present.
-    let quill = world.site.creator(account(1), 9).await;
-    world.upload(&quill, &object(1, 2500)).await;
     world
-        .set_clock(START + TERM + 300 + ws_media::RENEW_RETRY_MIN_SECS)
-        .await;
-    let report = world.site.renew().await;
-    assert_eq!((report.renewed, report.incomplete), (1, 0));
-    assert!(world.site.lost(&manifest).await.is_empty());
-    assert!(world.served(id).await);
-}
+        .site
+        .delete(quill.account, &photos[1].1)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    world.sweep().await;
+    assert_eq!(world.stored_files(), 1);
 
-#[sqlx::test(migrations = false)]
-async fn a_renewal_at_the_old_term_plus_300_seconds_without_a_restart_reports_the_loss(
-    pool: PgPool,
-) {
-    let (world, manifest, id, report) = renew_late(pool, 300, false).await;
-    assert_eq!((report.renewed, report.incomplete), (0, 1));
-    check_lost_at_300(&world, &manifest, id).await;
+    world.set_clock(jumped).await;
+    let report = world.site.renew().await;
+    assert_eq!((report.renewed, report.failed), (1, 0));
+    assert!(world.served(photos[0].0).await);
+    assert!(!world.served(photos[1].0).await);
 }
 
 /// Deletion stops renewal. A hub and provider that are down when the
