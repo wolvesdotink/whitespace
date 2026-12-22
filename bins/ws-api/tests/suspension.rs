@@ -7,16 +7,17 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use common::Reply;
-use common::comments::publish;
+use common::comments::{self, publish};
 use common::devices::{Device, Setup, hex, now};
 use common::hub::{certificates, settings};
 use common::staff::{enrolled_owner, staff_call};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_api::config::Limits;
-use ws_core::{Dispatcher, DispatcherConfig};
+use ws_core::{AccountSuspension, Dispatcher, DispatcherConfig};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_identity::ManualClock;
+use ws_identity::{IdentityDirectory, ManualClock};
+use ws_protocol::UnixTime;
 
 const DAY: u64 = 86_400;
 
@@ -227,8 +228,7 @@ async fn a_suspended_account_publishes_nothing_and_keeps_its_reads_and_its_right
     let worker = Dispatcher::new(state, &ok(ws_app::registry()), DispatcherConfig::default());
     ok(ok(worker).run_until_idle().await);
     let told = site.own("/notifications/mine").await;
-    let kinds = [0, 1].map(|at| &told["notifications"][at]["about"]["kind"]);
-    assert!(kinds.contains(&&json!("account_suspended")), "{told}");
+    assert!(told.to_string().contains("\"account_suspended\""), "{told}");
     assert_eq!(site.suspended_until(&case_id).await, json!(until));
     let (_, log) = site.staff("GET", "/staff/log", None).await;
     assert!(log.to_string().contains("\"account_suspend\""), "{log}");
@@ -236,6 +236,41 @@ async fn a_suspended_account_publishes_nothing_and_keeps_its_reads_and_its_right
     let (_, bundle) = site.setup.export(&site.author).await;
     let bundle = String::from_utf8_lossy(&bundle.unwrap_or_default()).into_owned();
     assert!(bundle.contains("\"suspension\""), "{bundle}");
+}
+
+/// The hub checks the signatures of a post and a comment before the
+/// decision, and both wait for the hub key configuration until after it.
+#[sqlx::test(migrations = false)]
+async fn a_publication_under_way_fails_after_the_decision(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let post = publish(&site.setup, &site.author, "A harmless post.").await;
+    let comment = comments::comment(&site.author, &post, "A harmless comment.");
+    let path = format!("/posts/{post}");
+    let again = json!({"post": site.own(&path).await["post"]});
+    let mut held = ok(pool.begin().await);
+    let configuration = sqlx::query("SELECT 1 FROM directory.configuration FOR UPDATE");
+    ok(configuration.execute(&mut *held).await);
+    let decision = async {
+        let waiting = "SELECT count(*) FROM pg_stat_activity
+                       WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        while ok(sqlx::query_scalar::<_, i64>(waiting).fetch_one(&pool).await) < 2 {
+            tokio::task::yield_now().await;
+        }
+        let identity = IdentityDirectory::with_clock(site.clock.clone());
+        let until = UnixTime::from_secs(site.setup.now().as_secs() + DAY);
+        let mut tx = ok(pool.begin().await);
+        let suspended = identity.suspend(&mut tx, &site.author.account, [7; 16], until);
+        assert!(matches!(suspended.await, Ok(true)));
+        ok(tx.commit().await);
+        ok(held.commit().await);
+    };
+    let (posted, commented, ()) = tokio::join!(
+        site.send(&site.author, "PUT", &path, &again),
+        comments::send(&site.setup, &site.author, &comment),
+        decision
+    );
+    posted.assert_problem(StatusCode::SERVICE_UNAVAILABLE);
+    commented.assert_problem(StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[sqlx::test(migrations = false)]

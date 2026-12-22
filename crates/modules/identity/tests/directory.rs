@@ -7,7 +7,7 @@ mod common;
 use axum::http::StatusCode;
 use common::*;
 use sqlx::PgPool;
-use ws_core::{AccountSuspension, KeyDirectory, LookupError};
+use ws_core::{AccountSuspension, KeyDirectory};
 use ws_identity::IdentityDirectory;
 use ws_protocol::{KeyId, UnixTime};
 
@@ -134,9 +134,8 @@ async fn a_revocation_waits_for_a_shared_lock_and_dates_r_after_its_clock_readin
 }
 
 /// A publication that locked its key before the decision commits before it.
-/// One that locks the key after it, though its request passed before, fails.
 #[sqlx::test(migrations = false)]
-async fn a_suspension_waits_for_a_publication_and_stops_the_next(pool: PgPool) {
+async fn a_suspension_waits_for_a_publication_and_goes_with_the_account(pool: PgPool) {
     let hub = Hub::start(pool.clone()).await;
     let directory = IdentityDirectory::with_clock(hub.clock.clone());
     let account = hub.create_account().await;
@@ -157,11 +156,6 @@ async fn a_suspension_waits_for_a_publication_and_stops_the_next(pool: PgPool) {
     assert!(matches!(suspended, Ok(true)), "{suspended:?}");
     assert!(published.is_ok() && decision.commit().await.is_ok());
 
-    let mut late = begin(&pool).await;
-    let refused = directory.lock_publishing_key(&mut late, &device).await;
-    assert!(matches!(refused, Err(LookupError::Busy)), "{refused:?}");
-    drop(late);
-    // The deletion takes the suspension with the account.
     let deleted = hub.delete_account(&account).await;
     deleted.assert_status(StatusCode::ACCEPTED);
 }
