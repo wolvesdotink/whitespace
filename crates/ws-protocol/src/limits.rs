@@ -42,6 +42,13 @@ pub const MAX_HLS_PLAYLIST_SIZE: u64 = 1024 * 1024;
 /// Largest HLS segment in bytes: 32 MiB.
 pub const MAX_HLS_SEGMENT_SIZE: u64 = 32 * 1024 * 1024;
 
+/// Maximum length of the base URL in a connection statement, in bytes.
+pub const MAX_BASE_URL_LEN: usize = 255;
+
+/// Maximum age of a connection statement, in seconds: 3600 (60 minutes).
+/// Measured from the statement's issued at to the verifier's time.
+pub const MAX_CONNECTION_AGE_SECS: u64 = 3600;
+
 /// Longest validity of an upload grant in seconds: one hour.
 pub const MAX_GRANT_LIFETIME_SECS: u64 = 3600;
 
