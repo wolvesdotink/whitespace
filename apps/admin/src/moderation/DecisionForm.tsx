@@ -2,7 +2,7 @@
 // lives in this component's state only, and goes with it: leaving the case
 // drops it, and nothing of it reaches storage, the address or a cache.
 
-import type { PostRead, StaffClient } from "@whitespace/crypto";
+import type { StaffClient } from "@whitespace/crypto";
 import { Checkbox, Panel, Text, TextField, useTheme } from "@whitespace/ui";
 import { useState } from "react";
 import { View } from "react-native";
@@ -10,50 +10,43 @@ import { useText } from "../i18n";
 import {
   bodyOf,
   caseOutcomesFor,
-  commentUnseenOf,
   type Draft,
   EMPTY_DRAFT,
   FIELD_ERRORS,
   type Field,
   GROUNDS,
+  offersDelisting,
   outcomeHintOf,
   questionOf,
   RULES,
   sentOf,
+  unseenImagesOf,
   unseenOf,
 } from "./decision";
 import { Choice, SendControls, useSending } from "./form";
-import { type CommentShown, type Decision, type Kind, postParts } from "./words";
+import type { Decision, Shown } from "./words";
 
 export function DecisionForm({
   client,
   caseId,
-  kind,
+  content,
   startedBy,
-  post,
-  seen,
-  comment,
   onDecided,
   onClosedFirst,
 }: {
   client: StaffClient;
   caseId: string;
-  /** What the case names. */
-  kind: Kind;
+  /** What the case names and what the page shows of it. */
+  content: Shown;
   /** What started the case: `report` or `appeal`. */
   startedBy: string;
-  /** The read of the reported post, `null` while it runs or for a case that names no post. */
-  post: PostRead | null;
-  /** How many of the post's images showed in this visit of the case. */
-  seen: number;
-  /** What the page shows of the reported comment, `null` while it is read or for a case of a post. */
-  comment: CommentShown | null;
   onDecided: (decision: Decision) => void;
   /** Another moderator decided first (`case_closed`). */
   onClosedFirst: () => void;
 }) {
   const t = useText();
   const theme = useTheme();
+  const { kind } = content;
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [errors, setErrors] = useState<readonly Field[]>([]);
   const sending = useSending(
@@ -78,12 +71,7 @@ export function DecisionForm({
   const locked = sending.stage.kind !== "editing";
   const errorOf = (field: Field) =>
     errors.includes(field) ? t(FIELD_ERRORS[field], { kind }) : undefined;
-  const unseen =
-    kind === "comment"
-      ? commentUnseenOf(t, comment)
-      : post === null
-        ? null
-        : unseenOf(t, post, seen);
+  const unseen = unseenOf(t, content);
   const { outcome } = draft;
   return (
     <>
@@ -97,7 +85,7 @@ export function DecisionForm({
             options={outcomes.map((value) => ({
               value,
               label: t(`decide.outcome_${value}`, { kind }),
-              hint: outcomeHintOf(value),
+              hint: outcomeHintOf(t, value, content),
             }))}
             chosen={outcome}
             onChoose={(value) => change({ outcome: value }, "outcome")}
@@ -106,13 +94,11 @@ export function DecisionForm({
           />
           {outcome === "removed" && (
             <RemovalFields
-              kind={kind}
+              content={content}
               draft={draft}
               change={change}
               errorOf={errorOf}
               locked={locked}
-              post={post}
-              seen={seen}
             />
           )}
           <TextField
@@ -144,37 +130,31 @@ export function DecisionForm({
 }
 
 /**
- * What a removal of content of `kind` takes beyond its explanation: the
- * ground, then the law and, for a post, whether the media goes, or the
- * rule. The case's form and a complaint's reversal with a removal ask for
+ * What a removal of `content` takes beyond its explanation: the ground,
+ * then the law and, where there is media to delist, whether it goes, or
+ * the rule. The case's form and a complaint's reversal with a removal ask for
  * it alike; each holds `draft` and its errors. `name` gives each choice
  * the name screen readers hear.
  */
 export function RemovalFields({
-  kind,
+  content,
   draft,
   change,
   errorOf,
   locked,
-  post,
-  seen,
   name = (text) => text,
 }: {
-  kind: Kind;
+  content: Shown;
   draft: Draft;
   change: (next: Partial<Draft>, field: Field) => void;
   errorOf: (field: Field) => string | undefined;
   locked: boolean;
-  /** The read of the reported post, `null` while it runs. */
-  post: PostRead | null;
-  /** How many of the post's images showed in this visit of the case. */
-  seen: number;
   name?: (text: string) => string;
 }) {
   const t = useText();
   const theme = useTheme();
-  const images = post?.kind === "verified" ? postParts(post.post.blocks).images : 0;
-  const unseenImages = Math.max(images - seen, 0);
+  const { kind } = content;
+  const unseenImages = unseenImagesOf(content);
   const { ground } = draft;
   const lawError = errorOf("law");
   return (
@@ -198,17 +178,19 @@ export function RemovalFields({
             onChangeText={(law) => change({ law }, "law")}
             disabled={locked}
           />
-          {kind === "post" && (
+          {offersDelisting(content) && (
             <View style={{ gap: theme.space.xs }}>
               <Checkbox
-                label={t("decide.delist")}
+                label={t("decide.delist", { kind })}
                 checked={draft.delist}
                 onChange={(delist) => change({ delist }, "delist_media")}
                 disabled={locked}
               />
               <Text variant="caption">{t("decide.delist_facts")}</Text>
               {unseenImages > 0 && (
-                <Text variant="caption">{t("decide.delist_unseen", { count: unseenImages })}</Text>
+                <Text variant="caption">
+                  {t("decide.delist_unseen", { kind, count: unseenImages })}
+                </Text>
               )}
             </View>
           )}

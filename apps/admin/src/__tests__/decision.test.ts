@@ -6,10 +6,12 @@ import {
 } from "@whitespace/api-client";
 import type {
   CaseCommentRead,
+  CaseStoryRead,
   PostBlock,
   PostRead,
   PublishedComment,
   VerifiedPost,
+  VerifiedStory,
 } from "@whitespace/crypto";
 import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
@@ -31,13 +33,14 @@ import {
 import {
   bodyOf,
   caseOutcomesFor,
-  commentUnseenOf,
   type Draft,
   EMPTY_DRAFT,
   FIELD_ERRORS,
   type Field,
   type Format,
   type NewDecision,
+  offersDelisting,
+  outcomeHintOf,
   questionOf,
   type Sent,
   sentOf,
@@ -52,6 +55,8 @@ import {
   type Decision,
   decisionNotes,
   type Kind,
+  storySentence,
+  storyShown,
 } from "../moderation/words";
 
 const intl = createIntl({ locale: "en", messages: ADMIN_MESSAGES.en });
@@ -83,6 +88,12 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Kind?]>([
     draft({ ...illegal, delist: true }),
     { ok: true, body: { ...illegal, explanation: why } },
     "comment",
+  ],
+  [
+    "a story's removal against the law, with delisting",
+    draft({ ...illegal, delist: true }),
+    { ok: true, body: { ...illegal, delist_media: true, explanation: why } },
+    "story",
   ],
   [
     "a removal against the guideline",
@@ -210,6 +221,12 @@ test.each<[string, NewDecision, string, Kind?]>([
     { ...illegal, delist_media: true, explanation: why },
     "Decide: remove the post as against the law, and take its media off the platform for good.",
   ],
+  [
+    "a story's removal against the law that delists its picture",
+    { ...illegal, delist_media: true, explanation: why },
+    "Decide: remove the story as against the law, and take its picture off the platform for good.",
+    "story",
+  ],
 ])("the question before %s repeats it and says it is final", (_, body, decision, kind = "post") => {
   expect(questionOf(t, body, kind)).toBe(
     `${decision} A case is decided once: this version of the admin app cannot change or lift a decision.`,
@@ -304,10 +321,11 @@ test.each<[string, PostRead, number, string | null]>([
 ])(
   "what the moderator has not seen of %s, on the case's form and on a reversal that delists",
   (_, post, seen, expected) => {
+    const content = { kind: "post", read: post, seen } as const;
     const delisting = draft({ ground: "illegal", law: "Section 130", delist: true });
     expect([
-      unseenOf(t, post, seen),
-      complaintUnseenOf(t, "reversed", "remove", delisting, post, seen),
+      unseenOf(t, content),
+      complaintUnseenOf(t, "reversed", "remove", delisting, content),
     ]).toEqual([expected, expected]);
   },
 );
@@ -368,7 +386,106 @@ test.each<[string, CaseCommentRead, string, string | null]>([
   ],
 ])("a comment %s shows as such", (_, read, page, form) => {
   const shown = commentShown(read);
-  expect([t(...commentSentence(shown)), commentUnseenOf(t, shown)]).toEqual([page, form]);
+  expect([t(...commentSentence(shown)), unseenOf(t, { kind: "comment", shown })]).toEqual([
+    page,
+    form,
+  ]);
+});
+
+// What the case page says of the reported story for each answer of the
+// hub's staff read, what the form says a removal does and was not seen,
+// and whether it offers to delist the picture.
+const readStory = (state: string, kind: "text" | "image" | null, withoutManifest = false) =>
+  ({
+    ok: true,
+    state,
+    story: kind === null ? null : ({ content: { kind } } as VerifiedStory),
+    withoutManifest,
+    delisted: [],
+  }) as CaseStoryRead;
+const unseenPicture =
+  "You have not seen the picture of this story here. You decide on less than the whole story.";
+const unseenStory =
+  "You decide without having seen the story here: it did not verify, could not be read, or the hub no longer holds it.";
+test.each<[string, CaseStoryRead, number, RegExp, RegExp, string | null, boolean]>([
+  [
+    "live, with a picture not opened",
+    readStory("live", "image"),
+    0,
+    /the story was live/,
+    /^Removing takes the story down for everyone at once/,
+    unseenPicture,
+    true,
+  ],
+  [
+    "withheld, with a picture opened",
+    readStory("withheld", "image"),
+    1,
+    /a removal withheld the story/,
+    /^Another removal withholds this story already/,
+    null,
+    true,
+  ],
+  [
+    "live, a text card",
+    readStory("live", "text"),
+    0,
+    /the story was live/,
+    /^Removing takes the story down for everyone at once/,
+    null,
+    false,
+  ],
+  [
+    "ended, whose picture is not kept",
+    readStory("ended", "image"),
+    0,
+    /the story had ended/,
+    /^The story has ended .+ Its author gets no statement\./,
+    unseenPicture,
+    false,
+  ],
+  [
+    "gone",
+    readStory("gone", null),
+    0,
+    /^The hub holds nothing of this story any more/,
+    /^The story is gone/,
+    unseenStory,
+    false,
+  ],
+  [
+    "in an answer that does not verify",
+    readStory("live", null),
+    0,
+    /does not verify as this author's story/,
+    /^Removing takes a live story down/,
+    unseenStory,
+    true,
+  ],
+  [
+    "whose manifest its author deleted",
+    readStory("ended", null, true),
+    0,
+    /without the signed record of its picture/,
+    /^Removing takes a live story down/,
+    unseenStory,
+    true,
+  ],
+  [
+    "not read",
+    { ok: false, error: new ApiNetworkError(false) },
+    0,
+    new RegExp(ADMIN_MESSAGES.en["refusal.unreachable"]),
+    /^Removing takes a live story down/,
+    unseenStory,
+    true,
+  ],
+])("a story %s shows as such", (_, read, seen, page, removing, unseen, delisting) => {
+  const shown = storyShown(read);
+  const content = { kind: "story", shown, seen } as const;
+  expect(t(...storySentence(shown))).toMatch(page);
+  expect(outcomeHintOf(t, "removed", content)).toMatch(removing);
+  expect([unseenOf(t, content), offersDelisting(content)]).toEqual([unseen, delisting]);
 });
 
 test.each<[string, string, string | null, readonly string[]]>([
@@ -397,7 +514,8 @@ test.each<[string, ComplaintOutcome, Reversal, Draft, PostRead | null]>([
   ["a later reversal, which takes no removal", "reversed", "repeat", delists, posted("image")],
   ["a post whose read runs", "reversed", "remove", delists, null],
 ])("the complaint's form says nothing unseen for %s", (_, outcome, reversal, removal, post) => {
-  expect(complaintUnseenOf(t, outcome, reversal, removal, post, 0)).toBeNull();
+  const content = { kind: "post", read: post, seen: 0 } as const;
+  expect(complaintUnseenOf(t, outcome, reversal, removal, content)).toBeNull();
 });
 
 const decision = (fields: Partial<Decision>) => ({ ...fields }) as Decision;
@@ -448,6 +566,22 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
     "comment",
   ],
   [
+    "a removal of a story that had ended",
+    decision({ outcome: "removed", withheld: false, delist_media: false }),
+    false,
+    ["Nothing was withheld: the story had already ended or was gone when the case was decided."],
+    "story",
+  ],
+  [
+    "a removal of a story, reversed by a complaint",
+    decision({ outcome: "removed", withheld: true, delist_media: false }),
+    true,
+    [
+      "A complaint reversed this decision: it no longer applies, and the hub serves the story again until its end, if it still exists.",
+    ],
+    "story",
+  ],
+  [
     "a removal of a post already gone",
     decision({ outcome: "removed", withheld: false, delist_media: false }),
     false,
@@ -488,6 +622,7 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
 const content = (kind: string, comment_id: string | null = null) =>
   ({ kind, author: "5f".repeat(16), post_id: "01".repeat(33), comment_id }) as ContentRef;
 const comment = content("comment", "02".repeat(33));
+const story = { kind: "story", story_id: "03".repeat(33) } as ContentRef;
 const caseOf = (outcome: string, complaintOutcomes: (string | null)[], of = content("post")) =>
   ({
     content: of,
@@ -560,6 +695,20 @@ test.each<[string, CaseView, Party, Reversal, string[]]>([
     "reporter",
     "repeat",
     ["upheld", "reversed"],
+  ],
+  [
+    "the author's complaint against a story's removal",
+    caseOf("removed", [null], story),
+    "author",
+    "lift",
+    ["upheld", "reversed"],
+  ],
+  [
+    "a complaint on a case of a story without its id",
+    caseOf("removed", [null], content("story")),
+    "author",
+    "unknown",
+    [],
   ],
   [
     "a complaint on a case of a comment without its id",
@@ -733,6 +882,15 @@ test.each<[string, NewComplaintDecision, Party, Reversal, boolean, string, Kind?
     false,
     `The case's decision no longer applies: the comment is back under its post at once, as it stood before the removal, if it still exists. The comment's writer reads your reasons. ${once}`,
     "comment",
+  ],
+  [
+    "a reversal of a story's removal",
+    { outcome: "reversed", reasons: why },
+    "author",
+    "lift",
+    false,
+    `The case's decision no longer applies: the hub serves the story to everyone again at once, until its end, if it still exists. If the story has ended, this corrects the record and serves nothing again. A picture the removal took off the platform stays off. The author reads your reasons. ${once}`,
+    "story",
   ],
   [
     "the writer's complaint upheld",

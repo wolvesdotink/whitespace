@@ -2,7 +2,7 @@
 // case screen. What the moderator chooses and writes lives in this
 // component's state only, and goes with it, as for the case's form.
 
-import type { PostRead, StaffClient } from "@whitespace/crypto";
+import type { StaffClient } from "@whitespace/crypto";
 import { Text, TextField, useTheme } from "@whitespace/ui";
 import { useState } from "react";
 import { View } from "react-native";
@@ -25,15 +25,13 @@ import {
 import { RemovalFields } from "./DecisionForm";
 import { type Draft, EMPTY_DRAFT, FIELD_ERRORS, type Field } from "./decision";
 import { Choice, SendControls, useSending } from "./form";
-import type { CaseView, Kind } from "./words";
+import type { CaseView, Shown } from "./words";
 
 export function ComplaintForm({
   client,
   complaint,
-  kind,
+  content,
   reversal,
-  post,
-  seen,
   who,
   firstModerator,
   onDecided,
@@ -42,14 +40,10 @@ export function ComplaintForm({
 }: {
   client: StaffClient;
   complaint: ComplaintView;
-  /** What the case names. */
-  kind: Kind;
+  /** What the case names and what the page shows of it. */
+  content: Shown;
   /** What `reversed` does on this complaint, from the case read. */
   reversal: Reversal;
-  /** The read of the reported post, `null` while it runs. */
-  post: PostRead | null;
-  /** How many of the post's images showed in this visit of the case. */
-  seen: number;
   /** Which complaint this is, in words, for the names of its controls. */
   who: string;
   /** Whether the signed-in member made the case's decision. */
@@ -62,6 +56,7 @@ export function ComplaintForm({
 }) {
   const t = useText();
   const theme = useTheme();
+  const { kind } = content;
   const [outcome, setOutcome] = useState<ComplaintOutcome | null>(null);
   const [reasons, setReasons] = useState("");
   const [removal, setRemoval] = useState<Draft>(EMPTY_DRAFT);
@@ -79,7 +74,7 @@ export function ComplaintForm({
   // question is open: the form goes back to its fields, as React allows a
   // component to set its own state while it renders.
   if (askedBefore(sending.stage, reversal)) sending.back("complaint.changed");
-  const unseen = complaintUnseenOf(t, outcome, reversal, removal, post, seen);
+  const unseen = complaintUnseenOf(t, outcome, reversal, removal, content);
   const edit = (field: ComplaintField) => {
     setErrors(errors.filter((error) => error !== field));
     sending.clear();
@@ -111,7 +106,7 @@ export function ComplaintForm({
       {outcome === "reversed" && reversal === "remove" && (
         <>
           <RemovalFields
-            kind={kind}
+            content={content}
             draft={removal}
             change={(next, field) => {
               setRemoval({ ...removal, ...next });
@@ -119,8 +114,6 @@ export function ComplaintForm({
             }}
             errorOf={errorOf}
             locked={locked}
-            post={post}
-            seen={seen}
             name={name}
           />
           <TextField

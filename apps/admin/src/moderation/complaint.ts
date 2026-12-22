@@ -4,7 +4,6 @@
 // section 8.4 of docs/protocol/moderation.md.
 
 import type { ApiError, components } from "@whitespace/api-client";
-import type { PostRead } from "@whitespace/crypto";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import {
   type Draft,
@@ -18,7 +17,7 @@ import {
   unseenOf,
 } from "./decision";
 import type { Stage } from "./form";
-import { type CaseView, type Kind, kindOf, reversedOf } from "./words";
+import { type CaseView, type Kind, kindOf, reversedOf, type Shown } from "./words";
 
 export type ComplaintSummary = components["schemas"]["ComplaintSummary"];
 export type ComplaintView = components["schemas"]["ComplaintView"];
@@ -32,7 +31,7 @@ export type ComplaintField = Field | "reasons";
 
 /**
  * What `reversed` does on a complaint, read from the case, by the same
- * rules for a post and a comment: `lift` serves the removed content again
+ * rules for a post, a comment and a story: `lift` serves the removed content again
  * (the author's or the writer's complaint); `remove` removes it, with the
  * members of a removal (a reporter's complaint against no action that no
  * complaint reversed yet); `repeat` removes nothing more, since an earlier
@@ -115,25 +114,24 @@ export function complaintBodyOf(
 }
 
 /**
- * What the moderator has not seen of the post, in the words of the case's
- * form (`unseenOf`), when the decision as chosen takes the post's media
+ * What the moderator has not seen of the content, in the words of the case's
+ * form (`unseenOf`), when the decision as chosen takes its media
  * off the platform, which this page cannot undo; otherwise, and while the
- * post's read runs, `null`.
+ * read runs, `null`.
  */
 export function complaintUnseenOf(
   t: Format,
   outcome: ComplaintOutcome | null,
   reversal: Reversal,
   removal: Draft,
-  post: PostRead | null,
-  seen: number,
+  content: Shown,
 ): string | null {
   const delists =
     outcome === "reversed" &&
     reversal === "remove" &&
     removal.ground === "illegal" &&
     removal.delist;
-  return delists && post !== null ? unseenOf(t, post, seen) : null;
+  return delists ? unseenOf(t, content) : null;
 }
 
 /**
