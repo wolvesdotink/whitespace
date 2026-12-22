@@ -910,6 +910,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/appeals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Appeal a reviewer's verdict on a comment.
+         * @description The writer of a comment in `held` or `rephrase` state appeals against
+         *     the reviewer's verdict. The appeal opens a case that a moderator
+         *     reads and decides. One appeal per comment: appealing again answers the
+         *     first, unchanged. The rate limit class is `report`.
+         */
+        post: operations["post_appeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/cases": {
         parameters: {
             query?: never;
@@ -2276,6 +2299,24 @@ export interface components {
              */
             next_cursor?: string | null;
         };
+        /**
+         * @description Where a comment's appeal stands.
+         * @enum {string}
+         */
+        Appeal: "open" | "rejected";
+        /**
+         * @description The confirmation of an appeal: the case id and when the hub received
+         *     it.
+         */
+        AppealReceived: {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /**
+             * Format: int64
+             * @description When the hub received the appeal, in seconds since the Unix epoch.
+             */
+            received_at: number;
+        };
         /** @description Whether the caller blocks an account. */
         BlockView: {
             /**
@@ -2299,9 +2340,15 @@ export interface components {
             /**
              * Format: int64
              * @description Hub data, outside every signature: when the hub published the
-             *     comment, in seconds since the Unix epoch, null when gone.
+             *     comment, in seconds since the Unix epoch, null when gone or not yet
+             *     published.
              */
             published_at?: number | null;
+            /**
+             * @description The reviewer's reason for holding or sending back the comment, for
+             *     `held` and `rephrase` only. Absent otherwise.
+             */
+            reason?: string | null;
             /** @description The comment record in base64url without padding, null when gone. */
             record?: string | null;
             /** @description Who the comment is served to now. */
@@ -2334,7 +2381,7 @@ export interface components {
          * @description Who the comment a case names is served to now.
          * @enum {string}
          */
-        CaseCommentState: "published" | "hidden" | "withheld" | "gone";
+        CaseCommentState: "published" | "hidden" | "withheld" | "held" | "rephrase" | "gone";
         /** @description A page of the queue. */
         CaseList: {
             /**
@@ -2369,9 +2416,11 @@ export interface components {
             /**
              * Format: int64
              * @description How many reports the case holds. Only the queue, which requires
-             *     `moderate`, shows it.
+             *     `moderate`, shows it. Zero for an appeal case.
              */
             report_count: number;
+            /** @description What started the case: `report` or `appeal`. */
+            started_by: components["schemas"]["StartedBy"];
         };
         /** @description A case with its reports. */
         CaseView: {
@@ -2387,8 +2436,10 @@ export interface components {
              * @description When the case opened, in seconds since the Unix epoch.
              */
             opened_at: number;
-            /** @description The reports, oldest first. */
+            /** @description The reports, oldest first. Empty for an appeal case. */
             reports: components["schemas"]["ReportView"][];
+            /** @description What started the case: `report` or `appeal`. */
+            started_by: components["schemas"]["StartedBy"];
             /** @description Where the case stands. */
             state: components["schemas"]["CaseState"];
         };
@@ -2464,6 +2515,9 @@ export interface components {
         Complaint: {
             /** @enum {string} */
             state: "possible";
+        } | {
+            /** @enum {string} */
+            state: "not_available";
         } | {
             /**
              * @description The complaint id, 32 lowercase hex digits, as the confirmation
@@ -3342,6 +3396,11 @@ export interface components {
              */
             deletion: string;
         };
+        /** @description An appeal against the reviewer's verdict on a comment. */
+        NewAppeal: {
+            /** @description The comment id, 66 lowercase hex digits. */
+            comment_id: string;
+        };
         /**
          * @description A device certificate for an existing account.
          *
@@ -3715,9 +3774,10 @@ export interface components {
          *     changes, which add outcomes.
          * @enum {string}
          */
-        Outcome: "no_action" | "removed";
+        Outcome: "no_action" | "removed" | "appeal_upheld" | "appeal_rejected";
         /** @description One of the caller's comments, as only its writer sees it. */
         OwnComment: {
+            appeal?: components["schemas"]["Appeal"] | null;
             /** @description The comment envelope, in base64url without padding. */
             comment: string;
             /** @description The comment id, 66 lowercase hex digits. */
@@ -4348,7 +4408,7 @@ export interface components {
          * @description What started a case.
          * @enum {string}
          */
-        StartedBy: "report";
+        StartedBy: "report" | "appeal";
         /**
          * @description A statement of reasons (article 17(3) of the Digital Services Act)
          *     about content the caller wrote: what the decision stores, without
@@ -4386,8 +4446,7 @@ export interface components {
              *     the rule.
              */
             explanation: string;
-            /** @description Illegal or against the guideline. */
-            ground: components["schemas"]["Ground"];
+            ground?: components["schemas"]["Ground"] | null;
             /**
              * @description For the ground `illegal`, the law the content breaks; otherwise
              *     null.
@@ -7164,6 +7223,84 @@ export interface operations {
             };
         };
     };
+    post_appeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAppeal"];
+            };
+        };
+        responses: {
+            /** @description The caller appealed this comment before: the first case, unchanged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppealReceived"];
+                };
+            };
+            /** @description The hub took the appeal now. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppealReceived"];
+                };
+            };
+            /** @description `malformed`: the body is not JSON of this shape, or the comment id does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `comment_not_found`: no comment of this account in held or rephrase state has this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `report`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_cases: {
         parameters: {
             query?: {
@@ -7438,7 +7575,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `case_closed`: a moderator decided this case before, other than this. */
+            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7447,7 +7584,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
                 headers: {
                     [name: string]: unknown;

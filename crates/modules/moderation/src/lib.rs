@@ -89,11 +89,12 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use routes::{
-    CaseComment, CaseCommentDirectory, CaseCommentState, CaseList, CaseSummary, CaseView,
-    ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
-    Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS, NewComplaint, NewComplaintDecision,
-    NewDecision, NewRemoval, NewReport, OwnReport, OwnReportDecision, OwnReportList,
-    ReplacingRemoval, ReportReceived, ReportView, Statement, StatementList,
+    AppealReceived, CaseComment, CaseCommentDirectory, CaseCommentState, CaseList, CaseSummary,
+    CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary,
+    ComplaintView, Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS, NewAppeal,
+    NewComplaint, NewComplaintDecision, NewDecision, NewRemoval, NewReport, OwnReport,
+    OwnReportDecision, OwnReportList, ReplacingRemoval, ReportReceived, ReportView, Statement,
+    StatementList,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -189,6 +190,11 @@ closed_set! {
         NoAction = "no_action",
         /// The content is no longer shown.
         Removed = "removed",
+        /// An appeal case: the reviewer was wrong and the comment is
+        /// published.
+        AppealUpheld = "appeal_upheld",
+        /// An appeal case: the reviewer's verdict stands.
+        AppealRejected = "appeal_rejected",
     }
 }
 
@@ -197,6 +203,8 @@ closed_set! {
     StartedBy {
         /// A report of a person.
         Report = "report",
+        /// An appeal of the comment's writer against the reviewer.
+        Appeal = "appeal",
     }
 }
 
@@ -228,6 +236,10 @@ pub enum Complaint {
     /// The reader can lodge a complaint at `POST /moderation/complaints`.
     /// The hub takes it at any time.
     Possible,
+    /// The platform does not take a complaint about this decision: an
+    /// appeal's decision, which the appeal itself was the complaint
+    /// against the reviewer's verdict.
+    NotAvailable,
     /// The hub received the reader's complaint, and no moderator has
     /// decided it yet.
     Lodged {
@@ -346,6 +358,11 @@ impl Module for Moderation {
                 9,
                 "cases of comments",
                 include_str!("../migrations/0009_comment_cases.sql"),
+            ),
+            Migration::new(
+                10,
+                "comment appeals against the reviewer",
+                include_str!("../migrations/0010_appeals.sql"),
             ),
         ]
     }

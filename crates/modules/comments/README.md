@@ -29,7 +29,7 @@ Rate limit classes of `ws-api`: `PUT` and `DELETE /comments/{comment_id}` are `c
 Bodies:
 
 - `PUT /comments/{comment_id}` takes `{"comment": "<base64url envelope>", "replaces": "<66 hex digits>"?}`. The comment id in the path is the content id of the envelope's bytes. A 202 has `Location: /comments/{comment_id}`.
-- `PUT`, `GET /comments/{comment_id}` and each entry of `GET /comments/mine` answer the writer's view: `{"comment_id", "post_id", "state": "waiting"|"published"|"rephrase"|"held"|"unreviewable"|"hidden", "reason": "<code>"|null, "received_at", "published_at": n|null, "replaces": "<id>"|null, "comment": "<base64url envelope>", "record": "<base64url record>"|null}`. The record is shown once the comment is published.
+- `PUT`, `GET /comments/{comment_id}` and each entry of `GET /comments/mine` answer the writer's view: `{"comment_id", "post_id", "state": "waiting"|"published"|"rephrase"|"held"|"unreviewable"|"hidden", "reason": "<code>"|null, "received_at", "published_at": n|null, "replaces": "<id>"|null, "comment": "<base64url envelope>", "record": "<base64url record>"|null, "appeal": "open"|"rejected"?}`. The record is shown once the comment is published. `appeal` says whether the writer lodged an appeal: `open` while a moderator has not decided, `rejected` after `appeal_rejected`, absent when no appeal was lodged and once the comment is published after `appeal_upheld`.
 - `GET /comments/withheld/{comment_id}`: `{"comment_id", "post_id", "case_id": "<32 hex digits>", "received_at", "published_at", "comment": "<base64url envelope>"}`. The case id is the `case_id` of the comment's statement of reasons at `GET /moderation/statements`.
 - `GET /comments/mine`: `{"comments": [...], "next_cursor": "<opaque>"|null}`, with `limit` (1 to 50, default 20) and `cursor`. Newest first by receipt time; comments received in the same second come by comment id, descending.
 - `GET /comments/by-post/{post_id}`: `{"comments": [{"comment_id", "comment", "record", "published_at"}, ...], "directory": {"key_standings": [...], "hub_key_certificates": [...]}, "next_cursor": "<opaque>"|null, "closed": true?}`, with `limit` and `cursor` as above. `closed` is present only when the post's author turned comments off; a client that does not know it ignores it. `GET /comments/by-post/{post_id}/hidden` answers the same shape with the hidden comments, without `closed`.
@@ -89,7 +89,7 @@ The codes that a post also has mean the same as for a post, so a client handles 
 | `withheld` | Published or hidden, then removed by a moderator's decision, with the case id. It keeps its position and publication time and whether it was hidden, so a lifting can put it back as it was: a reversal on the writer's complaint lifts it through `PublishedComments::lift`, and it returns to `hidden` if the post's author had hidden it and to `published` otherwise, in its place in the post's list, with its record. A lifting of a deleted comment, of one another case withholds, or a second one changes nothing. Not a value of `state` in the writer's view | Reads it, with the case id, at `GET /comments/withheld/{comment_id}`; every other route answers it as deleted. May delete it, which takes it away for good, not replace it | Nothing; cannot hide or show it | Nothing |
 | deleted | The writer deleted or replaced it. The row keeps only the id, the writer, the post, the post's account and the receipt time, so the id is never accepted again | Nothing (404) | Nothing | Nothing |
 
-Staff read a comment only through a moderation case that names it, at `GET /moderation/cases/{case_id}/comment` of the moderation module, which asks `PublishedComments::held_comment`: a published, hidden or withheld comment answers with its envelope, record, publication time and the keys that signed them, and any other comment as gone. A comment never published was never reported, so no staff read reaches the comments the reviewer holds or sends back. The read stores nothing here; the moderation module writes it to the staff log.
+Staff read a comment only through a moderation case that names it, at `GET /moderation/cases/{case_id}/comment` of the moderation module. For a report case the module asks `PublishedComments::held_comment`: a published, hidden or withheld comment answers with its envelope, record, publication time and the keys that signed them, and any other comment as gone. For an appeal case the read answers the comment in whatever state it now has: published after an upheld appeal, hidden, withheld, or still held or rephrase, with the reviewer's reason; gone only when deleted, replaced, or its post or account went. So an appeal case reaches a held or rephrase comment that no report would name. The read stores nothing here; the moderation module writes it to the staff log.
 
 The reasons are a closed set about manner, never about opinion: `personal_attack`, `mockery`, `demeaning_language`, `threat`, `sexual_remark` (section 11.1 of the protocol, with a sentence for each in English and German). The app shows each in the writer's language. The reviewer's own words never reach the writer.
 
@@ -166,7 +166,7 @@ The worker builds its state with `ws_app::handler_state`, which holds no reviewe
 
 ## Storage
 
-Four tables in the schema `comments` (`migrations/0001_comments.sql`; `migrations/0002_hidden.sql` adds the state `hidden` to the checks and to the index of the writer's list; `migrations/0003_withheld.sql` adds the state `withheld` and the column `withheld_by`, the case of the decision; `migrations/0004_closed.sql` adds the table of posts whose comments are off):
+Four tables in the schema `comments` (`migrations/0001_comments.sql`; `migrations/0002_hidden.sql` adds the state `hidden` to the checks and to the index of the writer's list; `migrations/0003_withheld.sql` adds the state `withheld` and the column `withheld_by`, the case of the decision; `migrations/0004_closed.sql` adds the table of posts whose comments are off; `migrations/0005_appeals.sql` adds the column `appeal` to `comments`, constrained to `held` or `rephrase` comments):
 
 - `comments`: one row per comment id: the writer, the post and its account, the state, the receipt time, the envelope and its signing key id, the record and the media key id, the reason, the position and publication time once published, the comment it replaced, and for the review when it is due or until when it is claimed, its failed reviews and those that counted. A deleted comment keeps only its id, its writer, its post, its post's account and its receipt time, which orders the export; every other column is NULL or 0.
 - `commented_posts`: one row per post with a published comment: its account and the last position given out.
@@ -221,6 +221,11 @@ These are the rules and defaults of the first version. The project owner may cha
 | A replacement in rephrase when comments are off | The writer cannot send it: `comments_closed` refuses any send. The original stays in `rephrase` | Accepting the replacement: it would appear as a new comment when published |
 | Rate limit of closing and opening | `comment_hide`, beside hiding and showing | A class of its own: the two routes cost no review and have the same character as hiding, one switch per post |
 | Closing comments in the export | Not in the export, as the author's hiding choices are not: the export holds the author's comments in their states, not the per-post settings the author chose | A new record kind `closed_post` in the export: more state to maintain for a one-bit setting that goes with the post |
+| One appeal per comment, ever | A second appeal answers the first, also after a rejection, so a moderator is not asked to read the same words again. A writer who rephrases sends a new comment with a new id, and that one can be appealed once | A new appeal after each rejection, which lets a writer keep a moderator busy with one text |
+| Both `held` and `rephrase` can be appealed | A wrong "rephrase" keeps a fair comment out just as a wrong "held" does | `held` only, since a wrong "rephrase" keeps a fair comment out just as well |
+| Rephrase and delete stay allowed while an appeal is open | The writer may still fix or withdraw the comment, and the moderator then reads `gone` | Locking the comment, which would take the faster way out from the writer |
+| The comments module publishes through methods on `PublishedComments` in one step | The upheld appeal calls the same publish step as the review's pass, so the two cannot drift | An outbox event, after which a decision could say "upheld" while the comment stays hidden |
+| No complaint against an appeal's decision | The appeal is itself the review of the reviewer model's verdict, and the platform does not take another. The legal reading is the owner's to confirm with a lawyer | A second instance for a decision that is itself the review of the reviewer model's |
 
 ## Account deletion
 
@@ -258,7 +263,7 @@ Comments of others on the account's posts are not in its export: they are their 
 ## Not here yet
 
 - The reviewer service and its HTTP adapter, the guideline, the prompt and the test corpus.
-- Appeals, and a moderator's view of comments that no case names.
+- A moderator's view of comments that no case names.
 - Pinning, and blocking an account.
 - Comments for followers only.
 - Notifications of comments.

@@ -438,6 +438,7 @@ const comment = content("comment", "02".repeat(33));
 const caseOf = (outcome: string, complaintOutcomes: (string | null)[], of = content("post")) =>
   ({
     content: of,
+    started_by: "report",
     decision: { outcome },
     complaints: complaintOutcomes.map((o) => ({ decision: o === null ? null : { outcome: o } })),
   }) as unknown as CaseView;
