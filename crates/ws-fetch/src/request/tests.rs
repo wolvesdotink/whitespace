@@ -148,9 +148,22 @@ async fn exchange(
     String,
     DuplexStream,
 ) {
-    let (client, mut node) = tokio::io::duplex(1 << 16);
     let request = req.build().unwrap();
-    let answer = tokio::spawn(send_over(client, request, req.max_body, req.total_deadline));
+    exchange_of(request, req.max_body, req.total_deadline, response).await
+}
+
+async fn exchange_of(
+    request: Request<Full<Bytes>>,
+    max_body: usize,
+    deadline: Instant,
+    response: &str,
+) -> (
+    tokio::task::JoinHandle<Result<Answer, FetchError>>,
+    String,
+    DuplexStream,
+) {
+    let (client, mut node) = tokio::io::duplex(1 << 16);
+    let answer = tokio::spawn(send_over(client, request, max_body, deadline));
     let mut asked = Vec::new();
     while !asked.ends_with(b"\r\n\r\n") {
         asked.push(node.read_u8().await.unwrap());
@@ -178,6 +191,34 @@ async fn a_node_gets_one_plain_request_and_its_answer_comes_back() {
     let answer = answer.await.unwrap().unwrap();
     assert_eq!((answer.status, &answer.body[..]), (200, &b"ok"[..]));
     assert_eq!(answer.content_type.unwrap(), "c/d");
+}
+
+/// The endpoint goes out as the service gave it, and the request states that
+/// it has no body.
+#[tokio::test(start_paused = true)]
+async fn a_push_is_a_post_without_a_body_to_a_global_address() {
+    let service = check_address("https://push.example.com").unwrap();
+    let headers = [("TTL", "60")];
+    let request = build_push(&service, "/w/?token=a%2bb", &headers).unwrap();
+    let response = "HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n";
+    let deadline = after(Duration::from_secs(20));
+    let (answer, asked, _service) = exchange_of(request, 0, deadline, response).await;
+    assert_eq!(
+        asked,
+        "POST /w/?token=a%2bb HTTP/1.1\r\nhost: push.example.com\r\n\
+         accept-encoding: identity\r\nconnection: close\r\ncontent-length: 0\r\nttl: 60\r\n\r\n"
+    );
+    assert_eq!(answer.await.unwrap().unwrap().status, 201);
+
+    let inside = Arc::new(Fake {
+        addrs: Some(vec!["10.0.0.1".parse().unwrap()]),
+        ..Fake::default()
+    });
+    let one = std::num::NonZeroU32::MIN;
+    let fetcher = Fetcher::on(Box::new(Arc::clone(&inside)), Slots::new(one, one)).unwrap();
+    let refused = fetcher.push(&service, "/w", &[], 0, deadline).await;
+    assert_eq!(refused.unwrap_err(), FetchError::AddressNotGlobal);
+    assert_eq!(inside.tried.load(SeqCst), 0);
 }
 
 #[tokio::test(start_paused = true)]

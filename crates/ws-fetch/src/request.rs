@@ -247,6 +247,30 @@ impl FetchRequest<'_> {
     }
 }
 
+/// The request of [`Fetcher::push`].
+fn build_push(
+    address: &CheckedAddress,
+    target: &str,
+    headers: &[(&str, &str)],
+) -> Result<Request<Full<Bytes>>, FetchError> {
+    if !target.starts_with('/') {
+        return Err(FetchError::InvalidRequest);
+    }
+    // hyper states no length for an empty body, and servers may answer 411
+    // to a `POST` without one.
+    let mut builder = Request::post(target)
+        .header(header::HOST, address.name())
+        .header(header::ACCEPT_ENCODING, "identity")
+        .header(header::CONNECTION, "close")
+        .header(header::CONTENT_LENGTH, 0);
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    builder
+        .body(Full::new(Bytes::new()))
+        .map_err(|_| FetchError::InvalidRequest)
+}
+
 /// A connection as the fetcher uses it.
 pub(crate) trait Connection: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Connection for T {}
@@ -320,11 +344,41 @@ impl Fetcher {
     /// The [`FetchError`] of the first rule that the request, the name's
     /// addresses or the answer break, or of the step that failed.
     pub async fn fetch(&self, req: &FetchRequest<'_>) -> Result<Answer, FetchError> {
-        let request = req.build()?;
-        let deadline = req.total_deadline;
-        let _slot = self.slots.acquire(req.address.name(), deadline).await?;
-        let stream = self.connect(req.address.name(), deadline).await?;
-        send_over(stream, request, req.max_body, deadline).await
+        self.send(req.address, req.build()?, req.max_body, req.total_deadline)
+            .await
+    }
+
+    /// Sends a `POST` without a body to `target` at the push service
+    /// `address`, under the same rules, and reads the answer. `target` is
+    /// the path and query of the endpoint as the service gave it: RFC 8030
+    /// leaves its form to the service, so the path syntax of a node does
+    /// not hold for it.
+    ///
+    /// # Errors
+    ///
+    /// As [`fetch`](Self::fetch).
+    pub async fn push(
+        &self,
+        address: &CheckedAddress,
+        target: &str,
+        headers: &[(&str, &str)],
+        max_body: usize,
+        total_deadline: Instant,
+    ) -> Result<Answer, FetchError> {
+        let request = build_push(address, target, headers)?;
+        self.send(address, request, max_body, total_deadline).await
+    }
+
+    async fn send(
+        &self,
+        address: &CheckedAddress,
+        request: Request<Full<Bytes>>,
+        max_body: usize,
+        deadline: Instant,
+    ) -> Result<Answer, FetchError> {
+        let _slot = self.slots.acquire(address.name(), deadline).await?;
+        let stream = self.connect(address.name(), deadline).await?;
+        send_over(stream, request, max_body, deadline).await
     }
 
     /// Resolves `name`, checks every address, and only then connects to
