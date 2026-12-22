@@ -1,14 +1,34 @@
 // Stories over the hub's API (crates/modules/stories/README.md): publish a
-// text story, delete one's own, read an account's live stories, and read
-// which followed accounts have one. Every
-// story this returns passed its checks first; one that fails is left out
-// and counted, and one that ended by the viewer's clock is left out.
+// text or image story, delete one's own, read an account's live stories, and
+// read which followed accounts have one. Every story this returns passed its
+// checks first; one that fails is left out and counted, and one that ended
+// by the viewer's clock is left out.
 
-import type { ApiClient, ApiError } from "@whitespace/api-client";
-import { fromBase64, fromHex } from "./bytes.ts";
-import type { SignedStory, VerifiedStory, ViewerState } from "./core.ts";
+import {
+  type ApiClient,
+  type ApiError,
+  ApiProblem,
+  knownCode,
+  type StoryProblemCode,
+  storyProblemCodes,
+} from "@whitespace/api-client";
+import { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
+import type { DraftImage, SignedStory, UnixSeconds, VerifiedStory, ViewerState } from "./core.ts";
 import { checkedHints, type HubHints } from "./download.ts";
-import { CryptoError } from "./errors.ts";
+import { CryptoError, type ErrorCode } from "./errors.ts";
+import { headerSize, withinScanLimit } from "./imageHeader.ts";
+import {
+  type GrantProvider,
+  type Halt,
+  hubHalt,
+  lostOriginals,
+  OriginalUpload,
+  type PublishOptions,
+  refused,
+  registerManifest,
+  type UploadRefusalCode,
+  type UploadState,
+} from "./publish.ts";
 
 /** A verified story with the hub's metadata for its media. */
 export interface ShownStory {
@@ -39,12 +59,17 @@ export async function publishStory(options: {
   readonly story: SignedStory;
   readonly signal?: AbortSignal;
 }): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: ApiError }> {
-  const answer = await options.client.put("/stories/{story_id}", {
-    path: { story_id: options.story.storyIdText },
-    body: options.story.body,
-    ...(options.signal !== undefined && { signal: options.signal }),
-  });
+  const answer = await sendStory(options.client, options.story, options.signal);
   return answer.ok ? { ok: true } : { ok: false, error: answer.error };
+}
+
+/** The publication request of a text or an image story. */
+function sendStory(client: ApiClient, story: SignedStory, signal: AbortSignal | undefined) {
+  return client.put("/stories/{story_id}", {
+    path: { story_id: story.storyIdText },
+    body: story.body,
+    ...(signal !== undefined && { signal }),
+  });
 }
 
 /**
@@ -213,4 +238,235 @@ export async function readFollowedStories(options: {
       Object.freeze({ account: entry.account, newestStoryId: entry.newest_story_id }),
   );
   return { ok: true, accounts: Object.freeze(accounts) };
+}
+
+/** The aspect ratio code of 9:16, the one a story takes (stories protocol section 7.2). */
+const STORY_RATIO = 4;
+
+/** How long a story is live from its publication, in seconds (stories protocol section 8.1). */
+const STORY_LIFETIME = 86400;
+
+/** How far a clock may be from the hub's, in seconds (stories protocol section 8.1). */
+const MAX_SKEW = 300;
+
+/**
+ * What a retry of one image story needs. The app's story composer owns it:
+ * it holds the latest one in memory and passes it back with the same image
+ * and options, one call at a time. While `story` is null, a draft the
+ * person changed starts without one. Once `story` is set, the next call
+ * sends that story as it was signed, whatever the options say by then, and
+ * a call without this value can publish a second story.
+ */
+export interface ImageStoryResumable {
+  /** Of the original, hex. A value of another image is ignored. */
+  readonly contentId: string;
+  /** The device key that signs, hex. A value of another key is ignored. */
+  readonly signer: string;
+  readonly upload: UploadState;
+  /** The provider of the latest grant. */
+  readonly provider: GrantProvider | null;
+  readonly manifest: {
+    readonly id: string;
+    readonly envelope: string;
+    readonly registered: boolean;
+  } | null;
+  /**
+   * The signed story, until an answer proves that the hub did not publish
+   * it. While it is set, nothing else is signed in its place.
+   */
+  readonly story: { readonly signed: SignedStory; readonly createdAt: UnixSeconds } | null;
+}
+
+/**
+ * Why an image story was refused: a fault of the draft (`ErrorCode`), or a
+ * code of the upload, the registration or the publication. A picture that
+ * is not 9:16 is `aspect_mismatch`, one that is no image of its type
+ * `image_malformed`, whether this package or the hub found it.
+ */
+export type ImageStoryRefusalCode = ErrorCode | UploadRefusalCode | StoryProblemCode;
+
+export type ImageStoryResult =
+  /** The hub published the story. `publication` is the record it signed. */
+  | {
+      readonly kind: "published";
+      readonly storyId: string;
+      readonly publication: Uint8Array;
+    }
+  /** Not published by this call, see `Halt`. Pass `resumable` to the next call. */
+  | (Halt<ImageStoryRefusalCode> & { readonly resumable: ImageStoryResumable });
+
+export interface ImageStoryOptions
+  extends Pick<PublishOptions, "crypto" | "session" | "client" | "fetch" | "clock" | "signal"> {
+  readonly image: DraftImage;
+  /**
+   * The bytes of the original, upright: a JPEG whose orientation tag turns
+   * it by a quarter does not have the size `image` states.
+   */
+  readonly bytes: () => Promise<Uint8Array | Blob>;
+  readonly language?: string;
+  readonly paidPartnership?: boolean;
+  /** What the call before returned. Its signed story, if set, goes out as it is. */
+  readonly resumable?: ImageStoryResumable;
+}
+
+/**
+ * Publishes an image story: uploads the original, registers its expiring
+ * manifest, which waits for the hub's scan, and publishes the story, or
+ * says why not. It never waits: `retry` names the seconds. The README
+ * ("Stories") states the time rule and what a retry sends again.
+ */
+export async function publishImageStory(options: ImageStoryOptions): Promise<ImageStoryResult> {
+  const { crypto, session, client, clock, image, language, paidPartnership, signal } = options;
+  const contentId = toHex(image.contentId);
+  const signer = toHex(session.deviceKeyId);
+  const earlier = options.resumable;
+  let state: ImageStoryResumable =
+    earlier?.contentId === contentId && earlier.signer === signer
+      ? earlier
+      : {
+          contentId,
+          signer,
+          upload: { step: "needs_grant", altered: 0 },
+          provider: null,
+          manifest: null,
+          story: null,
+        };
+  const set = (next: Partial<ImageStoryResumable>) => {
+    state = Object.freeze({ ...state, ...next });
+  };
+  const end = (halt: Halt<ImageStoryRefusalCode>): ImageStoryResult => ({
+    ...halt,
+    resumable: state,
+  });
+
+  // A run signs anew once and uploads again once, so it ends.
+  let renewed = false;
+  let uploadedAgain = false;
+  /** Gives up what was signed: null to sign anew in this run, or the end of the run. */
+  const renew = (): ImageStoryResult | null => {
+    set({ manifest: null, story: null });
+    if (renewed) return end(refused("expired"));
+    renewed = true;
+    return null;
+  };
+  /** After a failed registration or publication: null to go on from the new state. */
+  const failed = (error: ApiError): ImageStoryResult | null => {
+    if (lostOriginals(error).length > 0 && !uploadedAgain) {
+      uploadedAgain = true;
+      set({ upload: { step: "needs_grant", altered: 0 } });
+      return null;
+    }
+    // A story of a day ago may have been published by a copy whose answer
+    // was lost, and have ended since: the hub answers that with `expired` too.
+    // The device's clock may have been ahead of the hub's when it signed and
+    // be behind it now.
+    const ended =
+      state.story !== null && clock() >= state.story.createdAt + STORY_LIFETIME - 2 * MAX_SKEW;
+    if (isExpired(error) && !ended) return renew();
+    const halt = hubHalt(error, storyProblemCodes);
+    if (halt.kind === "refused" && (state.story === null || provesUnpublished(error))) {
+      set({ manifest: null, story: null });
+      // The hub takes media from another provider now: the next call asks for its grant.
+      if (error instanceof ApiProblem && error.is("unsupported_location")) {
+        set({ upload: { step: "needs_grant", altered: 0 }, provider: null });
+      }
+    }
+    return end(halt);
+  };
+
+  if (image.aspectRatio !== STORY_RATIO) return end(refused("aspect_mismatch", [contentId]));
+  const fault = crypto.checkPostDraft({
+    blocks: [{ kind: "image", image }],
+    ...(language !== undefined && { language }),
+  });
+  if (fault !== null) return end(refused(fault.code));
+  let bytes: Uint8Array | null = null;
+  if (state.upload.step !== "held") {
+    const given = await options.bytes();
+    bytes = new Uint8Array(given instanceof Uint8Array ? given : await given.arrayBuffer());
+    const header = headerSize(bytes, image.mediaType);
+    if (header === null) return end(refused("image_malformed", [contentId]));
+    if (!withinScanLimit(header)) return end(refused("image_over_limit", [contentId]));
+    if (header.width !== image.width || header.height !== image.height) {
+      return end(refused("aspect_mismatch", [contentId]));
+    }
+  }
+  const upload = new OriginalUpload({
+    ...options,
+    contentId,
+    size: image.size,
+    mediaType: image.mediaType,
+    // Not read yet if an earlier call uploaded them and the provider lost them since.
+    bytes: async () => bytes ?? options.bytes(),
+    state: () => state.upload,
+    setState: async (next) => set({ upload: next }),
+    provider: () => state.provider,
+    // A manifest names the provider of its grant.
+    setProvider: async (provider) =>
+      set({ provider, ...(provider.id !== state.provider?.id && { manifest: null }) }),
+  });
+
+  for (;;) {
+    const halt = await upload.run();
+    if (halt !== null) return end(halt);
+    let manifest = state.manifest;
+    if (manifest === null) {
+      if (state.provider === null) return end(refused("unexpected"));
+      const signed = session.signStoryManifest(image, fromHex(state.provider.id), clock());
+      const envelope = toBase64Url(signed.envelope);
+      manifest = { id: signed.manifestIdText, envelope, registered: false };
+      set({ manifest });
+    }
+    if (!manifest.registered) {
+      const answer = await registerManifest(client, manifest, signal);
+      if (!answer.ok) {
+        const result = failed(answer.error);
+        if (result !== null) return result;
+        continue;
+      }
+      set({ manifest: { ...manifest, registered: true } });
+    }
+    let story = state.story;
+    if (story === null) {
+      const createdAt = clock();
+      try {
+        const signed = session.signImageStory(image, fromBase64(manifest.envelope), {
+          ...(language !== undefined && { language }),
+          ...(paidPartnership !== undefined && { paidPartnership }),
+          createdAt,
+        });
+        story = { signed, createdAt };
+        set({ story });
+      } catch (error: unknown) {
+        // The manifest is too old for a story signed now.
+        if (!(error instanceof CryptoError && error.code === "expired")) throw error;
+        const result = renew();
+        if (result !== null) return result;
+        continue;
+      }
+    }
+    const answer = await sendStory(client, story.signed, signal);
+    if (answer.ok) {
+      const publication = fromBase64(answer.data.publication);
+      return { kind: "published", storyId: story.signed.storyIdText, publication };
+    }
+    const result = failed(answer.error);
+    if (result !== null) return result;
+  }
+}
+
+/** Whether the hub found the manifest or the story too old, not the request (401). */
+function isExpired(error: ApiError): boolean {
+  return error instanceof ApiProblem && error.status === 422 && error.is("expired");
+}
+
+/**
+ * Whether a refused publication proves that the hub never published the
+ * story. A code this version does not know proves nothing. The hub answers a story it published from its record before every check
+ * of the content and the manifest (stories module README, "Publishing").
+ */
+function provesUnpublished(error: ApiError): boolean {
+  if (!(error instanceof ApiProblem) || ![400, 409, 422].includes(error.status)) return false;
+  const code = knownCode(error, storyProblemCodes);
+  return code !== null && code !== "story_deleted" && code !== "expired";
 }

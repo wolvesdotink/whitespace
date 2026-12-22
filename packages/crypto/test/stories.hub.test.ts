@@ -1,16 +1,22 @@
 // Stories against the real hub: a text story published, read back verified
 // by a viewer, refused when the answer was tampered with, shown once when
 // served twice, left out once it ended by the viewer's clock, and gone
-// once deleted; and the story row, which names a followed account with a
-// live story and not one without.
+// once deleted; an image story published once though its answers were lost,
+// read back and downloaded; one held past the window signed anew; and the
+// story row, which names a followed account with a live story and not one
+// without.
 
 import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
   createAccount,
   deleteStory,
+  directoryAddresses,
+  downloadImage,
   fromBase64,
+  type ImageStoryOptions,
   loadCrypto,
   MemorySecretStore,
+  publishImageStory,
   publishStory,
   readAccountStories,
   readFollowedStories,
@@ -19,7 +25,8 @@ import {
   unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
-import { startHub, stopAllHubs } from "./hub.ts";
+import { startHub, stopAllHubs, type TestHub, withHandlers } from "./hub.ts";
+import { png } from "./png.ts";
 
 let crypto: WhitespaceCrypto;
 
@@ -125,6 +132,130 @@ test("a text story is published, read back verified and once, refused when tampe
     failed: 0,
     delisted: 0,
   });
+});
+
+/** A 9:16 image, a new account on `hub`, and a publication of it that counts its requests. */
+async function imageStory(hub: TestHub, seed: number) {
+  const created = await createAccount(crypto, {
+    baseUrl: hub.url,
+    hubRootKey: hub.rootKey,
+    store: new MemorySecretStore(),
+    allowCleartextSigning: true,
+  });
+  if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
+  const { session } = created;
+  const bytes = png(9, 16, seed);
+  /** `METHOD path` of every request to the hub and the provider, ids left out. */
+  const sent: string[] = [];
+  /** Lets the hub answer the first request of this name, then drops the answer. */
+  const lose = new Set<string>();
+  const fetch: FetchFunction = async (input, init) => {
+    const { pathname } = new URL(String(input));
+    const name = `${init?.method ?? "GET"} ${pathname.replace(/[0-9a-f]{66}/, "{id}")}`;
+    sent.push(name);
+    const response = await globalThis.fetch(input, init);
+    if (!lose.delete(name)) return response;
+    await response.arrayBuffer();
+    throw new TypeError("the connection broke");
+  };
+  const publish = (over: Partial<ImageStoryOptions> = {}) =>
+    publishImageStory({
+      crypto,
+      session,
+      client: createApiClient({
+        baseUrl: hub.url,
+        allowCleartextSigning: true,
+        signer: session.signer(),
+        fetch,
+      }),
+      fetch,
+      clock: systemClock,
+      image: {
+        contentId: crypto.contentId(bytes),
+        size: bytes.length,
+        mediaType: "image/png",
+        width: 9,
+        height: 16,
+        aspectRatio: 4,
+        altText: "Nine by sixteen.",
+      },
+      bytes: async () => bytes,
+      ...over,
+    });
+  const reader = createApiClient({ baseUrl: hub.url });
+  const viewer = crypto.createViewerState(hub.rootKey);
+  const read = async () => {
+    const list = await readAccountStories({ client: reader, viewer, account: session.accountText });
+    if (!list.ok) throw new Error(list.error.message);
+    expect([list.failed, list.delisted]).toEqual([0, 0]);
+    return list.stories.map(({ story }) => story);
+  };
+  return { bytes, sent, lose, publish, read, addresses: directoryAddresses(reader, viewer) };
+}
+
+const UPLOAD = "POST /hosted-storage/v1/uploads";
+const REGISTER = "PUT /media/manifests/{id}";
+const PUBLISH = "PUT /stories/{id}";
+
+test("an image story is published once though each answer was lost, read back and downloaded", async () => {
+  const { bytes, sent, lose, publish, read, addresses } = await imageStory(
+    await startHub(withHandlers),
+    1,
+  );
+  for (const name of [UPLOAD, REGISTER, PUBLISH]) lose.add(name);
+  // The provider is asked after the lost upload, so the first call goes on.
+  const first = await publish();
+  if (first.kind !== "retry") throw new Error(first.kind);
+  const second = await publish({ resumable: first.resumable });
+  if (second.kind !== "retry") throw new Error(second.kind);
+  expect(second.resumable.story).not.toBeNull();
+  const third = await publish({ resumable: second.resumable });
+  if (third.kind !== "published") throw new Error(third.kind);
+  expect(third.storyId).toBe(second.resumable.story?.signed.storyIdText);
+  expect(sent.filter((name) => !name.startsWith("HEAD"))).toEqual([
+    "POST /media/grants",
+    UPLOAD,
+    REGISTER,
+    REGISTER,
+    PUBLISH,
+    PUBLISH,
+  ]);
+
+  const [story, ...more] = await read();
+  expect(more).toEqual([]);
+  expect(story?.storyIdText).toBe(third.storyId);
+  if (story?.content.kind !== "image") throw new Error("not an image");
+  const { imageOriginal, imageSize, imageMediaType, imageLocations } = story.content;
+  const downloaded = await downloadImage({
+    crypto,
+    image: {
+      original: imageOriginal,
+      size: imageSize,
+      mediaType: imageMediaType,
+      locations: imageLocations,
+    },
+    addresses,
+  });
+  if (!downloaded.ok) throw new Error(downloaded.reason);
+  expect(Buffer.from(downloaded.bytes).equals(Buffer.from(bytes))).toBe(true);
+});
+
+test("a story held past the window is signed anew once, without a second upload", async () => {
+  const hub = await startHub(withHandlers);
+  // The device's clock signs the times; the hub reads its own.
+  const old = () => unixSeconds(systemClock() - 400);
+  const late = await imageStory(hub, 2);
+  const refusedLate = await late.publish({ clock: old });
+  if (refusedLate.kind !== "refused") throw new Error(refusedLate.kind);
+  expect(refusedLate.refusal.code).toBe("expired");
+  expect(late.sent).toEqual(["POST /media/grants", UPLOAD, REGISTER, REGISTER]);
+  expect(await late.read()).toEqual([]);
+
+  const held = await imageStory(hub, 3);
+  const clock = () => (held.sent.includes(REGISTER) ? systemClock() : old());
+  expect((await held.publish({ clock })).kind).toBe("published");
+  expect(held.sent).toEqual(["POST /media/grants", UPLOAD, REGISTER, REGISTER, PUBLISH]);
+  expect(await held.read()).toHaveLength(1);
 });
 
 test("the story row names a followed account with a live story, and not a followed one without", async () => {
