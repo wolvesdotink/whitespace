@@ -103,7 +103,6 @@ pub trait VideoInput {
     }
 }
 
-// S13: implement for [u8] so callers can write describe(&bytes[..n])
 impl VideoInput for [u8] {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), std::io::Error> {
         let start = usize::try_from(offset).map_err(|_| {
@@ -176,9 +175,9 @@ pub struct ColourDesc {
 /// Audio parameters from the AAC-LC track.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AudioInfo {
-    /// Sample rate in Hz.
+    /// Sample rate in Hz (from AudioSpecificConfig).
     pub sample_rate: u32,
-    /// Channel count.
+    /// Channel count (from AudioSpecificConfig).
     pub channels: u8,
 }
 
@@ -187,9 +186,9 @@ pub struct AudioInfo {
 /// Plain data with no borrowed references into the input.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VideoDesc {
-    /// Coded width from the sample entry, in pixels.
+    /// Coded width in pixels (from the SPS, after cropping).
     pub coded_width: u32,
-    /// Coded height from the sample entry, in pixels.
+    /// Coded height in pixels (from the SPS, after cropping).
     pub coded_height: u32,
     /// Displayed width after rotation, in pixels.
     pub display_width: u32,
@@ -197,25 +196,25 @@ pub struct VideoDesc {
     pub display_height: u32,
     /// Rotation from the `tkhd` matrix.
     pub rotation: Rotation,
-    /// Duration of the video track in its own timescale.
+    /// Duration of the video track (stts delta sum) in its own timescale.
     pub duration_ticks: u64,
-    /// Timescale of the video track (ticks per second).
+    /// Timescale of the video track (ticks per second, from mdhd).
     pub timescale: u32,
     /// Timescale of the movie header (ticks per second).
     pub movie_timescale: u32,
     /// H.264 profile.
     pub profile: H264Profile,
-    /// H.264 level (level_idc from `avcC`).
+    /// H.264 level (level_idc, from the SPS, matches avcC).
     pub level: u8,
     /// Audio track parameters, or `None` if no audio track.
     pub audio: Option<AudioInfo>,
     /// Number of video samples.
     pub sample_count: u32,
-    /// Number of sync (key) samples in the video track. Equals
-    /// `sample_count` when no `stss` box is present.
+    /// Number of sync (key) samples in the video track.
     pub sync_sample_count: u32,
     /// Average bitrate in bits per second, computed from the whole
-    /// file's length and the video track's duration.
+    /// file's length and the shorter of the video track's mdhd duration
+    /// and stts sum.
     pub average_bitrate_bps: u64,
     /// The largest gap between consecutive sync samples, in bytes.
     /// Zero when every sample is a sync sample.
@@ -240,7 +239,7 @@ pub struct VideoDesc {
 /// Returns `Err` for structurally invalid files, missing video tracks, or
 /// codecs the parser cannot read (not H.264, not AAC-LC).
 pub fn describe(input: &(impl VideoInput + ?Sized)) -> Result<VideoDesc, Refusal> {
-    parse::parse_file(input)
+    Ok(parse::parse_file(input)?.desc)
 }
 
 /// Read the box tree and refuse the file if any limit is exceeded or if
@@ -258,9 +257,9 @@ pub fn inspect(
         return Err(Refusal::OverLimit(Limit::FileSize));
     }
 
-    let desc = parse::parse_file(input)?;
+    let result = parse::parse_file(input)?;
+    let desc = &result.desc;
 
-    // S6: return the documented refusal codes for track issues
     if desc.extra_video_tracks > 0 {
         return Err(Refusal::MultipleVideoTracks);
     }
@@ -281,14 +280,18 @@ pub fn inspect(
         return Err(Refusal::OverLimit(Limit::Dimensions));
     }
 
-    // S3: duration compared without division, in u128
-    if desc.timescale > 0 {
-        let ticks_128 = u128::from(desc.duration_ticks);
-        let limit_128 = u128::from(max_duration_secs)
-            .checked_mul(u128::from(desc.timescale))
-            .ok_or(Refusal::Malformed("duration limit overflow"))?;
-        if ticks_128 > limit_128 {
-            return Err(Refusal::OverLimit(Limit::Duration));
+    // Duration limit: compared in u128 without division, against every
+    // duration the file declares (mvhd, each tkhd, each mdhd, each stts
+    // sum, each elst segment_duration sum, each in its own timescale).
+    for &(ticks, timescale) in &result.duration_entries {
+        if timescale > 0 {
+            let ticks_128 = u128::from(ticks);
+            let limit_128 = u128::from(max_duration_secs)
+                .checked_mul(u128::from(timescale))
+                .ok_or(Refusal::Malformed("duration limit overflow"))?;
+            if ticks_128 > limit_128 {
+                return Err(Refusal::OverLimit(Limit::Duration));
+            }
         }
     }
 
@@ -300,7 +303,7 @@ pub fn inspect(
         return Err(Refusal::OverLimit(Limit::SyncGap));
     }
 
-    Ok(desc)
+    Ok(result.desc)
 }
 
 #[cfg(test)]
