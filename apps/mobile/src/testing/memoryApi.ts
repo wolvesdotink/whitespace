@@ -501,6 +501,12 @@ export function memoryApi(
       const { items, nextCursor } = page(state.posts.get(account) ?? [], cursor);
       return { ok: true, value: { posts: items, nextCursor } };
     },
+    readPost: async (postId) => {
+      const post = [...state.posts.values()].flat().find((one) => one.id === postId);
+      if (post === undefined) return { ok: false, problem: { kind: "post_gone" } };
+      requests.push(`GET /posts/${postId}`);
+      return { ok: true, value: post };
+    },
     readExplore: async (cursor) => {
       requests.push(`GET /posts/explore${cursor === null ? "" : `?cursor=${cursor}`}`);
       const answer = queued<{ posts: Post[]; nextCursor: string | null }>("readExplore");
