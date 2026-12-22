@@ -129,15 +129,19 @@ pub trait KeyDirectory: Any + Send + Sync + 'static {
         key_id: &'a KeyId,
     ) -> LookupFuture<'a, Option<DeviceKeyRecord>>;
 
-    /// [`lock_device_key`](Self::lock_device_key) for a caller about to
-    /// publish what the key signed. Fails with [`LookupError::Busy`] while
-    /// the key's account is suspended: the request passed the check of
-    /// every signed request before the suspension, and a retry gets that
-    /// check's answer. A suspension waits for the lock. An implementation
-    /// that knows no suspensions keeps this default.
+    /// [`lock_device_key`](Self::lock_device_key) for `caller`, the account
+    /// that signed the request, about to publish what the key signed. Fails
+    /// with [`LookupError::Busy`] while `caller` is suspended and the key is
+    /// theirs: the request passed the check of every signed request before
+    /// the suspension, and a retry gets that check's answer. The key of
+    /// another account never fails so, since the envelope that names it is
+    /// not verified yet and `caller` must not learn of the suspension. A
+    /// suspension waits for the lock. An implementation that knows no
+    /// suspensions keeps this default.
     fn lock_publishing_key<'a>(
         &'a self,
         conn: &'a mut PgConnection,
+        _caller: &'a AccountId,
         key_id: &'a KeyId,
     ) -> LookupFuture<'a, Option<DeviceKeyRecord>> {
         self.lock_device_key(conn, key_id)
