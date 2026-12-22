@@ -127,7 +127,7 @@ test.each([
   [PUBLISH, 403, "wrong_signer", "device_not_accepted", true],
   [PUBLISH, 409, "media_not_scanned", "media_not_scanned", false],
   [PUBLISH, 409, "story_deleted", "story_deleted", true],
-  [PUBLISH, 418, "new_code", "unexpected", true],
+  [PUBLISH, 422, "new_code", "unexpected", true],
   [PUBLISH, 422, "not_yet_valid", "device_clock", false],
   [PUBLISH, 422, "aspect_mismatch", "aspect_mismatch", false],
   [PUBLISH, 429, "rate_limited", "retry rate_limited 7", true],
@@ -206,16 +206,24 @@ test("a manifest that grew too old before its story was signed is replaced", asy
   expect(world.sent(UPLOAD)).toHaveLength(1);
 });
 
-test("a story that may have been published and ended is not published again", async () => {
-  const world = new StoryWorld(START);
-  world.lose(PUBLISH);
-  const lost = await publish(world);
-  world.now += 86400;
-  world.once(PUBLISH, () => problem(422, "expired"));
-  expect(outcome(await publish(world, { resumable: resumable(lost) }))).toBe("expired");
-  expect(world.sent(PUBLISH)).toHaveLength(2);
-  expect(world.sent(REGISTER)).toHaveLength(1);
-});
+// 86,400 seconds less twice the skew: the device signed with a clock ahead of
+// the hub's by the skew and is behind it by the skew now.
+test.each([86_400, 85_800])(
+  "a story that may have been published and ended %i seconds later is never published again",
+  async (later) => {
+    const world = new StoryWorld(START);
+    world.lose(PUBLISH);
+    let last = await publish(world);
+    world.now += later;
+    for (let i = 0; i < 2; i += 1) {
+      world.once(PUBLISH, () => problem(422, "expired"));
+      last = await publish(world, { resumable: resumable(last) });
+      expect(outcome(last)).toBe("expired");
+    }
+    expect(new Set(world.sent(PUBLISH).map((request) => request.url)).size).toBe(1);
+    expect(world.sent(REGISTER)).toHaveLength(1);
+  },
+);
 
 test("an original the provider lost is uploaded again once", async () => {
   const world = new StoryWorld(START);
@@ -228,14 +236,36 @@ test("an original the provider lost is uploaded again once", async () => {
   gone.once(REGISTER, missing);
   expect(outcome(await publish(gone))).toBe("objects_missing");
   expect(gone.sent(UPLOAD)).toHaveLength(2);
+  // Lost between two calls: the second one reads the bytes again.
+  const later = new StoryWorld(START);
+  later.lose(REGISTER);
+  const lost = await publish(later);
+  later.once(REGISTER, missing);
+  expect((await publish(later, { resumable: resumable(lost) })).kind).toBe("published");
+  expect(later.sent(UPLOAD)).toHaveLength(2);
 });
 
-test("a value of another image is ignored", async () => {
+test("a provider the hub no longer takes is left by the next call", async () => {
   const world = new StoryWorld(START);
-  world.lose(PUBLISH);
-  const lost = await publish(world);
+  world.once(REGISTER, () => problem(422, "unsupported_location"));
+  const refused = await publish(world);
+  expect(outcome(refused)).toBe("unsupported_location");
+  expect((await publish(world, { resumable: resumable(refused) })).kind).toBe("published");
+  expect(world.sent(GRANT)).toHaveLength(2);
+});
+
+test("a value of another image or device key is ignored", async () => {
   const other = png(9, 16, 2);
-  const over = { image: draft(other), bytes: async () => other, resumable: resumable(lost) };
-  expect((await publish(world, over)).kind).toBe("published");
-  expect(world.sent(PUBLISH)[1]?.url).not.toBe(world.sent(PUBLISH)[0]?.url);
+  const fixture = loadFixture();
+  const cases: Partial<ImageStoryOptions>[] = [
+    { image: draft(other), bytes: async () => other },
+    { session: crypto.generateSession(fixture.account, fixture.hubRootKey) },
+  ];
+  for (const over of cases) {
+    const world = new StoryWorld(START);
+    world.lose(PUBLISH);
+    const lost = resumable(await publish(world));
+    expect((await publish(world, { ...over, resumable: lost })).kind).toBe("published");
+    expect(world.sent(PUBLISH)[1]?.url).not.toBe(world.sent(PUBLISH)[0]?.url);
+  }
 });

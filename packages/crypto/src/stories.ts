@@ -8,6 +8,7 @@ import {
   type ApiClient,
   type ApiError,
   ApiProblem,
+  knownCode,
   type StoryProblemCode,
   storyProblemCodes,
 } from "@whitespace/api-client";
@@ -245,15 +246,22 @@ const STORY_RATIO = 4;
 /** How long a story is live from its publication, in seconds (stories protocol section 8.1). */
 const STORY_LIFETIME = 86400;
 
+/** How far a clock may be from the hub's, in seconds (stories protocol section 8.1). */
+const MAX_SKEW = 300;
+
 /**
  * What a retry of one image story needs. The app's story composer owns it:
  * it holds the latest one in memory and passes it back with the same image
- * and options, one call at a time. A draft the person changed starts
- * without one.
+ * and options, one call at a time. While `story` is null, a draft the
+ * person changed starts without one. Once `story` is set, the next call
+ * sends that story as it was signed, whatever the options say by then, and
+ * a call without this value can publish a second story.
  */
 export interface ImageStoryResumable {
   /** Of the original, hex. A value of another image is ignored. */
   readonly contentId: string;
+  /** The device key that signs, hex. A value of another key is ignored. */
+  readonly signer: string;
   readonly upload: UploadState;
   /** The provider of the latest grant. */
   readonly provider: GrantProvider | null;
@@ -297,7 +305,7 @@ export interface ImageStoryOptions
   readonly bytes: () => Promise<Uint8Array | Blob>;
   readonly language?: string;
   readonly paidPartnership?: boolean;
-  /** What the call before returned. */
+  /** What the call before returned. Its signed story, if set, goes out as it is. */
   readonly resumable?: ImageStoryResumable;
 }
 
@@ -310,11 +318,14 @@ export interface ImageStoryOptions
 export async function publishImageStory(options: ImageStoryOptions): Promise<ImageStoryResult> {
   const { crypto, session, client, clock, image, language, paidPartnership, signal } = options;
   const contentId = toHex(image.contentId);
+  const signer = toHex(session.deviceKeyId);
+  const earlier = options.resumable;
   let state: ImageStoryResumable =
-    options.resumable?.contentId === contentId
-      ? options.resumable
+    earlier?.contentId === contentId && earlier.signer === signer
+      ? earlier
       : {
           contentId,
+          signer,
           upload: { step: "needs_grant", altered: 0 },
           provider: null,
           manifest: null,
@@ -347,11 +358,18 @@ export async function publishImageStory(options: ImageStoryOptions): Promise<Ima
     }
     // A story of a day ago may have been published by a copy whose answer
     // was lost, and have ended since: the hub answers that with `expired` too.
-    const ended = state.story !== null && clock() >= state.story.createdAt + STORY_LIFETIME;
+    // The device's clock may have been ahead of the hub's when it signed and
+    // be behind it now.
+    const ended =
+      state.story !== null && clock() >= state.story.createdAt + STORY_LIFETIME - 2 * MAX_SKEW;
     if (isExpired(error) && !ended) return renew();
     const halt = hubHalt(error, storyProblemCodes);
     if (halt.kind === "refused" && (state.story === null || provesUnpublished(error))) {
       set({ manifest: null, story: null });
+      // The hub takes media from another provider now: the next call asks for its grant.
+      if (error instanceof ApiProblem && error.is("unsupported_location")) {
+        set({ upload: { step: "needs_grant", altered: 0 }, provider: null });
+      }
     }
     return end(halt);
   };
@@ -362,7 +380,7 @@ export async function publishImageStory(options: ImageStoryOptions): Promise<Ima
     ...(language !== undefined && { language }),
   });
   if (fault !== null) return end(refused(fault.code));
-  let bytes = new Uint8Array();
+  let bytes: Uint8Array | null = null;
   if (state.upload.step !== "held") {
     const given = await options.bytes();
     bytes = new Uint8Array(given instanceof Uint8Array ? given : await given.arrayBuffer());
@@ -378,7 +396,8 @@ export async function publishImageStory(options: ImageStoryOptions): Promise<Ima
     contentId,
     size: image.size,
     mediaType: image.mediaType,
-    bytes: async () => bytes,
+    // Not read yet if an earlier call uploaded them and the provider lost them since.
+    bytes: async () => bytes ?? options.bytes(),
     state: () => state.upload,
     setState: async (next) => set({ upload: next }),
     provider: () => state.provider,
@@ -442,14 +461,12 @@ function isExpired(error: ApiError): boolean {
 }
 
 /**
- * Whether a refused publication proves that the hub holds no copy of the
- * story. It answers a story it published from its record before every check
+ * Whether a refused publication proves that the hub never published the
+ * story. A code this version does not know proves nothing. The hub answers a story it published from its record before every check
  * of the content and the manifest (stories module README, "Publishing").
  */
 function provesUnpublished(error: ApiError): boolean {
-  return (
-    error instanceof ApiProblem &&
-    [400, 409, 422].includes(error.status) &&
-    !error.is("story_deleted")
-  );
+  if (!(error instanceof ApiProblem) || ![400, 409, 422].includes(error.status)) return false;
+  const code = knownCode(error, storyProblemCodes);
+  return code !== null && code !== "story_deleted" && code !== "expired";
 }
