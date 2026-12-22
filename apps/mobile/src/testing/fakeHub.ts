@@ -351,7 +351,13 @@ export function fakeHub(
           devices: [
             // Another device of the account, signed in earlier and new.
             { key_id: "0".repeat(64), recorded_at: now - 1, new_until: now, revoked_at: null },
-            { key_id: signer.key, recorded_at: now, new_until: newUntil, revoked_at: null },
+            {
+              key_id: signer.key,
+              recorded_at: now,
+              new_until: newUntil,
+              revocation_due_at: pausedUntil,
+              revoked_at: null,
+            },
           ],
           next_cursor: null,
         });
@@ -362,6 +368,7 @@ export function fakeHub(
   };
   const signedKeys = new Map<string, Set<string>>();
   let newUntil: number | null = null;
+  let pausedUntil: number | null = null;
 
   return {
     fetch,
@@ -377,6 +384,10 @@ export function fakeHub(
     /** Lists the device that asks as new until `at`. */
     countAsNewUntil(at: number) {
       newUntil = at;
+    },
+    /** The device that signs is paused, and signed out for good at `until`; `null` lifts it. */
+    pause: (until: number | null) => {
+      pausedUntil = until;
     },
     /** Sets what the export route answers. */
     answerExportsWith(bytes: Uint8Array) {

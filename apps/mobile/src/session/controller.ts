@@ -43,7 +43,7 @@ import type {
 } from "@whitespace/crypto";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { problemOfImageStory } from "../compose/refusals";
-import type { Device } from "../devices/devices";
+import type { Device, Replacements } from "../devices/devices";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
 import { MINIMUM_AGE } from "../legal/routes";
 import type { LegalText } from "../legal/useLegalText";
@@ -689,7 +689,18 @@ export interface AccountApi {
    * ended, newest first.
    */
   readDevices(): Promise<Outcome<readonly Device[]>>;
-  /** The keys whose sign-in the person dismissed on this device (`devices/devices.ts`). */
+  /**
+   * What the replacements of the recovery phrase say of this device,
+   * verified. `kept`: when each one was signed that left it signed in.
+   * `endedAt`: when the one was signed that signed it out, or `null`.
+   */
+  readReplacements(): Promise<Outcome<Replacements>>;
+  /**
+   * Signs another device out with the recovery phrase as the person typed
+   * it: for good, or while this device is new, for the time until it is not.
+   */
+  blockDevice(device: string, phrase: string): Promise<Outcome<null>>;
+  /** What the person dismissed on this device (`devices/devices.ts`). */
   dismissedStorage(): AccountValue<readonly string[]>;
   /** What the hub can wake, and whether it wakes this device. */
   readPush(): Promise<Outcome<components["schemas"]["PushSettings"]>>;
@@ -2690,12 +2701,14 @@ export class SessionController {
             query,
           });
           if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-          for (const { key_id, recorded_at, new_until, revoked_at } of answer.data.devices) {
+          for (const listed of answer.data.devices) {
+            const { key_id, recorded_at, new_until, revocation_due_at, revoked_at } = listed;
             devices.push({
               id: key_id,
               own: key_id === own,
               signedInAt: recorded_at,
               newUntil: new_until ?? null,
+              pausedUntil: revocation_due_at ?? null,
               endedAt: revoked_at ?? null,
             });
           }
@@ -2704,6 +2717,38 @@ export class SessionController {
         const group = (device: Device) => (device.own ? 0 : device.endedAt === null ? 1 : 2);
         devices.sort((a, b) => group(a) - group(b) || b.signedInAt - a.signedInAt);
         return { ok: true, value: devices };
+      },
+      readReplacements: async () => {
+        if (!live() || !(await stored())) return { ok: false, problem: { kind: "unexpected" } };
+        const read = await env.core.readReplacements(crypto, this.#options(env));
+        if (!read.ok) {
+          const problem: Problem =
+            read.step === "read" ? problemOf(read.error) : { kind: "unexpected" };
+          return { ok: false, problem };
+        }
+        // The core stored a newer viewer state, which this one must not replace.
+        const viewer = this.#viewer;
+        if (live() && viewer !== undefined) {
+          if (viewer.rootKeyChanges(env.core.fromHex(account)).length < read.changes) {
+            this.#viewer = undefined;
+            viewer.dispose();
+          }
+        }
+        return { ok: true, value: { kept: read.kept, endedAt: read.endedAt } };
+      },
+      blockDevice: async (device, phrase) => {
+        if (!live() || !(await stored())) return { ok: false, problem: { kind: "unexpected" } };
+        const options = { ...this.#options(env), device, phrase };
+        const blocked = await env.core.blockDevice(crypto, options);
+        if (blocked.ok) return { ok: true, value: null };
+        switch (blocked.step) {
+          case "not_signed_in":
+            return { ok: false, problem: { kind: "unexpected" } };
+          case "revocation":
+            return { ok: false, problem: problemOf(blocked.error, "signed") };
+          default:
+            return { ok: false, problem: problemOfSignIn(blocked) };
+        }
       },
       dismissedStorage: () => whileLive(env.dismissed.of(account)),
       readPush: async () => {

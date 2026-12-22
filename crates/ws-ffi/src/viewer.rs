@@ -10,7 +10,7 @@ use ws_protocol::directory::SignedProviderEntry;
 use ws_protocol::directory::{
     DirectoryState, HubKeyring, RootKeyChain, RootKeyPins, SignedRootKeyStatement,
 };
-use ws_protocol::identity::{Audience, ROOT_KEY_ALGORITHM};
+use ws_protocol::identity::{Audience, DeviceState, ROOT_KEY_ALGORITHM};
 use ws_protocol::post::{Block, KeyStatus};
 use ws_protocol::story::{PublishedStory, StoryContent};
 use ws_protocol::{ContentId, KeyId, Manifest, ObjectEntry, ProviderId, TimeFloor, UnixTime};
@@ -314,6 +314,33 @@ impl ViewerState {
         let mut changes = changes.unwrap_or_default().iter().map(|c| c.contents());
         let replaced = changes.find(|c| c.old_root_key().as_bytes() == root_key);
         Ok(replaced.map(|c| c.fields().signed_at.as_secs()))
+    }
+
+    /// The signed at of each verified change of `account` that lists
+    /// `device_key_id` as going on, or with `ended` as ended, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for ids of the wrong length.
+    pub fn root_key_changes_naming(
+        &self,
+        account: &[u8],
+        device_key_id: &[u8],
+        ended: bool,
+    ) -> Result<Vec<u64>> {
+        let account = encoding::account(account)?;
+        let state = if ended {
+            DeviceState::Ended
+        } else {
+            DeviceState::GoesOn
+        };
+        let entry = (encoding::key_id(device_key_id)?, state);
+        let inner = self.lock();
+        let changes = inner.state.pins().chain(&account).map(|c| c.changes());
+        let changes = changes.unwrap_or_default().iter();
+        let fields = changes.map(|c| c.contents().fields());
+        let naming = fields.filter(|f| f.devices.contains(&entry));
+        Ok(naming.map(|f| f.signed_at.as_secs()).collect())
     }
 
     /// Verifies a key standing answer (directory section 11.3) and keeps

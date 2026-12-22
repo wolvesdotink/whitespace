@@ -1261,6 +1261,19 @@ export class ViewerState {
   }
 
   /**
+   * When each root key change was signed that lists the device `deviceKeyId`
+   * as going on, or with `ended` as ended, oldest first.
+   */
+  rootKeyChangesNaming(
+    account: Uint8Array,
+    deviceKeyId: Uint8Array,
+    ended: boolean,
+  ): UnixSeconds[] {
+    const at = call(() => this.#state.rootKeyChangesNaming(account, deviceKeyId, ended));
+    return Array.from(at, unixSeconds);
+  }
+
+  /**
    * Checks a key standing answer and keeps any revocation it carries.
    * Returns when the hub recorded the key's certificate, or `null` if the
    * answer does not say that `deviceKeyId` acts for `account`, or the state

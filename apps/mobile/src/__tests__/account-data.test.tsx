@@ -7,7 +7,7 @@ import { loadCrypto, readAccountRecord, type WhitespaceCrypto } from "@whitespac
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
 import { type ReactNode, useState } from "react";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, AppState } from "react-native";
 import { DeleteScreen, typedMatches } from "../account/DeleteScreen";
 import { ExportScreen } from "../account/ExportScreen";
 import type { ExportFile } from "../session/accountExport";
@@ -106,6 +106,29 @@ async function openDeletion(m = en) {
   await heading(m["deleteAccount.title"]);
   await fireEvent.press(await button(m["deleteAccount.delete"]));
 }
+
+it("a blocked device shows that in place of the app, until the block is lifted or it signs out", async () => {
+  const { device, hub } = await accountScreen("quill");
+  const toFront = () =>
+    act(async () => {
+      for (const [, changed] of jest.mocked(AppState.addEventListener).mock.calls)
+        changed("active");
+    });
+  hub.pause(1_800_000_000);
+  await toFront();
+  expect(await screen.findByText(en["stopped.blocked"])).toBeOnTheScreen();
+  // Nothing of the app is left for a screen reader.
+  expect(screen.queryByRole("heading", { name: en["account.title"] })).toBeNull();
+  hub.pause(null);
+  await toFront();
+  expect(await heading(en["account.title"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["stopped.blocked"])).toBeNull();
+  hub.pause(1_800_000_000);
+  await toFront();
+  await fireEvent.press(await button(en["account.signOut"]));
+  await heading(en["signedOut.title"]);
+  expect(await readAccountRecord(device.store)).toMatchObject({ state: "signed_out" });
+});
 
 describe("deleting the account", () => {
   it("asks for the handle, deletes, and ends on the signed-out screen", async () => {

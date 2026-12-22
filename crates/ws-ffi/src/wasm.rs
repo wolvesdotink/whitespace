@@ -956,6 +956,20 @@ impl ViewerState {
         wrap(at)?.map(number).transpose()
     }
 
+    /// When each root key change that lists the device key was signed.
+    #[wasm_bindgen(js_name = rootKeyChangesNaming)]
+    pub fn root_key_changes_naming(
+        &self,
+        account: &[u8],
+        device_key_id: &[u8],
+        ended: bool,
+    ) -> JsResult<Vec<f64>> {
+        let changes = self
+            .0
+            .root_key_changes_naming(account, device_key_id, ended);
+        wrap(changes)?.into_iter().map(number).collect()
+    }
+
     /// When the hub recorded the device key, if the key standing answer says
     /// that it acts for the account.
     #[wasm_bindgen(js_name = verifyStanding)]

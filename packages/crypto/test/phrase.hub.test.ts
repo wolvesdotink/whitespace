@@ -20,6 +20,7 @@ import {
   readAccountStories,
   readPost,
   readPostComments,
+  readReplacements,
   replacePhrase,
   resumeReplacement,
   type SecretStore,
@@ -208,6 +209,13 @@ test.each([
   expect(change).toContain(await deviceId(laptop));
   expect(await signIn(phrase)).toBe("replaced");
   expect(await signIn(next)).toBeInstanceOf(MemorySecretStore);
+
+  // Each device reads what the change says of it, also the one it signed out.
+  const of = async (device: SecretStore) => readReplacements(crypto, settings(device));
+  const at = expect.any(Number);
+  const [kept, ended] = [await of(await copyOf(tablet, new MemorySecretStore())), await of(laptop)];
+  expect(kept).toEqual({ ok: true, changes: 1, kept: [at], endedAt: null });
+  expect(ended).toEqual({ ok: true, changes: 1, kept: [], endedAt: at });
 
   // The kept device learns of it, and from then on knows the new phrase.
   const elsewhere = { ok: false, step: "replaced_elsewhere" };

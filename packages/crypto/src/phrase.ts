@@ -135,6 +135,9 @@ interface Own {
 interface Seen {
   readonly current: Uint8Array;
   readonly changes: readonly Uint8Array[];
+  /** When the changes that list this device as going on, or as ended, were signed. */
+  readonly kept: readonly UnixSeconds[];
+  readonly ended: readonly UnixSeconds[];
   readonly answeredAt: UnixSeconds;
 }
 
@@ -150,6 +153,35 @@ export async function prepareReplacement(
   return signedIn(crypto, options, async (own) => {
     const ready = await prepare(crypto, options, own);
     return ready.ok ? { ok: true, devices: ready.devices } : ready;
+  });
+}
+
+/** What the root key changes of the account say of this device. */
+export interface OwnReplacements {
+  readonly ok: true;
+  /** How many changes there are. */
+  readonly changes: number;
+  /** When each change was signed that kept this device, oldest first. */
+  readonly kept: readonly number[];
+  /** When the change was signed that signed this device out, or `null`. */
+  readonly endedAt: number | null;
+}
+
+/**
+ * Reads whether the phrase was replaced since this device signed in: the
+ * notices of section 6.5. A device that stays signed in takes over the new
+ * root key. While a change of its own is stored, `resumeReplacement` does.
+ */
+export async function readReplacements(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+): Promise<OwnReplacements | Extract<NotReady, { step: "not_signed_in" | "read" | "unverified" }>> {
+  return signedIn(crypto, options, async (own) => {
+    const seen = await lookUp(crypto, options, own);
+    if ("ok" in seen) return seen;
+    if (own.replacement === null) await follow(crypto, options, own, seen);
+    const { changes, kept, ended } = seen;
+    return { ok: true, changes: changes.length, kept, endedAt: ended.at(-1) ?? null };
   });
 }
 
@@ -317,7 +349,7 @@ async function lookUp(
   if (!answer.ok) return { ok: false, step: "read", error: answer.error };
   return learn(crypto, options, (viewer) => {
     try {
-      const { account } = own.session;
+      const { account, deviceKeyId } = own.session;
       if (viewer.pinnedRootKey(account) === null) viewer.pinOwnRootKey(account, own.rootPublic);
       addCertificates(viewer, keys.data.certificates);
       const answeredAt = pinServedRootKey(viewer, account, answer.data);
@@ -326,7 +358,13 @@ async function lookUp(
       if (served.map(toHex).join() !== changes.map(toHex).join()) {
         return { ok: false, step: "unverified", code: "broken_chain" };
       }
-      return { current: viewer.pinnedRootKey(account) ?? own.rootPublic, changes, answeredAt };
+      return {
+        current: viewer.pinnedRootKey(account) ?? own.rootPublic,
+        changes,
+        kept: viewer.rootKeyChangesNaming(account, deviceKeyId, false),
+        ended: viewer.rootKeyChangesNaming(account, deviceKeyId, true),
+        answeredAt,
+      };
     } catch (error: unknown) {
       // Bytes that do not decode throw no `CryptoError`.
       const code = error instanceof CryptoError ? error.code : "malformed";

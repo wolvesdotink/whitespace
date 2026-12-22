@@ -109,7 +109,7 @@ The device that created the account is the exception until the account holder ha
 
 ### A stolen recovery phrase
 
-Whoever holds the phrase holds the account: they can sign in on a device of their own, revoke every device of the holder and, once their own is no longer new (section 9.7), delete the account. The phrase alone says which account it is (section 6.3). A revocation ends one device key, and the phrase certifies the next one. The holder takes the account back by replacing the phrase, if they do it in time: section 6.4 says who wins when. Until the app offers that, all the holder can do is delete the account first. The holder sees the thief's device in the hub's list of the account's keys, unless the hub hides it.
+Whoever holds the phrase holds the account: they can sign in on a device of their own, revoke every device of the holder and, once their own is no longer new (section 9.7), delete the account. The phrase alone says which account it is (section 6.3). A revocation ends one device key, and the phrase certifies the next one. The holder takes the account back by replacing the phrase, if they do it in time: section 6.4 says who wins when. Until the app offers that, the holder can block the devices they do not know, which stops no new sign-in, or delete the account. The holder sees the thief's device in the hub's list of the account's keys, unless the hub hides it.
 
 ### A malicious hub
 

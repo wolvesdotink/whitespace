@@ -17,7 +17,7 @@ import {
   type SignedStory,
   unixSecondsFromMillis,
 } from "@whitespace/crypto";
-import { type Device, storedDismissed } from "../devices/devices";
+import { type Device, type Replacements, storedDismissed } from "../devices/devices";
 import type { ImageRead, PostImage } from "../images/read";
 import { storedSeen } from "../notifications/seen";
 import { NO_PUSH, storedPushChoice } from "../push/push";
@@ -189,6 +189,8 @@ export type World = {
   notifications: Notification[];
   /** The devices of the own account, as the app orders them. */
   devices: Device[];
+  /** What the replacements of the words say of this device. */
+  replacements: Replacements;
   /** Every organisation on the hub, by id; the own account sees those it is a member of. */
   organisations: Map<string, StoredOrganisation>;
   /** Every project, in the same way. */
@@ -305,6 +307,7 @@ export function memoryApi(
     reports: world.reports ?? [],
     notifications: world.notifications ?? [],
     devices: world.devices ?? [],
+    replacements: world.replacements ?? { kept: [], endedAt: null },
     organisations: world.organisations ?? new Map(),
     projects: world.projects ?? new Map(),
   };
@@ -1095,7 +1098,18 @@ export function memoryApi(
     seenStorage: () => seen.of(OWN),
     readDevices: async () => {
       requests.push("GET /identity/accounts/{account}/keys");
-      return { ok: true, value: [...state.devices] };
+      return queued<Device[]>("readDevices") ?? { ok: true, value: [...state.devices] };
+    },
+    readReplacements: async () => ({ ok: true, value: state.replacements }),
+    // It pauses the device for a day, as a new device does.
+    blockDevice: async (id, phrase) => {
+      requests.push(`block ${id} with ${phrase}`);
+      const refused = queued<null>("blockDevice");
+      if (refused !== undefined) return refused;
+      const until = state.time + 86_400;
+      const blocked = (d: Device) => (d.id === id ? { ...d, pausedUntil: until } : d);
+      state.devices = state.devices.map(blocked);
+      return { ok: true, value: null };
     },
     dismissedStorage: () => dismissed.of(OWN),
     // A hub that sends no push. The push tests bring their own.

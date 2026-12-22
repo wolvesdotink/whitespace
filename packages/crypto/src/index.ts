@@ -117,11 +117,13 @@ export {
   blockDevice,
   type ListedDevice,
   type NotReady,
+  type OwnReplacements,
   type PreparationResult,
   prepareReplacement,
   type ReplacementResult,
   type ReplacePhraseOptions,
   type ReplacePhraseResult,
+  readReplacements,
   replacePhrase,
   resumeReplacement,
 } from "./phrase.ts";

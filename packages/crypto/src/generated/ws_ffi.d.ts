@@ -733,6 +733,10 @@ export class ViewerState {
      */
     static restore(hub_root_key: Uint8Array | number[], stored: Uint8Array | number[], system_time: number): ViewerState;
     /**
+     * When each root key change that lists the device key was signed.
+     */
+    rootKeyChangesNaming(account: Uint8Array | number[], device_key_id: Uint8Array | number[], ended: boolean): Float64Array;
+    /**
      * The verified root key changes that lead to the pinned root key.
      */
     rootKeyChanges(account: Uint8Array | number[]): Uint8Array[];
@@ -1002,6 +1006,7 @@ export interface InitOutput {
     readonly viewerstate_pinnedRootKey: (a: number, b: number, c: number) => [number, number, number, number];
     readonly viewerstate_restore: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly viewerstate_rootKeyChanges: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly viewerstate_rootKeyChangesNaming: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_rootKeyReplacedAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly viewerstate_verifyComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
