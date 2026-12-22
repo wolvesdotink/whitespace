@@ -1010,6 +1010,7 @@ export class SessionController {
         ...api,
         account: null,
         readProfileByHandle: forVisitor(api.readProfileByHandle),
+        readProfileOf: forVisitor(api.readProfileOf),
         readPostsOf: forVisitor(api.readPostsOf),
         readPost: forVisitor(api.readPost),
         readComments: forVisitor(api.readComments),
