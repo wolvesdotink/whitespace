@@ -844,6 +844,8 @@ The same rule holds for every copy:
 - Caches and replicas. Each copy carries the generation id of the bytes it holds. A cache or replica serves a copy only while that generation is the one attached to the content id, and deletes only the copies of the generations on the list. A copy of a newer generation of the same content id stays.
 - Restart. On restart, before it serves objects, the provider deletes the bytes of every generation on the list, and of every generation that is neither attached nor the undecided staged generation of a completed record, which the restart rules of section 10.3 handle. It never deletes by content id. Then it decides again, with the atomic step above, for every object that is no longer live.
 
+A provider in the hub's own process can read which manifests the hub still renews leases for. It MAY keep an object of such a manifest after the object ended, and let a later lease or an upload of the same bytes keep it as if it had not ended. Until then it MUST NOT serve the object. So a hub that was away for longer than its leases last loses no photo. Every other provider deletes by the rules above.
+
 A provider SHOULD publish how long its backups keep the bytes of deleted objects.
 
 Removing a retain until without an object. A retain until for a content id with no attached generation can be removed once the provider clock reaches it plus 300 seconds. The removal is one atomic step: the provider takes the lock of the content id, then reads the provider clock, checks again that no generation is attached, reads the retain until it holds now, and checks that the clock reading is at or after that retain until plus 300 seconds. Only then does it remove the retain until. So a lease or an upload hold that raised the retain until after the provider picked the content id for removal keeps it, and a generation attached in the meantime keeps it too.
@@ -978,7 +980,7 @@ Clocks SHOULD be kept in sync, for example with NTP. Effects of a wrong clock:
 - A viewer whose clock is ahead hides stories early, by as much as its clock is ahead minus 300 seconds. Manifests without an expiry time and their derivations are not affected.
 - A viewer whose clock is behind shows a story longer, by as much as its clock is behind plus 300 seconds. The hub stops listing the story at its expiry time by the hub's clock, so a viewer that asks the hub again no longer finds it. A viewer whose clock goes back after it has seen a story expire does not show it again, because of its time floor.
 - A creator whose clock is behind the hub's by 300 seconds or more cannot post stories: the hub finds every story manifest too old to publish (section 8). One whose clock is ahead by more than 300 seconds cannot post at all, because the hub refuses the manifest as `not_yet_valid`.
-- A provider whose clock is ahead deletes objects early. Its provider clock never goes back, so a jump forward deletes them for good. A provider whose clock is behind keeps objects longer.
+- A provider whose clock is ahead deletes objects early. Its provider clock never goes back, so a jump forward deletes them for good, except those that a provider in the hub's own process keeps (section 10.4). A provider whose clock is behind keeps objects longer.
 
 ## 14. Limits
 
