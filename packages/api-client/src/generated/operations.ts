@@ -14,6 +14,20 @@ export const operationTable = {
       }
     }
   },
+  "/comments/by-post/{post_id}/closed": {
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/comments/by-post/{post_id}/hidden": {
     "get": {
       "signed": true,
@@ -412,6 +426,14 @@ export const operationTable = {
       }
     }
   },
+  "/profiles/search": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/profiles/{handle}": {
     "get": {
       "signed": false,
@@ -437,6 +459,12 @@ export const operationTable = {
     }
   },
   "/social/blocks/{account}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
     "put": {
       "signed": true,
       "success": {

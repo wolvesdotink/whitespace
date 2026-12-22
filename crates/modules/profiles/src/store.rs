@@ -946,6 +946,374 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId, env: &Env) -> Resu
     Ok(())
 }
 
+// Search.
+
+/// The sort orders a search caller may choose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SearchSort {
+    /// Newest profile first, by `created_at` descending then `account`
+    /// descending.
+    Newest,
+    /// By handle from a to z.
+    HandleAsc,
+}
+
+/// A cursor into a search result, one variant per sort order. Each
+/// variant holds only values that are valid for their position: a
+/// non-negative time, an account id or a handle that passes the field
+/// rules. Any other byte sequence is refused at decode time.
+#[derive(Debug, Clone)]
+pub(crate) enum SearchCursor {
+    /// After this `(created_at, account)` pair, newest first.
+    Newest { created_at: u64, account: AccountId },
+    /// After this handle, A to Z.
+    HandleAsc { handle: Handle },
+}
+
+impl SearchCursor {
+    /// Encodes the cursor as lowercase hex.
+    pub(crate) fn encode(&self) -> String {
+        let mut bytes = Vec::with_capacity(48);
+        match self {
+            Self::Newest {
+                created_at,
+                account,
+            } => {
+                bytes.push(0x01);
+                let db = i64::try_from(*created_at).unwrap_or(i64::MAX);
+                bytes.extend_from_slice(&db.to_be_bytes());
+                bytes.extend_from_slice(account.as_bytes());
+            }
+            Self::HandleAsc { handle } => {
+                let h = handle.as_str().as_bytes();
+                bytes.push(0x02);
+                bytes.push(u8::try_from(h.len()).unwrap_or(30));
+                bytes.extend_from_slice(h);
+            }
+        }
+        text::hex(&bytes)
+    }
+
+    /// Decodes a hex cursor of `sort`. Returns `None` for any value
+    /// that cannot be a cursor: wrong kind byte, negative time, bytes
+    /// that are not a valid handle, or a truncated input.
+    pub(crate) fn decode(hex: &[u8], sort: SearchSort) -> Option<Self> {
+        let bytes = text::parse_hex_vec(hex)?;
+        match sort {
+            SearchSort::Newest => {
+                if bytes.len() != 25 || bytes[0] != 0x01 {
+                    return None;
+                }
+                let raw = i64::from_be_bytes(bytes[1..9].try_into().ok()?);
+                let created_at = u64::try_from(raw).ok()?;
+                let account: [u8; 16] = bytes[9..25].try_into().ok()?;
+                Some(Self::Newest {
+                    created_at,
+                    account: AccountId::from_bytes(account),
+                })
+            }
+            SearchSort::HandleAsc => {
+                if bytes.len() < 3 || bytes[0] != 0x02 {
+                    return None;
+                }
+                let handle_len = bytes[1];
+                if usize::from(handle_len) != bytes.len().checked_sub(2)? || handle_len > 30 {
+                    return None;
+                }
+                let text = std::str::from_utf8(&bytes[2..]).ok()?;
+                let handle = Handle::parse(text).ok()?;
+                Some(Self::HandleAsc { handle })
+            }
+        }
+    }
+}
+
+/// A page of search results.
+pub(crate) struct SearchPage {
+    pub(crate) profiles: Vec<Profile>,
+    pub(crate) next: Option<SearchCursor>,
+}
+
+/// The largest page a search returns.
+pub(crate) const MAX_SEARCH_PAGE: u32 = 50;
+
+/// The default page size.
+pub(crate) const DEFAULT_SEARCH_PAGE: u32 = 20;
+
+/// The shortest query the search accepts, in characters.
+pub(crate) const MIN_QUERY_LEN: usize = 2;
+
+/// The longest query the search accepts, in characters.
+pub(crate) const MAX_QUERY_LEN: usize = 100;
+
+/// How many fetch rounds the search runs before it stops. Each round
+/// reads at most `limit + 1` rows and one batch standing call. With the
+/// maximum limit of 50 and 10 rounds the bound is 510 rows and 10
+/// batch calls per request.
+const MAX_SEARCH_ROUNDS: usize = 10;
+
+/// Whether `query` can start a handle: ASCII only, starts with a
+/// letter or digit, and every character is in the handle alphabet.
+fn can_be_handle_prefix(query: &str) -> bool {
+    let bytes = query.as_bytes();
+    bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
+}
+
+/// Searches profiles whose handle starts with `query` or whose display
+/// name contains every word of `query` as a word prefix, without regard
+/// to case. Deleted accounts are excluded in a bounded loop of at most
+/// [`MAX_SEARCH_ROUNDS`] fetches.
+pub(crate) async fn search(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    query: &str,
+    sort: SearchSort,
+    after: Option<SearchCursor>,
+    limit: u32,
+) -> Result<SearchPage, Failure> {
+    let handle_prefix = query.to_ascii_lowercase();
+    let run_handle = can_be_handle_prefix(&handle_prefix);
+    let mut conn = pool.acquire().await?;
+
+    let (name_tsquery, lexemes) = build_name_tsquery(&mut conn, query).await?;
+    if lexemes > MAX_LEXEMES {
+        return Err(Failure::refuse(
+            Code::Malformed,
+            format!("The query must have at most {MAX_LEXEMES} terms."),
+        ));
+    }
+
+    let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
+    let target = limit_usize.saturating_add(1);
+    let min_fetch = i64::try_from(target).unwrap_or(i64::MAX);
+    let mut live: Vec<Profile> = Vec::new();
+    let mut cursor = after;
+    let mut exhausted = false;
+
+    for _ in 0..MAX_SEARCH_ROUNDS {
+        let need = i64::try_from(target.saturating_sub(live.len())).unwrap_or(i64::MAX);
+        if need <= 0 {
+            break;
+        }
+        let fetch = need.max(min_fetch);
+
+        let rows: Vec<ProfileRow> = fetch_search_page(
+            &mut conn,
+            if run_handle { &handle_prefix } else { "" },
+            &name_tsquery,
+            sort,
+            cursor.as_ref(),
+            fetch,
+        )
+        .await?;
+
+        let fetched = rows.len();
+
+        if let Some(last) = rows.last() {
+            cursor = Some(cursor_of_row(last, sort)?);
+        }
+
+        let accounts: Vec<AccountId> = rows
+            .iter()
+            .map(|r| text::account_from_db(&r.0))
+            .collect::<Result<_, _>>()?;
+        let deleted = standing
+            .deleted(&mut conn, &accounts)
+            .await
+            .map_err(lookup_failure)?;
+
+        for row in rows {
+            let profile = profile_from_row(row)?;
+            if !deleted.contains(&profile.account) {
+                live.push(profile);
+            }
+        }
+
+        if i64::try_from(fetched).unwrap_or(0) < fetch {
+            exhausted = true;
+            break;
+        }
+    }
+
+    let has_more = live.len() > limit_usize;
+    if has_more {
+        live.truncate(limit_usize);
+    }
+
+    // A full page comes first: the rows cut off above must be read
+    // again, also when the last fetch reached the end of the matches.
+    let next = if has_more {
+        live.last()
+            .map(|p| cursor_of_row_from_profile(p, sort))
+            .transpose()?
+    } else if exhausted {
+        None
+    } else {
+        cursor
+    };
+
+    Ok(SearchPage {
+        profiles: live,
+        next,
+    })
+}
+
+/// Fetches one page of raw rows for a search, using a UNION of the
+/// handle-prefix branch and the display-name branch so each can use
+/// its own index. Planned per call so that the planner sees the actual
+/// parameter values and picks the right index.
+async fn fetch_search_page(
+    conn: &mut sqlx::pool::PoolConnection<Postgres>,
+    handle_prefix: &str,
+    name_tsquery: &str,
+    sort: SearchSort,
+    after: Option<&SearchCursor>,
+    limit: i64,
+) -> Result<Vec<ProfileRow>, Failure> {
+    match sort {
+        SearchSort::Newest => {
+            let (after_created, after_account) = match after {
+                Some(SearchCursor::Newest {
+                    created_at,
+                    account,
+                }) => (Some(to_db(*created_at)?), Some(account.as_bytes().to_vec())),
+                _ => (None, None),
+            };
+            Ok(sqlx::query_as(
+                "(SELECT p.account, p.handle, p.display_name, p.bio, \
+                         p.created_at, p.updated_at \
+                  FROM profiles.profiles p \
+                  WHERE $1 <> '' AND p.handle ^@ $1 \
+                    AND ($3::bigint IS NULL \
+                         OR (p.created_at, p.account) < ($3, $4::bytea)) \
+                  ORDER BY p.created_at DESC, p.account DESC \
+                  LIMIT $5) \
+                 UNION \
+                 (SELECT p.account, p.handle, p.display_name, p.bio, \
+                         p.created_at, p.updated_at \
+                  FROM profiles.profiles p \
+                  WHERE $2 <> '' \
+                    AND to_tsvector('simple', p.display_name) @@ $2::tsquery \
+                    AND ($3::bigint IS NULL \
+                         OR (p.created_at, p.account) < ($3, $4::bytea)) \
+                  ORDER BY p.created_at DESC, p.account DESC \
+                  LIMIT $5) \
+                 ORDER BY created_at DESC, account DESC \
+                 LIMIT $5",
+            )
+            .bind(handle_prefix)
+            .bind(name_tsquery)
+            .bind(after_created)
+            .bind(after_account)
+            .bind(limit)
+            .persistent(false)
+            .fetch_all(&mut **conn)
+            .await?)
+        }
+        SearchSort::HandleAsc => {
+            let after_handle = match after {
+                Some(SearchCursor::HandleAsc { handle }) => Some(handle.as_str().to_owned()),
+                _ => None,
+            };
+            Ok(sqlx::query_as(
+                "(SELECT p.account, p.handle, p.display_name, p.bio, \
+                         p.created_at, p.updated_at \
+                  FROM profiles.profiles p \
+                  WHERE $1 <> '' AND p.handle ^@ $1 \
+                    AND ($3::text IS NULL OR p.handle > $3) \
+                  ORDER BY p.handle ASC \
+                  LIMIT $4) \
+                 UNION \
+                 (SELECT p.account, p.handle, p.display_name, p.bio, \
+                         p.created_at, p.updated_at \
+                  FROM profiles.profiles p \
+                  WHERE $2 <> '' \
+                    AND to_tsvector('simple', p.display_name) @@ $2::tsquery \
+                    AND ($3::text IS NULL OR p.handle > $3) \
+                  ORDER BY p.handle ASC \
+                  LIMIT $4) \
+                 ORDER BY handle ASC \
+                 LIMIT $4",
+            )
+            .bind(handle_prefix)
+            .bind(name_tsquery)
+            .bind(after_handle)
+            .bind(limit)
+            .persistent(false)
+            .fetch_all(&mut **conn)
+            .await?)
+        }
+    }
+}
+
+/// Builds the cursor from a live profile, for the answer's next cursor.
+fn cursor_of_row_from_profile(p: &Profile, sort: SearchSort) -> Result<SearchCursor, Failure> {
+    Ok(match sort {
+        SearchSort::Newest => SearchCursor::Newest {
+            created_at: p.created_at,
+            account: p.account,
+        },
+        SearchSort::HandleAsc => SearchCursor::HandleAsc {
+            handle: Handle::parse(&p.handle)
+                .map_err(|_| Failure::Internal("a stored handle does not parse"))?,
+        },
+    })
+}
+
+/// Builds the cursor from a raw database row, for advancing through
+/// pages in the deletion-filtering loop.
+fn cursor_of_row(row: &ProfileRow, sort: SearchSort) -> Result<SearchCursor, Failure> {
+    let (account_bytes, handle, _, _, created_at, _) = row;
+    Ok(match sort {
+        SearchSort::Newest => SearchCursor::Newest {
+            created_at: from_db(*created_at)?,
+            account: text::account_from_db(account_bytes)?,
+        },
+        SearchSort::HandleAsc => SearchCursor::HandleAsc {
+            handle: Handle::parse(handle)
+                .map_err(|_| Failure::Internal("a stored handle does not parse"))?,
+        },
+    })
+}
+
+/// The most lexemes the search accepts. A single word without spaces
+/// can produce many lexemes (a URL, for example), so the word count
+/// alone does not bound the tsquery size.
+pub(crate) const MAX_LEXEMES: usize = 8;
+
+/// Builds a tsquery from the lexemes Postgres's `simple` parser finds
+/// in `query`. Each lexeme is quoted with `quote_literal` so that no
+/// character inside it is read as tsquery syntax. Lexemes of one
+/// character are left out of the name search. Returns the tsquery for
+/// the name branch (empty when no lexeme of two or more characters
+/// remains) and how many lexemes the parser found.
+async fn build_name_tsquery(
+    conn: &mut sqlx::pool::PoolConnection<Postgres>,
+    query: &str,
+) -> Result<(String, usize), Failure> {
+    let row: Option<(Option<String>, i64)> = sqlx::query_as(
+        // internal count: how many lexemes the parser found, to bound the
+        // tsquery size; never leaves the module.
+        "SELECT string_agg(quote_literal(lexeme) || ':*', ' & ' \
+                ORDER BY lexeme) \
+                FILTER (WHERE length(lexeme) >= 2), \
+                count(*) \
+         FROM unnest(to_tsvector('simple', $1))",
+    )
+    .bind(query)
+    .persistent(false)
+    .fetch_optional(&mut **conn)
+    .await?;
+
+    match row {
+        Some((tsq, n)) => Ok((tsq.unwrap_or_default(), usize::try_from(n).unwrap_or(0))),
+        None => Ok((String::new(), 0)),
+    }
+}
+
 // The account export.
 
 /// How many held handles one export query reads at most.

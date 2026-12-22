@@ -1171,7 +1171,8 @@ impl Site {
         sqlx::query_scalar(
             "SELECT (SELECT count(*) FROM comments.comments
                      WHERE account = $1 OR post_account = $1)
-                  + (SELECT count(*) FROM comments.commented_posts WHERE post_account = $1)",
+                  + (SELECT count(*) FROM comments.commented_posts WHERE post_account = $1)
+                  + (SELECT count(*) FROM comments.closed_posts WHERE post_account = $1)",
         )
         .bind(&account.as_bytes()[..])
         .fetch_one(&self.pool)
@@ -1183,7 +1184,8 @@ impl Site {
     pub async fn rows_of_post(&self, post: ContentId) -> i64 {
         sqlx::query_scalar(
             "SELECT (SELECT count(*) FROM comments.comments WHERE post_id = $1)
-                  + (SELECT count(*) FROM comments.commented_posts WHERE post_id = $1)",
+                  + (SELECT count(*) FROM comments.commented_posts WHERE post_id = $1)
+                  + (SELECT count(*) FROM comments.closed_posts WHERE post_id = $1)",
         )
         .bind(post.to_bytes().to_vec())
         .fetch_one(&self.pool)
@@ -1319,6 +1321,18 @@ impl Site {
     pub async fn page(&self, post: ContentId, query: &str) -> Reply {
         let path = format!("/comments/by-post/{}", post.to_text());
         self.call("GET", &with_query(&path, query), None).await
+    }
+
+    /// `PUT /comments/by-post/{post}/closed` as `caller`.
+    pub async fn close(&self, caller: AccountId, post: ContentId) -> Reply {
+        let path = format!("/comments/by-post/{}/closed", post.to_text());
+        self.call("PUT", &path, Some(caller)).await
+    }
+
+    /// `DELETE /comments/by-post/{post}/closed` as `caller`.
+    pub async fn open(&self, caller: AccountId, post: ContentId) -> Reply {
+        let path = format!("/comments/by-post/{}/closed", post.to_text());
+        self.call("DELETE", &path, Some(caller)).await
     }
 
     /// Every published comment id of `post`, oldest first, read page by
