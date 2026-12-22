@@ -37,6 +37,9 @@ pub enum Code {
     /// `handle_change_too_soon`: the account changed its handle less than
     /// 14 days ago.
     HandleChangeTooSoon,
+    /// `handle_removed`: a moderation decision removed the caller's profile
+    /// with this handle.
+    HandleRemoved,
     /// `profile_not_found`: no profile matches.
     ProfileNotFound,
     /// `account_deleted`: the hub deleted the caller's account.
@@ -56,7 +59,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Malformed,
         Self::TooShort,
         Self::TooLong,
@@ -68,6 +71,7 @@ impl Code {
         Self::HandleTaken,
         Self::HandleHeld,
         Self::HandleChangeTooSoon,
+        Self::HandleRemoved,
         Self::ProfileNotFound,
         Self::AccountDeleted,
         Self::QueryTooShort,
@@ -90,6 +94,7 @@ impl Code {
             Self::HandleTaken => "handle_taken",
             Self::HandleHeld => "handle_held",
             Self::HandleChangeTooSoon => "handle_change_too_soon",
+            Self::HandleRemoved => "handle_removed",
             Self::ProfileNotFound => "profile_not_found",
             Self::AccountDeleted => "account_deleted",
             Self::QueryTooShort => "query_too_short",
@@ -115,9 +120,10 @@ impl Code {
             | Self::TooManyLineBreaks
             | Self::ClusterTooLong
             | Self::HandleReserved => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::HandleTaken | Self::HandleHeld | Self::HandleChangeTooSoon => {
-                StatusCode::CONFLICT
-            }
+            Self::HandleTaken
+            | Self::HandleHeld
+            | Self::HandleChangeTooSoon
+            | Self::HandleRemoved => StatusCode::CONFLICT,
             Self::ProfileNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
             Self::QueryTooShort | Self::InvalidCursor | Self::InvalidSort | Self::InvalidLimit => {

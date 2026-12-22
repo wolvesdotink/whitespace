@@ -271,7 +271,7 @@ impl Module for Media {
             Migration::new(
                 9,
                 "connected storage nodes",
-                include_str!("../migrations/0009_nodes.sql"),
+                include_str!("../migrations/0011_nodes.sql"),
             ),
         ]
     }

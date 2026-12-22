@@ -1,4 +1,4 @@
-//! Key package routes, mounted under `/messaging`.
+//! Key package routes, and the router of the module, mounted under `/messaging`.
 
 use axum::Json;
 use axum::extract::rejection::PathRejection;
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, LimitClass, Problem, SignedRequest, limited};
+use ws_core::{AppState, LimitClass, Problem, SignedRequest, hex, limited, parse_hex};
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
@@ -47,7 +47,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(count_key_packages),
         ))
         .layer(DefaultBodyLimit::max(READ_BODY_LIMIT));
-    writes.merge(reads).layer(map_response(no_store))
+    writes
+        .merge(reads)
+        .merge(crate::group_routes::router())
+        .layer(map_response(no_store))
 }
 
 async fn no_store(mut response: Response) -> Response {
@@ -57,30 +60,19 @@ async fn no_store(mut response: Response) -> Response {
     response
 }
 
-fn malformed(detail: &'static str) -> Failure {
+pub(crate) fn malformed(detail: &'static str) -> Failure {
     Failure::refuse(Code::Malformed, detail)
 }
 
-fn no_query(signed: &SignedRequest) -> Result<(), Failure> {
+pub(crate) fn no_query(signed: &SignedRequest) -> Result<(), Failure> {
     if !signed.query_pairs().is_empty() {
         return Err(malformed("This endpoint does not take query parameters."));
     }
     Ok(())
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
-}
-
-/// The 16 bytes that `text` names as 32 lowercase hex digits.
-fn parse_id(text: &str) -> Option<[u8; 16]> {
-    let strict = text.len() == 32 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    let number = strict.then(|| u128::from_str_radix(text, 16).ok())??;
-    Some(number.to_be_bytes())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 // --- Bodies ---
@@ -271,7 +263,7 @@ async fn fetch_key_packages(
 ) -> Result<Json<FetchResponse>, Failure> {
     let target = path
         .ok()
-        .and_then(|Path(text)| parse_id(&text))
+        .and_then(|Path(text)| parse_hex(text.as_bytes()))
         .map(AccountId::from_bytes)
         .ok_or_else(|| malformed("An account id is 32 lowercase hex digits."))?;
     no_query(&signed)?;
@@ -359,7 +351,7 @@ async fn delete_key_packages(
     let ids = input
         .ids
         .iter()
-        .map(|id| parse_id(id))
+        .map(|id| parse_hex(id.as_bytes()))
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| malformed("Each id is 32 lowercase hex digits."))?;
     let ids = (!ids.is_empty()).then_some(&ids[..]);

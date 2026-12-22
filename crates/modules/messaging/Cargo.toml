@@ -1,6 +1,6 @@
 [package]
 name = "ws-messaging"
-description = "The messaging module of Whitespace: MLS key packages."
+description = "The messaging module of Whitespace: MLS key packages, groups and queues."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,6 +15,7 @@ serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 time.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
@@ -24,8 +25,9 @@ ws-mls = { path = "../../ws-mls" }
 ws-protocol = { path = "../../ws-protocol", default-features = false }
 
 [dev-dependencies]
-# The tests build key packages as a device does.
+# The tests build key packages and groups as a device does.
 openmls.workspace = true
+openmls_traits.workspace = true
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["macros"] }
 tower = { workspace = true, features = ["util"] }

@@ -157,6 +157,16 @@ classes! {
     KeyPackagePublish = "key_package_publish",
     /// Fetching another account's MLS key packages.
     KeyPackageFetch = "key_package_fetch",
+    /// Creating MLS groups.
+    GroupCreate = "group_create",
+    /// Commits to an MLS group, and leaving one.
+    GroupCommit = "group_commit",
+    /// Sending messages to MLS groups. The API server also bounds how much of
+    /// the account budget goes to one group.
+    MessageSend = "message_send",
+    /// Reading and acknowledging a device's queue, and the tree for a welcome
+    /// in it.
+    MessageQueue = "message_queue",
     /// The payment provider's webhooks. They name no account, so only the
     /// client budget applies.
     PaymentWebhook = "payment_webhook",
@@ -197,7 +207,11 @@ impl LimitClass {
             | LimitClass::ProjectWrite
             | LimitClass::InvitationWrite
             | LimitClass::KeyPackagePublish
-            | LimitClass::KeyPackageFetch => true,
+            | LimitClass::KeyPackageFetch
+            | LimitClass::GroupCreate
+            | LimitClass::GroupCommit
+            | LimitClass::MessageSend
+            | LimitClass::MessageQueue => true,
             LimitClass::Health
             | LimitClass::Other
             | LimitClass::Preflight

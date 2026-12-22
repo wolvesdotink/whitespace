@@ -983,8 +983,16 @@ fn account_id(bytes: &[u8]) -> Result<AccountId, Failure> {
         .map_err(|_| Failure::Internal("account id of the wrong length in the database"))
 }
 
+fn unpublished(err: ws_core::Error) -> Failure {
+    match err {
+        ws_core::Error::Database(e) => Failure::Database(e),
+        _ => Failure::Internal("the outbox refused an event"),
+    }
+}
+
 /// Records the revocation or sign-out of `key_id`, which must be a device
-/// key of `account`. Returns the device and whether this call recorded the
+/// key of `account`, and publishes [`ws_core::DeviceRevoked`] with it.
+/// Returns the device and whether this call recorded the
 /// revocation. If the key is revoked already, the first record stands and
 /// R does not change.
 ///
@@ -1052,6 +1060,9 @@ pub(crate) async fn record_revocation(
             .bind(&key_id.as_bytes()[..])
             .execute(&mut *tx)
             .await?;
+        ws_core::publish(&mut tx, &ws_core::DeviceRevoked::new(account, key_id))
+            .await
+            .map_err(unpublished)?;
     }
     let device = load_device(&mut tx, key_id).await?;
     hook!(env, RevocationRecorded);
@@ -1406,10 +1417,7 @@ async fn delete_locked(
     }
     ws_core::erase_account(&mut tx, account)
         .await
-        .map_err(|err| match err {
-            ws_core::Error::Database(e) => Failure::Database(e),
-            _ => Failure::Internal("the outbox refused the deletion event"),
-        })?;
+        .map_err(unpublished)?;
     hook!(env, DeletionRecorded);
     tx.commit().await?;
     Ok(Deletion::Recorded(clock.as_secs()))

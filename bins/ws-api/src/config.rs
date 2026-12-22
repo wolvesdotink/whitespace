@@ -12,7 +12,7 @@
 //! | `WS_DIRECTORY_PROVIDERS_FILE` | unset: no provider | The storage providers the directory answers for. See [`Config::providers`] |
 //! | `WS_API_AUDIENCE` | the key id of the hub root key | If set, it must equal the key id of the hub root key, 64 lowercase hex digits |
 //! | `WS_API_ADDR` | `127.0.0.1:8080` | Socket address to listen on |
-//! | `WS_API_BODY_LIMIT_BYTES` | 1048576 (1 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
+//! | `WS_API_BODY_LIMIT_BYTES` | 2097152 (2 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
 //! | `WS_API_REQUEST_TIMEOUT_SECS` | 30 | Time limit per request, 1 to 3600 |
 //! | `WS_API_SHUTDOWN_TIMEOUT_SECS` | 20 | Time in-flight requests get to finish on shutdown, 1 to 3600 |
 //! | `WS_API_TRUSTED_PROXY_HOPS` | 0 | How many proxies in front of the hub append to `X-Forwarded-For`, 0 to 16. See [`RateLimits::trusted_proxy_hops`] |
@@ -79,10 +79,10 @@ pub struct Limits {
 }
 
 impl Default for Limits {
-    /// 1 MiB bodies, a 30-second timeout and the default rate limits.
+    /// 2 MiB bodies, a 30-second timeout and the default rate limits.
     fn default() -> Self {
         Self {
-            body_limit: 1024 * 1024,
+            body_limit: 2 * 1024 * 1024,
             request_timeout: Duration::from_secs(30),
             rate: RateLimits::default(),
         }
@@ -156,6 +156,16 @@ impl Quota {
         }
     }
 
+    /// This quota with one part in `parts` of its requests, at least one, in
+    /// the same period.
+    #[must_use]
+    pub fn part(self, parts: u32) -> Self {
+        Self {
+            requests: self.requests.checked_div(parts).unwrap_or(0).max(1),
+            per_secs: self.per_secs,
+        }
+    }
+
     const fn of(requests: u32, per_secs: u32) -> Self {
         Self { requests, per_secs }
     }
@@ -197,7 +207,7 @@ pub struct RateLimits {
     pub trusted_proxy_hops: u8,
     /// `WS_API_RATE_LIMIT_MAX_KEYS`: the most keys each of the two tables,
     /// clients and accounts, tracks. A key is one class for one client or
-    /// account. See [`crate::rate_limit::Table`] for what happens when a
+    /// account, or one group an account sends messages to. See [`crate::rate_limit::Table`] for what happens when a
     /// table is full.
     pub max_keys: usize,
     classes: [ClassLimits; LimitClass::COUNT],
@@ -297,6 +307,10 @@ pub fn class_var(class: LimitClass) -> &'static str {
         LimitClass::InvitationWrite => "WS_API_RATE_LIMIT_INVITATION_WRITE",
         LimitClass::KeyPackagePublish => "WS_API_RATE_LIMIT_KEY_PACKAGE_PUBLISH",
         LimitClass::KeyPackageFetch => "WS_API_RATE_LIMIT_KEY_PACKAGE_FETCH",
+        LimitClass::GroupCreate => "WS_API_RATE_LIMIT_GROUP_CREATE",
+        LimitClass::GroupCommit => "WS_API_RATE_LIMIT_GROUP_COMMIT",
+        LimitClass::MessageSend => "WS_API_RATE_LIMIT_MESSAGE_SEND",
+        LimitClass::MessageQueue => "WS_API_RATE_LIMIT_MESSAGE_QUEUE",
         LimitClass::PaymentWebhook => "WS_API_RATE_LIMIT_PAYMENT_WEBHOOK",
     }
 }
@@ -337,6 +351,10 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
         LimitClass::InvitationWrite => (SIGNED, Some(Quota::of(60, 600))),
         LimitClass::KeyPackagePublish => (SIGNED, Some(Quota::of(100, 3600))),
         LimitClass::KeyPackageFetch => (SIGNED, Some(Quota::of(50, 3600))),
+        LimitClass::GroupCreate => (SIGNED, Some(Quota::of(10, 3600))),
+        LimitClass::GroupCommit => (SIGNED, Some(Quota::of(10, 60))),
+        LimitClass::MessageSend => (SIGNED, Some(Quota::of(300, 60))),
+        LimitClass::MessageQueue => (SIGNED, Some(Quota::of(240, 60))),
         LimitClass::PaymentWebhook => (Some(Quota::of(6000, 60)), None),
     };
     ClassLimits { client, account }
@@ -1177,7 +1195,8 @@ mod tests {
     fn defaults() -> Result<(), ConfigError> {
         let config = parse(&[("DATABASE_URL", URL)])?;
         assert_eq!(config.addr.to_string(), "127.0.0.1:8080");
-        assert_eq!(config.limits.body_limit, 1_048_576);
+        assert_eq!(config.limits.body_limit, 2_097_152);
+        assert!(ws_messaging::GROUP_BODY_LIMIT <= config.limits.body_limit);
         assert_eq!(config.limits.request_timeout, Duration::from_secs(30));
         assert_eq!(config.shutdown_timeout, Duration::from_secs(20));
         assert_eq!(config.common.pool_size, 10);
