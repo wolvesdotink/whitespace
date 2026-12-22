@@ -1,6 +1,6 @@
 import { SurfaceProvider, useTheme } from "@whitespace/ui";
 import type { ReactNode } from "react";
-import { View } from "react-native";
+import { KeyboardAvoidingView, Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 /**
@@ -14,29 +14,35 @@ export function BottomBar({ children, testID }: { children: ReactNode; testID?: 
   const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
   return (
     <SurfaceProvider surface="frame">
-      <View
+      <KeyboardAvoidingView
         testID={testID}
-        style={{
-          backgroundColor: theme.colors.frame,
-          paddingHorizontal: side,
-          paddingTop: theme.space.sm,
-          paddingBottom: insets.bottom + theme.space.lg,
-        }}
+        // Both phones lay the keyboard over the screen.
+        behavior={Platform.OS === "web" ? undefined : "padding"}
+        style={{ backgroundColor: theme.colors.frame }}
       >
+        {/* The view above sets its own padding at the bottom, so the bar's is here. */}
         <View
           style={{
-            width: "100%",
-            maxWidth: theme.layout.maxContentWidth,
-            alignSelf: "center",
-            flexDirection: "row",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: theme.space.sm,
+            paddingHorizontal: side,
+            paddingTop: theme.space.sm,
+            paddingBottom: insets.bottom + theme.space.lg,
           }}
         >
-          {children}
+          <View
+            style={{
+              width: "100%",
+              maxWidth: theme.layout.maxContentWidth,
+              alignSelf: "center",
+              flexDirection: "row",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: theme.space.sm,
+            }}
+          >
+            {children}
+          </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </SurfaceProvider>
   );
 }

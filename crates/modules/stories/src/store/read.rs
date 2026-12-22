@@ -183,16 +183,20 @@ async fn servable(
 /// of the newest stories that are not deleted, not withheld and not ended by
 /// the hub clock, those [`servable`] keeps. One snapshot. Fails with `sign_in_required`
 /// for an account that keeps its stories from `reader`, whether it has any
-/// or not.
+/// or not. None for an account a moderator closed.
 pub(crate) async fn live(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     manifest_records: &dyn ManifestRecords,
+    standing: &dyn AccountStanding,
     reader: &Reader,
     account: AccountId,
 ) -> Result<Vec<Served>, Failure> {
     let mut tx = begin_snapshot(pool).await?;
+    if !standing.hidden(&mut tx, &[account]).await?.is_empty() {
+        return Ok(Vec::new());
+    }
     if !reader.may_read(&mut tx, &account).await? {
         return Err(Failure::SignInRequired);
     }
@@ -287,7 +291,9 @@ pub(crate) async fn following(
     {
         return Err(account_deleted());
     }
-    let follows = graph.following(&mut tx, reader).await?;
+    let mut follows = graph.following(&mut tx, reader).await?;
+    let hidden = standing.hidden(&mut tx, &follows).await?;
+    follows.retain(|account| !hidden.contains(account));
     let now = directory.peek_hub_clock(&mut tx).await?;
     let newest = unended(&mut tx, &follows, now, 1).await?;
     let mut found: Vec<Live> = Vec::new();

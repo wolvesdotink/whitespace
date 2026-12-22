@@ -5,8 +5,7 @@
 
 import type { AspectRatioCode } from "@whitespace/crypto";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
-import type { MessageId } from "@whitespace/i18n";
-import { Notice, Photo, PillButton, TextField, useTheme, webElement } from "@whitespace/ui";
+import { Photo, PillButton, TextField, useTheme, webElement } from "@whitespace/ui";
 import { type ComponentRef, type Ref, useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import type { Pressable, TextInput } from "react-native";
@@ -16,15 +15,8 @@ import { NAMED_LABELS } from "../i18n/namedLabels";
 import { ASPECT_CODES, ASPECTS } from "../photos/plan";
 import { postTextMessage } from "../session/problems";
 import type { DraftPhoto } from "../state/draft";
-import type { ComposeProblem, PhotoFault } from "./refusals";
+import type { ComposeProblem } from "./refusals";
 import { altRoomOf } from "./rules";
-
-const FAULTS: Record<PhotoFault, MessageId> = {
-  metadata: "compose.photo.fault.metadata",
-  unreadable: "compose.photo.fault.unreadable",
-  too_large: "compose.photo.fault.tooLarge",
-  shape: "compose.photo.fault.shape",
-};
 
 export type PhotoDraftProps = {
   photo: DraftPhoto;
@@ -35,7 +27,7 @@ export type PhotoDraftProps = {
   /** Whether the person may change the photo: nothing runs, waits or is kept. */
   editable: boolean;
   maxHeight: number;
-  /** The refusal that names this photo or its alt text, if any. */
+  /** The refusal that names this photo's alt text, if any. */
   problem: ComposeProblem | null;
   onAltText: (text: string) => void;
   onAspect: (aspect: AspectRatioCode) => void;
@@ -110,7 +102,6 @@ export function PhotoDraft({
       : room.kind === "over"
         ? intl.formatMessage({ id: "compose.alt.over" }, { over: room.over })
         : undefined;
-  const fault = problem?.at === "photo" ? problem.fault : null;
 
   return (
     <View
@@ -131,7 +122,6 @@ export function PhotoDraft({
           message: { text: intl.formatMessage({ id: "compose.photo.making" }) },
         })}
       />
-      {fault !== null && <Notice text={intl.formatMessage({ id: FAULTS[fault] })} />}
       <TextField
         {...(altRef !== undefined && { ref: altRef })}
         testID={`compose-alt-${place}`}

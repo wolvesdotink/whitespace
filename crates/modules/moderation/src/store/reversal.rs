@@ -118,7 +118,7 @@ pub(super) async fn remove_on_reversal(
             return Ok(Removed::Now(Made {
                 case_id: id16(made)?,
                 delisted: false,
-                suspended: false,
+                sanction: None,
                 fields: Vec::new(),
             }));
         }
@@ -204,7 +204,7 @@ pub(super) async fn remove_on_reversal(
     Ok(Removed::Now(Made {
         case_id,
         delisted,
-        suspended: false,
+        sanction: None,
         fields: withheld.fields,
     }))
 }

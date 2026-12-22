@@ -16,6 +16,7 @@ import type { IntlShape } from "react-intl";
 import { type Refusal, refusalOf } from "../staff/refusal";
 
 export type CaseSummary = components["schemas"]["CaseSummary"];
+export type CaseList = components["schemas"]["CaseList"];
 export type CaseView = components["schemas"]["CaseView"];
 export type Decision = components["schemas"]["DecisionView"];
 export type ContentRef = components["schemas"]["ContentRef"];
@@ -62,7 +63,10 @@ export function when(intl: IntlShape, seconds: number): string {
   return intl.formatDate(seconds * 1000, { dateStyle: "medium", timeStyle: "short" });
 }
 
-/** What a row of the queue says: what the case names, when it opened, how many reports, whether one says illegal. */
+/**
+ * What a row of the queue says: what the case names, when it opened, how
+ * many reports, whether one says illegal, and every category they named.
+ */
 export function caseRow(intl: IntlShape, summary: CaseSummary): string {
   const startedBy: string = summary.started_by;
   // An appeal is of a comment; one of anything else is a kind this version does not know.
@@ -79,7 +83,7 @@ export function caseRow(intl: IntlShape, summary: CaseSummary): string {
     );
   }
   const id = summary.illegal ? "moderation.row_illegal" : "moderation.row";
-  return intl.formatMessage(
+  const row = intl.formatMessage(
     { id },
     {
       kind: kindOf(summary.content) ?? "other",
@@ -87,6 +91,15 @@ export function caseRow(intl: IntlShape, summary: CaseSummary): string {
       count: summary.report_count,
     },
   );
+  const t = (message: AdminMessageId) => intl.formatMessage({ id: message });
+  const categories = intl.formatList(summary.categories.map((name) => word(t, "category", name)));
+  return `${row} ${intl.formatMessage({ id: "moderation.row_categories" }, { categories })}`;
+}
+
+/** Who else opened the case lately, or `null` when nobody did or the case holds nothing left to decide. */
+export function otherReader(view: CaseView): components["schemas"]["OtherRead"] | null {
+  const open = !closed(view) || view.complaints.some(({ decision }) => decision == null);
+  return open ? (view.read_by_other ?? null) : null;
 }
 
 /**
@@ -119,20 +132,15 @@ function isMessageId(id: string): id is AdminMessageId {
 
 /**
  * The sentence that stands in place of the post, or `null` when the post
- * verified and shows. The hub answers a deleted and a withheld post alike;
- * only a removal decided in this case, or the removal a complaint's
- * reversal of no action made (`reversed`), tells them apart.
+ * verified and shows. Only a staff read, which gives a `state`, tells a
+ * deleted post from a withheld one.
  */
-export function postNotice(
-  read: PostRead,
-  decision: Decision | null,
-  reversed: boolean,
-): AdminMessageId | Refusal | null {
+export function postNotice(read: PostRead, state: string | null): AdminMessageId | Refusal | null {
   switch (read.kind) {
     case "verified":
       return null;
     case "not_found":
-      return NOT_SERVED[notServed(decision, reversed)];
+      return state === null ? "case.post_not_found" : "case.post_absent";
     case "unverified":
       return "case.post_unverified";
     case "failed":
@@ -337,25 +345,6 @@ export type Shown =
   | { readonly kind: "story"; readonly shown: StoryShown | null; readonly seen: number }
   | { readonly kind: "profile"; readonly shown: ProfileShown | null };
 
-const NOT_SERVED = {
-  withheld: "case.post_withheld",
-  removed: "case.post_removed",
-  other: "case.post_not_found",
-} as const satisfies Record<string, AdminMessageId>;
-
-/**
- * Why the hub does not serve the content, as far as the case tells:
- * withheld by this case's removal, which withheld something and stands;
- * removed by the removal a complaint's reversal of no action made; or
- * for a reason the case does not tell.
- */
-function notServed(decision: Decision | null, reversed: boolean): "withheld" | "removed" | "other" {
-  const outcome = outcomeOf(decision);
-  if (outcome === "removed" && decision?.withheld === true && !reversed) return "withheld";
-  if (outcome === "no_action" && reversed) return "removed";
-  return "other";
-}
-
 /** Whether a complaint reversed the case's decision. */
 export function reversedOf(view: CaseView): boolean {
   return view.complaints.some((complaint) => complaint.decision?.outcome === "reversed");
@@ -368,8 +357,8 @@ export function reversedOf(view: CaseView): boolean {
  * complaint reversed it, and that it orders its media delisted,
  * which a reversal leaves; or, for a removal of content already gone
  * (`withheld` false), that it withheld and delisted nothing, whatever it
- * chose. Last, until when it suspended the author, and that a reversal
- * ended that.
+ * chose. Last, until when it suspended the author, or that it closed their
+ * account and why, and that a reversal ended that.
  */
 export function decisionNotes(
   t: (id: AdminMessageId) => string,
@@ -381,11 +370,13 @@ export function decisionNotes(
   if (outcome === "no_action") return reversed ? [["case.reversed_no_action", { kind }]] : [];
   if (outcome !== "removed") return [];
   const notes: [AdminMessageId, Record<string, string | number>][] = [];
+  const basis = decision.account_closed ?? null;
   if (!decision.withheld) {
     notes.push(["case.not_withheld", { kind, delist: decision.delist_media ? "yes" : "no" }]);
   } else {
+    const closed = basis === null ? "no" : "yes";
     const hidden = fieldValues(t, decision.withheld_fields ?? []);
-    notes.push([reversed ? "case.reversed" : "case.withheld", { kind, ...hidden }]);
+    notes.push([reversed ? "case.reversed" : "case.withheld", { kind, ...hidden, closed }]);
     if (decision.delist_media) notes.push(["case.delist_media", { kind }]);
   }
   const kept = decision.fields?.filter((field) => !decision.withheld_fields?.includes(field)) ?? [];
@@ -394,6 +385,8 @@ export function decisionNotes(
     const until = decision.suspended_until * 1000;
     notes.push([reversed ? "case.suspension_reversed" : "case.suspended", { kind, until }]);
   }
+  if (basis !== null)
+    notes.push([reversed ? "case.closing_reversed" : "case.account_closed", { kind, basis }]);
   return notes;
 }
 

@@ -211,17 +211,21 @@ impl Event for OrganisationRemoved {
 }
 
 /// `moderation.account_suspended`: a moderator decided in the case
-/// `case_id` to suspend `account` for a time.
+/// `case_id` to suspend `account` for a time, or to close it.
 ///
 /// The moderation module publishes it in the decision's transaction. The
-/// account reads until when, and why, in the statement with this case id at
+/// account reads which, until when, and why, in the statement with this case id at
 /// `GET /moderation/statements`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountSuspended {
     /// The case id, as 32 lowercase hex digits.
     pub case_id: String,
-    /// The suspended account, as 32 lowercase hex digits.
+    /// The suspended or closed account, as 32 lowercase hex digits.
     pub account: String,
+    /// Whether the decision closed the account. An event of an earlier
+    /// version does not say so and is of a suspension.
+    #[serde(default)]
+    pub closed: bool,
 }
 
 impl AccountSuspended {

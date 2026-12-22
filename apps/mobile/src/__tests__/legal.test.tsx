@@ -4,10 +4,12 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen } from "expo-router/testing-library";
+import { useState } from "react";
 import { Linking } from "react-native";
 import LegalRoute from "../app/legal-texts/[document]";
 import type { LegalText } from "../legal/useLegalText";
 import { Welcome } from "../onboarding/OnboardingScreens";
+import type { Problem } from "../session/problems";
 import { problem } from "../testing/fakeHub";
 import { deferred, memoryApi } from "../testing/memoryApi";
 import { type Look, renderScreens } from "../testing/screens";
@@ -50,9 +52,9 @@ type Answer = { status: number; body: unknown } | "lost";
 
 /** Answers the reads in order, the last one again and again, and records them. */
 function hub(...answers: (Answer | Promise<Answer>)[]) {
-  const reads: string[] = [];
-  globals.fetch = async (input: string) => {
-    reads.push(input);
+  const reads: { url: string; cache: string | null }[] = [];
+  globals.fetch = async (url: string, init: RequestInit) => {
+    reads.push({ url, cache: new Headers(init.headers).get("cache-control") });
     const answer = await (answers.length > 1 ? answers.shift() : answers[0]);
     if (answer === undefined || answer === "lost") throw new TypeError("connection reset");
     const headers = {
@@ -84,7 +86,8 @@ it("draws a text as text, and opens a link to a safe address only on a press", a
   const opened = jest.spyOn(Linking, "openURL").mockResolvedValue();
   await open("/legal-texts/terms");
   expect(await screen.findByRole("heading", { name: "Who may use it" })).toBeOnTheScreen();
-  expect(reads).toEqual(["https://hub.example/legal/terms/en"]);
+  // Past any cache: a person accepts the terms of now.
+  expect(reads).toEqual([{ url: "https://hub.example/legal/terms/en", cache: "no-cache" }]);
   expect(screen.getByRole("heading", { name: en["legal.terms"] })).toBeOnTheScreen();
   expect(screen.getByText("Applies from January 1, 2027.")).toBeOnTheScreen();
   expect(screen.getByText("Be 16 or older")).toBeOnTheScreen();
@@ -136,11 +139,38 @@ it("offers to create an account only once the terms can be read, beside the word
   expect(await screen.findByRole("heading", { name: en["legal.terms"] })).toBeOnTheScreen();
 });
 
+/** The welcome screen of a hub that refuses every acceptance. */
+function Refusing({ onCreate }: { onCreate: (terms?: LegalText) => void }) {
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const create = (terms?: LegalText) => {
+    onCreate(terms);
+    setProblem({ kind: "terms_changed" });
+  };
+  return <Welcome busy={false} problem={problem} onCreate={create} />;
+}
+
+it("reads the terms again once the server refused them, and hands over the ones it then holds", async () => {
+  const changed = deferred<Answer>();
+  const now = { ...TERMS, applies_from: "2027-02-01" };
+  hub({ status: 200, body: TERMS }, changed.promise);
+  const accepted: unknown[] = [];
+  const index = () => <Refusing onCreate={(terms) => accepted.push(terms)} />;
+  await renderScreens(memoryApi().api, { index }, "/");
+  jest.useRealTimers();
+  await fireEvent.press(await button(en["welcome.create"]));
+  expect(await screen.findByText(en["welcome.readingTerms"])).toBeOnTheScreen();
+  expect(screen.getByText(en["problem.termsChanged"])).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["welcome.create"] })).toBeNull();
+  changed.resolve({ status: 200, body: now });
+  await fireEvent.press(await button(en["welcome.create"]));
+  expect(accepted).toEqual([TERMS, now]);
+});
+
 it("asks nobody to accept terms that the server does not publish", async () => {
   hub(NONE);
   await open("/");
   await button(en["welcome.create"]);
-  expect(screen.getByText(en["welcome.agreeNoTerms"])).toBeOnTheScreen();
+  expect(screen.getByText(/at least 16 years old\. .* publishes no terms/)).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("link", { name: en["legal.contact"] }));
   expect(await screen.findByText(en["legal.none"])).toBeOnTheScreen();
 });

@@ -4,69 +4,18 @@
 // worked out here, from this id and the hub's answer to `newer_than`.
 
 import type { Outcome } from "../session/controller";
+import { type AccountValue, type DeviceValue, storedValue } from "../session/deviceValue";
 import type { KeyValue } from "../stories/opened";
 
-const KEY = "whitespace.seenNotification";
-
 /** The highest notification id one account was shown on this device. */
-export type SeenStorage = {
-  /** The id; null when none is stored for the account or the storage fails. */
-  readonly read: () => number | null;
-  /** Replaces the id. */
-  readonly write: (id: number) => void;
-};
+export type SeenStorage = AccountValue<number>;
+export type DeviceSeen = DeviceValue<number>;
 
-/** This device's remembered id. It holds the id of one account at most. */
-export type DeviceSeen = {
-  readonly of: (account: string) => SeenStorage;
-  /** Forgets the id of `account`. That of another account stays. */
-  readonly clear: (account: string) => void;
-};
-
-/**
- * The remembered id in `storage`, under one key that names its account, so
- * a write for another account replaces it and a read for another account
- * finds none. Without a storage, or where it fails, nothing is remembered.
- */
+/** The remembered id in `storage`. Without one, or where it fails, nothing is remembered. */
 export function storedSeen(storage: KeyValue | undefined): DeviceSeen {
-  const entry = (): { account: string; id: number } | null => {
-    try {
-      const parsed: unknown = JSON.parse(storage?.getItem(KEY) ?? "null");
-      return typeof parsed === "object" &&
-        parsed !== null &&
-        "account" in parsed &&
-        typeof parsed.account === "string" &&
-        "id" in parsed &&
-        typeof parsed.id === "number"
-        ? { account: parsed.account, id: parsed.id }
-        : null;
-    } catch {
-      return null;
-    }
-  };
-  return {
-    of: (account) => ({
-      read: () => {
-        const stored = entry();
-        return stored?.account === account ? stored.id : null;
-      },
-      write: (id) => {
-        try {
-          storage?.setItem(KEY, JSON.stringify({ account, id }));
-        } catch {
-          // A storage that fails remembers nothing; the page's memory does.
-        }
-      },
-    }),
-    clear: (account) => {
-      if (entry()?.account !== account) return;
-      try {
-        storage?.removeItem(KEY);
-      } catch {
-        // A storage that fails holds nothing this app can read back.
-      }
-    },
-  };
+  return storedValue(storage, "whitespace.seenNotification", (value) =>
+    typeof value === "number" ? value : null,
+  );
 }
 
 /** Asks the hub for the highest id above `newerThan`, or null when it holds none. */

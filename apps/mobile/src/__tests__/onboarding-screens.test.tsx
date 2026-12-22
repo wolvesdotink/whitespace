@@ -6,6 +6,7 @@ import { MESSAGES } from "@whitespace/i18n";
 import { palettes, ThemeProvider } from "@whitespace/ui";
 import type { ReactElement } from "react";
 import { IntlProvider } from "react-intl";
+import { AccessibilityInfo } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { KeepPhrase } from "../onboarding/KeepPhrase";
 import { Damaged, Pending, SignedOut, StoreFailed, Welcome } from "../onboarding/OnboardingScreens";
@@ -240,6 +241,10 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
       await check(words.join(" "));
       expect([label, screen.queryByText(wrongAt(at)) !== null]).toEqual([label, true]);
     }
+    // The same mistake again is said again.
+    jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+    await check([...WORDS, "zone"].join(" "));
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(wrongAt(25));
     expect(onKept).not.toHaveBeenCalled();
     await check(` ${WORDS.join("  ").toUpperCase()}\n`);
     expect(onKept).toHaveBeenCalledTimes(1);

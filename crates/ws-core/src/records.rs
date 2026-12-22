@@ -245,7 +245,8 @@ pub enum Standing {
 /// [`lock_standing`](Self::lock_standing) first, before it takes any lock
 /// of its own, and writes nothing for a deleted account. A route that
 /// serves an account's data asks [`deleted`](Self::deleted) and serves
-/// nothing for a deleted account.
+/// nothing for a deleted account. One that shows others what an account
+/// published asks [`hidden`](Self::hidden) instead.
 pub trait AccountStanding: Any + Send + Sync + 'static {
     /// The standing of each account in `accounts`, in the same order.
     ///
@@ -269,16 +270,31 @@ pub trait AccountStanding: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         accounts: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<AccountId>>;
+
+    /// The accounts in `accounts` whose profile, posts, comments and stories
+    /// nobody is shown, in no particular order: those the hub deleted, and
+    /// those a moderator's decision closed. Locks nothing. An implementation
+    /// that knows of no closed accounts leaves the default.
+    fn hidden<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        self.deleted(conn, accounts)
+    }
 }
 
-/// Suspends accounts for moderation decisions, and lifts that. A suspended
-/// account sends only requests of the routes open to it, see
+/// Suspends and closes accounts for moderation decisions, and lifts that. A
+/// suspended account sends only requests of the routes open to it, see
 /// [`LimitClass::open_to_suspended`](crate::LimitClass::open_to_suspended),
-/// until the hub clock reaches the end. The identity module implements it,
+/// until the hub clock reaches the end. A closed one sends only those of
+/// [`open_to_closed`](crate::open_to_closed), without an end, and
+/// [`AccountStanding::hidden`] names it. The identity module implements it,
 /// on the caller's connection and inside the caller's transaction.
 pub trait AccountSuspension: Any + Send + Sync + 'static {
-    /// Suspends `account` until `ends_at` for the case `case_id`. Returns
-    /// false, and records nothing, for an account that does not exist.
+    /// Suspends `account` until `ends_at`, or closes it with `None`, for the
+    /// case `case_id`. Returns false, and records nothing, for an account
+    /// that does not exist.
     ///
     /// Waits for every holder of [`KeyDirectory::lock_publishing_key`] of
     /// the account. Call it before any reading of
@@ -288,11 +304,11 @@ pub trait AccountSuspension: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         account: &'a AccountId,
         case_id: [u8; 16],
-        ends_at: UnixTime,
+        ends_at: Option<UnixTime>,
     ) -> LookupFuture<'a, bool>;
 
-    /// Ends the suspension for the case `case_id`, if there is one. One for
-    /// another case stands.
+    /// Ends the suspension or closing for the case `case_id`, if there is one.
+    /// One for another case stands.
     fn lift<'a>(&'a self, conn: &'a mut PgConnection, case_id: [u8; 16]) -> LookupFuture<'a, ()>;
 }
 
@@ -683,6 +699,33 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         post_id: &'a ContentId,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()>;
+
+    /// `post_id` as the hub holds it now, with its manifest from
+    /// `manifests`, for a moderator who reads the case that names it, or
+    /// `None` when its author or the account deletion removed it. Answers a
+    /// post no public read serves too, for whatever reason: the caller
+    /// serves it through the case alone. Locks nothing.
+    fn held_post<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+        manifests: &'a dyn ManifestRecords,
+    ) -> LookupFuture<'a, Option<HeldPost>>;
+}
+
+/// What the moderation decisions about a post left of it, as
+/// [`PublishedPosts::held_post`] answers it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostStanding {
+    /// No removal withholds the post itself. Whether anyone can read it also
+    /// depends on its account and its keys, which this does not say.
+    Published,
+    /// A moderator's removal withholds it.
+    Withheld,
+    /// A removal withholds it, and its author deleted it since: the hub
+    /// keeps it for a complaint, and
+    /// [`lift`](PublishedPosts::lift) deletes it.
+    WithheldDeleted,
 }
 
 /// A published comment as [`PublishedComments`] answers it.
@@ -867,7 +910,7 @@ pub enum StoryStanding {
     Ended,
 }
 
-/// A manifest a story names, as [`HeldStory`] holds it.
+/// The manifest a post or a story names, as [`HeldContent`] holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldManifest {
     /// The manifest envelope, as received.
@@ -878,14 +921,40 @@ pub struct HeldManifest {
     pub delisted: Vec<ContentId>,
 }
 
-/// A story the hub holds, as [`PublishedStories::held_story`] answers it:
-/// its signed bytes, and the keys a viewer needs directory answers for.
-/// Never the picture of an image story, whose bytes the hub does not hold.
+impl HeldManifest {
+    /// The manifest `manifest_id` as `records` holds it, or `None` once its
+    /// account deleted it or went.
+    pub async fn read(
+        records: &dyn ManifestRecords,
+        conn: &mut PgConnection,
+        manifest_id: ContentId,
+    ) -> Result<Option<Self>, LookupError> {
+        let receipts = records.manifests(conn, &[manifest_id]).await?;
+        let delisted = records.delisted(conn, &[manifest_id]).await?;
+        Ok(receipts.into_iter().find_map(|(_, receipt)| {
+            Some(Self {
+                envelope: receipt.envelope?,
+                signer_key_id: receipt.signer,
+                delisted: delisted.iter().map(|(_, object)| *object).collect(),
+            })
+        }))
+    }
+}
+
+/// A post the hub holds, as [`PublishedPosts::held_post`] answers it.
+pub type HeldPost = HeldContent<PostStanding>;
+
+/// A story the hub holds, as [`PublishedStories::held_story`] answers it.
+pub type HeldStory = HeldContent<StoryStanding>;
+
+/// A post or a story the hub holds, for a moderator: its signed bytes, and
+/// the keys a viewer needs directory answers for. Never the picture, whose
+/// bytes the hub does not hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeldStory {
-    /// Whether the hub serves the story now.
-    pub standing: StoryStanding,
-    /// The story envelope, as received.
+pub struct HeldContent<S> {
+    /// Whether the hub serves it now.
+    pub standing: S,
+    /// The post or story envelope, as received.
     pub envelope: Vec<u8>,
     /// The publication record the hub media key signed.
     pub record: Vec<u8>,
@@ -893,8 +962,8 @@ pub struct HeldStory {
     pub signer_key_id: KeyId,
     /// The hub media key that signed the record.
     pub media_key_id: KeyId,
-    /// The manifest of an image story, `None` for a text story and for a
-    /// manifest its creator deleted after the story ended.
+    /// The manifest of its images, `None` for one without images, and once
+    /// the creator deleted the manifest after a story's end.
     pub manifest: Option<HeldManifest>,
 }
 

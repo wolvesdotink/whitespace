@@ -390,6 +390,13 @@ named(ApiRequestError, "ApiRequestError");
 export const ACCOUNT_SUSPENDED = "account_suspended";
 
 /**
+ * The `code` of a signed request that the hub refuses, with 403, because a
+ * moderator closed the account. It has no end. The account still reads its
+ * statements and notifications, contests decisions, exports and deletes.
+ */
+export const ACCOUNT_CLOSED = "account_closed";
+
+/**
  * Every `code` the hub's media module sends, in the order of
  * `crates/modules/media/src/error.rs`. A test checks the list against that
  * file, so a code that changes there changes here in the same commit.
@@ -673,6 +680,7 @@ export const moderationProblemCodes = [
   "comment_not_found",
   "cannot_publish",
   "no_prior_warning",
+  "no_prior_suspension",
   "story_not_found",
   "profile_not_found",
   "organisation_not_found",

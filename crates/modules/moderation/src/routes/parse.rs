@@ -9,7 +9,7 @@ use ws_protocol::{AccountId, ContentId};
 
 use super::bodies::{NewComplaint, NewDecision, NewRemoval, NewReport};
 use crate::error::{Code, Failure};
-use crate::store::{self, Basis, Person, Position, Reported, Ruling, TimePosition};
+use crate::store::{self, Basis, Person, Position, Reported, Ruling, Sanction, TimePosition};
 use crate::{Category, Ground, Outcome, hex};
 
 /// The most characters, Unicode scalar values, an explanation may have.
@@ -232,6 +232,17 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
             "The explanation is 1 to 2000 characters of plain text.",
         ));
     }
+    let sanction = match (body.suspend_until, body.close_account) {
+        (None, None) => None,
+        (Some(until), None) => Some(Sanction::Suspend(until)),
+        (None, Some(closing)) => Some(Sanction::Close(closing)),
+        (Some(_), Some(_)) => {
+            return Err(Failure::invalid_decision(
+                "/close_account",
+                "A decision suspends an author or closes their account, not both.",
+            ));
+        }
+    };
     let ruling = match (body.outcome, body.ground, body.law, body.rule) {
         (Outcome::NoAction, None, None, None) => Ruling::NoAction,
         (Outcome::AppealUpheld, None, None, None) => Ruling::AppealUpheld,
@@ -266,7 +277,7 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
             Ruling::Removed(Basis::Illegal {
                 law,
                 delist_media: body.delist_media,
-                suspend_until: body.suspend_until,
+                sanction,
             })
         }
         (Outcome::Removed, Some(Ground::Illegal), _, None) => {
@@ -297,10 +308,14 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
             "Only a removal of illegal content delists its media.",
         ));
     }
-    if body.suspend_until != ruling.suspends_until() {
+    if (body.suspend_until, body.close_account) != ruling.sanction_columns() {
         return Err(Failure::invalid_decision(
-            "/suspend_until",
-            "Only a removal of illegal content suspends its author.",
+            if body.close_account.is_some() {
+                "/close_account"
+            } else {
+                "/suspend_until"
+            },
+            "Only a removal of illegal content suspends its author or closes their account.",
         ));
     }
     let mut fields = body.fields;
@@ -324,6 +339,7 @@ pub(super) fn parse_removal(body: NewRemoval) -> Result<store::Decision, Failure
         explanation: body.explanation,
         delist_media: body.delist_media,
         suspend_until: None,
+        close_account: None,
         fields: body.fields,
     };
     parse_decision(decision).map_err(|failure| match failure {
@@ -372,22 +388,22 @@ pub(super) fn next_cursor<T>(page: &[T], cursor: impl FnOnce(&T) -> String) -> O
         .map(cursor)
 }
 
-/// The 1 byte of the group, 1 for cases with an `illegal` report, and the
-/// 8 bytes of the seq of the last case a page served, in hex.
-pub(super) fn cursor((illegal, seq): Position) -> String {
-    let mut bytes = vec![u8::from(illegal)];
+/// Whether the last case a page served is urgent and whether it is
+/// `illegal`, 1 byte each, 1 for yes, and the 8 bytes of its seq, in hex.
+pub(super) fn cursor((urgent, illegal, seq): Position) -> String {
+    let mut bytes = vec![u8::from(urgent), u8::from(illegal)];
     bytes.extend_from_slice(&seq.to_be_bytes());
     hex(&bytes)
 }
 
 pub(super) fn read_cursor(value: &[u8]) -> Result<Position, Failure> {
-    let [group, seq @ ..] = parse_hex::<9>(value).ok_or_else(invalid_cursor)?;
-    let illegal = match group {
-        0 => false,
-        1 => true,
-        _ => return Err(invalid_cursor()),
+    let [urgent, illegal, seq @ ..] = parse_hex::<10>(value).ok_or_else(invalid_cursor)?;
+    let flag = |byte| match byte {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(invalid_cursor()),
     };
-    Ok((illegal, i64::from_be_bytes(seq)))
+    Ok((flag(urgent)?, flag(illegal)?, i64::from_be_bytes(seq)))
 }
 
 pub(super) fn case_id_of(path: Result<Path<String>, PathRejection>) -> Result<[u8; 16], Failure> {

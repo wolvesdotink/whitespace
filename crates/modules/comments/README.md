@@ -64,7 +64,7 @@ Refusals are problem details with a `code`:
 | `invalid_cursor` | 400 | `cursor` is malformed, or a cursor of the other list |
 | `invalid_limit` | 400 | `limit` is not a whole number from 1 to 50 |
 | `wrong_signer`, `bad_signature`, `wrong_account` | 403 | The signing key is not an active key of the comment's account at the receipt time, the signature does not verify, or the comment names another account than the request's signer |
-| `post_not_found` | 404 | The hub serves no such post: never published, deleted, or its account deleted. For the list of hidden comments and for closing and opening comments also a post of another account |
+| `post_not_found` | 404 | The hub serves no such post: never published, deleted, or its account deleted or closed. For the list of hidden comments and for closing and opening comments also a post of another account |
 | `comment_not_found` | 404 | The caller has no comment of this id, or `replaces` names none of the caller's. For hiding and showing again: no published or hidden comment of this id answers a post of the caller. For the read of a withheld comment: no withheld comment of the caller has this id |
 | `comment_deleted` | 409 | The writer deleted or replaced this comment, or a moderator removed it, and the hub never accepts it again |
 | `not_replaceable` | 409 | `replaces` names a comment that is neither sent back nor unreviewable, or that answers another post |

@@ -76,18 +76,10 @@ impl PublishedStories for StoryRecords {
             let Some((ended, withheld, envelope, signer, record, manifest_id)) = row else {
                 return Ok(None);
             };
-            let mut manifest = None;
-            if let Some(id) = manifest_id.as_deref().map(content_id_from_db).transpose()? {
-                let receipts = self.manifests.manifests(conn, &[id]).await?;
-                let delisted = self.manifests.delisted(conn, &[id]).await?;
-                manifest = receipts.into_iter().find_map(|(_, receipt)| {
-                    Some(HeldManifest {
-                        envelope: receipt.envelope?,
-                        signer_key_id: receipt.signer,
-                        delisted: delisted.iter().map(|(_, object)| *object).collect(),
-                    })
-                });
-            }
+            let manifest = match manifest_id.as_deref().map(content_id_from_db).transpose()? {
+                Some(id) => HeldManifest::read(&*self.manifests, conn, id).await?,
+                None => None,
+            };
             Ok(Some(HeldStory {
                 standing: match (ended, withheld) {
                     (true, _) => StoryStanding::Ended,

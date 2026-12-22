@@ -2067,7 +2067,7 @@
           "identity"
         ],
         "summary": "Create an account with its first device certificate.",
-        "description": "The second step after `POST /identity/reservations`. The hub verifies\nthe certificate with the reserved root key, as section 8 of the identity\nprotocol says, and refuses it if the device key is certified for another\naccount or revoked. Then it records the account, its root key and the\ncertificate in one transaction, and closes the reservation.\n\nSigned by the device key that the certificate certifies, with the\nreserved account id in the signature, as section 10.8 of the identity\nprotocol says. The certificate proves that the caller holds the root\nkey, and the request signature that it holds the device key. So no one\ncan certify a device key they saw in flight for their own account.\n\nA retry signs again with a new nonce and sends the same certificate. If\nthe account was created with exactly that certificate, the hub accepts\nthe request like any other request of the device key and answers 200.\nBoth answers acknowledge the creation and name nothing the request did\nnot carry. The account's keys come from\n`GET /identity/accounts/{account}/keys`.",
+        "description": "The second step after `POST /identity/reservations`. The hub verifies\nthe certificate with the reserved root key, as section 8 of the identity\nprotocol says, and refuses it if the device key is certified for another\naccount or revoked. Then it records the account, its root key and the\ncertificate in one transaction, and closes the reservation.\n\nA hub that publishes terms creates an account only for a person who\naccepted a text of them that it serves now, and records that text, the\nage and this signed request with the account. Its refusal is final: it\ncloses the reservation, so no copy of the request creates the account.\n\nSigned by the device key that the certificate certifies, with the\nreserved account id in the signature, as section 10.8 of the identity\nprotocol says. The certificate proves that the caller holds the root\nkey, and the request signature that it holds the device key. So no one\ncan certify a device key they saw in flight for their own account.\n\nA retry signs again with a new nonce and sends the same certificate. If\nthe account was created with exactly that certificate, the hub accepts\nthe request like any other request of the device key and answers 200,\nalso when the terms changed since. Both answers acknowledge the creation\nand name nothing the request did not carry. The account's keys come from\n`GET /identity/accounts/{account}/keys`.",
         "operationId": "create_account",
         "requestBody": {
           "content": {
@@ -2141,7 +2141,7 @@
             }
           },
           "409": {
-            "description": "`key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account.",
+            "description": "`key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account. `terms_not_current`: the request accepts no text of the terms that the hub serves now, and the reservation is closed.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3194,7 +3194,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The text. `Cache-Control: public, max-age=300`.",
+            "description": "The text. `Cache-Control: public, max-age=300`, and `no-cache` for the terms.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5017,7 +5017,7 @@
           "messaging"
         ],
         "summary": "Fetch key packages.",
-        "description": "Returns one key package per device of the target account that is not\nrevoked. A regular package is handed out once; the last-resort package\nonly when no regular one is left. A block in either direction, a\nmissing or deleted account, and an account with no packages all answer\nthe same empty list with 200.",
+        "description": "Returns one key package per device of the target account that is not\nrevoked. A regular package is handed out once; the last-resort package\nonly when no regular one is left. A block in either direction, a\nmissing, deleted or closed account, and an account with no packages all answer\nthe same empty list with 200.",
         "operationId": "fetch_key_packages",
         "parameters": [
           {
@@ -5465,13 +5465,13 @@
           "moderation"
         ],
         "summary": "The open cases. Requires `moderate`.",
-        "description": "Cases with a report that says `illegal` come first, because a notice\nof illegal content must be handled in a timely way, then the others;\nwithin each group, oldest first. Pass `cursor` from the last page for\nthe next.",
+        "description": "Cases with a report of child sexual abuse, of violence or a threat, or\nof self-harm come first, because a person's life or safety may depend on\nit. Within these and within the others, those with a report that says\n`illegal` come first, because a notice of illegal content must be handled\nin a timely way, then the rest, oldest first. Pass `next_cursor` as\n`cursor` for the next page, or `after_urgent` for the first page after\nthe urgent cases.",
         "operationId": "list_cases",
         "parameters": [
           {
             "name": "cursor",
             "in": "query",
-            "description": "The `next_cursor` of the page before.",
+            "description": "The `next_cursor` or the `after_urgent` of a page.",
             "required": false,
             "schema": {
               "type": "string"
@@ -5544,7 +5544,7 @@
           "moderation"
         ],
         "summary": "One case with its reports. Requires `moderate`.",
-        "description": "Each report shows its category, ground, explanation and the time the\nhub received it, and for an `illegal` report the name and email address\nthe reporter gave. No report names the reporter's account. The case\nnames the content; read the post through the routes that serve it to\neveryone. Every read writes an entry `case_read` to the staff log.",
+        "description": "Each report shows its category, ground, explanation and the time the\nhub received it, and for an `illegal` report the name and email address\nthe reporter gave. No report names the reporter's account. The case\nnames the content; the routes below this one read it. Every read\nwrites an entry `case_read` to the staff log, and the answer says who\nelse read the case lately.",
         "operationId": "get_case",
         "parameters": [
           {
@@ -5732,7 +5732,7 @@
           "moderation"
         ],
         "summary": "Decide a case. Requires `moderate`.",
-        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname or bio is shown to its owner alone, with the handle in place of the\nname, and with a removed handle the whole profile is, until its owner saves\nanother value. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\nA removal of illegal content with `suspend_until` also suspends the\ncontent's author until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, and one\nof a profile `handle_remove`, `display_name_remove` or `bio_remove` for each\nfield it withheld. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
+        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname or bio is shown to its owner alone, with the handle in place of the\nname, and with a removed handle the whole profile is, until its owner saves\nanother value. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\nA removal of illegal content with `suspend_until` also suspends the\ncontent's author until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove` or `bio_remove` for each\nfield it withheld. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
         "operationId": "decide_case",
         "parameters": [
           {
@@ -5817,7 +5817,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and was decided at or before the opening of this case; the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5827,7 +5827,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal of illegal content, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5838,6 +5838,194 @@
           },
           "429": {
             "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/moderation/cases/{case_id}/organisation": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "The organisation a case names. Requires `moderate`.",
+        "description": "The words its public page had when the case opened, which the case is\nabout, beside what it says now, or `gone` once the organisation closed.\n`state` says who reads the page now. The answer never says who belongs to\nthe organisation. Every read writes an entry `case_read` to the staff log\nbefore it answers.",
+        "operationId": "get_case_organisation",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "description": "The case id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The organisation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseOrganisation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the case id does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`case_not_found`: no case has this id. `organisation_not_found`: the case names no organisation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/moderation/cases/{case_id}/post": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "The post a case is about. Requires `moderate`.",
+        "description": "The post as the hub holds it now, also while a removal withholds it, with\nits signed bytes and the directory answers to verify them as for `GET\n/posts/{post_id}`, or `gone` with nothing. `state` says what moderation\ndecisions left of it. Every read writes an entry `case_read` to the staff\nlog before it answers.",
+        "operationId": "get_case_post",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "description": "The case id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The post.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CasePost"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the case id does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`case_not_found`: no case has this id. `post_not_found`: the case is about no post, also when it is about a comment under one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6234,7 +6422,7 @@
           "moderation"
         ],
         "summary": "Decide a complaint. Requires `moderate`.",
-        "description": "The moderator decides whether the decision the complaint contests\nstands (`upheld`) or is reversed (`reversed`), and gives the reasons\nthe complainant reads. Reversing the author's complaint against a\nremoval serves the post again from the answer on, where it was served\nbefore; media the removal delisted stays delisted, and a post its\nauthor deleted while it was withheld is deleted instead. On a\ncomment's case it serves the comment again in its place, hidden if the\npost's author had hidden it, unless its writer deleted it meanwhile. A\nstory is served again until it ends, and one that ended is not. A profile\nis shown again unless its owner saved another or deleted it meanwhile.\nReversing a reporter's complaint against no action removes the content\nwith the `removal` it names, as a decision of a case\nremoves it: it decides the content's open case, or a new case closed\nat once, whose id the answer gives; the author or the writer reads its\nstatement of reasons and can complain about it. A later reversal of\nanother complaint against the same decision names no removal and makes\nnone. A reporter's complaint against a removal can only be upheld in\nthis version, as can one against no action while another case's\nremoval of the content stands or once the removal an earlier complaint\nmade was reversed. The contested\ncase and its decision stay as they are. Each decision writes an entry\n`complaint_decide` to the staff log, after the entries of the removal's\ndecision. The same moderator sending the same decision again gets the\nfirst, unchanged; any other decision of a decided complaint is refused.",
+        "description": "The moderator decides whether the decision the complaint contests\nstands (`upheld`) or is reversed (`reversed`), and gives the reasons\nthe complainant reads. Reversing the author's complaint against a\nremoval serves the post again from the answer on, where it was served\nbefore, and ends a suspension or closure of their account that the\ndecision made; media the removal delisted stays delisted, and a post its\nauthor deleted while it was withheld is deleted instead. On a\ncomment's case it serves the comment again in its place, hidden if the\npost's author had hidden it, unless its writer deleted it meanwhile. A\nstory is served again until it ends, and one that ended is not. A profile\nis shown again unless its owner saved another or deleted it meanwhile.\nReversing a reporter's complaint against no action removes the content\nwith the `removal` it names, as a decision of a case\nremoves it: it decides the content's open case, or a new case closed\nat once, whose id the answer gives; the author or the writer reads its\nstatement of reasons and can complain about it. A later reversal of\nanother complaint against the same decision names no removal and makes\nnone. A reporter's complaint against a removal can only be upheld in\nthis version, as can one against no action while another case's\nremoval of the content stands or once the removal an earlier complaint\nmade was reversed. The contested\ncase and its decision stay as they are. Each decision writes an entry\n`complaint_decide` to the staff log, after the entries of the removal's\ndecision. The same moderator sending the same decision again gets the\nfirst, unchanged; any other decision of a decided complaint is refused.",
         "operationId": "decide_complaint",
         "parameters": [
           {
@@ -6329,7 +6517,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment or a profile delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6372,7 +6560,7 @@
         "tags": [
           "moderation"
         ],
-        "summary": "Report a post, a comment, a story or a profile without an account.",
+        "summary": "Report a post, a comment, a story, a profile or an organisation without an\naccount.",
         "description": "Takes what `POST /moderation/reports` takes, by the same rules, with a\n`request_id` the client chose, and not signed. The answer carries a code,\nthe only way to read what became of the report: the hub stores its digest,\nsends no email and cannot give the code again. The same `request_id` again\nanswers the first report with the same code and changes nothing.",
         "operationId": "post_open_report",
         "requestBody": {
@@ -6417,7 +6605,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`, `comment_not_found`, `story_not_found` or `profile_not_found`, as for `POST /moderation/reports`.",
+            "description": "`post_not_found`, `comment_not_found`, `story_not_found`, `profile_not_found` or `organisation_not_found`, as for `POST /moderation/reports`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6539,7 +6727,7 @@
           "moderation"
         ],
         "summary": "The reports the caller sent, and what became of each.",
-        "description": "Each report the caller sent, newest first, with its id and the time\nthe hub received it, as the confirmation gave them, the post it named,\nthe comment and the post it stands under, the story, or the account whose\nprofile it named, the reports of each kind but posts in a list of their own,\nand the decision of its case once a moderator decided it: when, no\naction or removed, for a removal whether as illegal or as against the\nguideline, that a person decided, and whether the platform takes a\ncomplaint about it. It never names the author of a post, a comment or a\nstory, the words a profile had, another report\nor how many there are, the moderator, or the case. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
+        "description": "Each report the caller sent, newest first, with its id and the time\nthe hub received it, as the confirmation gave them, the post it named,\nthe comment and the post it stands under, the story, the account whose\nprofile it named, or the organisation, the reports of each kind but posts in a list of their own,\nand the decision of its case once a moderator decided it: when, no\naction or removed, for a removal whether as illegal or as against the\nguideline, that a person decided, and whether the platform takes a\ncomplaint about it. It never names the author of a post, a comment or a\nstory, the words a profile or an organisation had, another report\nor how many there are, the moderator, or the case. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
         "operationId": "list_own_reports",
         "parameters": [
           {
@@ -6605,8 +6793,8 @@
         "tags": [
           "moderation"
         ],
-        "summary": "Report a post, a comment, a story or a profile.",
-        "description": "The signed-in caller tells the platform that a published post, a comment\nothers can see under it, a live story, or the profile of an account is\nillegal or breaks the guideline. A report of a profile is about the words\nit shows when the hub takes the report: once its owner changes them, a\nreport opens a case of its own. A report of illegal content is a notice of\narticle 16 of the Digital Services Act: it states good faith and, outside child sexual abuse\nmaterial, gives the reporter's name and email address. The report opens a\ncase for the content, or joins its open case. The answer is the reporter's\nconfirmation. Reporting the same content again while its case is open\nanswers the first report and changes nothing. Nobody but staff who moderate\nlearns of a report.",
+        "summary": "Report a post, a comment, a story, a profile or an organisation.",
+        "description": "The signed-in caller tells the platform that a published post, a comment\nothers can see under it, a live story, the profile of an account, or the\npublic page of an organisation is illegal or breaks the guideline. A report\nof a profile or an organisation is about the words it shows when the hub\ntakes the report: once its owner changes them, a report opens a case of its\nown. A report of illegal content is a notice of\narticle 16 of the Digital Services Act: it states good faith and, outside child sexual abuse\nmaterial, gives the reporter's name and email address. The report opens a\ncase for the content, or joins its open case. The answer is the reporter's\nconfirmation. Reporting the same content again while its case is open\nanswers the first report and changes nothing. Nobody but staff who moderate\nlearns of a report.",
         "operationId": "post_report",
         "requestBody": {
           "content": {
@@ -6660,7 +6848,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld.",
+            "description": "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. Content of an account a moderator's decision closed answers as content that is not there.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6714,7 +6902,7 @@
           "moderation"
         ],
         "summary": "The statements of reasons about the caller's own content.",
-        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment or a story,\none from the caller's profile, or one that suspended the caller until\n`suspended_until`, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words the case is about,\nand which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
+        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe page of an organisation the caller owns now, one from the caller's\nprofile, or one that suspended the caller until `suspended_until` or closed\ntheir account, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words the case is about,\nand which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
         "operationId": "list_statements",
         "parameters": [
           {
@@ -6783,7 +6971,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications.",
-        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed` and\n`account_suspended`. Pass `cursor`\nfrom the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the\nnewer ones. The hub keeps no record of what the caller read, and\nreading writes nothing.",
+        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed` and\n`account_suspended`. Pass `cursor`\nfrom the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the\nnewer ones. The hub keeps no record of what the caller read, and\nreading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -7373,7 +7561,7 @@
           "organisations"
         ],
         "summary": "Read one organisation.",
-        "description": "Returns the organisation if the caller is a member, and its public page\nto anyone else once it is verified. For anyone else before that, and for\nan id that does not exist, the same 404.",
+        "description": "Returns the organisation if the caller is a member, and its public page\nto anyone else once it is verified, unless a moderator removed it. For\nanyone else without a public page, and for an id that does not exist, the\nsame 404.",
         "operationId": "get_one",
         "parameters": [
           {
@@ -8673,7 +8861,7 @@
           "organisations"
         ],
         "summary": "Check the website now.",
-        "description": "The hub fetches the file from the website of the organisation. If it\nholds the code, the organisation is verified and its page is public. An\norganisation that is verified already is not checked again.",
+        "description": "The hub fetches the file from the website of the organisation. If it\nholds the code, the organisation is verified and its page is public, unless\na moderator removed it. An\norganisation that is verified already is not checked again.",
         "operationId": "check_website",
         "parameters": [
           {
@@ -13161,7 +13349,7 @@
           "social"
         ],
         "summary": "Follow an account.",
-        "description": "The caller follows the account in the path. Idempotent: 201 when the\nfollow began, 200 when the caller already followed it. Any well-formed\naccount id can be followed, whether or not an account has it: this\nmodule cannot tell, and the answer is the same either way. A follow of\nan id that no account has does nothing until an account has it.\nAn account the hub deleted cannot be followed and gets 410\n`account_deleted`, which tells nothing that the hub's public deletion\nstatus does not.\n\nAn account follows at most 5,000 accounts. Following an account the\ncaller already follows succeeds at the limit too.",
+        "description": "The caller follows the account in the path. Idempotent: 201 when the\nfollow began, 200 when the caller already followed it. Any well-formed\naccount id can be followed, whether or not an account has it: this\nmodule cannot tell, and the answer is the same either way. A follow of\nan id that no account has does nothing until an account has it.\nAn account the hub deleted cannot be followed and gets 410\n`account_deleted`, which tells nothing that the hub's public deletion\nstatus does not. One a moderator's decision closed gets the same.\n\nAn account follows at most 5,000 accounts. Following an account the\ncaller already follows succeeds at the limit too.",
         "operationId": "put_following",
         "parameters": [
           {
@@ -13580,7 +13768,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`: the hub never published the post, deleted it, or deleted its account.",
+            "description": "`post_not_found`: the hub never published the post, deleted it, or deleted or closed its account.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15195,6 +15383,26 @@
           },
           {
             "type": "object",
+            "description": "A moderator's decision removed the page of an organisation the caller\nowned then. Its statement of reasons, which an owner reads, is the one\nwith this `case_id` at `GET /moderation/statements`.",
+            "required": [
+              "case_id",
+              "kind"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The case id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "organisation_removed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "A moderator's decision suspended the caller's account for a time.\nIts statement of reasons, with the end, is the one with this\n`case_id` at `GET /moderation/statements`.",
             "required": [
               "case_id",
@@ -15209,6 +15417,26 @@
                 "type": "string",
                 "enum": [
                   "account_suspended"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A moderator's decision closed the caller's account. Its statement of\nreasons is the one with this `case_id` at\n`GET /moderation/statements`.",
+            "required": [
+              "case_id",
+              "kind"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The case id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "account_closed"
                 ]
               }
             }
@@ -15488,7 +15716,7 @@
       },
       "CaseDirectory": {
         "type": "object",
-        "description": "The key directory's answers a moderator needs to verify the comment or\nthe story a case names, as the public reads serve them (section 9 of\ndocs/protocol/comments.md and of docs/protocol/stories.md).",
+        "description": "The key directory's answers a moderator needs to verify the post, the\ncomment or the story a case names, as the public reads serve them\n(section 11 of docs/protocol/posts.md, section 9 of\ndocs/protocol/comments.md and of docs/protocol/stories.md).",
         "required": [
           "key_standings",
           "hub_key_certificates"
@@ -15514,15 +15742,24 @@
         "type": "object",
         "description": "A page of the queue.",
         "required": [
-          "cases"
+          "cases",
+          "open_count",
+          "urgent_count"
         ],
         "properties": {
+          "after_urgent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the first page after the urgent cases, or null while\nthere are none. Treat it as opaque."
+          },
           "cases": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CaseSummary"
             },
-            "description": "Open cases, those with an `illegal` report first, then oldest\nfirst. At most 50."
+            "description": "Open cases, those with a report in an urgent category first; within\nthese and within the others, those with an `illegal` report first,\nthen oldest first. At most 50."
           },
           "next_cursor": {
             "type": [
@@ -15530,8 +15767,126 @@
               "null"
             ],
             "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          },
+          "open_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many cases are open, on every page of the queue together."
+          },
+          "urgent_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them have a report in an urgent category."
           }
         }
+      },
+      "CaseOrganisation": {
+        "type": "object",
+        "description": "The organisation a case names: the words the case is about, beside what\nits page says now. A page is not signed, so the hub vouches for both.",
+        "required": [
+          "organisation_id",
+          "state",
+          "reported"
+        ],
+        "properties": {
+          "now": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OrganisationWords",
+                "description": "What its page says now, null when gone."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "organisation_id": {
+            "type": "string",
+            "description": "The organisation's id, 32 lowercase hex digits."
+          },
+          "reported": {
+            "$ref": "#/components/schemas/OrganisationWords",
+            "description": "The words its public page had when the case opened."
+          },
+          "state": {
+            "$ref": "#/components/schemas/CaseOrganisationState",
+            "description": "Who reads its page now."
+          }
+        }
+      },
+      "CaseOrganisationState": {
+        "type": "string",
+        "description": "Who reads the page of the organisation a case names now.",
+        "enum": [
+          "shown",
+          "unverified",
+          "withheld",
+          "gone"
+        ]
+      },
+      "CasePost": {
+        "type": "object",
+        "description": "The post a case is about, as the hub holds it now. The hub does not vouch\nfor it: a client verifies the signatures as for `GET /posts/{post_id}`.",
+        "required": [
+          "state",
+          "delisted",
+          "directory"
+        ],
+        "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The post's author, the `author` of the case, 32 lowercase hex\ndigits, or null once the hub deleted that account."
+          },
+          "delisted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The content ids of the manifest's objects the hub delisted, whose\nbytes its provider no longer serves."
+          },
+          "directory": {
+            "$ref": "#/components/schemas/CaseDirectory",
+            "description": "The directory answers to verify the post, empty when gone."
+          },
+          "manifest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The manifest envelope of a post with images in base64url without\npadding, null for one without and when gone."
+          },
+          "post": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The post envelope in base64url without padding, null when gone."
+          },
+          "record": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The publication record in base64url without padding, null when gone."
+          },
+          "state": {
+            "$ref": "#/components/schemas/CasePostState",
+            "description": "What moderation decisions left of the post."
+          }
+        }
+      },
+      "CasePostState": {
+        "type": "string",
+        "description": "What moderation decisions left of the post a case names.",
+        "enum": [
+          "published",
+          "withheld",
+          "withheld_deleted",
+          "gone"
+        ]
       },
       "CaseProfile": {
         "type": "object",
@@ -15698,12 +16053,20 @@
           "started_by",
           "opened_at",
           "report_count",
+          "categories",
           "illegal"
         ],
         "properties": {
           "case_id": {
             "type": "string",
             "description": "The case id, 32 lowercase hex digits."
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportCategory"
+            },
+            "description": "The categories the reports name, each once, the urgent ones first:\nwhat the reporters chose, not a finding. Empty for an appeal case."
           },
           "content": {
             "$ref": "#/components/schemas/ContentRef",
@@ -15773,6 +16136,17 @@
             "format": "int64",
             "description": "When the case opened, in seconds since the Unix epoch."
           },
+          "read_by_other": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OtherRead",
+                "description": "The other member of staff who read the case last, if in the last 30\nminutes and, for a closed case, since its decision, otherwise null.\nNothing is locked: both can decide it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reports": {
             "type": "array",
             "items": {
@@ -15820,6 +16194,14 @@
             "description": "The category."
           }
         }
+      },
+      "Closing": {
+        "type": "string",
+        "description": "What closing an author's account rests on.",
+        "enum": [
+          "after_suspension",
+          "grave"
+        ]
       },
       "CommentDirectory": {
         "type": "object",
@@ -16290,7 +16672,8 @@
           "post",
           "comment",
           "story",
-          "profile"
+          "profile",
+          "organisation"
         ]
       },
       "ContentRef": {
@@ -16305,7 +16688,7 @@
               "string",
               "null"
             ],
-            "description": "The account id of the author of the post or the story, of the\ncomment's writer, or of the profile, 32 lowercase hex digits, or null\nonce the hub deleted that account."
+            "description": "The account id of the author of the post or the story, of the\ncomment's writer, or of the profile, 32 lowercase hex digits, or null\nonce the hub deleted that account. Always null for an organisation,\nwhich has owners and no author."
           },
           "comment_id": {
             "type": [
@@ -16318,12 +16701,19 @@
             "$ref": "#/components/schemas/ContentKind",
             "description": "What kind of content."
           },
+          "organisation_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For an organisation only: its id, 32 lowercase hex digits. Read its\nwords through `GET /moderation/cases/{case_id}/organisation`."
+          },
           "post_id": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The post id, 66 lowercase hex digits: the post, or the post the\ncomment stands under. Read the post through `GET /posts/{post_id}`\nand the comment through `GET /moderation/cases/{case_id}/comment`.\nAbsent for a story and a profile, whose words a moderator reads\nthrough `GET /moderation/cases/{case_id}/profile`."
+            "description": "The post id, 66 lowercase hex digits: the post, or the post the\ncomment stands under. Read a reported post through\n`GET /moderation/cases/{case_id}/post`, a comment through\n`GET /moderation/cases/{case_id}/comment` and the post above it\nthrough `GET /posts/{post_id}`.\nAbsent for a story and a profile, whose words a moderator reads\nthrough `GET /moderation/cases/{case_id}/profile`."
           },
           "story_id": {
             "type": [
@@ -16679,6 +17069,17 @@
           "decided_at"
         ],
         "properties": {
+          "account_closed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Closing",
+                "description": "What closing the account of the content's author rests on. Absent for a\ndecision that closes none. The account is closed until a complaint\nreverses the decision, not until `ends_at`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "automated": {
             "type": "boolean",
             "description": "Whether automated means decided. Always false: a person decides."
@@ -18111,6 +18512,17 @@
           "certificate": {
             "type": "string",
             "description": "The device certificate envelope, signed by the root key given in\nthe reservation, in base64url without padding."
+          },
+          "terms": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TermsAcceptance",
+                "description": "What the person agreed to. Required by a hub that publishes terms,\nand left out for one that publishes none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -18241,6 +18653,17 @@
           "explanation"
         ],
         "properties": {
+          "close_account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Closing",
+                "description": "For the ground `illegal` only, and not beside `suspend_until`: also\nclose the account of the content's author, which does not end by\nitself. `after_suspension` takes an earlier suspension of the author\nthat stands and was decided at or before the opening of this case.\n`grave` is the moderator's word that the content is so grave that no\nwarning is due, which the author reads. Absent or null means the\naccount stays open."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "delist_media": {
             "type": "boolean",
             "description": "For the ground `illegal` only: delist every object of the removed\npost's media, at once and for good. The hosted provider stops\nserving the bytes and never stores them again, also for every\nother post that holds the same bytes, of any account. Version 1\ncannot undo it. Absent means false."
@@ -18567,7 +18990,7 @@
       },
       "NewReport": {
         "type": "object",
-        "description": "A report of a post, of a comment under a post, of a story, or of a\nprofile. It names a post by `post_id`, a comment by `post_id` and\n`comment_id`, a story by `story_id` alone, and a profile by `account`\nalone.",
+        "description": "A report of a post, of a comment under a post, of a story, of a profile,\nor of an organisation. It names a post by `post_id`, a comment by\n`post_id` and `comment_id`, and with one member alone a story by\n`story_id`, a profile by `account` and an organisation by\n`organisation_id`.",
         "required": [
           "category",
           "ground",
@@ -18620,6 +19043,13 @@
               "null"
             ],
             "description": "For the ground `illegal` outside the category `child_sexual_abuse`\nonly, and then required: the reporter's name, 1 to 200 characters."
+          },
+          "organisation_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a report of an organisation: its id, 32 lowercase hex digits. The\nreport is about the words its public page shows when the hub takes it."
           },
           "post_id": {
             "type": [
@@ -18990,7 +19420,7 @@
       },
       "OrganisationView": {
         "type": "object",
-        "description": "One organisation: as a member sees it, or its public page, which leaves\nout `created_at` and `role`.",
+        "description": "One organisation: as a member sees it, or its public page, which leaves\nout `created_at`, `role` and `removed_by_cases`.",
         "required": [
           "id",
           "name",
@@ -19027,6 +19457,13 @@
             "type": "string",
             "description": "The name."
           },
+          "removed_by_cases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of the moderation cases whose decisions removed the page, so\nthat only members read it. An owner reads why in the statement with the\ncase id at `GET /moderation/statements`. Only for a member, and absent\nwhile there is none."
+          },
           "role": {
             "type": "string",
             "description": "The caller's role: `owner`, `admin`, `editor` or `member`. Only for a\nmember."
@@ -19053,9 +19490,64 @@
           }
         }
       },
+      "OrganisationWords": {
+        "type": "object",
+        "description": "The words of an organisation's page: what its owners wrote and its public\npage shows. The hub vouches for them, since a page is not signed.",
+        "required": [
+          "name",
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "The description, empty when there is none."
+          },
+          "legal_notice": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LegalNotice",
+                "description": "Who answers for the organisation, or null."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "The name."
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The website, an https origin, or null."
+          }
+        }
+      },
+      "OtherRead": {
+        "type": "object",
+        "description": "A read of a case by another member of staff, from the staff log.",
+        "required": [
+          "staff",
+          "read_at"
+        ],
+        "properties": {
+          "read_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When they read the case, in seconds since the Unix epoch."
+          },
+          "staff": {
+            "type": "string",
+            "description": "Their staff id, 32 lowercase hex digits."
+          }
+        }
+      },
       "Outcome": {
         "type": "string",
-        "description": "What a moderator decided of the content. Suspending the author is a\npart of a removal. Closing accounts is a later change.",
+        "description": "What a moderator decided of the content. Suspending the author, or\nclosing their account, is a part of a removal.",
         "enum": [
           "no_action",
           "removed",
@@ -19160,6 +19652,41 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "OwnOrganisationReport": {
+        "type": "object",
+        "description": "A report of an organisation the caller sent, with the decision of its\ncase.",
+        "required": [
+          "report_id",
+          "received_at",
+          "organisation_id"
+        ],
+        "properties": {
+          "decision": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OwnReportDecision",
+                "description": "The decision of the report's case, or null while the case is open."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "organisation_id": {
+            "type": "string",
+            "description": "The organisation the report named, 32 lowercase hex digits."
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received the report, in seconds since the Unix epoch."
+          },
+          "report_id": {
+            "type": "string",
+            "description": "The report id, 32 lowercase hex digits, as the confirmation gave\nit."
           }
         }
       },
@@ -19377,7 +19904,8 @@
           "reports",
           "comment_reports",
           "story_reports",
-          "profile_reports"
+          "profile_reports",
+          "organisation_reports"
         ],
         "properties": {
           "comment_reports": {
@@ -19393,6 +19921,13 @@
               "null"
             ],
             "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          },
+          "organisation_reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwnOrganisationReport"
+            },
+            "description": "The reports of organisations, newest first, apart for the same reason."
           },
           "profile_reports": {
             "type": "array",
@@ -20820,6 +21355,8 @@
           "case_decide",
           "media_delist",
           "account_suspend",
+          "account_close",
+          "account_close_grave",
           "handle_remove",
           "display_name_remove",
           "bio_remove",
@@ -20852,6 +21389,17 @@
           "complaint"
         ],
         "properties": {
+          "account_closed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Closing",
+                "description": "What closing the account of the content's author rests on. Absent for a\ndecision that closes none. The account is closed until a complaint\nreverses the decision, not until `ends_at`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "automated": {
             "type": "boolean",
             "description": "Whether automated means decided, or found the content. Always\nfalse: a person reported it and a person decided."
@@ -20906,6 +21454,17 @@
           "media_delisted": {
             "type": "boolean",
             "description": "Whether the decision delisted the post's media: the hub issues no\ngrant for the bytes, in any post, and its provider stops serving\nthem and never stores them again. Always false for a comment and a\nprofile, which have no media, and for a post or a story that was gone\nbefore the decision."
+          },
+          "organisation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StatementOrganisation",
+                "description": "For an organisation only: the words its page had when the case opened,\nwhich it may no longer have."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "outcome": {
             "$ref": "#/components/schemas/Outcome",
@@ -21003,7 +21562,8 @@
           "statements",
           "comment_statements",
           "story_statements",
-          "profile_statements"
+          "profile_statements",
+          "organisation_statements"
         ],
         "properties": {
           "comment_statements": {
@@ -21019,6 +21579,13 @@
               "null"
             ],
             "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          },
+          "organisation_statements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Statement"
+            },
+            "description": "The statements about organisations the caller owns now, newest first,\neach with a `content` of kind `organisation` and the reported words in\n`organisation`, apart for the same reason and under the same bound."
           },
           "profile_statements": {
             "type": "array",
@@ -21040,6 +21607,31 @@
               "$ref": "#/components/schemas/Statement"
             },
             "description": "The statements about stories, newest first, each with a `content` of\nkind `story`, apart for the same reason and under the same bound."
+          }
+        }
+      },
+      "StatementOrganisation": {
+        "type": "object",
+        "description": "The words of an organisation's page that a decision is about. The legal\nnotice the page had is left out: it can hold the private address of an\nearlier owner.",
+        "required": [
+          "name",
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "The description, empty when there was none."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name."
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The website, an https origin."
           }
         }
       },
@@ -21269,6 +21861,27 @@
           },
           "state": {
             "$ref": "#/components/schemas/SupportState"
+          }
+        }
+      },
+      "TermsAcceptance": {
+        "type": "object",
+        "description": "What the person who creates an account agreed to.",
+        "required": [
+          "version",
+          "minimum_age"
+        ],
+        "properties": {
+          "minimum_age": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The age, in years, that the person confirmed to have reached.",
+            "example": 16,
+            "minimum": 0
+          },
+          "version": {
+            "type": "string",
+            "description": "The SHA-256 of the whole body of the hub's answer to\n`GET /legal/terms/{language}` that the person was shown, 64 lowercase\nhex digits. The app computes it from that answer."
           }
         }
       },

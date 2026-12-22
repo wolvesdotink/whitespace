@@ -9,6 +9,7 @@
 // The README ("The state machine") names every state and answer.
 
 import {
+  ACCOUNT_CLOSED,
   ACCOUNT_SUSPENDED,
   type ApiClient,
   type ApiError,
@@ -441,6 +442,7 @@ export type ProviderCode = "delisted" | "account_not_served" | "too_large" | "un
  *   `not_yet_valid`), or a grant the hub gave in this run had expired by the
  *   device clock already.
  * - `account_suspended`: a moderator suspended the account for a time.
+ * - `account_closed`: a moderator closed the account.
  * - `unexpected`: an answer no rule of the binding or the API gives.
  */
 export type LocalCode =
@@ -450,6 +452,7 @@ export type LocalCode =
   | "device_not_accepted"
   | "device_clock"
   | typeof ACCOUNT_SUSPENDED
+  | typeof ACCOUNT_CLOSED
   | "unexpected";
 
 /** Why a step ended the run of a post or of a story, see `PublishResult`. */
@@ -578,7 +581,7 @@ export interface PublishOptions {
   /** The value as the store holds it now. */
   readonly pending: PendingPost;
   /** The bytes of the original with this content id, as the person picked them. */
-  readonly bytes: (contentId: string) => Promise<Uint8Array | Blob>;
+  readonly bytes: (contentId: string) => Promise<Uint8Array | Pick<Blob, "arrayBuffer">>;
   /**
    * Keeps each new value. The run calls it before its first request, to
    * take the value, and before every request that a new value describes,
@@ -1000,6 +1003,7 @@ export function hubHalt<C extends string>(
         return refused("device_clock");
       }
       if (error.is(ACCOUNT_SUSPENDED)) return refused(ACCOUNT_SUSPENDED);
+      if (error.is(ACCOUNT_CLOSED)) return refused(ACCOUNT_CLOSED);
       const code = knownCode(error, mediaProblemCodes) ?? knownCode(error, codes) ?? "unexpected";
       return refused(code, data.objects ?? [], data.block);
     }

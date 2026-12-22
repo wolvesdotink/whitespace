@@ -212,12 +212,13 @@ async fn a_removed_page_is_its_members_alone_until_every_removal_is_reversed(poo
     site.set_contact(&org, "moss@example.org").await;
     let second_case = site.case(&org).await;
 
-    // A page suspends nobody and has no media.
+    // A page suspends nobody, closes no account and has no media.
     for (member, value) in [
         (
             "suspend_until",
             json!(site.setup.now().as_secs() + 10 * 86_400),
         ),
+        ("close_account", json!("grave")),
         ("delist_media", json!(true)),
     ] {
         let mut decision = json!({"outcome": "removed", "ground": "illegal", "law": "Section 5",

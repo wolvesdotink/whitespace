@@ -148,6 +148,7 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `createViewerState(hubRootKey, clock?)` | An empty directory state for verifying posts. `clock` defaults to `systemClock`. |
 | `restoreViewerState(hubRootKey, stored, clock?)` | A stored viewer state. Only pass bytes from storage this device trusts (directory protocol section 10.4). A stored floor past `maxUnixSeconds` fails with `invalid_input`. |
 | `contentId(data)`, `contentIdText(data)` | The content id of bytes. |
+| `sha256Text(data)` | The SHA-256 of bytes, which is how the hub names a text of its terms. |
 | `postIdText(envelope)` | The post id of a post envelope. |
 | `hubAudience(hubRootKey)` | The audience of a hub. |
 | `checkPostDraft(draft)` | The first fault of a `PostDraft` with its block, or `null`: every check of `signManifest` and `signPost` that needs no key, so the app learns them before it uploads. |
@@ -196,7 +197,7 @@ The account helpers:
 
 | Function | What it does |
 |---|---|
-| `createAccount(crypto, options)` | Creates an account and its record, see "Creating an account safely". |
+| `createAccount(crypto, options)` | Creates an account and its record, see "Creating an account safely". `terms`, the hub's parsed answer to `GET /legal/terms/{language}` as the person saw it and the age they confirmed, goes into the signed request as its SHA-256. A hub that publishes terms refuses the request without it. |
 | `resumeAccount(crypto, options)` | Sends the enrolment of a `pending` or `acknowledged` record again. `null` without such a record. |
 | `signInWithPhrase(crypto, options)` | Signs in to an existing account, see "Signing in with the recovery phrase". |
 | `finalizeAccount(crypto, store, hubRootKey, record)` | Checks the keys, marks a `pending` or `acknowledged` record `finalized` and drops the enrolment body. Returns the finalized record, including an already finalized record with the same ID, or `null` if the requested version is unavailable. |
@@ -287,6 +288,7 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 |---|---|---|---|
 | any hub request | 401 or 403 `wrong_signer`: the request's key, or the key that signed the manifest or post | `refused`, `device_not_accepted`: the device was signed out or revoked | fake |
 | any hub request but a read and a deletion | 403 `account_suspended` | `refused`, `account_suspended`: a moderator suspended the account for a time | fake |
+| any hub request of this package but a deletion | 403 `account_closed` | `refused`, `account_closed`: a moderator closed the account | fake |
 | any hub request | 401 `expired` or `not_yet_valid`, 422 `not_yet_valid`: a time outside the hub's window of 300 seconds | `refused`, `device_clock` | fake |
 | any hub request | 429 `rate_limited` | `retry`, `rate_limited`, with the `Retry-After` seconds | fake; real (grants) |
 | any hub request | 5xx, `unavailable`, `busy`, `hub_key_unusable` | `retry`, `unavailable` | fake |
@@ -569,9 +571,9 @@ Decisions:
 
 A staff key is what a staff member of the hub signs staff requests with (`docs/protocol/staff.md`). It is an ML-DSA-65 key like a device key, but a type of its own: `crypto.generateStaffKey()` makes one on the member's device, `verifyingKeyText` is the public key an owner sends to `POST /staff/members` or puts into `WS_STAFF_FIRST_OWNER_KEY`, and `exportForDeviceStorage` and `crypto.restoreStaffKey` store and load it in a stored form with its own kind tag, so it never loads as a session or a root key. The key names no staff id: the hub assigns one at enrolment, and the owner hands it to the member. `crypto.staffKeyIdText(text)` gives the key id of a staff key's text, as `GET /staff/members` lists it.
 
-`staffKey.staffSigner({ hubRootKey, staffId })` gives a `StaffSigner` for that member at that hub, and `new StaffClient({ baseUrl, signer })` gives one call per staff route: `me`, `members`, `enrol`, `setRoles`, `addKey`, `revokeMember`, `revokeKey`, `log`, and for the permission `moderate` the queue, `cases`, one case, `readCase`, which the hub records in the staff log, the comment and the story a case names, `caseComment` and `caseStory`, each verified as the case's, the words of a profile's case, `caseProfile`, which nothing signs, its decision, `decide`, the open complaints, `complaints`, and a complaint's decision, `decideComplaint`. Each answers what the generated client answers. `new StaffOpsClient({ baseUrl, signer })`, with the operations service's address (`bins/ws-ops`), signs with the same `StaffSigner` for the hub's audience, which the service verifies, and has `servers` for `GET /ops/servers`.
+`staffKey.staffSigner({ hubRootKey, staffId })` gives a `StaffSigner` for that member at that hub, and `new StaffClient({ baseUrl, signer })` gives one call per staff route: `me`, `members`, `enrol`, `setRoles`, `addKey`, `revokeMember`, `revokeKey`, `log`, and for the permission `moderate` the queue, `cases`, one case, `readCase`, which the hub records in the staff log, the post, the comment and the story a case names, `casePost`, `caseComment` and `caseStory`, each verified as the case's, the words of a profile's case, `caseProfile`, which nothing signs, its decision, `decide`, the open complaints, `complaints`, and a complaint's decision, `decideComplaint`. Each answers what the generated client answers. `new StaffOpsClient({ baseUrl, signer })`, with the operations service's address (`bins/ws-ops`), signs with the same `StaffSigner` for the hub's audience, which the service verifies, and has `servers` for `GET /ops/servers`.
 
-`readPost` reads one post by its id through the public `GET /posts/{post_id}` and verifies it as the author's, given by the caller, pinning the author's root key from the hub's signed statement as `readPostComments` does. It answers `verified`, with the content ids the hub says it delisted, `not_found` (deleted, withheld or never published: the hub answers all three alike), `unverified` or `failed`. The admin app reads the post a case names with it, unsigned, as anyone reads a post.
+`readPost` reads one post by its id through the public `GET /posts/{post_id}` and verifies it as the post of the account it names itself, pinning that account's root key from the hub's signed statement as `readPostComments` does. It answers `verified`, with the content ids the hub says it delisted, `not_found` (deleted, withheld or never published: the hub answers all three alike), `unverified` or `failed`. The admin app reads the post a reported comment stands under with it, unsigned, as anyone reads a post. `casePost` verifies the post a case is about the same way, but only as the post and the author the case names.
 
 The types keep the two kinds of signer apart. A `StaffSigner` is an object with a private field, not a `Signer` function, so `createApiClient` does not take it, and no account call of this package can be made with it. `StaffClient` takes only a `StaffSigner`, which only a `StaffKey` makes, so `Session.signer()` does not reach it, and a `StaffClient` is no `ApiClient`, so it cannot be passed to an account call. One gap stays: an `ApiClient` with an account's signer can still name a `/staff/...` path, since the generated client lists every path. The hub refuses that request with `not_staff`, because the account context never verifies as the staff context.
 
@@ -670,7 +672,7 @@ The crate refuses the unsafe-by-accident cases itself:
 
 `crates/ws-native` is the library the phone app loads. It carries the interface that [UniFFI](https://mozilla.github.io/uniffi-rs/) makes of `ws-ffi` under the feature `uniffi`, and the storage below. `src/generated/native` is the TypeScript that `uniffi-bindgen-react-native` generates from the built library, and `src/nativeModule.ts` gives it the shape of the WebAssembly module. `@ubjs/react-native`, which the app must list itself, opens the library on a phone. The bindings compare a checksum of each function with the library when they load, and throw if the two do not fit.
 
-Metro takes `src/load.native.ts` for `src/load.ts` on iOS and Android, by the field `react-native` of `package.json`, so a phone's bundle has no WebAssembly in it. The phone builds have no staff key, no account export and no clean copy yet: those calls fail with `unexpected`, and a clean copy with `not_written`.
+Metro takes `src/load.native.ts` for `src/load.ts` on iOS and Android, by the field `react-native` of `package.json`, so a phone's bundle has no WebAssembly in it. The phone builds have no staff key and no clean copy of a video yet: a staff call fails with `unexpected`, and a clean copy with `not_written`.
 
 `apps/mobile/scripts/build-native.sh ios` or `android` builds the library, before `pod install` or Gradle. `pnpm --filter @whitespace/crypto test:native` builds it for this machine and runs the unit tests against it, with the bindings of the phone app over `@ubjs/node`.
 

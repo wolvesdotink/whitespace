@@ -3,6 +3,7 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { palettes, ThemeProvider } from "@whitespace/ui";
+import { router } from "expo-router";
 import { act, fireEvent, renderRouter, screen, within } from "expo-router/testing-library";
 import type { ReactNode } from "react";
 import { IntlProvider } from "react-intl";
@@ -110,6 +111,7 @@ async function renderProfile(
       followers: () => <Text>followers screen</Text>,
       following: () => <Text>following screen</Text>,
       create: () => <Text>create screen</Text>,
+      "export-data": () => <Text>export screen</Text>,
     },
     {
       initialUrl: "/",
@@ -281,6 +283,28 @@ describe("the timeline", () => {
     await renderProfile(api);
     expect(await screen.findByText(en["timeline.emptyTitle"])).toBeOnTheScreen();
     expect(screen.getByText(en["timeline.rule.newestFirst"])).toBeOnTheScreen();
+  });
+
+  it("says of a closed account that nobody else sees its posts, leads to the export, and shows them once it is open again", async () => {
+    const back = { posts: [text("p1", "Back again")], nextCursor: null };
+    const { api } = fakeApi({
+      numbers: [
+        { ok: false, problem: { kind: "account_closed" } },
+        { ok: true, value: NUMBERS },
+      ],
+      posts: [
+        { ok: true, value: { posts: [], nextCursor: null } },
+        { ok: true, value: back },
+      ],
+    });
+    await renderProfile(api);
+    expect(await screen.findByText(en["ownProfile.closedPosts"])).toBeOnTheScreen();
+    expect(screen.queryByText(en["timeline.emptyTitle"])).toBeNull();
+    expect(screen.queryByRole("button", { name: en["timeline.emptyAction"] })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: en["account.export"] }));
+    expect(await screen.findByText("export screen")).toBeOnTheScreen();
+    await act(() => router.back());
+    expect(await screen.findByText("Back again")).toBeOnTheScreen();
   });
 
   it("shows posts in the order the hub gave, with notices for posts it cannot show", async () => {

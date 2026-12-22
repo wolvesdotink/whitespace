@@ -25,6 +25,8 @@ import {
 export type NewDecision = components["schemas"]["NewDecision"];
 export type NewRemoval = components["schemas"]["NewRemoval"];
 export type Outcome = components["schemas"]["Outcome"];
+/** What closing an account rests on. */
+export type Closing = components["schemas"]["Closing"];
 export type Ground = components["schemas"]["Ground"];
 export type Rule = components["schemas"]["ReportCategory"];
 
@@ -35,6 +37,8 @@ export const APPEAL_OUTCOMES = [
   "appeal_upheld",
   "appeal_rejected",
 ] as const satisfies readonly Outcome[];
+/** The ways to close an account the form offers. */
+export const CLOSINGS = ["after_suspension", "grave"] as const satisfies readonly Closing[];
 /** The grounds and rules the form offers, in the protocol's order. */
 export const GROUNDS = ["illegal", "guideline"] as const satisfies readonly Ground[];
 export const RULES = [
@@ -81,9 +85,10 @@ export interface Draft {
   readonly law: string;
   readonly rule: Rule | null;
   readonly delist: boolean;
-  /** Whether the author is suspended as well, for `days` as typed. */
-  readonly suspend: boolean;
+  /** Whether the author is suspended as well, for `days` as typed, or their account closed, which rests on `closing`. */
+  readonly sanction: "suspend" | "close" | null;
   readonly days: string;
+  readonly closing: Closing | null;
   readonly explanation: string;
 }
 
@@ -94,8 +99,9 @@ export const EMPTY_DRAFT: Draft = {
   law: "",
   rule: null,
   delist: false,
-  suspend: false,
+  sanction: null,
   days: "",
+  closing: null,
   explanation: "",
 };
 
@@ -108,6 +114,7 @@ export type Field =
   | "rule"
   | "delist_media"
   | "suspend_until"
+  | "close_account"
   | "explanation";
 
 /** The sentence at each field, for the form's own check and for the hub's pointer alike. */
@@ -119,6 +126,7 @@ export const FIELD_ERRORS = {
   rule: "decide.error.rule",
   delist_media: "decide.error.delist_media",
   suspend_until: "decide.error.suspend_until",
+  close_account: "decide.error.close_account",
   explanation: "decide.error.explanation",
 } as const satisfies Record<Field, AdminMessageId>;
 
@@ -144,11 +152,12 @@ export function caseOutcomesFor(startedBy: string, kind: string | null = null): 
 
 /**
  * What an outcome does, where its name does not say it: for an appeal's
- * outcomes, for the removal of a story, which takes nothing down once the
- * story ended, and for the removal of a profile, which hides the parts
- * chosen and leaves the account. Where the removal of a story leaves its
- * author without a statement, `suspends`, whether the form offers the
- * suspension now, adds that one brings a statement.
+ * outcomes, for the removal of a post that is gone, for that of a story,
+ * which takes nothing down once the story ended, and for the removal of a
+ * profile, which hides the parts chosen and leaves the account. Where the
+ * removal of a post or a story leaves its author without a statement,
+ * `suspends`, whether the form offers the suspension and the closing now,
+ * adds that either brings a statement.
  */
 export function outcomeHintOf(
   t: Format,
@@ -165,21 +174,26 @@ export function outcomeHintOf(
     const state = shown?.kind === "profile" ? shown.state : (shown?.kind ?? "loading");
     return t("decide.outcome_removed_profile_hint", { state });
   }
+  const suspend = suspends ? "yes" : "no";
+  if (content.kind === "post" && content.read?.kind === "not_found") {
+    return t("decide.outcome_removed_post_gone_hint", { suspend });
+  }
   if (content.kind !== "story") return null;
   const { shown } = content;
   const state = shown === null ? "loading" : "state" in shown ? shown.state : shown.kind;
-  return t("decide.outcome_removed_story_hint", { state, suspend: suspends ? "yes" : "no" });
+  return t("decide.outcome_removed_story_hint", { state, suspend });
 }
 
 /**
  * Whether the form offers to delist the media of `content`. Not for a
- * comment or a profile, which have none, nor for a story the page knows to hold no
- * picture, or to have ended or gone: the hub then delists nothing.
+ * comment or a profile, which have none, nor for a post that is gone, or a
+ * story the page knows to hold no picture, or to have ended or gone: the
+ * hub then delists nothing.
  */
 export function offersDelisting(content: Shown): boolean {
   switch (content.kind) {
     case "post":
-      return true;
+      return content.read?.kind !== "not_found";
     case "comment":
     case "profile":
       return false;
@@ -221,7 +235,7 @@ export function suspensionEnd(days: string, now: number): number | null {
  * and ground take, since the hub refuses a member that does not belong,
  * and `delist_media` only where the form offers it now: a box ticked
  * before a later read of the content counts for nothing. `suspend_until` is
- * there only for a suspension chosen. An appeal outcome takes only an
+ * there only for a suspension chosen, and `close_account` for a closing. An appeal outcome takes only an
  * explanation. Or the fields that break a rule of section 4.
  */
 export function bodyOf(
@@ -241,9 +255,12 @@ export function bodyOf(
   const lawOk = fits(law, LAW_MAX) && !CONTROL.test(law) && !SEPARATOR.test(law);
   if (outcome === "removed" && ground === "illegal" && !lawOk) fields.push("law");
   if (outcome === "removed" && ground === "guideline" && rule === null) fields.push("rule");
-  const until = draft.suspend ? suspensionEnd(draft.days, now) : null;
-  if (outcome === "removed" && ground === "illegal" && draft.suspend && until === null)
-    fields.push("suspend_until");
+  const { sanction, closing } = draft;
+  const until = sanction === "suspend" ? suspensionEnd(draft.days, now) : null;
+  if (outcome === "removed" && ground === "illegal") {
+    if (sanction === "suspend" && until === null) fields.push("suspend_until");
+    if (sanction === "close" && closing === null) fields.push("close_account");
+  }
   if (!explanationFits(explanation)) fields.push("explanation");
   if (fields.length > 0 || outcome === null) return { ok: false, fields };
   if (outcome !== "removed") return { ok: true, body: { outcome, explanation } };
@@ -251,9 +268,10 @@ export function bodyOf(
   if (ground === "illegal") {
     const delist = offersDelisting(content) ? { delist_media: draft.delist } : {};
     const suspend = until === null ? {} : { suspend_until: until };
+    const close = sanction === "close" && closing !== null ? { close_account: closing } : {};
     return {
       ok: true,
-      body: { outcome, ...named, ground, law, ...delist, ...suspend, explanation },
+      body: { outcome, ...named, ground, law, ...delist, ...suspend, ...close, explanation },
     };
   }
   return { ok: true, body: { outcome, ...named, ground, rule, explanation } };
@@ -262,7 +280,7 @@ export function bodyOf(
 /**
  * The members of a removal for `draft` on `content`, whatever
  * outcome it holds, as a reversal of a reporter's complaint sends them
- * (section 8.4), which takes no suspension, checked by the rules of a
+ * (section 8.4), which takes no suspension and no closing, checked by the rules of a
  * case's removal; or the fields that break one.
  */
 export function removalOf(
@@ -271,7 +289,7 @@ export function removalOf(
 ):
   | { readonly ok: true; readonly removal: NewRemoval }
   | { readonly ok: false; readonly fields: Field[] } {
-  const checked = bodyOf({ ...draft, outcome: "removed", suspend: false }, content, 0);
+  const checked = bodyOf({ ...draft, outcome: "removed", sanction: null }, content, 0);
   if (!checked.ok) return checked;
   const { outcome: _removed, ...removal } = checked.body;
   return { ok: true, removal };
@@ -283,7 +301,8 @@ export type Format = (id: AdminMessageId, values?: Record<string, string | numbe
 /**
  * What the question before the decision on content of `kind` says: the
  * decision in words, for a profile what it removes and what stays, with the
- * `days` typed and the end of a suspension it makes, then that it is final.
+ * `days` typed and the end of a suspension it makes, or what closing the
+ * account means, then that it is final.
  */
 export function questionOf(t: Format, body: NewDecision, kind: Kind, days: string): string {
   const decision =
@@ -294,13 +313,18 @@ export function questionOf(t: Format, body: NewDecision, kind: Kind, days: strin
         : t(body.delist_media === true ? "decide.question_delist" : "decide.question_illegal", {
             kind,
           });
+  const basis = body.close_account ?? null;
+  const closes = basis === null ? "no" : "yes";
   const parts =
-    body.fields === undefined ? "" : ` ${t("decide.question_fields", fieldValues(t, body.fields))}`;
+    body.fields === undefined
+      ? ""
+      : ` ${t("decide.question_fields", { ...fieldValues(t, body.fields), closes })}`;
+  const closing = basis === null ? "" : ` ${t("decide.question_close", { kind, basis })}`;
   const suspension =
     body.suspend_until == null
       ? ""
       : ` ${t("decide.question_suspend", { kind, days: Number(days), until: body.suspend_until * 1000 })}`;
-  return `${decision}${parts}${suspension} ${t("decide.question_once")}`;
+  return `${decision}${parts}${suspension}${closing} ${t("decide.question_once")}`;
 }
 
 /** What the hub's answer means for a form that sends once, whose fields are `F`. */
@@ -346,6 +370,7 @@ const POINTERS = new Map<string | null, Field>([
   ["/rule", "rule"],
   ["/delist_media", "delist_media"],
   ["/suspend_until", "suspend_until"],
+  ["/close_account", "close_account"],
 ]);
 
 /** The field a refusal's pointer names, below `prefix`, or `null` for a pointer the form has no field for. */
@@ -361,9 +386,11 @@ export function sentOf(error: ApiError): Sent<Field> {
     if (problem.is("cannot_publish"))
       return { kind: "refused", refusal: "decide.cannot_publish", certain: true };
     // The hub gives a decision that stands back before it looks for the
-    // warning, so this says that none does, on a retry too.
+    // warning or the suspension, so this says that none does, on a retry too.
     if (problem.is("no_prior_warning"))
       return { kind: "refused", refusal: "decide.no_prior_warning", certain: true };
+    if (problem.is("no_prior_suspension"))
+      return { kind: "refused", refusal: "decide.no_prior_suspension", certain: true };
     if (!problem.is("invalid_decision")) return null;
     const field = fieldAt(problem.read().pointer);
     return field === null ? null : { kind: "field", field };

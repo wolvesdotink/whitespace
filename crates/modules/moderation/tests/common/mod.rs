@@ -37,12 +37,12 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
-    AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldOrganisation, HeldProfile,
-    HeldStory, LookupFuture, MediaDelisting, ModuleRegistry, OrganisationWords, Problem,
-    ProfileField, ProfileWords, PublishedComments, PublishedOrganisations, PublishedPosts,
-    PublishedProfiles, PublishedStories, RequestVerifier, StaffCaller, StaffId, StaffLog,
-    StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Standing,
-    UnverifiedRequest, VerifyFuture,
+    AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldOrganisation, HeldPost,
+    HeldProfile, HeldStory, LookupFuture, ManifestRecords, MediaDelisting, ModuleRegistry,
+    OrganisationWords, Problem, ProfileField, ProfileWords, PublishedComments,
+    PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories, RequestVerifier,
+    StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
+    StaffRequestVerifier, StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -167,6 +167,33 @@ impl StaffLog for Log {
                 .map_err(|_| Problem::new(StatusCode::INTERNAL_SERVER_ERROR))
         })
     }
+
+    /// Every entry of this log was written at second 240.
+    fn last_by_other<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        reader: StaffId,
+        entry: StaffLogEntry,
+        since: StaffAction,
+        _: i64,
+    ) -> LookupFuture<'a, Option<(StaffId, i64)>> {
+        Box::pin(async move {
+            let actor: Option<[u8; 16]> = sqlx::query_scalar(
+                "SELECT actor FROM test_staff.log
+                 WHERE resource = $1 AND actor <> $2 AND action = $3
+                   AND seq > (SELECT coalesce(max(seq), 0) FROM test_staff.log
+                              WHERE resource = $1 AND action = $4)
+                 ORDER BY seq DESC LIMIT 1",
+            )
+            .bind(entry.resource.as_bytes())
+            .bind(&reader.as_bytes()[..])
+            .bind(entry.action.as_str())
+            .bind(since.as_str())
+            .fetch_optional(conn)
+            .await?;
+            Ok(actor.map(|actor| (StaffId::from_bytes(actor), 240)))
+        })
+    }
 }
 
 pub struct Posts;
@@ -235,6 +262,16 @@ impl PublishedPosts for Posts {
             .await?;
             Ok(())
         })
+    }
+
+    /// No stand-in holds a post's bytes, see [`Comments`].
+    fn held_post<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a ContentId,
+        _: &'a dyn ManifestRecords,
+    ) -> LookupFuture<'a, Option<HeldPost>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -561,7 +598,7 @@ impl ws_core::AccountSuspension for NoSuspensions {
         _: &'a mut PgConnection,
         _: &'a AccountId,
         _: [u8; 16],
-        _: ws_protocol::UnixTime,
+        _: Option<ws_protocol::UnixTime>,
     ) -> LookupFuture<'a, bool> {
         unimplemented!()
     }
@@ -769,7 +806,12 @@ impl Site {
 
     /// Every case of the queue, page by page.
     pub async fn queue(&self) -> Vec<Value> {
-        let (mut cases, mut path) = (Vec::new(), "/moderation/cases".to_owned());
+        self.queue_from("/moderation/cases".to_owned()).await
+    }
+
+    /// Every case from the page `path` on.
+    pub async fn queue_from(&self, mut path: String) -> Vec<Value> {
+        let mut cases = Vec::new();
         loop {
             let (status, page) = self.staff_get(&path, "staff moderate").await;
             assert_eq!(status, StatusCode::OK, "{page}");
