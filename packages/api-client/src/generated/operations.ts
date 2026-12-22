@@ -73,6 +73,15 @@ export const operationTable = {
       }
     }
   },
+  "/costs/entries": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
   "/costs/months": {
     "get": {
       "signed": false,
@@ -416,6 +425,29 @@ export const operationTable = {
       "signed": false,
       "success": {
         "200": "json"
+      }
+    }
+  },
+  "/social/blocks": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/social/blocks/{account}": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
       }
     }
   },

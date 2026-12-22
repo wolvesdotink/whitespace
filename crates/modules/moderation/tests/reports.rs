@@ -610,6 +610,36 @@ impl Site {
             .collect()
     }
 
+    /// The complaint id and complainant of each
+    /// `moderation.complaint_decided`, in the order published, each the
+    /// whole payload and the one account the outbox records for erasure.
+    async fn complaint_notices(&self) -> Vec<(String, AccountId)> {
+        let rows: Vec<(Value, Vec<String>)> = sqlx::query_as(
+            "SELECT e.payload, array(SELECT encode(a.account, 'hex') FROM ws_core.event_accounts a
+                                     WHERE a.event_id = e.id)
+             FROM ws_core.events e WHERE e.topic = 'moderation.complaint_decided' ORDER BY e.id",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        rows.into_iter()
+            .map(|(payload, named)| {
+                let complainant = payload["complainant"].as_str().unwrap_or_default();
+                let complaint = payload["complaint_id"].as_str().unwrap_or_default();
+                let expected = json!({"complaint_id": complaint, "complainant": complainant});
+                assert_eq!(
+                    (&payload, &named[..]),
+                    (&expected, &[complainant.to_owned()][..])
+                );
+                let account = unhex(complainant).and_then(|b| b.try_into().ok());
+                (
+                    complaint.to_owned(),
+                    AccountId::from_bytes(account.unwrap_or_default()),
+                )
+            })
+            .collect()
+    }
+
     /// The case that withholds `post_id`, if any.
     async fn withheld(&self, post_id: ContentId) -> Option<Vec<u8>> {
         sqlx::query_scalar("SELECT withheld_by FROM test_posts.posts WHERE post_id = $1")
@@ -1870,6 +1900,16 @@ async fn the_export_holds_own_reports_and_a_deletion_keeps_them_without_the_acco
             .await
             .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(complainants, [None]);
+    // A complaint of a deleted account publishes no event when decided.
+    let adas_complaint = lodged["complaint_id"].as_str().unwrap_or_default();
+    let (status, _) =
+        decide_complaint(&site, adas_complaint, "staff moderate", "upheld", "Satire.").await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        site.complaint_notices().await,
+        [],
+        "a deleted complainant gets no event"
+    );
     // A complaint after the deletion is refused, as a report is.
     let (status, refused) = site.complain(ada, &complaint).await;
     assert_eq!(
@@ -2214,6 +2254,11 @@ async fn a_moderator_decides_a_complaint_once_and_a_reversal_serves_the_post_aga
     assert_eq!(open_complaints(&site).await, listed);
     assert_eq!(site.logged().await, logged);
     assert!(site.withheld(reversed).await.is_some());
+    assert_eq!(
+        site.complaint_notices().await,
+        [],
+        "a refused decision publishes none"
+    );
 
     // Upheld by another moderator: the post stays withheld.
     let uphold = |signature, outcome, reasons| {
@@ -2245,6 +2290,11 @@ async fn a_moderator_decides_a_complaint_once_and_a_reversal_serves_the_post_aga
     }
     let upheld_bytes = unhex(&upheld_case).unwrap_or_default();
     assert_eq!(site.withheld(upheld).await, Some(upheld_bytes.clone()));
+    assert_eq!(
+        site.complaint_notices().await,
+        [(id(&to_uphold), author)],
+        "upheld publishes one, repeat publishes no second"
+    );
 
     // Reversed by the moderator of the first decision, which the hub
     // allows and records: the post is no longer withheld, and its media
@@ -2276,6 +2326,11 @@ async fn a_moderator_decides_a_complaint_once_and_a_reversal_serves_the_post_aga
                 reversed_bytes
             ),
         ]
+    );
+    assert_eq!(
+        site.complaint_notices().await,
+        [(id(&to_uphold), author), (id(&to_reverse), author)],
+        "reversed publishes one, repeat publishes no second"
     );
     // The reporter's complaint stays open; the decided ones leave the list.
     assert_eq!(open_complaints(&site).await, [listed[2].clone()]);

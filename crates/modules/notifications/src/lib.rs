@@ -2,7 +2,7 @@
 //! or decided about it, in the Postgres schema `notifications`.
 //!
 //! A notification is a pointer: its kind, the id of what it points to,
-//! and when it happened. It holds no content of its own. Three kinds so far:
+//! and when it happened. It holds no content of its own. Four kinds so far:
 //! [`About::PostRemoved`] says that a moderator's decision removed one of
 //! the account's posts and names the case, whose statement of reasons the
 //! account reads at `GET /moderation/statements`; the handler of
@@ -14,6 +14,10 @@
 //! of the account's reports and names the report, whose decision the
 //! account reads at `GET /moderation/reports`; the handler of
 //! `moderation.report_decided` ([`ws_core::ReportDecided`]) writes it.
+//! [`About::ComplaintDecided`] says that a moderator decided one of the
+//! account's complaints and names the complaint, whose outcome the account
+//! reads in its statements or its reports; the handler of
+//! `moderation.complaint_decided` ([`ws_core::ComplaintDecided`]) writes it.
 //!
 //! The account reads its own at `GET /notifications/mine`, newest first,
 //! in pages, or only those newer than the newest its device has shown.
@@ -56,8 +60,8 @@ use std::sync::Arc;
 
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, CommentRemoved, Migration, Module, PostRemoved, ReportDecided,
-    Subscription,
+    AccountExport, AppState, CommentRemoved, ComplaintDecided, Migration, Module, PostRemoved,
+    ReportDecided, Subscription,
 };
 
 pub use routes::{About, Notification, NotificationList};
@@ -96,6 +100,11 @@ impl Module for Notifications {
                 "comment_removed",
                 include_str!("../migrations/0003_comment_removed.sql"),
             ),
+            Migration::new(
+                4,
+                "complaint_decided",
+                include_str!("../migrations/0004_complaint_decided.sql"),
+            ),
         ]
     }
 
@@ -108,6 +117,7 @@ impl Module for Notifications {
             events::notify::<PostRemoved>("notify_post_removed"),
             events::notify::<ReportDecided>("notify_report_decided"),
             events::notify::<CommentRemoved>("notify_comment_removed"),
+            events::notify::<ComplaintDecided>("notify_complaint_decided"),
             events::erase_on_deletion(),
         ]
     }

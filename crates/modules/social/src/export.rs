@@ -22,10 +22,10 @@ fn export_error(failure: Failure) -> ExportError {
     }
 }
 
-/// Writes the accounts the account follows and the accounts that follow
-/// it, each list newest follow first, without deleted accounts, then the
-/// posts it likes and the likes of its posts. The format is in the crate
-/// README.
+/// Writes the accounts the account follows, the accounts that follow it,
+/// and the accounts it blocks, each list newest first, without deleted
+/// accounts, then the posts it likes and the likes of its posts. The
+/// format is in the crate README.
 pub(crate) struct SocialExport;
 
 async fn write(
@@ -51,6 +51,20 @@ async fn write(
                 Some(position) => before = Some(position),
                 None => break,
             }
+        }
+    }
+    let mut before_block = None;
+    loop {
+        let (blocked, next) = store::export_blocks(conn, standing, account, before_block)
+            .await
+            .map_err(export_error)?;
+        for other in &blocked {
+            sink.record("block", &json!({ "account": text::hex(other.as_bytes()) }))
+                .await?;
+        }
+        match next {
+            Some(position) => before_block = Some(position),
+            None => break,
         }
     }
     let mut after = None;
@@ -112,9 +126,10 @@ fn handler_error(failure: Failure) -> HandlerError {
     }
 }
 
-/// The handler of `identity.account_deleted`: [`store::erase`] for the
-/// follows, then [`store::erase_likes`] for the likes the account gave and
-/// the likes of its posts.
+/// The handler of `identity.account_deleted`: [`store::erase_blocks`] for
+/// the blocks, [`store::erase`] for the follows, then
+/// [`store::erase_likes`] for the likes the account gave and the likes of
+/// its posts.
 pub(crate) fn erase_on_deletion(env: Env) -> Subscription {
     Subscription::new(
         "erase_account",
@@ -125,6 +140,9 @@ pub(crate) fn erase_on_deletion(env: Env) -> Subscription {
                     .event
                     .account_id()
                     .ok_or("the deletion event names no account")?;
+                store::erase_blocks(state.pool(), &account, &env)
+                    .await
+                    .map_err(handler_error)?;
                 store::erase(state.pool(), &account, &env)
                     .await
                     .map_err(handler_error)?;
