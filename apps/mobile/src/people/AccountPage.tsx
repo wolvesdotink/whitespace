@@ -100,7 +100,8 @@ export function AccountPage({
     case "error":
       if (state.problem.kind === "signed_in_only") {
         body = <ProblemNotice problem={state.problem} />;
-        other = <VisitorLine page={pageHref(handle)} />;
+        // The form knows a page by its handle, and the linked account's is not known.
+        other = <VisitorLine {...(state.handle !== null && { page: pageHref(state.handle) })} />;
         break;
       }
       body = (

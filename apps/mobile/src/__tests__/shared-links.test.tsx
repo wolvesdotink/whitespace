@@ -32,6 +32,11 @@ jest.mock("../legal/useLegalText", () => ({
   useLegalText: () => ({ state: { kind: "none" }, retry: () => {} }),
 }));
 
+jest.mock("../session/config", () => ({
+  ...jest.requireActual("../session/config"),
+  buildWebUrl: () => "https://app.example",
+}));
+
 const en = MESSAGES.en;
 const PAGE = "/u/aurelia";
 const BY_ACCOUNT = "GET /profiles/by-account/{account}";
@@ -88,6 +93,15 @@ it.each([
   expect(await screen.findByText(en["visitor.signedInOnly"])).toBeOnTheScreen();
   expect(screen.getByTestId("visitor-line")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+});
+
+it("starts the report of a page from the handle as the form reads it", async () => {
+  const hub = hubWithAuthor();
+  hub.queue("GET /profiles/aurelia", problem(401, "sign_in_required"));
+  await open("/u/@Aurelia", hub);
+  await press("link", en["visitor.report"]);
+  const field = await screen.findByLabelText(en["openReport.address"]);
+  expect(field).toHaveDisplayValue("https://app.example/u/aurelia");
 });
 
 it("shows a visitor an account's page and a post, keeps nothing of it, and leads back once they have an account", async () => {
