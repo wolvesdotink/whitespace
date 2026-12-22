@@ -1670,8 +1670,7 @@ export class SessionController {
     if (record === null) {
       // Another tab ended the session, if this one was signed in until now.
       // Its message can come after an earlier one already led here.
-      const left =
-        ended ?? told ?? (this.#state.status === "signed_in" ? "signed_out" : undefined);
+      const left = ended ?? told ?? (this.#state.status === "signed_in" ? "signed_out" : undefined);
       this.#set({
         status: "none",
         ...(left !== undefined && { ended: left }),
