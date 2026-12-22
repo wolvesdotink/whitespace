@@ -37,10 +37,10 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
-    AccountStanding, AppState, Caller, CommentOf, HeldComment, LookupFuture, MediaDelisting,
-    ModuleRegistry, Problem, PublishedComments, PublishedPosts, RequestVerifier, StaffCaller,
-    StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture,
-    Standing, UnverifiedRequest, VerifyFuture,
+    AccountStanding, AppState, AppealCaseComment, AppealableComment, Caller, CommentOf,
+    HeldComment, LookupFuture, MediaDelisting, ModuleRegistry, Problem, PublishedComments,
+    PublishedPosts, RequestVerifier, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
+    StaffRequestVerifier, StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -302,6 +302,64 @@ impl PublishedComments for Comments {
             .await?;
             Ok(())
         })
+    }
+
+    fn appealable_comment<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<AppealableComment>> {
+        Box::pin(async move {
+            let row: Option<Vec<u8>> = sqlx::query_scalar(
+                "SELECT post_id FROM test_comments.comments
+                 WHERE comment_id = $1 AND account = $2 AND withheld_by IS NULL
+                 FOR UPDATE",
+            )
+            .bind(&comment_id.to_bytes()[..])
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(conn)
+            .await?;
+            Ok(row.and_then(|post_id| {
+                Some(AppealableComment {
+                    post_id: ContentId::from_bytes(&post_id).ok()?,
+                    held: true,
+                })
+            }))
+        })
+    }
+
+    fn publish_on_appeal<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _comment_id: &'a ContentId,
+        _published_at: i64,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(true) })
+    }
+
+    fn set_appeal_open<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn set_appeal_rejected<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn comment_for_appeal<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<AppealCaseComment>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
