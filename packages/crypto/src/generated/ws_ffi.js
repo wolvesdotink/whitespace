@@ -316,6 +316,53 @@ export class ObjectCheck {
 if (Symbol.dispose) ObjectCheck.prototype[Symbol.dispose] = ObjectCheck.prototype.free;
 
 /**
+ * Why a text is not a recovery phrase.
+ */
+export class PhraseFault {
+    static __wrap(ptr) {
+        const obj = Object.create(PhraseFault.prototype);
+        obj.__wbg_ptr = ptr;
+        PhraseFaultFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        PhraseFaultFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_phrasefault_free(ptr, 0);
+    }
+    /**
+     * `wrong_word`, `wrong_count` or `wrong_checksum`.
+     * @returns {string}
+     */
+    get kind() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.phrasefault_kind(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Where the first wrong word stands, from 1.
+     * @returns {number | undefined}
+     */
+    get position() {
+        const ret = wasm.phrasefault_position(this.__wbg_ptr);
+        return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
+    }
+}
+if (Symbol.dispose) PhraseFault.prototype[Symbol.dispose] = PhraseFault.prototype.free;
+
+/**
  * One block of a verified post.
  */
 export class PostBlock {
@@ -588,6 +635,21 @@ export class RootKey {
         return ret;
     }
     /**
+     * The root key of a recovery phrase. Throws the [`PhraseFault`]. The
+     * buffer is wiped.
+     * @param {string} phrase
+     * @returns {RootKey}
+     */
+    static fromPhrase(phrase) {
+        const ptr0 = passStringToWasm0(phrase, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.rootkey_fromPhrase(ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return RootKey.__wrap(ret[0]);
+    }
+    /**
      * Generates a new root key.
      * @returns {RootKey}
      */
@@ -607,6 +669,15 @@ export class RootKey {
         var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
         return v1;
+    }
+    /**
+     * The recovery phrase, in ASCII. Bytes, because the glue would free a
+     * returned string without wiping it.
+     * @returns {Uint8Array}
+     */
+    phrase() {
+        const ret = wasm.rootkey_phrase(this.__wbg_ptr);
+        return ret;
     }
     /**
      * The body of `POST /identity/reservations`.
@@ -2713,6 +2784,10 @@ function __wbg_get_imports() {
             const ret = new Uint8Array(getArrayU8FromWasm0(arg0, arg1));
             return ret;
         },
+        __wbg_phrasefault_new: function(arg0) {
+            const ret = PhraseFault.__wrap(arg0);
+            return ret;
+        },
         __wbg_postblock_new: function(arg0) {
             const ret = PostBlock.__wrap(arg0);
             return ret;
@@ -2766,6 +2841,9 @@ const ExportRequestFinalization = (typeof FinalizationRegistry === 'undefined')
 const ObjectCheckFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_objectcheck_free(ptr, 1));
+const PhraseFaultFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_phrasefault_free(ptr, 1));
 const PostBlockFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_postblock_free(ptr, 1));

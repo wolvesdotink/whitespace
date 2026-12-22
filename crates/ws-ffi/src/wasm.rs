@@ -6,9 +6,11 @@
 //! message is the error code and nothing else.
 //!
 //! Secret bytes. A secret that goes out ([`RootKey::export`],
-//! [`Session::export`], [`StaffKey::export`]) is copied into a new
-//! JavaScript `Uint8Array` and the Rust buffer is wiped. A secret that
-//! comes in ([`RootKey::restore`], [`Session::restore`],
+//! [`RootKey::phrase`], [`Session::export`], [`StaffKey::export`]) is
+//! copied into a new JavaScript `Uint8Array` and the Rust buffer is wiped.
+//! A phrase that comes in ([`RootKey::from_phrase`]) is a JavaScript
+//! string, which nobody can wipe; Rust wipes its own copy. Any other
+//! secret that comes in ([`RootKey::restore`], [`Session::restore`],
 //! [`StaffKey::restore`]) arrives as an owned buffer in WebAssembly memory,
 //! which Rust wipes when the call reaches cleanup. The restore glue copies
 //! the public hub key first, so a failure converting that argument occurs
@@ -367,6 +369,33 @@ pub fn error_codes() -> Vec<String> {
         .collect()
 }
 
+/// Why a text is not a recovery phrase.
+#[wasm_bindgen]
+pub struct PhraseFault(crate::PhraseFault);
+
+#[wasm_bindgen]
+impl PhraseFault {
+    /// `wrong_word`, `wrong_count` or `wrong_checksum`.
+    #[wasm_bindgen(getter)]
+    pub fn kind(&self) -> String {
+        match self.0 {
+            crate::PhraseFault::WrongWord { .. } => "wrong_word",
+            crate::PhraseFault::WrongCount => "wrong_count",
+            crate::PhraseFault::WrongChecksum => "wrong_checksum",
+        }
+        .to_owned()
+    }
+
+    /// Where the first wrong word stands, from 1.
+    #[wasm_bindgen(getter)]
+    pub fn position(&self) -> Option<u32> {
+        match self.0 {
+            crate::PhraseFault::WrongWord { position } => Some(position),
+            crate::PhraseFault::WrongCount | crate::PhraseFault::WrongChecksum => None,
+        }
+    }
+}
+
 /// An account root key.
 #[wasm_bindgen]
 pub struct RootKey(crate::RootKey);
@@ -383,6 +412,21 @@ impl RootKey {
         let result = crate::RootKey::restore(&stored);
         stored.zeroize();
         wrap(result).map(Self)
+    }
+
+    /// The root key of a recovery phrase. Throws the [`PhraseFault`]. The
+    /// buffer is wiped.
+    #[wasm_bindgen(js_name = fromPhrase)]
+    pub fn from_phrase(mut phrase: String) -> Result<RootKey, PhraseFault> {
+        let result = crate::RootKey::from_phrase(&phrase);
+        phrase.zeroize();
+        result.map(Self).map_err(PhraseFault)
+    }
+
+    /// The recovery phrase, in ASCII. Bytes, because the glue would free a
+    /// returned string without wiping it.
+    pub fn phrase(&self) -> Uint8Array {
+        Uint8Array::from(self.0.phrase().as_bytes())
     }
 
     /// The stored form of the secret key.

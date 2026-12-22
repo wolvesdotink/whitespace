@@ -12,7 +12,9 @@ import {
   type ExportRequest,
   fromBase64,
   loadCrypto,
+  loadRootKey,
   MemorySecretStore,
+  type RootKey,
   type Session,
   systemClock,
   toHex,
@@ -39,15 +41,20 @@ function running(): TestHub {
   return hub;
 }
 
-async function newAccount(): Promise<Extract<CreateAccountResult, { ok: true }>> {
+async function newAccount(): Promise<
+  Extract<CreateAccountResult, { ok: true }> & { rootKey: RootKey }
+> {
+  const store = new MemorySecretStore();
   const created = await createAccount(crypto, {
     baseUrl: running().url,
     hubRootKey: running().rootKey,
-    store: new MemorySecretStore(),
+    store,
     allowCleartextSigning: true,
   });
   if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
-  return created;
+  const rootKey = await loadRootKey(crypto, store);
+  if (rootKey === null) throw new Error("no root key");
+  return { ...created, rootKey };
 }
 
 /** The hub's sealed answer to an export that `session` signs for `request`. */

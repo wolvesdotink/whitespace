@@ -16,6 +16,8 @@ test("a creation while the hub does not answer says so, and creating works once 
 }) => {
   await openApp(page);
   await expectWelcome(page);
+  // The button comes with the terms, which the hub must still answer.
+  await expect(page.getByRole("button", { name: text("welcome.create") })).toBeVisible();
   const back = await hubDown(page);
   await page.getByRole("button", { name: text("welcome.create") }).click();
   await expect(page.getByText(text("problem.unreachable"))).toBeVisible();

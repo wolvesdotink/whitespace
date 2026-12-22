@@ -803,6 +803,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/legal/{document}/{language}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A legal text of the operator.
+         * @description The legal notice, the privacy statement, the terms, the community
+         *     guidelines or the contact points, in the language asked for, or in the
+         *     other one where the operator publishes only that. The same for every
+         *     caller, without a signature. A hub publishes all five or none.
+         */
+        get: operations["legal_text"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/media/grants": {
         parameters: {
             query?: never;
@@ -4472,6 +4495,34 @@ export interface components {
              */
             proposals: string[];
         };
+        /** @description A part of a text. All of it is plain text and none of it markup. */
+        LegalBlock: {
+            /** @enum {string} */
+            kind: "heading";
+            text: string;
+        } | {
+            /** @enum {string} */
+            kind: "subheading";
+            text: string;
+        } | {
+            /** @enum {string} */
+            kind: "paragraph";
+            runs: components["schemas"]["LegalRun"][];
+        } | {
+            items: components["schemas"]["LegalRun"][][];
+            /** @enum {string} */
+            kind: "list";
+        };
+        /**
+         * @description A document every operator owes its readers.
+         * @enum {string}
+         */
+        LegalDocument: "legal-notice" | "privacy" | "terms" | "guidelines" | "contact";
+        /**
+         * @description A language the app ships.
+         * @enum {string}
+         */
+        LegalLanguage: "en" | "de";
         /**
          * @description Who answers for an organisation, in its owner's words. The body of
          *     `PUT /organisations/{id}/legal-notice`.
@@ -4489,6 +4540,31 @@ export interface components {
             contact: string;
             /** @description The name of the legal entity: one line, 1 to 300 grapheme clusters. */
             entity: string;
+        };
+        /** @description A stretch of text, which keeps its line breaks. */
+        LegalRun: {
+            /**
+             * @description Where the text links to, an `https://`, `mailto:` or `tel:` address,
+             *     or null for text that is no link.
+             */
+            href?: string | null;
+            text: string;
+        };
+        /** @description One document in one language. */
+        LegalText: {
+            /**
+             * @description The day from which the text applies, `YYYY-MM-DD`, as the operator
+             *     wrote it.
+             * @example 2027-01-01
+             */
+            applies_from: string;
+            /** @description The text, in order. Never empty. */
+            blocks: components["schemas"]["LegalBlock"][];
+            /**
+             * @description The language of this text: the other one than asked for, where the
+             *     operator publishes the document in that one only.
+             */
+            language: components["schemas"]["LegalLanguage"];
         };
         /** @description Whether the caller likes a post. */
         LikeView: {
@@ -8753,6 +8829,49 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    legal_text: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Which text. */
+                document: components["schemas"]["LegalDocument"];
+                /** @description The reader's language. */
+                language: components["schemas"]["LegalLanguage"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The text. `Cache-Control: public, max-age=300`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegalText"];
+                };
+            };
+            /** @description `no_legal_texts`: the operator of this hub publishes none. Without a code: there is no such document or language. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `legal_read`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

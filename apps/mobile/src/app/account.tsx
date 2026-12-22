@@ -5,6 +5,7 @@ import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
+import { LegalLinks } from "../legal/LegalLinks";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { ORGANISATIONS_PATH } from "../organisations/routes";
@@ -218,6 +219,13 @@ function SignedInDevice({
         </Text>
         <Text>{intl.formatMessage({ id: "costs.accountBody" })}</Text>
         <PillButton label={intl.formatMessage({ id: "costs.link" })} {...linkTo(COSTS_PATH)} />
+      </Panel>
+      <Panel gap="lg">
+        <Text variant="title" level={2}>
+          {intl.formatMessage({ id: "legal.accountTitle" })}
+        </Text>
+        <Text>{intl.formatMessage({ id: "legal.accountBody" })}</Text>
+        <LegalLinks />
       </Panel>
     </ActionScreen>
   );
