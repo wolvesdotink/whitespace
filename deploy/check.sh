@@ -1,7 +1,7 @@
 #!/bin/bash
 # Says what is overdue on this server and posts it to ALERT_URL: a service
-# or a background step that failed, a volume that fills up, a backup older
-# than a day, a certificate close to its end.
+# or a background step that failed, a disk that fills up, a volume that is
+# not there, a backup older than a day, a certificate close to its end.
 # Exits with 1 then, so `systemctl --failed` shows it too.
 set -uo pipefail
 # shellcheck source=site.example.env
@@ -25,10 +25,13 @@ for unit in ws@api ws@worker caddy postgresql@19-main nftables whitespace-{files
   fi
 done
 
-if [ -d /srv/whitespace ]; then
-  full=$(df --output=pcent /srv/whitespace | tr -dc 0-9)
-  [ "$full" -le 80 ] || late+=("the volume is ${full:-an unknown} percent full")
-fi
+# volume.sh writes that line where a volume is configured.
+! grep -q ' /srv/whitespace ' /etc/fstab || mountpoint -q /srv/whitespace || late+=("the volume is not mounted")
+for disk in / /srv/whitespace; do
+  mountpoint -q "$disk" || continue
+  full=$(df --output=pcent "$disk" 2>/dev/null | tr -dc 0-9)
+  [ "${full:-101}" -le "${DISK_WARN_PERCENT:-80}" ] || late+=("$disk is ${full:-an unknown} percent full")
+done
 if [ -d /etc/whitespace/certificates ]; then
   for role in media directory grant; do
     # Ten days before the end: a third of a certificate's 30.
