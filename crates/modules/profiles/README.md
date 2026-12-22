@@ -41,9 +41,9 @@ A profile matches when its handle starts with the query or every word of the que
 
 **What the request log holds:** The hub logs only the route template `/profiles/search`, not the concrete path or query string. See `bins/ws-api/src/middleware.rs`, `request_span` and `logged_path`.
 
-**Walking the profiles:** A search lets one address page through the matching profiles, 50 per request at 10 requests a second (the `profile_search` class, 600/60). With 50 per page and 10 pages a second one address reads 500 profiles a second. The rate limit bounds the requests per second, not how many profiles a request returns. A person rarely pages past the first few pages, so a low default (20) keeps most pages small.
+**Walking the profiles:** A search lets one address page through the matching profiles, 50 per request at 10 requests a second (the `profile_search` class, 600/60). So one address reads up to 500 profiles a second. The rate limit bounds the requests per second, not how many profiles a request returns. A person rarely pages past the first few pages, so a low default (20) keeps most pages small.
 
-**Known limits:** A one-character name cannot find itself, because the shortest query has 2 characters. A search for several words reads every name that holds them all and sorts those, 3 ms for 1,000 of 200,000.
+**Known limits:** A one-character name cannot find itself, because the shortest query has 2 characters. A search for several words reads and sorts every name that holds them all.
 
 The account of a signed route is the one that signed it. No body or path names it, and a body with members other than `handle`, `display_name` and `bio` is refused.
 

@@ -28,13 +28,13 @@ async fn a_prefix_at_the_end_of_the_alphabet_reads_only_its_page(pool: PgPool) {
                     1, 1 FROM made;
          ANALYZE profiles.profiles;
          SET plan_cache_mode = force_custom_plan;
-         PREPARE search (text, text, text, bigint) AS {HANDLE_ORDER_SQL}"
+         PREPARE search (text, text, bigint, text) AS {HANDLE_ORDER_SQL}"
     )))
     .execute(&mut *conn)
     .await
     .unwrap_or_else(|err| panic!("{err}"));
     let plan: Vec<String> = sqlx::query_scalar(
-        "EXPLAIN (ANALYZE, BUFFERS, SUMMARY OFF) EXECUTE search('zz', '''zz'':*', NULL, 21)",
+        "EXPLAIN (ANALYZE, BUFFERS, SUMMARY OFF) EXECUTE search('zz', '''zz'':*', 21, NULL)",
     )
     .persistent(false)
     .fetch_all(&mut *conn)

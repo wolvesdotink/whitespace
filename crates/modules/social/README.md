@@ -32,7 +32,7 @@ Bodies:
 
 - `PUT` and `GET /social/following/{account}`: `{"account": "<32 hex digits>", "following": true|false}`. A 201 also has `Location: /social/following/{account}`.
 - `PUT` and `GET /social/blocks/{account}`: `{"account": "<32 hex digits>", "blocked": true|false}`. A 201 also has `Location: /social/blocks/{account}`.
-- The three lists: `{"accounts": [{"account": "<32 hex digits>"}, ...], "next_cursor": "<opaque>"|null}`.
+- The lists of accounts: `{"accounts": [{"account": "<32 hex digits>"}, ...], "next_cursor": "<opaque>"|null}`.
 - `GET /social/me`: `{"following_count": n, "follower_count": n, "following_limit": 5000}`.
 - `PUT /social/post-likes/{post_id}`: `{"post_id": "<66 hex digits>", "liked": true}`, the same for a new like and a retry.
 - `GET /social/post-likes?post_ids=<id>,<id>,...`: 1 to 50 post ids, separated by commas. Answers `{"likes": [{"post_id": "…", "liked": true|false}, ...]}`, one entry per id of the request, in its order.
@@ -44,7 +44,7 @@ Refusals are problem details with a `code`:
 | Code | Status | When |
 |---|---|---|
 | `malformed` | 400 | An account id in the path is not 32 lowercase hex digits, or the query has a parameter the route does not take, or one twice |
-| `invalid_cursor` | 400 | `cursor` is malformed, or it is a cursor of the other list |
+| `invalid_cursor` | 400 | `cursor` is malformed, or it is a cursor of another list |
 | `invalid_limit` | 400 | `limit` is not a whole number from 1 to 100 |
 | `cannot_follow_self` | 422 | `PUT /social/following/{account}` names the caller |
 | `cannot_block_self` | 422 | `PUT /social/blocks/{account}` names the caller |
@@ -60,13 +60,15 @@ No refusal has a `pointer` member: no route takes a body, so no body member can 
 
 ## Who sees what
 
-Follower and following counts are visible to the account they belong to and to nobody else, and so are the lists: an account that could page through another's list could count it. About another account X, the caller learns exactly two facts: whether the caller follows X (`GET /social/following/{X}`), and whether X follows the caller (its own followers list). Every answer is the same whether or not an account has the id X, timing aside. `tests/privacy.rs` builds two worlds that differ only in another account's graph, and checks that every route, as the other account and without a signature, answers the same in both. It takes the routes from the module's API description, so it fails when a route is added without being called. It sends every `GET` as `HEAD` too, which axum answers through the same handler. `tests/registration.rs` checks how the module registers routes and passes the router to the app. axum cannot list the routes of a built router, so the check reads the sources: routes are added only as `.routes(routes!(...))` in `router` in `src/routes.rs`, and `Social::routes` returns that router unchanged.
+Follower and following counts are visible to the account they belong to and to nobody else, and so are the lists: an account that could page through another's list could count it. About another account X, the caller learns exactly three facts: whether the caller follows X (`GET /social/following/{X}`), whether the caller blocks X (`GET /social/blocks/{X}`), and whether X follows the caller (its own followers list). Every answer is the same whether or not an account has the id X, timing aside. `tests/privacy.rs` builds two worlds that differ only in another account's graph, and checks that every route, as the other account and without a signature, answers the same in both. It takes the routes from the module's API description, so it fails when a route is added without being called. It sends every `GET` as `HEAD` too, which axum answers through the same handler. `tests/registration.rs` checks how the module registers routes and passes the router to the app. axum cannot list the routes of a built router, so the check reads the sources: routes are added only as `.routes(limited(..., routes!(...)))` in `router` in `src/routes.rs`, and `Social::routes` returns that router unchanged.
 
 The module stores nothing about who looks at what. A read is a query and nothing else, and `tests/privacy.rs` checks that reads change no row.
 
 ### Blocks
 
-Only the blocker reads their blocks. No route tells anyone else that a block exists, how many an account made or how many name it, also not through a count that moves: the blocked account can infer that its follow ended and that a new one is refused with a code that names no reason (`follow_not_allowed`), but nothing else moves. The block count is on the blocker's own row and visible only through `GET /social/me` if it is ever shown; it is not shown today.
+Only the blocker reads its blocks. No route tells anyone else that a block exists, how many an account made or how many name it. The blocked account sees that its follow ended, and a new one is refused with a code that names no reason (`follow_not_allowed`). No route shows the blocker's own number of blocks.
+
+Other modules ask through `ws_core::BlockCheck`, which this module implements: which of up to a page of accounts block the caller or are blocked by it, in one query. It does not say who blocked whom. The organisations module uses it for invitations.
 
 ### Likes
 
@@ -80,11 +82,11 @@ A like is a statement the liker makes to the post's author. The liker sees its o
 
 ## Lists
 
-Both lists have one order: newest follow first. A follow that ends and begins again counts as new. There is no ranking and no suggestion. The API description states the order for both routes, as the plan's "Every list states its rule" asks.
+The lists of follows have one order: newest follow first. A follow that ends and begins again counts as new. There is no ranking and no suggestion. The API description states the order for both routes, as the plan's "Every list states its rule" asks.
 
 A page holds `limit` accounts, 50 by default and 100 at most. `next_cursor` leads to the next page and is null on the last one. A walk through the pages shows each account at most once, and shows every follow that existed when the walk began and was not removed before the walk reached it. A follow that begins after the first page was read is not in the walk. Each list is ordered by a position that the account whose list it is gives out under its own row lock, so in one list positions follow the order of the commits.
 
-A cursor is a position in the caller's own list of that kind, and nothing more. Any well-formed cursor of the right list is accepted, including one the caller made up or one taken from another account's list, and it can only move the caller through its own list: the page holds the caller's accounts below that position. A position above the newest follow gives the list from the newest, as the first page does. A cursor is refused with `invalid_cursor` only if it is malformed (not 18 lowercase hex digits, position 0, or a position above the largest the database holds) or belongs to the other list. Clients must still treat a cursor as opaque, because its format may change. See "Cursors" under decisions.
+A cursor is a position in the caller's own list of that kind, and nothing more. Any well-formed cursor of the right list is accepted, including one the caller made up or one taken from another account's list, and it can only move the caller through its own list: the page holds the caller's accounts below that position. A position above the newest follow gives the list from the newest, as the first page does. A cursor is refused with `invalid_cursor` only if it is malformed (not 18 lowercase hex digits, position 0, or a position above the largest the database holds) or belongs to another list. Clients must still treat a cursor as opaque, because its format may change. See "Cursors" under decisions.
 
 What a position tells the owner of the list:
 
@@ -93,7 +95,7 @@ What a position tells the owner of the list:
 
 Under the rule that an account sees its own followers, this is about the caller's own followers, and each of those follows was in its list while it lasted. So it does not break the rule. It is still more than the list and the count show at one moment, and the notifications planned on `social.followed` would tell the account about each follow anyway.
 
-The likes of a post are a third list with the same paging: newest like first, a position per post given out under the post's row lock, and cursors with a tag of their own (`03`): the lists of follows refuse a likes cursor, and the likes list refuses a cursor of a list of follows. A like taken back and given again counts as new. A position counts every like of the post that began up to it, including likes taken back since, so two cursors show the author how many likes of its post began between them. That is about the author's own post, whose likes the author sees anyway.
+The blocks of an account are a list with the same paging, newest block first. The likes of a post are another: newest like first, with a position per post given out under the post's row lock. The cursors of each list have a tag of their own, and every other list refuses them. A like taken back and given again counts as new. A position counts every like of the post that began up to it, including likes taken back since, so two cursors show the author how many likes of its post began between them. That is about the author's own post, whose likes the author sees anyway.
 
 ## Decisions
 
@@ -102,7 +104,7 @@ These are the rules and defaults of the first version. The project owner may cha
 | Decision | Chosen | Rejected, and why |
 |---|---|---|
 | Following oneself | Refused with `cannot_follow_self` (422). `DELETE` and `GET` for oneself answer as for any account the caller does not follow | Accepting it: a follow of oneself means nothing and would count |
-| Accounts that do not exist | Any well-formed account id can be followed. A follow of an id no account has is inert | Checking: the module reads no other module's data. It asks only whether an account was deleted, through `ws_core::AccountStanding` |
+| Accounts that do not exist | Any well-formed account id can be followed or blocked. A follow of an id no account has is inert | Checking: the module reads no other module's data. It asks only whether an account was deleted, through `ws_core::AccountStanding` |
 | A follow of a deleted account | Refused with `account_deleted` (410). The hub's deletion status is public anyway (`GET /identity/accounts/{account}/deletion`), so the answer tells nothing new | Answering as for any account: the edge would land after the deletion and keep the deleted account's id |
 | Ending a follow with a deleted account | 204 and no change, no event: the deletion handler removes the edge | Removing it in the request: the handler does it anyway, and an event would name the deleted account again |
 | Follow limit | 5,000 accounts per follower, `following_limit_reached` (409) above it. Following an account the caller already follows succeeds at the limit | No limit: one account could store as many rows as it likes |
@@ -132,12 +134,11 @@ These are the rules and defaults of the first version. The project owner may cha
 | What a blocked follow answers | 409 `follow_not_allowed` with "This account cannot follow that account.", the same for both directions: it does not say who blocked whom, or that a block is the reason | The limit's code (`following_limit_reached`): hides nothing and makes a client say something false. A code that names the block: tells a hostile person more than the refusal has to |
 | Whether the blocker can follow the blocked | Neither side can follow while the block stands. A block means "I do not want this account near me", and a follow from the blocker would contradict that | Allowing the blocker to follow: it surprises because the blocker asked for distance |
 | Block limit | 5,000 blocks per account, the same as the follow limit, `block_limit_reached` (409) above it | No limit: one account could store as many rows as it likes |
-| Blocking an account that does not exist | Allowed, as a follow of a nonexistent id is | Checking: the module reads no other module's data |
 | Rate limit class of blocks | `follow`: the two block routes change the graph, send events and take the same locks as follows | A class of its own: a separate budget is a separate setting to explain, for a pair of routes that work the same way |
 
 ## Concurrency
 
-Every write runs at `READ COMMITTED`. It first takes shared locks on the standing of both its accounts (`ws_core::AccountStanding`, which an account deletion locks exclusively), then exactly two locks of this module: the rows of its two accounts in `accounts`, the smaller account id first. A follow or a block inserts a missing row just before it locks it. The edge, the block and the counts change only while both locks are held, and every writer holds both rows, so the statements on the edge or the block never wait. So no two writes wait for each other in a cycle: each waits only for the row of a larger id than any row it holds. A block and a follow between the same two accounts both ask for the smaller id first, and do not deadlock.
+Every write runs at `READ COMMITTED`. It first takes shared locks on the standing of both its accounts (`ws_core::AccountStanding`, which an account deletion locks exclusively), then exactly two locks of this module: the rows of its two accounts in `accounts`, the smaller account id first. A follow or a block inserts a missing row just before it locks it. The edge, the block and the counts change only while both locks are held, and every writer holds both rows, so the statements on the edge or the block never wait. So no two writes wait for each other in a cycle: each waits only for the row of a larger id than any row it holds.
 
 The limit is read from the follower's locked row, so two follows of one account at once never pass it together. The counts change in the same transaction as the edge, so they never drift from the rows.
 
@@ -204,7 +205,8 @@ The likes an account's posts received are in its export. The author can read the
 - `tests/outbox.rs`: one event per change, none for a request that changes nothing or is refused.
 - `tests/deletion.rs`: what a deleted account looks like before and after its handler, the handler across several batches, and the export with its page edge.
 - `src/tests/deletion.rs`: a follow in flight at the deletion, writes that wait for the deletion, two erasures at once, and a handler stopped between batches.
-- `tests/blocks.rs`: a block ends both follows and moves the counts, neither account can follow the other and learns no more than `follow_not_allowed`, the blocker's list with its page edge, lifting, twice each, deletion of either side, the export with only the blocks the account made, and the events.
+- `tests/blocks.rs`: what a block does to the follows and the counts, the blocker's list, lifting, both twice, the deletion of an account that blocks and is blocked, the export and the events.
+- `tests/graph.rs`: the traits other modules ask, `FollowGraph` and `BlockCheck`.
 - `src/tests/concurrency.rs`: the limit under concurrent follows, opposite follows and removals without deadlock, counts equal to rows after a concurrent mix, an event that commits with its change or not at all, and a follow in flight at a block that never stands beside it.
 - `bins/ws-api/tests/social.rs`: the routes with real signatures, including the signed query and a path that is not UTF-8, which gets `malformed` only after the signature check.
 - `tests/likes.rs`: liking and taking back twice, every refusal, a page of posts in one request, the author's walk with likes that come and go, a stranger and a liker who is not the author, a deleted post with more likes than one batch, a deleted liker and a deleted author, the export of both kinds across their pages, and every order of up to four like and unlike calls of two accounts, each ending in the state of each account's last call.

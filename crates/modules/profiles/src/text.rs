@@ -20,23 +20,8 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 
 /// Parses an account id: exactly 32 lowercase hex digits.
 pub(crate) fn parse_account(text: &str) -> Option<AccountId> {
-    fn digit(c: u8) -> Option<u8> {
-        match c {
-            b'0'..=b'9' => Some(c - b'0'),
-            b'a'..=b'f' => Some(c - b'a' + 10),
-            _ => None,
-        }
-    }
-    let text = text.as_bytes();
-    if text.len() != 32 {
-        return None;
-    }
-    let mut out = [0u8; 16];
-    let (pairs, _) = text.as_chunks::<2>();
-    for (byte, &[high, low]) in out.iter_mut().zip(pairs) {
-        *byte = (digit(high)? << 4) | digit(low)?;
-    }
-    Some(AccountId::from_bytes(out))
+    let bytes = parse_hex_vec(text.as_bytes())?;
+    <[u8; 16]>::try_from(bytes).ok().map(AccountId::from_bytes)
 }
 
 /// An account id as stored in a `bytea` column.
@@ -55,18 +40,14 @@ pub(crate) fn parse_hex_vec(text: &[u8]) -> Option<Vec<u8>> {
             _ => None,
         }
     }
-    if !text.len().is_multiple_of(2) {
+    let (pairs, rest) = text.as_chunks::<2>();
+    if !rest.is_empty() {
         return None;
     }
-    let mut out = Vec::with_capacity(text.len() / 2);
-    let mut i = 0;
-    while i < text.len() {
-        let high = digit(text[i])?;
-        let low = digit(text[i + 1])?;
-        out.push((high << 4) | low);
-        i += 2;
-    }
-    Some(out)
+    pairs
+        .iter()
+        .map(|&[high, low]| Some((digit(high)? << 4) | digit(low)?))
+        .collect()
 }
 
 #[cfg(test)]
