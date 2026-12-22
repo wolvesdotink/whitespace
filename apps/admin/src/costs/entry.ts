@@ -146,12 +146,14 @@ function fieldMessageOf(pointer: string | null): { field: Field; message: AdminM
   return FIELDS[match[1] ?? ""] ?? null;
 }
 
-/** The first required field that is empty, or null when all are filled. */
-export function missingOf(d: Draft): Field | null {
-  if (d.id === "") return "id";
-  if (d.kind === "cost" && d.month === "") return "month";
-  if (d.kind === "correction" && d.corrects === "") return "corrects";
-  return d.amount === "" ? "amount" : null;
+/** The required fields that are empty or hold only blanks, in the form's order. */
+export function missingOf(d: Draft): Field[] {
+  const required: [Field, string][] = [
+    ["id", d.id],
+    d.kind === "cost" ? ["month", d.month] : ["corrects", d.corrects],
+    ["amount", d.amount],
+  ];
+  return required.filter(([, value]) => value.trim() === "").map(([field]) => field);
 }
 
 export function sentOf(error: ApiError): Sent {

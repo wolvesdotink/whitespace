@@ -4,7 +4,7 @@
 
 import type { StaffClient } from "@whitespace/crypto";
 import { Notice, Panel, PillButton, Text, TextField, useTheme, webElement } from "@whitespace/ui";
-import { type ComponentRef, useEffect, useRef, useState } from "react";
+import { type ComponentRef, type RefObject, useEffect, useRef, useState } from "react";
 import { type Pressable, type TextInput, View } from "react-native";
 import {
   bodyOf,
@@ -41,27 +41,19 @@ export default function Costs() {
 type Stage =
   | {
       readonly kind: "editing";
-      readonly fieldError: FieldError | null;
+      readonly fieldErrors: FieldErrors;
       readonly refusal: string | null;
     }
-  | { readonly kind: "asking"; readonly body: NewEntry; readonly draft: Draft }
-  | {
-      readonly kind: "sending";
-      readonly body: NewEntry;
-      readonly draft: Draft;
-      readonly asked: boolean;
-    }
-  | {
-      readonly kind: "lost";
-      readonly body: NewEntry;
-      readonly draft: Draft;
-      readonly refusal: string | null;
-    };
+  | { readonly kind: "asking"; readonly body: NewEntry }
+  | { readonly kind: "sending"; readonly body: NewEntry; readonly asked: boolean }
+  | { readonly kind: "lost"; readonly body: NewEntry; readonly refusal: string | null };
 
-interface FieldError {
-  readonly field: Field;
-  readonly message: string;
-}
+/** The sentence under each field that has one. */
+type FieldErrors = Partial<Record<Field, string>>;
+
+const EDITING: Stage = { kind: "editing", fieldErrors: {}, refusal: null };
+
+type Input = ComponentRef<typeof TextInput>;
 
 type SuccessKind = "costs.added" | "costs.already" | null;
 
@@ -70,22 +62,33 @@ function CostsForm({ client }: { client: StaffClient }) {
   const theme = useTheme();
   const { announce, readMe } = useDevice();
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
-  const [stage, setStage] = useState<Stage>({ kind: "editing", fieldError: null, refusal: null });
+  const [stage, setStage] = useState<Stage>(EDITING);
   const [success, setSuccess] = useState<SuccessKind>(null);
   const question = useRef<ComponentRef<typeof View>>(null);
   const button = useRef<ComponentRef<typeof Pressable>>(null);
-  const idField = useRef<ComponentRef<typeof TextInput>>(null);
+  const idField = useRef<Input>(null);
+  const monthField = useRef<Input>(null);
+  const correctsField = useRef<Input>(null);
+  const amountField = useRef<Input>(null);
   const toButton = useRef(false);
-  const toId = useRef(false);
+  const toField = useRef<Field | null>(null);
   const sending = useRef(false);
   const abort = useRef(new AbortController());
   useEffect(() => () => abort.current.abort(), []);
   useEffect(() => {
     if (stage.kind === "asking") webElement(question.current)?.focus();
     else if (toButton.current) webElement(button.current)?.focus();
-    else if (toId.current) webElement(idField.current)?.focus();
+    else if (toField.current !== null) {
+      const inputs: Partial<Record<Field, RefObject<Input | null>>> = {
+        id: idField,
+        month: monthField,
+        corrects: correctsField,
+        amount: amountField,
+      };
+      webElement(inputs[toField.current]?.current)?.focus();
+    }
     toButton.current = false;
-    toId.current = false;
+    toField.current = null;
   }, [stage]);
 
   const locked = stage.kind !== "editing";
@@ -93,31 +96,34 @@ function CostsForm({ client }: { client: StaffClient }) {
   const change = (next: Partial<Draft>) => {
     setDraft({ ...draft, ...next });
     setSuccess(null);
-    if (stage.kind === "editing" && (stage.fieldError !== null || stage.refusal !== null))
-      setStage({ kind: "editing", fieldError: null, refusal: null });
+    if (stage !== EDITING && stage.kind === "editing") setStage(EDITING);
   };
 
   const ask = () => {
+    setSuccess(null);
     const missing = missingOf(draft);
-    if (missing !== null) {
+    const first = missing[0];
+    if (first !== undefined) {
+      // Every empty field says so, and focus goes to the first of them.
+      const required = t("costs.required");
+      toField.current = first;
       setStage({
         kind: "editing",
-        fieldError: { field: missing, message: t("costs.required") },
+        fieldErrors: Object.fromEntries(missing.map((field) => [field, required])),
         refusal: null,
       });
       return;
     }
-    const body = bodyOf(draft);
-    setSuccess(null);
-    setStage({ kind: "asking", body, draft });
+    setStage({ kind: "asking", body: bodyOf(draft) });
   };
 
-  const send = async (body: NewEntry, d: Draft, asked: boolean) => {
+  const send = async (body: NewEntry, asked: boolean) => {
     if (sending.current) return;
     sending.current = true;
-    setStage({ kind: "sending", body, draft: d, asked });
-    const answer = await client.enterCosts([body], abort.current.signal);
-    sending.current = false;
+    setStage({ kind: "sending", body, asked });
+    const answer = await client.enterCosts([body], abort.current.signal).finally(() => {
+      sending.current = false;
+    });
     if (abort.current.signal.aborted) return;
     if (answer.ok) {
       const wasAlready = answer.data.added === 0;
@@ -125,33 +131,33 @@ function CostsForm({ client }: { client: StaffClient }) {
       announce(key);
       setSuccess(key);
       setDraft(EMPTY_DRAFT);
-      toId.current = true;
-      setStage({ kind: "editing", fieldError: null, refusal: null });
+      toField.current = "id";
+      setStage(EDITING);
       return;
     }
     const sent = sentOf(answer.error);
     toButton.current = true;
     switch (sent.kind) {
       case "lost":
-        return setStage({ kind: "lost", body, draft: d, refusal: null });
+        return setStage({ kind: "lost", body, refusal: null });
       case "field":
         return setStage({
           kind: "editing",
-          fieldError: { field: sent.field, message: t(sent.message) },
+          fieldErrors: { [sent.field]: t(sent.message) },
           refusal: null,
         });
       case "conflict":
         return setStage({
           kind: "editing",
-          fieldError: { field: "id", message: t(sent.message) },
+          fieldErrors: { id: t(sent.message) },
           refusal: null,
         });
       case "refused":
         if (readsMeAgain(sent.refusal)) void readMe();
         return setStage(
           asked
-            ? { kind: "editing", fieldError: null, refusal: t(sent.refusal) }
-            : { kind: "lost", body, draft: d, refusal: t(sent.refusal) },
+            ? { kind: "editing", fieldErrors: {}, refusal: t(sent.refusal) }
+            : { kind: "lost", body, refusal: t(sent.refusal) },
         );
     }
   };
@@ -159,10 +165,10 @@ function CostsForm({ client }: { client: StaffClient }) {
   const kept = stage.kind === "lost" || (stage.kind === "sending" && !stage.asked);
   const showQuestion = stage.kind === "asking" || (stage.kind === "sending" && stage.asked);
 
-  const fieldProps = (field: Field): { error: string } | Record<string, never> =>
-    stage.kind === "editing" && stage.fieldError?.field === field
-      ? { error: stage.fieldError.message }
-      : {};
+  const fieldProps = (field: Field): { error: string } | Record<string, never> => {
+    const error = stage.kind === "editing" ? stage.fieldErrors[field] : undefined;
+    return error === undefined ? {} : { error };
+  };
 
   return (
     <>
@@ -201,6 +207,7 @@ function CostsForm({ client }: { client: StaffClient }) {
           {draft.kind === "cost" ? (
             <>
               <TextField
+                ref={monthField}
                 testID="costs-month"
                 label={t("costs.field.month")}
                 hint={t("costs.field.month_hint")}
@@ -225,6 +232,7 @@ function CostsForm({ client }: { client: StaffClient }) {
             </>
           ) : (
             <TextField
+              ref={correctsField}
               testID="costs-corrects"
               label={t("costs.field.corrects")}
               hint={t("costs.field.corrects_hint")}
@@ -237,6 +245,7 @@ function CostsForm({ client }: { client: StaffClient }) {
             />
           )}
           <TextField
+            ref={amountField}
             testID="costs-amount"
             label={t("costs.field.amount")}
             hint={t("costs.field.amount_hint")}
@@ -267,7 +276,7 @@ function CostsForm({ client }: { client: StaffClient }) {
             disabled={locked}
             {...fieldProps("note")}
           />
-          {success !== null && <Text>{t(success)}</Text>}
+          {success !== null && <Text testID="costs-success">{t(success)}</Text>}
           {kept && <Notice text={t("costs.lost")} />}
           {(stage.kind === "editing" || stage.kind === "lost") && stage.refusal !== null && (
             <Notice text={stage.refusal} />
@@ -283,14 +292,14 @@ function CostsForm({ client }: { client: StaffClient }) {
                   disabled={stage.kind === "sending"}
                   onPress={() => {
                     toButton.current = true;
-                    setStage({ kind: "editing", fieldError: null, refusal: null });
+                    setStage(EDITING);
                   }}
                 />
                 <PillButton
                   variant="primary"
                   label={t(stage.kind === "sending" ? "costs.sending" : "costs.confirm")}
                   disabled={stage.kind === "sending"}
-                  onPress={() => void send(stage.body, stage.draft, true)}
+                  onPress={() => void send(stage.body, true)}
                 />
               </View>
             </View>
@@ -307,9 +316,7 @@ function CostsForm({ client }: { client: StaffClient }) {
                       : "costs.submit",
                 )}
                 disabled={stage.kind === "sending"}
-                onPress={() =>
-                  stage.kind === "lost" ? void send(stage.body, stage.draft, false) : ask()
-                }
+                onPress={() => (stage.kind === "lost" ? void send(stage.body, false) : ask())}
               />
             </View>
           )}

@@ -930,6 +930,10 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const costsMonth = page.getByRole("textbox", { name: en["costs.field.month"] });
   const costsAmount = page.getByRole("textbox", { name: en["costs.field.amount"] });
   const costsNote = page.getByRole("textbox", { name: en["costs.field.note"] });
+  // An empty form opens no question: each empty field says so, and the first takes focus.
+  await page.getByRole("button", { name: en["costs.submit"] }).click();
+  await expect(page.getByText(en["costs.required"])).toHaveCount(3);
+  await expect(costsId).toBeFocused();
   await costsId.fill(costRunId);
   await costsMonth.fill("2026-11");
   await page.getByRole("button", { name: en["costs.cat.infrastructure"] }).click();
@@ -957,7 +961,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByRole("button", { name: en["costs.sending"] })).toBeVisible();
   releaseCosts();
   await expectAnnounced(page, "announcement", en["costs.added"]);
-  await expect(page.getByText(en["costs.added"]).first()).toBeVisible();
+  await expect(page.getByTestId("costs-success")).toHaveText(en["costs.added"]);
   await page.unroute("**/costs/entries");
   // After an addition the form is empty for the next entry and the id field has focus.
   await expect(costsId).toHaveValue("");
@@ -972,7 +976,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await page.getByRole("button", { name: en["costs.submit"] }).click();
   await page.getByRole("button", { name: en["costs.confirm"] }).click();
   await expectAnnounced(page, "announcement", en["costs.already"]);
-  await expect(page.getByText(en["costs.already"]).first()).toBeVisible();
+  await expect(page.getByTestId("costs-success")).toHaveText(en["costs.already"]);
   // The staff log shows the entry.
   const costsLog = await admin.owner.log();
   if (!costsLog.ok) throw new Error(costsLog.error.message);

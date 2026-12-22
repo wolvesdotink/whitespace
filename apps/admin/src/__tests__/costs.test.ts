@@ -1,17 +1,12 @@
 import { ApiNetworkError, ApiProblem, ApiResponseError } from "@whitespace/api-client";
 import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
+import { createIntl } from "react-intl";
 import openapi from "../../../../api/openapi.json";
 import { bodyOf, CATEGORIES, type Draft, missingOf, questionOf, sentOf } from "../costs/entry";
+import type { Format } from "../moderation/decision";
 
-function t(id: string, values?: Record<string, string | number>): string {
-  let text = id;
-  if (values !== undefined) {
-    for (const [key, value] of Object.entries(values)) {
-      text += ` ${key}=${String(value)}`;
-    }
-  }
-  return text;
-}
+const intl = createIntl({ locale: "en", messages: ADMIN_MESSAGES.en });
+const t: Format = (id, values) => intl.formatMessage({ id }, values);
 
 const COST: Draft = {
   kind: "cost",
@@ -67,44 +62,37 @@ test("a cost without a note leaves the note out", () => {
   expect(body).not.toHaveProperty("note");
 });
 
+const ONCE =
+  "A cost entry cannot be changed or deleted. To correct a mistake, enter a second entry.";
+
 test("the question names the id, month, category, amount, currency and note", () => {
-  const body = bodyOf(COST);
-  const text = questionOf(t, body);
-  expect(text).toContain("costs.question_cost");
-  expect(text).toContain("id=2026-11-servers");
-  expect(text).toContain("month=2026-11");
-  expect(text).toContain("category=costs.cat.infrastructure");
-  expect(text).toContain("amount=182.40");
-  expect(text).toContain("currency=EUR");
-  expect(text).toContain("costs.question_note");
-  expect(text).toContain("note=invoice R-4711");
-  expect(text).toContain("costs.question_once");
+  expect(questionOf(t, bodyOf(COST))).toBe(
+    `Enter 2026-11-servers: a cost of 182.40 EUR for 2026-11, category Infrastructure? Note: invoice R-4711. ${ONCE}`,
+  );
 });
 
 test("the question of a correction names the id and corrected entry", () => {
-  const body = bodyOf(CORRECTION);
-  const text = questionOf(t, body);
-  expect(text).toContain("costs.question_correction");
-  expect(text).toContain("id=2026-11-servers-credit");
-  expect(text).toContain("corrects=2026-11-servers");
-  expect(text).toContain("amount=-20.00");
+  expect(questionOf(t, bodyOf(CORRECTION))).toBe(
+    `Enter 2026-11-servers-credit: a correction of -20.00 EUR for the entry 2026-11-servers? Note: credit note G-12. ${ONCE}`,
+  );
 });
 
 test("the question without a note leaves it out", () => {
-  const body = bodyOf({ ...COST, note: "" });
-  const text = questionOf(t, body);
-  expect(text).not.toContain("costs.question_note");
+  expect(questionOf(t, bodyOf({ ...COST, note: "" }))).toBe(
+    `Enter 2026-11-servers: a cost of 182.40 EUR for 2026-11, category Infrastructure? ${ONCE}`,
+  );
 });
 
-test("missingOf returns the first empty required field", () => {
-  expect(missingOf({ ...COST, id: "" })).toBe("id");
-  expect(missingOf({ ...COST, month: "" })).toBe("month");
-  expect(missingOf({ ...COST, amount: "" })).toBe("amount");
-  expect(missingOf({ ...CORRECTION, id: "" })).toBe("id");
-  expect(missingOf({ ...CORRECTION, corrects: "" })).toBe("corrects");
-  expect(missingOf({ ...CORRECTION, amount: "" })).toBe("amount");
-  expect(missingOf(COST)).toBeNull();
-  expect(missingOf(CORRECTION)).toBeNull();
+test("every required field that is empty or blank is missing, in the form's order", () => {
+  expect(missingOf({ ...COST, id: "", month: " ", amount: "\t" })).toEqual([
+    "id",
+    "month",
+    "amount",
+  ]);
+  expect(missingOf({ ...CORRECTION, corrects: "", amount: "" })).toEqual(["corrects", "amount"]);
+  // A cost needs no corrected entry and a correction no month; a note is never required.
+  expect(missingOf({ ...COST, note: "" })).toEqual([]);
+  expect(missingOf(CORRECTION)).toEqual([]);
 });
 
 function problem(status: number, code: string | null, pointer: string | null = null): ApiProblem {
