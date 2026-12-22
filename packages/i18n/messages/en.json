@@ -209,6 +209,8 @@
   "devices.intro": "Every device that signed in to your account, as Whitespace recorded it. Whitespace knows neither the name of a device nor its place.",
   "devices.limits": "If you do not know a device, someone has your 24 words. Whitespace cannot block a device or replace the words yet. What you can do now is export your data and delete your account.",
   "devices.loading": "Loading the devices…",
+  "devices.loadingMore": "Loading more devices…",
+  "devices.more": "Show more devices",
   "devices.empty": "Whitespace named no device.",
   "devices.other": "Another device",
   "devices.signedIn": "Signed in on {date, date, long}, {date, time, short}.",

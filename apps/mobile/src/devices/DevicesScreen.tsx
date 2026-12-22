@@ -11,6 +11,8 @@ const WORDS: DecisionsWords = {
   intro: "devices.intro",
   note: "devices.limits",
   loading: "devices.loading",
+  loadingMore: "devices.loadingMore",
+  more: "devices.more",
   empty: "devices.empty",
 };
 

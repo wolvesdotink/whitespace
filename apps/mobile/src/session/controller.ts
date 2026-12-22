@@ -679,8 +679,9 @@ export interface AccountApi {
   /** The highest notification id this device showed the account (`notifications/seen.ts`). */
   seenStorage(): SeenStorage;
   /**
-   * The account's device keys as the hub lists them, which nothing signs:
-   * this device's, then those that act, then those that ended, newest first.
+   * All device keys of the account from every page of the hub's list, which
+   * nothing signs: this device's, then those that act, then those that
+   * ended, newest first.
    */
   readDevices(): Promise<Outcome<readonly Device[]>>;
   /** The keys whose sign-in the person dismissed on this device (`devices/devices.ts`). */
@@ -2658,14 +2659,25 @@ export class SessionController {
           return { ok: false, problem: { kind: "unexpected" } };
         }
         const own = env.core.toHex(session.deviceKeyId);
-        const answer = await hub.get("/identity/accounts/{account}/keys", { path: { account } });
-        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const devices = answer.data.devices.map(({ key_id, recorded_at, revoked_at }) => ({
-          id: key_id,
-          own: key_id === own,
-          signedInAt: recorded_at,
-          endedAt: revoked_at ?? null,
-        }));
+        const devices: Device[] = [];
+        let cursor: string | null = null;
+        do {
+          const query: { cursor?: string } = cursor === null ? {} : { cursor };
+          const answer = await hub.get("/identity/accounts/{account}/keys", {
+            path: { account },
+            query,
+          });
+          if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+          for (const { key_id, recorded_at, revoked_at } of answer.data.devices) {
+            devices.push({
+              id: key_id,
+              own: key_id === own,
+              signedInAt: recorded_at,
+              endedAt: revoked_at ?? null,
+            });
+          }
+          cursor = answer.data.next_cursor ?? null;
+        } while (cursor !== null);
         const group = (device: Device) => (device.own ? 0 : device.endedAt === null ? 1 : 2);
         devices.sort((a, b) => group(a) - group(b) || b.signedInAt - a.signedInAt);
         return { ok: true, value: devices };

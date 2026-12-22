@@ -70,6 +70,31 @@ async function signedInDevice(extras: EnvironmentExtras = {}, fetch?: FetchFunct
   return { device, hub, controller, state: signedIn(controller.getState()) };
 }
 
+it("reads every page of the account's devices, those that act first", async () => {
+  const { hub, state } = await signedInDevice();
+  const key = (key_id: string, recorded_at: number, revoked_at: number | null = null) => ({
+    key_id,
+    recorded_at,
+    revoked_at,
+  });
+  const pages = [
+    { devices: [key("a", 1), key("b", 2, 9)], next_cursor: "b" },
+    { devices: [key("c", 3)], next_cursor: null },
+  ];
+  hub.queue(
+    "GET /identity/accounts/{account}/keys",
+    ...pages.map((body) => ({ status: 200, body })),
+  );
+  const read = await state.api.readDevices();
+  expect(read.ok && read.value.map(({ id, endedAt }) => [id, endedAt])).toEqual([
+    ["c", null],
+    ["a", null],
+    ["b", 9],
+  ]);
+  const asked = hub.requests.filter(({ path }) => path.endsWith("/keys"));
+  expect(asked.map(({ query }) => query)).toEqual([undefined, "cursor=b"]);
+});
+
 describe("deleting the account", () => {
   it("ends signed out with the reason, keeps the root key, forgets the opened stories, and stays so after a restart", async () => {
     const { device, hub, controller, state } = await signedInDevice();

@@ -3,7 +3,7 @@
 // a reload starts from nothing.
 
 import { useSyncExternalStore } from "react";
-import type { Device } from "../devices/devices";
+import { type Device, devicesList } from "../devices/devices";
 import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
 import { NewNotifications } from "../notifications/seen";
 import type { OrganisationEntry } from "../organisations/api";
@@ -77,7 +77,7 @@ export type AccountStores = {
   /** Whether the hub holds a notification newer than the highest this device showed. */
   readonly newNotifications: NewNotifications;
   /** The devices that signed in to the account. */
-  readonly devices: PagedList<Device>;
+  readonly devices: PagedList<Device, readonly Device[]>;
   /** Whether the hub wakes this browser. */
   readonly push: PushStore;
 };
@@ -176,10 +176,7 @@ export function storesFor(api: AccountApi): AccountStores {
     organisations: new PagedList((cursor) => api.organisations.list(cursor)),
     projects: new PagedList((cursor) => api.projects.list(cursor)),
     newNotifications,
-    devices: new PagedList(async () => {
-      const answer = await api.readDevices();
-      return answer.ok ? { ok: true, value: { items: answer.value, nextCursor: null } } : answer;
-    }),
+    devices: devicesList(api),
     push: new PushStore(api),
   };
   stores.set(api, made);

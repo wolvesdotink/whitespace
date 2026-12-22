@@ -5,6 +5,7 @@ import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen } from "expo-router/testing-library";
 import { AppState } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
+import { DevicesScreen } from "../devices/DevicesScreen";
 import { type Device, noticeOf } from "../devices/devices";
 import { PushControl } from "../push/PushControl";
 import { NO_PUSH, type PushMessage } from "../push/push";
@@ -76,6 +77,25 @@ it("tells of a sign-in found when the app comes to the front, until it is dismis
   expect(await screen.findByText(/recovery words on January 17, 2027\.$/)).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("link", { name: en["devices.title"] }));
   expect(screen).toHavePathname("/signed-in-devices");
+});
+
+it("tells of a sign-in that the page does not show yet, and shows it with the rest", async () => {
+  // The page shows the devices that act first.
+  const acting = Array.from({ length: 50 }, (_, n) => device(`old-${n}`, AT - 1 - n));
+  const ended = device("a", AT + DAY, { endedAt: AT + 2 * DAY });
+  const memory = memoryApi({ devices: [own, ...acting, ended] });
+  const list = () => (
+    <>
+      <AccountNotices api={memory.api} />
+      <DevicesScreen api={memory.api} />
+    </>
+  );
+  await renderScreens(memory.api, { "signed-in-devices": list }, "/signed-in-devices");
+  expect(await screen.findByTestId("account-notice")).toBeOnTheScreen();
+  expect(screen.getAllByTestId("device")).toHaveLength(50);
+  await fireEvent.press(screen.getByRole("button", { name: en["devices.more"] }));
+  expect(await screen.findByText(/^No longer signed in since/)).toBeOnTheScreen();
+  expect(screen.getAllByTestId("device")).toHaveLength(52);
 });
 
 it("follows the browser's settings when the app comes to the front", async () => {

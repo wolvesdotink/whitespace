@@ -209,6 +209,8 @@
   "devices.intro": "Jedes Gerät, das sich in deinem Konto angemeldet hat, wie Whitespace es festgehalten hat. Whitespace kennt weder den Namen eines Geräts noch seinen Ort.",
   "devices.limits": "Wenn du ein Gerät nicht kennst, hat jemand deine 24 Wörter. Whitespace kann noch kein Gerät sperren und die Wörter noch nicht ersetzen. Du kannst jetzt nur deine Daten exportieren und dein Konto löschen.",
   "devices.loading": "Die Geräte werden geladen …",
+  "devices.loadingMore": "Weitere Geräte werden geladen …",
+  "devices.more": "Weitere Geräte zeigen",
   "devices.empty": "Whitespace hat kein Gerät genannt.",
   "devices.other": "Ein anderes Gerät",
   "devices.signedIn": "Angemeldet am {date, date, long}, {date, time, short}.",
