@@ -135,8 +135,8 @@ pub(crate) async fn export_removed_profiles(
 }
 
 /// Takes the account off the cases about its content, with the words of its
-/// profile, off its reports and off its complaints, in batches, each its own transaction. The rows stay.
-/// A second run finds nothing to change.
+/// profile, off its reports and off its complaints, in batches, each its own
+/// transaction. The rows stay. A second run finds nothing to change.
 pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     for sql in [
         "UPDATE moderation.cases

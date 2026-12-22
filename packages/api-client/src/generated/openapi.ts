@@ -3215,7 +3215,8 @@ export interface components {
         ContentRef: {
             /**
              * @description The account id of the author of the post or the story, of the
-             *     comment's writer, or of the profile, 32 lowercase hex digits, or null once the hub deleted that account.
+             *     comment's writer, or of the profile, 32 lowercase hex digits, or null
+             *     once the hub deleted that account.
              */
             author?: string | null;
             /** @description For a comment only: the comment id, 66 lowercase hex digits. */
@@ -3450,8 +3451,8 @@ export interface components {
              *     content the hub still held, false for no action, for a removal of
              *     content its author or the account deletion had removed before, for
              *     one of a story that had ended, and for one of a profile that said
-             *     other words by then. A
-             *     removal that withheld nothing delisted nothing either.
+             *     other words by then. A removal that withheld nothing delisted
+             *     nothing either.
              */
             withheld: boolean;
         };

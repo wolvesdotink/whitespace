@@ -72,7 +72,8 @@ pub struct ContentRef {
     /// What kind of content.
     pub kind: ContentKind,
     /// The account id of the author of the post or the story, of the
-    /// comment's writer, or of the profile, 32 lowercase hex digits, or null once the hub deleted that account.
+    /// comment's writer, or of the profile, 32 lowercase hex digits, or null
+    /// once the hub deleted that account.
     pub author: Option<String>,
     /// The post id, 66 lowercase hex digits: the post, or the post the
     /// comment stands under. Read the post through `GET /posts/{post_id}`
@@ -501,8 +502,8 @@ pub struct DecisionView {
     /// content the hub still held, false for no action, for a removal of
     /// content its author or the account deletion had removed before, for
     /// one of a story that had ended, and for one of a profile that said
-    /// other words by then. A
-    /// removal that withheld nothing delisted nothing either.
+    /// other words by then. A removal that withheld nothing delisted
+    /// nothing either.
     pub withheld: bool,
     /// The moderator's explanation.
     pub explanation: String,

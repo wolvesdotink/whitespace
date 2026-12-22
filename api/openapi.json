@@ -12871,7 +12871,7 @@
               "string",
               "null"
             ],
-            "description": "The account id of the author of the post or the story, of the\ncomment's writer, or of the profile, 32 lowercase hex digits, or null once the hub deleted that account."
+            "description": "The account id of the author of the post or the story, of the\ncomment's writer, or of the profile, 32 lowercase hex digits, or null\nonce the hub deleted that account."
           },
           "comment_id": {
             "type": [
@@ -13223,7 +13223,7 @@
           },
           "withheld": {
             "type": "boolean",
-            "description": "Whether the decision withheld the content: true for a removal of\ncontent the hub still held, false for no action, for a removal of\ncontent its author or the account deletion had removed before, for\none of a story that had ended, and for one of a profile that said\nother words by then. A\nremoval that withheld nothing delisted nothing either."
+            "description": "Whether the decision withheld the content: true for a removal of\ncontent the hub still held, false for no action, for a removal of\ncontent its author or the account deletion had removed before, for\none of a story that had ended, and for one of a profile that said\nother words by then. A removal that withheld nothing delisted\nnothing either."
           }
         }
       },

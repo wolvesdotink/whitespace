@@ -45,6 +45,10 @@ A profile matches when its handle starts with the query or every word of the que
 
 **Known limits:** A one-character name cannot find itself, because the shortest query has 2 characters. A search for several words reads and sorts every name that holds them all.
 
+### Removal by a moderator
+
+The moderation module withholds a profile through `ProfileRecords`, this module's `ws_core::PublishedProfiles`. From then on every public read, the search included, answers as if the account had no profile. The owner reads it at `GET /profiles/me` with the case id in `removed_by_case`, null otherwise. The removed handle stays taken while the account exists: a `PUT` of its owner with it answers 409 `handle_removed` with the pointer `/handle`, also after a rename or a deletion, and everybody else gets `handle_taken`. A `PUT` with another handle shows the profile again at once, without the wait of 14 days. When a moderator reverses the removal, the profile shows again if it still has the handle; otherwise the handle becomes a hold of its owner for 30 days.
+
 The account of a signed route is the one that signed it. No body or path names it, and a body with members other than `handle`, `display_name` and `bio` is refused.
 
 A write for an account that was deleted answers 410 `account_deleted`. Every read treats a deleted account's profile as missing from the moment the hub accepts the deletion, before the handler below has run.
@@ -92,6 +96,9 @@ A write for an account that was deleted answers 410 `account_deleted`. Every rea
 | How long a held handle stays held | 30 days, for the account that gave it up, which can take it back | |
 | How often a handle can change | Once per 14 days, checked at the change, also for taking back a held handle and for creating a profile again after deleting it | No limit: one account could then hold many handles. A limit on renames only: deleting and creating again would get around it |
 | The first handle | Not a change, so a typo can be fixed at once | Counting it: a new account would wait 14 days to fix a typo |
+| Where a removal is recorded | The case id in the row of the profile's handle, `removed_by`. A profile is withheld while its handle's row has one | A mark on the profile as well: two places that can disagree about one removal |
+| What ends the withholding of a removed profile | Another handle. For the owner of the hub to confirm: a removal for the bio alone costs the handle too, until a reversal | Any changed word: a full stop added to the bio would show the removed handle again. Letting the moderator name the field: a member the decision does not have, for posts and comments without use |
+| The wait of 14 days after a removal | Does not apply while the profile has a removed handle | Applying it: a person who renamed last week could show no profile for days |
 | Deleting a profile | Holds its handle like a change | Freeing the handle at once: someone could take it and pose as the person who just left |
 | Status codes | 400 for a body that does not parse, 422 for a field that breaks a rule or a reserved handle, 409 for a handle taken, held or changed too soon, 404 for no profile | 429 for a change too soon: it would read as a rate limit that clients may retry automatically |
 | When a change can happen again | `Retry-After` as an HTTP-date on the 409, and `next_handle_change_at` in `GET /profiles/me` | A custom member in the problem |
@@ -130,7 +137,7 @@ No payload names a handle the account gave up, and the deletion event names no h
 
 ## Account deletion
 
-The handler `profiles.erase_account` of `identity.account_deleted` runs in one transaction with the module's lock order. It deletes the account's profile, its row in `accounts` and every hold of the account that already ended. Every other handle row of the account stays as a hold for no account (`account` is `NULL`): the profile's handle until 30 days after the handler ran, a handle the account had given up until its hold ends. Nobody can take such a handle before then, so no one can pass for the person right after they left. Once the hold ends, the handle is free like any other ended hold, and the cleanup of a later write removes the row.
+The handler `profiles.erase_account` of `identity.account_deleted` runs in one transaction with the module's lock order. It deletes the account's profile, its row in `accounts` and every hold of the account that already ended. Every other handle row of the account stays as a hold for no account (`account` is `NULL`): the profile's handle until 30 days after the handler ran, a handle the account had given up until its hold ends, and a removed handle, which had no end, 30 days like the profile's own. Nobody can take such a handle before then, so no one can pass for the person right after they left. Once the hold ends, the handle is free like any other ended hold, and the cleanup of a later write removes the row.
 
 The handler is idempotent: once the account's row in `accounts` is gone, it finds nothing to do. It publishes nothing, because the deletion event already says everything a subscriber needs.
 
@@ -142,6 +149,7 @@ The module adds the section `profiles` to the account export of the identity mod
 |---|---|
 | `account` (at most one) | `handle_changed_at`: when the account last changed its handle, in seconds since the Unix epoch, or `null` |
 | `profile` (at most one) | `handle`, `display_name`, `bio` (or `null`), `created_at`, `updated_at` |
+| `removed_handle` (one per handle a decision removed, in handle order with the held ones) | `handle`, `case_id` |
 | `held_handle` (one per handle held for the account, in handle order, also holds that ended but whose row is still there) | `handle`, `held_until` |
 
 ## Not here yet
