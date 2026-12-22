@@ -3,10 +3,12 @@
 //! The types and the shared settings live in [`ws_process::config`] and are
 //! re-exported here, so every binary reaches them through the same path.
 //! This module adds the settings of the comment reviewer, which only the
-//! worker reads, and those of web push, which both processes read.
+//! worker reads, and those of the push senders, which both processes read.
 
 pub use ws_process::config::*;
 
+use ws_core::AppState;
+use ws_phone_push::{ApplePush, GooglePush};
 use ws_reviewer_http::{HttpReviewer, InvalidSetting};
 use ws_web_push::WebPush;
 use zeroize::Zeroizing;
@@ -49,17 +51,61 @@ pub fn comment_reviewer(vars: &Vars<'_>) -> Result<Option<HttpReviewer>, ConfigE
         })
 }
 
+/// The senders of pushes this hub has settings for, each on its own. The
+/// worker sends with them. The API server checks addresses with them, and
+/// refuses a device of a kind without one.
+#[derive(Debug)]
+pub struct PushSenders(Option<WebPush>, Option<ApplePush>, Option<GooglePush>);
+
+impl PushSenders {
+    /// Reads the settings of every sender.
+    ///
+    /// # Errors
+    ///
+    /// If a sender has only a part of its settings, or one it cannot use.
+    /// No error quotes a value.
+    pub fn from_vars(vars: &Vars<'_>) -> Result<Self, ConfigError> {
+        let refused = |err: ws_phone_push::InvalidSetting| ConfigError {
+            var: err.var,
+            reason: err.reason.to_owned(),
+        };
+        let apple = ApplePush::from_vars(|var| vars.get(var)).map_err(refused)?;
+        let google = GooglePush::from_vars(|var| vars.get(var)).map_err(refused)?;
+        Ok(Self(web_push(vars)?, apple, google))
+    }
+
+    /// Adds the senders to `state`, and logs which there are.
+    pub fn install(self, mut state: AppState) -> AppState {
+        let (browsers, iphones, androids) = (self.0.is_some(), self.1.is_some(), self.2.is_some());
+        tracing::info!(
+            browsers,
+            iphones,
+            androids,
+            "which devices this hub can wake"
+        );
+        if let Some(web) = self.0 {
+            state = state.with_push_provider(web);
+        }
+        if let Some(apple) = self.1 {
+            state = state.with_push_provider(apple);
+        }
+        if let Some(google) = self.2 {
+            state = state.with_push_provider(google);
+        }
+        state
+    }
+}
+
 /// The sender of web pushes with the key and the contact that
 /// `WS_WEB_PUSH_KEY` and `WS_WEB_PUSH_CONTACT` name, or `None` without
-/// either, so that no browser registers. The worker sends with it, the API
-/// server checks endpoints with it and names its public key.
+/// either.
 ///
 /// # Errors
 ///
 /// If one is set without the other, the key is not 64 lowercase hex digits
 /// of a private key of P-256, or the contact is not a `mailto:` or
 /// `https://` address. No error quotes the key.
-pub fn web_push(vars: &Vars<'_>) -> Result<Option<WebPush>, ConfigError> {
+fn web_push(vars: &Vars<'_>) -> Result<Option<WebPush>, ConfigError> {
     let refused = |var, reason: &str| ConfigError {
         var,
         reason: reason.to_owned(),

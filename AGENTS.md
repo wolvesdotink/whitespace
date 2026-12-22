@@ -22,6 +22,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | Every user-facing string goes through the translation layer, in English and German, in `apps/mobile` and `apps/admin` | tests `apps/mobile/src/__tests__/no-hardcoded-strings.test.ts`, `apps/mobile/src/__tests__/messages.test.ts` |
 | `api/openapi.json` matches the code | test `bins/ws-api/tests/openapi.rs` |
 | The generated client matches `api/openapi.json` | test `packages/api-client/test/generated.test.ts` |
+| Every unsigned read of what an account published asks who may read it: with the setting on, it refuses or leaves out the content without a reading pass. A new unsigned route fails until it is read there or listed as one without content | test `every_unsigned_read_of_content_asks_who_may_read_it` in `bins/ws-api/tests/readers.rs` |
 | Every route has a rate limit class, or the hub does not start | `route_classes` in `bins/ws-api/src/rate_limit.rs`, test `a_route_without_a_class_stops_the_start` in `bins/ws-api/tests/rate_limit.rs` |
 | No hand-written `unsafe`, except in `crates/ws-native`: the entry that Swift and Kotlin call, and the example that the tests load | `unsafe_code = "forbid"` in `Cargo.toml`, `"deny"` in `crates/ws-native/Cargo.toml` |
 | The native client core behaves as the WebAssembly one, and the generated bindings fit the library | CI job `client-e2e`: `pnpm --filter @whitespace/crypto test:native` |
@@ -36,7 +37,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | The declared infrastructure is formatted and valid, and its validations refuse a pool outside its limits and a location outside Germany and Finland | CI job `infra`: `tofu fmt -check`, `tofu validate`, `tofu test` in `infra/` |
 | Formatting | `cargo fmt --all --check`, Biome (`pnpm check`) |
 | No clippy warnings | `cargo clippy ... -D warnings` (`pnpm check`, CI job `rust`) |
-| No panic or wrap-around on bytes from strangers | clippy lints for indexing, arithmetic, casts and unwraps, and the calls listed in `clippy.toml`, at the top of `lib.rs` in `ws-crypto`, `ws-protocol`, `ws-storage-http`, `ws-core`, `ws-imaging`, `ws-video`, `ws-reviewer-http`, `ws-hetzner`, `ws-fetch`, `ws-web-push`, `ws-staff`, `ws-stories`, `ws-mls`, `ws-messaging`, `ws-payments`, `ws-ops`, `ws-conformance`, `ws-node` (not every panic, see docs/engineering.md); `scripts/rules.mjs`: `hostile-lints` |
+| No panic or wrap-around on bytes from strangers | clippy lints for indexing, arithmetic, casts and unwraps, and the calls listed in `clippy.toml`, at the top of `lib.rs` in `ws-crypto`, `ws-protocol`, `ws-storage-http`, `ws-core`, `ws-imaging`, `ws-video`, `ws-reviewer-http`, `ws-hetzner`, `ws-fetch`, `ws-web-push`, `ws-staff`, `ws-stories`, `ws-mls`, `ws-messaging`, `ws-payments`, `ws-ops`, `ws-conformance`, `ws-node`, `ws-phone-push` (not every panic, see docs/engineering.md); `scripts/rules.mjs`: `hostile-lints` |
 | An exception to a lint is an `#[expect]` with a reason, so it fails once nothing needs it | clippy `allow_attributes`, `allow_attributes_without_reason` |
 | No `dbg!`, `todo!`, `unimplemented!`, prints in libraries | clippy `dbg_macro`, `todo`, `unimplemented`, `print_stdout`, `print_stderr` |
 | Every public Rust item is documented | `missing_docs` in `Cargo.toml` |
