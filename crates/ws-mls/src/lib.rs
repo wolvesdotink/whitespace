@@ -330,35 +330,39 @@ pub struct DeviceKeyAnswer<'a> {
 /// 2. The identity is 16 bytes: the account the leaf claims.
 /// 3. The leaf carries extension `0xF001`, and it parses as a signed
 ///    certificate.
-/// 6. The signer is a device key of the claimed account: `device_account`
-///    is that account, and the key is not revoked.
-/// 7. The certificate verifies under `device_key` (messaging section 5.2).
+/// 6. The signer is a device key of the claimed account: the directory's
+///    account for the signer is that account, and the key is not revoked.
+/// 7. The certificate verifies under the signer's key (messaging section
+///    5.2).
 /// 4. The certificate names the claimed account.
 /// 5. The certificate's MLS key is the leaf's signature key.
 ///
 /// Steps 4, 7 and the revocation half of step 6 are inside
 /// `messaging_key::verify`.
 ///
-/// `device_key` is the verifying key of the device that signed the
-/// certificate, `device_account` the account the directory says that
-/// device key acts for, `status` whether the directory says the key is
-/// revoked, and `now` the verifier's current time. The caller looks the
-/// device up in the directory; this crate reads no directory and no
-/// clock.
+/// `lookup` is the directory: for the key id that signed the certificate
+/// it answers the device key, the account that key acts for and whether
+/// it is revoked, or `None` for a key id it does not know. The account in
+/// the answer must come from the directory, never from the leaf: it is
+/// what stops a device of one account from certifying a key under
+/// another account's name. `now` is the verifier's current time. This
+/// crate reads no directory and no clock.
 ///
 /// # Errors
 ///
 /// One of the leaf-check errors, with the leaf index.
-pub fn verify_leaf(
+pub fn verify_leaf<'a>(
     leaf: &LeafNode,
     leaf_index: u32,
-    device_key: &VerifyingKey,
-    device_account: &AccountId,
-    status: KeyStatus,
+    lookup: &dyn Fn(&ws_protocol::KeyId) -> Option<DeviceKeyAnswer<'a>>,
     now: UnixTime,
 ) -> Result<(), Error> {
     let claim = LeafClaim::read(leaf, leaf_index)?;
-    claim.check(leaf, leaf_index, device_key, device_account, status, now)
+    let answer = lookup(&claim.certificate.signer_key_id()).ok_or(Error::CertificateInvalid(
+        leaf_index,
+        ws_protocol::Error::WrongSigner,
+    ))?;
+    claim.check(leaf, leaf_index, &answer, now)
 }
 
 /// What a leaf claims before the directory is asked: the account in its
@@ -399,15 +403,13 @@ impl LeafClaim {
         &self,
         leaf: &LeafNode,
         leaf_index: u32,
-        device_key: &VerifyingKey,
-        device_account: &AccountId,
-        status: KeyStatus,
+        signer: &DeviceKeyAnswer<'_>,
         now: UnixTime,
     ) -> Result<(), Error> {
         // Step 6: the signer is a device of the account the credential
         // names. Without this a device of one account could certify a key
         // under another account's name.
-        if *device_account != self.account {
+        if signer.account != self.account {
             return Err(Error::CertificateInvalid(
                 leaf_index,
                 ws_protocol::Error::WrongSigner,
@@ -418,7 +420,7 @@ impl LeafClaim {
         // certificate names, its time and the device key's standing.
         let verified = self
             .certificate
-            .verify(device_key, &self.account, status, now)
+            .verify(signer.key, &self.account, signer.status, now)
             .map_err(|e| Error::CertificateInvalid(leaf_index, e))?;
 
         // Step 5: the certified MLS key is the key this leaf signs with.
@@ -449,7 +451,7 @@ pub fn verify_all_leaves<'a>(
             .public_group()
             .leaf(member.index)
             .ok_or(Error::NotBasicCredential(member.index.u32()))?;
-        verify_leaf_with_lookup(leaf, member.index.u32(), lookup, now)?;
+        verify_leaf(leaf, member.index.u32(), lookup, now)?;
     }
     Ok(())
 }
@@ -475,42 +477,19 @@ pub fn verify_staged_commit_leaves<'a>(
 ) -> Result<(), Error> {
     for add in commit.add_proposals() {
         let leaf = add.add_proposal().key_package().leaf_node();
-        verify_leaf_with_lookup(leaf, 0, lookup, now)?;
+        verify_leaf(leaf, 0, lookup, now)?;
     }
     for update in commit.update_proposals() {
         let index = match update.sender() {
             Sender::Member(index) => index.u32(),
             _ => 0,
         };
-        verify_leaf_with_lookup(update.update_proposal().leaf_node(), index, lookup, now)?;
+        verify_leaf(update.update_proposal().leaf_node(), index, lookup, now)?;
     }
     if let Some(leaf) = commit.update_path_leaf_node() {
-        verify_leaf_with_lookup(leaf, 0, lookup, now)?;
+        verify_leaf(leaf, 0, lookup, now)?;
     }
     Ok(())
-}
-
-/// Reads the leaf's claim, asks `lookup` for the certificate's signer and
-/// checks the claim against the answer.
-fn verify_leaf_with_lookup<'a>(
-    leaf: &LeafNode,
-    leaf_index: u32,
-    lookup: &dyn Fn(&ws_protocol::KeyId) -> Option<DeviceKeyAnswer<'a>>,
-    now: UnixTime,
-) -> Result<(), Error> {
-    let claim = LeafClaim::read(leaf, leaf_index)?;
-    let answer = lookup(&claim.certificate.signer_key_id()).ok_or(Error::CertificateInvalid(
-        leaf_index,
-        ws_protocol::Error::WrongSigner,
-    ))?;
-    claim.check(
-        leaf,
-        leaf_index,
-        answer.key,
-        &answer.account,
-        answer.status,
-        now,
-    )
 }
 
 /// Whether every algorithm of `ciphersuite` is post-quantum or symmetric.

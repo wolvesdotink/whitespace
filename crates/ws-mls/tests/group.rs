@@ -352,14 +352,15 @@ fn leaf_verification_refusals() {
         ),
     ];
     for (what, package, signer_device, signer_account, status, refused) in cases {
-        let result = ws_mls::verify_leaf(
-            package.leaf_node(),
-            0,
-            signer_device.verifying_key(),
-            &signer_account,
-            status,
-            NOW,
-        );
+        // The directory's answer for the key that signed the certificate.
+        let directory = |_: &ws_protocol::KeyId| {
+            Some(ws_mls::DeviceKeyAnswer {
+                key: signer_device.verifying_key(),
+                account: signer_account,
+                status,
+            })
+        };
+        let result = ws_mls::verify_leaf(package.leaf_node(), 0, &directory, NOW);
         match (result, refused) {
             (Ok(()), None) => {}
             (Err(e), Some(expected)) => assert!(expected(&e), "{what}: wrong refusal: {e}"),
@@ -505,6 +506,15 @@ fn staged_commit_leaf_verification() {
     let (commit, _welcome) = alice.add(&[uncertified]);
     let staged = stage(&mut bob, &commit);
     let err = check(&alice, &bob, &staged).expect_err("an uncertified add");
+    assert!(
+        matches!(err, ws_mls::Error::MissingCertificateExtension(_)),
+        "wrong refusal: {err}"
+    );
+
+    // Alice merged that add, so her own group now holds the bad leaf: the
+    // check a device runs on a whole tree, after a welcome, refuses it.
+    let err = verify_all_leaves(alice.group(), &lookup_for(&[&alice, &bob, &carol]), NOW)
+        .expect_err("a tree with an uncertified leaf");
     assert!(
         matches!(err, ws_mls::Error::MissingCertificateExtension(_)),
         "wrong refusal: {err}"
