@@ -1,9 +1,10 @@
 # ws-costs
 
-The costs module: the two parts of the plan's "Cost transparency", in the Postgres schema `costs`.
+The costs module: the plan's "Cost transparency" and "Commission at cost", in the Postgres schema `costs`.
 
 - **Metering** adds up what each account used of the hub per UTC day, and what the platform used as a whole. Usage reaches it only through the outbox, as `usage.recorded` events.
 - **The ledger** holds what the platform paid, as entries with a month, a category, an amount and the source they came from, and serves the platform's costs per finished month to everyone. A member of staff who holds `enter_costs` enters costs through the hub's route, or the operator enters them from a file on the host (see "Entering costs from a file"). The number of accounts for the cost per account comes from the identity module through `ws_core::AccountCount`.
+- **The commission rate** follows from the ledger and the payments once a quarter, see "The commission rate".
 
 It depends on no other module crate and reads no other module's tables.
 
@@ -87,7 +88,7 @@ The ledger's rules keep every cost with its corrections at zero or more, so no c
 
 What it does not serve, and why:
 
-- **Revenue from commissions, support given to the platform, and the difference.** The payments module, their only source, does not exist. The fields are left out, not served as null or zero, so no client can show "we earned nothing" for a number nobody measured. They come with the payments module; adding a field breaks no client.
+- **Revenue from commissions, support given to the platform, and the difference.** The hub stores them (see "The commission rate"), and build step 8 of [decision 0006](../../../docs/decisions/0006-money.md) serves them. Until then the fields are left out, not served as null or zero, so no client can show "we earned nothing". Adding a field breaks no client.
 - **The share of media served from self-hosted nodes.** No node reports to the hub, and a viewer's app fetches from a node directly, so the hub has no number for it, and a share of 0 would claim a measurement. The bytes the hub's own storage served per month, which metering totals (`ws_costs::platform_totals`), are not served either: on a small hub they come close to one creator's reads in a month, which the rule "Counts only for their owner" keeps with that creator.
 - **Single entries and their notes.** See "Decisions".
 
@@ -179,7 +180,7 @@ Categories, in the order the public read lists them:
 |---|---|
 | `infrastructure` | Servers, storage, bandwidth and the other running costs of the hub, apart from the comment review server |
 | `comment_review` | The server that runs the comment reviewer, its own line by the plan |
-| `payment_fees` | Fees of payment processing |
+| `payment_fees` | Fees of payment processing that the payments module does not record. What it records counts as borne by the platform, and entered here too it would raise the rate twice |
 | `app_store_fees` | Fees of the app stores |
 | `salaries` | Salaries, with what the employer pays on top |
 | `other` | Everything else, such as legal and tax advice or domains |
@@ -206,6 +207,31 @@ Use the route for the monthly costs a finance member enters from the admin app. 
 
 Entries arrive through the trait `CostSource`: a source reads its entries, each with its place for messages, and `ws_costs::take_in` checks them against the ledger and stores all or none. The file is the first source, `ManualFile`. An adapter for cloud invoices, Stripe or an app store implements the same trait, async so it can fetch, adds a variant to `Source` and to the migration's check, and keeps the ids of its service, so that fetching the same invoice again changes nothing.
 
+## The commission rate
+
+The hub calls `settle_payments` every minute if it takes payments. It does what is due, one step for each call, and a hub that was off catches up in order. All days are UTC days of the database's clock.
+
+1. **From the second day after a month** it stores the month's payments, once: volume, commission, support and what the platform bore. A total the payments module holds back stays empty, and the first later month that can show it holds it with its own.
+2. **From the 15th day after a quarter**, once each of its three months has a cost in the ledger, it stores the rate with every number that produced it. The first quarter is the one of the first month stored.
+
+The formula, in whole minor units:
+
+```text
+left           = reserve before + commission + support - costs - borne - late costs
+reserve        = left, at least 0
+founders       = what left lacks to 0
+reserve target = (costs + borne) * 6 / 3, rounded down
+needed         = costs + borne + (reserve target - reserve) - support
+rate           = needed / volume, rounded down to 0.01 percent, from 0 to the ceiling of 10 percent
+```
+
+`StoredRate` answers the last rate, or the ceiling before the first. It waits for no lock, so a payment during the calculation gets the rate before.
+
+- **A late cost**, entered after the rate of its quarter was set, changes no stored rate. The next calculation takes it out of the reserve.
+- **A quarter without volume** gets the ceiling if anything is needed, and zero if not.
+- **A month without a cost** holds the rate back, and the rate before stays. If a month cost nothing, the operator enters a cost and corrects it to zero.
+- **An amount that is held back** does not count until it shows. So the rate gives no hidden amount away, and whoever sees both tables can repeat it.
+
 ## What it stores
 
 | Table | Holds |
@@ -216,6 +242,8 @@ Entries arrive through the trait `CostSource`: a source reads its entries, each 
 | `ledger_currency` | One row: the ledger's currency, set by the first entry taken in. Triggers refuse every update, delete and truncate |
 | `ledger_entries` | Every ledger entry: source, id, month, category, amount in minor units, the cost it corrects, the private note and the UTC day it was taken in. Triggers refuse every update, delete and truncate |
 | `month_accounts` | One row per closed month: the number of accounts and the day the hub counted them. Triggers refuse every update, delete and truncate |
+| `month_payments` | One row per month over: volume, commission, support and what the platform bore, empty where a total is held back. Triggers refuse every update, delete and truncate |
+| `rates` | One row per quarter: the rate, the day it was set, and every number that produced it. `CHECK`s hold the sums. Triggers refuse every update, delete and truncate |
 
 The ledger tables hold no account id and nothing about a person. The month totals are not stored: on each read the database sums the entries, so nothing can disagree with them.
 
@@ -297,7 +325,14 @@ These are the rules and defaults of the first version. The project owner may cha
 | What the number of accounts reveals on a small hub (owner decision) | `accounts_at_close` for every closed month, whatever the number. The difference between two months shows how many accounts came and went, and with one account the cost per account is that person's share | Serving no count, and no cost per account, below a threshold of accounts: it hides the comings and goings on a small hub, and the page then has no cost per account for it |
 | When a month is closed | Within a minute of its end while the hub runs: the hub tries every minute, and the first try in the month after stores the count, with the day it counted | A count exactly at the end: it needs each deleted account's creation time. Closing a month later than the month after: a count of another month shown as this one's; such a month has no count, and its cost per account is null |
 | How the module learns the count | `ws_core::AccountCount`, which the identity module implements with the rows of `identity.accounts`, read in the closing transaction | Events of creation and deletion summed in this module: a second count beside the accounts table that can drift, and a late delivery would change a closed month. The identity module publishes no creation event either |
-| Revenue, support and the difference | Left out of the read until the payments module exists | Null or zero: a client that shows null as zero would claim the platform earned nothing |
+| When the rate is set | From the 15th day after the quarter, when each month has a cost | On the first day, before the invoices are in: a rate without them is too low, and the next one too high. When a member of staff says so: the plan says it is calculated, not chosen |
+| A cost entered after its rate | Comes out of the reserve in the next calculation | Setting the rate again: a stored rate never changes. Counting it as a cost of the next quarter: the reserve target would grow by it twice over |
+| Two processes at once | Both take the ledger's lock, and the second finds the step done. The primary key is the last guard | A lock of its own: a cost could come in between two reads of the ledger |
+| The payments of a month | Stored once | Read from the payments ledger each time: whether a total is held back depends on the months before |
+| An amount that is held back | Left out of the rate, and the rate is higher until it shows | Counted at once: a reader could work it out from the rate |
+| Missing reserve | Asked for in full at once, as the plan's formula says (open for the owner) | Spread over several quarters: a lower rate, and a reserve that takes longer |
+| Ceiling and months of reserve | Constants of this module, stored with each rate | Settings, as the plan says: two processes with different ones would answer two rates before the first is stored |
+| Revenue, support and the difference | Left out of the read until build step 8 | Null or zero: a client that shows null as zero would claim the platform earned nothing |
 | The share of media from self-hosted nodes | Left out | 0 percent: not measured is not zero. The hub's served bytes per month: on a small hub, about one creator's reads, which stay with that creator |
 | A month without entries | Left out of the read | Served with zero: nobody entered its costs, which is not a cost of zero |
 | Paging | By month, with `before`, 12 a page by default, 120 at most, newest first. The database sums the entries of at most 120 months and hands the hub one row per month, category, day and kind, so the memory of a read does not grow with the number of entries or their notes | An opaque cursor: a month is a stable, public position. Reading the entries and summing them in the hub: a read of a large ledger held every entry, notes included, in memory |
@@ -334,7 +369,7 @@ The event names its accounts for the outbox's account index, so an erasure waits
 
 The handler removes every row of the account in `account_days` in one statement. It is idempotent. Usage that arrives after the deletion is dropped, so no row comes back. The platform totals stay. From the moment the hub accepts the deletion, the usage route answers 401 to the account's former devices, or 410 `account_deleted` to a request already authenticated.
 
-The ledger holds no account id and nothing about a person: `ledger_currency`, `ledger_entries` and `month_accounts` name no account, and a deletion changes none of them. A deletion lowers the number of accounts of the next month the hub closes, never that of a closed month. The database search of `bins/ws-api/tests/deletion.rs` covers these tables with rows in them.
+The ledger holds no account id and nothing about a person: `ledger_currency`, `ledger_entries` and `month_accounts` name no account, and a deletion changes none of them. Neither do `month_payments` and `rates`, which hold only days, sums and rates. A deletion lowers the number of accounts of the next month the hub closes, never that of a closed month. The database search of `bins/ws-api/tests/deletion.rs` covers these tables with rows in them.
 
 ## Account export
 
@@ -367,8 +402,7 @@ Every test runs on a manual or a fixed clock, or on Tokio's paused clock, with t
 
 ## Not here yet
 
-- The commission rate and its calculation, the reserve, and founder funding (the plan's "Commission at cost").
-- Revenue from commissions, support given to the platform, and the difference, which need the payments module.
+- The public read of the commission rate with its numbers, and of each month's commission, support, borne costs and difference (build step 8).
 - The share of media served from self-hosted nodes: no node reports to the hub.
 - On the app's footprint screen (`apps/mobile`, `/footprint`): an estimated cost per account, a chart, what connecting a storage node would save, and usage on a node. The screen shows each day's storage and served bytes; the estimated cost needs a price per unit.
 - On the app's cost page (`apps/mobile`, `/platform-costs`): the commission rate, revenue and support, a chart over time and a download of the numbers.
