@@ -43,10 +43,10 @@ await created.client.put("/profiles/me", {
 });
 ```
 
-On a device that is new to an existing account, with the handle and the recovery phrase the person typed:
+On a device that is new to an existing account, with the recovery phrase the person typed:
 
 ```ts
-const signedIn = await signInWithPhrase(crypto, { ...options, handle, phrase });
+const signedIn = await signInWithPhrase(crypto, { ...options, phrase });
 ```
 
 Everything after that call is as above: `resumeAccount` at the next start if the answer was lost, `finalizeAccount` once the result is `ok`. The phrase itself comes from the root key, which the device that created the account holds until the person confirmed that they kept the phrase:
@@ -108,15 +108,14 @@ No helper deletes a damaged record on its own. A record that does not read still
 
 ### Signing in with the recovery phrase
 
-`signInWithPhrase` follows identity protocol section 6.3. It takes the options of `createAccount` with `handle` and `phrase`, and the record it writes goes through the same states with the same helpers. A second try is `resumeAccount`, which sends the stored device key again, so one sign-in adds one device. The root key is in memory only until the device key is certified, and is wiped before the enrolment is sent. It throws `StoreOccupiedError` while the store holds any record, a signed-out one that still holds a root key included.
+`signInWithPhrase` follows identity protocol section 6.3. It takes the options of `createAccount` with `phrase`, finds the account by the public half of the phrase's root key, and the record it writes goes through the same states with the same helpers. A second try is `resumeAccount`, which sends the stored device key again, so one sign-in adds one device. The root key is in memory only until the device key is certified, and is wiped before the enrolment is sent. It throws `StoreOccupiedError` while the store holds any record, a signed-out one that still holds a root key included.
 
 | Result (`step`) | Meaning |
 |---|---|
 | `ok: true` | The hub enrolled this device. Call `finalizeAccount`. |
 | `phrase` | The text is no recovery phrase. `fault` is `wrong_word` with its `position` from 1, `wrong_count` or `wrong_checksum`. No request was sent. |
-| `no_account` | The hub shows no account under the handle. A deleted account looks the same, because the hub never says that a handle was used. |
-| `other_root_key` | The phrase is not this account's. It is another account's, that of an account at another hub, or a wallet's. |
-| `unverified` | The hub's root key statement does not verify with `hubRootKey`: another hub answers at `baseUrl`, or the device clock is wrong. `code` says what failed. |
+| `no_account` | No account of this hub has the phrase's root key: a word is wrong, or the phrase is of an account at another hub or of a wallet. A deleted account looks the same. |
+| `unverified` | The hub's signed statement does not confirm the account it named: another hub answers at `baseUrl`, the device clock is wrong, or the statement names another root key. `code` says what failed. |
 | `lookup` | The hub did not answer one of the three reads. |
 | `account` | As for `createAccount`: the record stays `pending`, for `resumeAccount`. |
 | `deleted` | The hub answered the enrolment with `account_deleted`, also in `resumeAccount`. The record is gone. |
@@ -125,7 +124,7 @@ After every result from `phrase` to `lookup` the device has enrolled nothing and
 
 - The body in the record says which route takes it: a creation's names the account, a sign-in's does not. Rejected: a field for the route, a second statement of what the body already says.
 - `account_deleted` removes the record of a sign-in, although the answer is unsigned: the person has the phrase, so nothing is lost if it was forged. Rejected: keeping the record as after a creation, which would leave the device between signed in and signed out until the person discards it.
-- An account without a public profile has no handle to find it by, so it cannot sign in on a new device.
+- The words alone find the account. Rejected: asking for the handle too, which locks out a person without a public profile.
 
 A session after a restart:
 
