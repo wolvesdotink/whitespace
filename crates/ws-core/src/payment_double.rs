@@ -246,7 +246,8 @@ impl State {
     }
 
     /// What transfers can still draw from a charge: its amount, less what
-    /// was transferred and not reversed, less what was refunded. The fee does
+    /// was transferred and not reversed, less a refund that did not fail. The
+    /// fee does
     /// not count here: it lowers the platform's balance. Refused while the
     /// fee is not settled.
     fn left(&self, charge: &Charge) -> Result<u64, ProviderError> {
@@ -258,7 +259,7 @@ impl State {
         let transferred = transfers
             .filter(|t| t.source_transaction == charge.id && t.reversal.is_none())
             .map(|t| t.amount);
-        let refunded = refunds.filter(|r| r.charge_id == charge.id);
+        let refunded = refunds.filter(|r| refunds_charge(r, &charge.id));
         let gone = transferred.chain(refunded.map(|r| r.amount));
         Ok(gone.fold(charge.amount.amount(), |left, gone| {
             left.saturating_sub(gone.amount())
@@ -269,6 +270,13 @@ impl State {
         let mut disputes = self.disputes.iter().map(|s| &s.object);
         if disputes.any(|d| d.charge_id == *charge && holds_money(&d.status)) {
             return refused("the charge has an open or lost dispute");
+        }
+        Ok(())
+    }
+
+    fn refuse_disabled(&self, account: &ConnectedAccountId) -> Result<(), ProviderError> {
+        if find(&self.accounts, account.as_str())?.status != AccountStatus::Enabled {
+            return refused("the account is not enabled");
         }
         Ok(())
     }
@@ -498,12 +506,6 @@ impl InMemoryProvider {
         Ok(id)
     }
 
-    /// Takes another `fee` for a dispute, in minor units, or gives it back
-    /// when negative.
-    pub fn charge_dispute_fee(&self, id: &DisputeId, fee: i64) -> Result<(), ProviderError> {
-        self.move_dispute(id, |_| Ok(Some((0, fee))))
-    }
-
     /// Ends an inquiry or a dispute, or puts it into a status the hub does
     /// not know. `Won`, which a lost dispute can still become, gives the
     /// disputed amount back and no fee.
@@ -512,8 +514,10 @@ impl InMemoryProvider {
         self.move_dispute(id, |dispute| {
             let moved = match (&dispute.status, &end) {
                 (Open | Lost, Won) => Some((minor(dispute.amount)?, 0)),
-                (Inquiry, InquiryClosed) | (Open, Lost) | (_, Unknown(_)) => None,
-                (_, Inquiry | InquiryClosed | Open | Won | Lost) => {
+                (Inquiry, InquiryClosed)
+                | (Open, Lost)
+                | (Inquiry | Open | Lost | Unknown(_), Unknown(_)) => None,
+                _ => {
                     return refused("a dispute does not move this way");
                 }
             };
@@ -582,6 +586,11 @@ impl InMemoryProvider {
         let signature = keyed_hash(&state.secret, &payload);
         (payload, signature)
     }
+}
+
+/// Whether `refund` gives the charge back, now or once the balance covers it.
+fn refunds_charge(refund: &Refund, charge: &ChargeId) -> bool {
+    refund.charge_id == *charge && refund.status != RefundStatus::Failed
 }
 
 /// Ends an open Checkout session as `end`.
@@ -691,10 +700,7 @@ impl PaymentProvider for InMemoryProvider {
                 let charge = find(&s.charges, params.source_transaction.as_str())?;
                 refuse_other_currency(params.amount, charge.amount)?;
                 s.refuse_disputed(&charge.id)?;
-                let account = find(&s.accounts, params.destination.as_str())?;
-                if account.status != AccountStatus::Enabled {
-                    return refused("the account cannot receive");
-                }
+                s.refuse_disabled(&params.destination)?;
                 if params.amount.amount() > s.left(charge)? {
                     return refused("the charge has less left");
                 }
@@ -777,7 +783,10 @@ impl PaymentProvider for InMemoryProvider {
             self.state().change(Some(key), |s| {
                 let amount = find(&s.charges, charge_id.as_str())?.amount;
                 s.refuse_disputed(charge_id)?;
-                if s.refunds.iter().any(|r| r.object.charge_id == *charge_id) {
+                if s.refunds
+                    .iter()
+                    .any(|r| refunds_charge(&r.object, charge_id))
+                {
                     return refused("the charge is refunded");
                 }
                 let mut refund = s.store(
@@ -846,6 +855,9 @@ impl PaymentProvider for InMemoryProvider {
             let key = (idempotency_key, format!("payout {owner:?} {amount:?}"));
             self.state().change(Some(key), |s| {
                 refuse_zero(*amount)?;
+                if let Connected(account) = owner {
+                    s.refuse_disabled(account)?;
+                }
                 let sent = s.covered(owner, *amount)?.saturating_neg();
                 let (_, payout) = s.store(
                     |s| &mut s.payouts,

@@ -44,7 +44,7 @@ An object carries its state, and one read answers it:
 - A charge whose fee the provider has not settled has `settled: None`. The caller reads it again later.
 - A transfer holds its reversal. `list_transfers` finds it by the hub's payment id, and its metadata names the intent.
 - A refund names the balance transaction that took its money, or `None` while it waits. A refund and a payout can fail after they succeeded.
-- A dispute lists what it moved on the balance: funds withdrawn or reinstated and each fee. An inquiry has none. `Lost` can still become `Won`.
+- A dispute lists the funds withdrawn, with the first fee, and the funds reinstated. An inquiry has none. `Lost` can still become `Won`. A fee for countering a dispute, or a later one of the card network, names no dispute: only `list_balance_transactions` shows it.
 
 A connected account and the platform each have a balance, and `BalanceOwner` says whose a call reads or pays out. The provider pays nothing out of a connected account by itself. `list_balance_transactions` answers every movement of the platform's balance, so the reconciliation finds what no webhook named.
 
@@ -69,14 +69,14 @@ A hub without a payments module has no implementation of the trait. The costs mo
 `InMemoryProvider` in `payment_double` is a provider in memory with ids that count up and a clock the test sets. It refuses what a provider refuses:
 
 - An idempotency key stands for one call with all its parameters, for 24 hours. The same call again gets the first answer again, a refusal included, and another call is an `IdempotencyConflict`.
-- The transfers of a charge that are not reversed come to at most its amount, less a refund. A transfer before the fee is settled is refused.
+- The transfers of a charge that are not reversed come to at most its amount, less a refund that did not fail. A transfer before the fee is settled is refused.
 - A transfer and a payout need the available balance they draw on, and a reversal needs it on the connected account. A refund the balance does not cover waits. A dispute takes its money even below zero.
-- A transfer is reversed once, and a charge is refunded once.
+- A transfer is reversed once, and a charge is refunded once, unless its refund failed.
 - A charge with an open or lost dispute takes no transfer and no refund. An inquiry blocks neither. A transfer made before the dispute can still be reversed.
-- A transfer needs a source charge that exists, in the same currency, and an account that is `Enabled`. It gets the `transfer_group` of the charge.
+- A payout of a connected account needs an account that is `Enabled`. So does a transfer, and a source charge that exists, in the same currency. It gets the `transfer_group` of the charge.
 - A checkout, a transfer and a payout of zero are refused, and so is a checkout that expires less than 30 minutes or more than 24 hours away.
 
-Its controls play the other side: set an account's status, complete a checkout paid or unpaid, settle a charge, move a refund or a payout, open an inquiry or a dispute, take a dispute fee, end a dispute, move the platform's balance, sign a webhook. `fail_next` fails the next call that changes state, and a `Fault` says whether the call ran and what its key keeps. A control refuses to leave a final state.
+Its controls play the other side: set an account's status, complete a checkout paid or unpaid, settle a charge, move a refund or a payout, open an inquiry or a dispute, end a dispute, move the platform's balance, sign a webhook. `fail_next` fails the next call that changes state, and a `Fault` says whether the call ran and what its key keeps. A control refuses to leave a final state.
 
 It is simpler than a provider in three ways. Settling a charge makes its money available at once, so there is no pending balance. A repeat after any refusal answers the refusal, also where a provider would not have begun the call. Money set aside or taken for a connected account's negative balance moves only when a test says so.
 
@@ -91,7 +91,7 @@ It is simpler than a provider in three ways. Settling a charge makes its money a
 | Webhook event enum | Closed, and each event only names its object | Events that carry amounts and states: they arrive late and out of order, and a handler could trust them. A provider's raw event type: a handler could not match exhaustively |
 | Test double gating | `cfg(any(test, feature = "testing"))`, with a `testing` feature that adds no dependency. The types a webhook carries derive serde's traits only there | `cfg(test)` alone: tests in other crates could not reach the double |
 | Lists for the reconciliation | Balance transactions, and lists of refunds, disputes and payouts for what moved no money yet or whose answer got lost | Lists of charges and reversals by time as well: the balance transactions name them, and Stripe lists reversals only per transfer |
-| A dispute's money | Its balance transactions | A `withdrawn` flag and a fee: a second fee, its return and a late win would each need another field |
+| A dispute's money | Its balance transactions | A `withdrawn` flag and a fee: a returned fee and a late win would each need another field |
 | An appeal | Part of `DisputeStatus::Open`: the money stays withdrawn and the outcome is open, so the hub does the same | A variant of its own, which every handler would treat like `Open` |
 | States the hub does not know | A variant with the provider's word for a dispute and a balance transaction. An unknown refund or payout status counts as on its way and is read again | Guessing the nearest state: a transfer could leave during a dispute nobody understood |
 | Payouts of the platform and of connected accounts | One set of calls with a `BalanceOwner` | A second set of calls for connected accounts, with the same rules written twice |

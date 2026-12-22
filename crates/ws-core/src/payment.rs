@@ -19,7 +19,7 @@ pub type ProviderFuture<'a, T> =
 pub enum AccountStatus {
     /// Onboarding is not complete.
     Pending,
-    /// The account can receive transfers.
+    /// The account can receive transfers and payouts.
     Enabled,
     /// The provider restricted or disabled the account.
     Disabled,
@@ -228,9 +228,13 @@ pub struct Dispute {
     pub amount: Money,
     /// The dispute's status.
     pub status: DisputeStatus,
-    /// What the dispute moved on the platform's balance: the funds withdrawn
-    /// (a negative amount) and reinstated (a positive one), and each fee
-    /// taken or returned. Empty while no money moved.
+    /// What the provider books under the dispute itself: the funds withdrawn
+    /// (a negative amount) with the first fee, and the funds reinstated (a
+    /// positive one). Empty while no money moved. A fee for countering the
+    /// dispute or a later one of the card network is not here: it is a
+    /// [`BalanceTransactionKind::Fee`] that only
+    /// [`list_balance_transactions`](PaymentProvider::list_balance_transactions)
+    /// shows.
     pub balance_transactions: Vec<BalanceTransaction>,
 }
 
@@ -249,8 +253,11 @@ pub enum BalanceTransactionKind {
     Dispute,
     /// A platform payout, or its money back after it failed.
     Payout,
-    /// A fee of the provider that belongs to no charge.
+    /// A fee of the provider that belongs to no charge. It names no dispute,
+    /// also where one caused it.
     Fee,
+    /// Money the platform's owner added to the balance.
+    TopUp,
     /// Money set aside for the negative balance of a connected account, or
     /// released again. It stays the platform's.
     ConnectedReserve,

@@ -168,7 +168,7 @@ provider_id! {
     RefundId,
     /// A dispute on a charge.
     DisputeId,
-    /// A payout from the platform's balance.
+    /// A payout from a balance to its owner's bank.
     PayoutId,
     /// A webhook event from the provider.
     WebhookEventId,

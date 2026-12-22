@@ -29,7 +29,7 @@ fn provider() -> InMemoryProvider {
 /// A provider whose platform balance the owner topped up with 1000.00 euros.
 fn funded() -> InMemoryProvider {
     let p = provider();
-    p.move_balance(Kind::Other("topup".into()), 100_000, Currency::Eur);
+    p.move_balance(Kind::TopUp, 100_000, Currency::Eur);
     p
 }
 
@@ -130,7 +130,7 @@ async fn the_double_refuses_what_a_provider_refuses() {
     };
     let low = "the balance is too low";
     let less = "the charge has less left";
-    let closed = "the account cannot receive";
+    let closed = "the account is not enabled";
 
     let unknown = Some(ProviderError::NotFound);
     let no_fee = "the fee of the charge is not settled";
@@ -170,6 +170,13 @@ async fn the_double_refuses_what_a_provider_refuses() {
             "a payout of zero",
             p.create_payout(&Platform, &eur(0), "a").await.err(),
             refused(zero),
+        ),
+        (
+            "a payout from an account that is not enabled",
+            p.create_payout(&Connected(pending), &eur(1), "a1")
+                .await
+                .err(),
+            refused(closed),
         ),
         (
             "a payout in a currency without a balance",
@@ -280,7 +287,7 @@ async fn transfers_draw_at_most_the_charge_and_what_the_platform_has() {
     let low = refused("the balance is too low");
     assert_eq!(send(946, "1").await.err(), low, "more than the balance");
     let first = send(945, "2").await.unwrap();
-    p.move_balance(Kind::Other("topup".into()), 1000, Currency::Eur);
+    p.move_balance(Kind::TopUp, 1000, Currency::Eur);
     let less = refused("the charge has less left");
     assert_eq!(send(56, "3").await.err(), less, "more than the charge");
     send(55, "4").await.unwrap();
@@ -376,7 +383,7 @@ async fn a_refund_waits_for_the_balance_and_can_fail_after_it_succeeded() {
     assert_eq!(refund.balance_transaction_id, None);
     assert!(p.move_refund(&refund.id, Succeeded).is_err(), "not covered");
 
-    p.move_balance(Kind::Other("topup".into()), 100, Currency::Eur);
+    p.move_balance(Kind::TopUp, 100, Currency::Eur);
     p.move_refund(&refund.id, Succeeded).unwrap();
     let read = p.read_refund(&refund.id).await.unwrap();
     assert_eq!((read.status, balance(&p, &Platform).await), (Succeeded, 45));
@@ -392,10 +399,13 @@ async fn a_refund_waits_for_the_balance_and_can_fail_after_it_succeeded() {
     p.move_refund(&waiting.id, Failed).unwrap();
     let held = balance(&p, &Platform).await;
     assert_eq!(held, 945, "a refund that took nothing gives nothing back");
+    p.move_balance(Kind::TopUp, 55, Currency::Eur);
+    let again = p.create_refund(&waiting.charge_id, "3").await.unwrap();
+    assert_eq!(again.status, Succeeded, "after one that failed");
 }
 
 #[tokio::test]
-async fn a_dispute_moves_money_when_it_opens_is_won_or_takes_a_fee() {
+async fn a_dispute_moves_money_when_it_opens_and_when_it_is_won() {
     let p = provider();
     let from = charge(&p).await;
     let id = p.open_inquiry(&from, 1200).unwrap();
@@ -405,13 +415,12 @@ async fn a_dispute_moves_money_when_it_opens_is_won_or_takes_a_fee() {
 
     p.escalate_inquiry(&id, 2000).unwrap();
     assert_eq!(balance(&p, &Platform).await, -2255, "withdrawn");
-    p.charge_dispute_fee(&id, 2000).unwrap();
-    assert_eq!(balance(&p, &Platform).await, -4255, "a second fee");
     p.end_dispute(&id, DisputeStatus::Lost).unwrap();
-    assert_eq!(balance(&p, &Platform).await, -4255, "lost");
+    assert_eq!(balance(&p, &Platform).await, -2255, "lost");
     p.end_dispute(&id, DisputeStatus::Won).unwrap();
-    p.charge_dispute_fee(&id, -2000).unwrap();
     assert_eq!(balance(&p, &Platform).await, -1055, "a late win");
+    let after = p.end_dispute(&id, DisputeStatus::Unknown("new".into()));
+    assert!(after.is_err(), "won is final");
 
     let dispute = read().await;
     assert_eq!(
@@ -420,9 +429,9 @@ async fn a_dispute_moves_money_when_it_opens_is_won_or_takes_a_fee() {
     );
     let moves = dispute.balance_transactions.iter();
     let moves: Vec<_> = moves.map(|t| (t.amount, t.fee)).collect();
-    assert_eq!(moves, [(-1200, 2000), (0, 2000), (1200, 0), (0, -2000)]);
+    assert_eq!(moves, [(-1200, 2000), (1200, 0)]);
 
-    p.move_balance(Kind::Other("topup".into()), 10_000, Currency::Eur);
+    p.move_balance(Kind::TopUp, 10_000, Currency::Eur);
     let asked = charge(&p).await;
     p.open_inquiry(&asked, 1000).unwrap();
     let refund = p.create_refund(&asked, "refund").await;
