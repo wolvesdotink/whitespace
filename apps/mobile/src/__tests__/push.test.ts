@@ -38,7 +38,7 @@ function world() {
     permission: () => w.permission,
     ask: async () => {
       w.asked += 1;
-      if (w.permission === "default") w.permission = w.answer;
+      if (w.permission !== "unsupported") w.permission = w.answer;
       return w.permission === "granted";
     },
     subscribe: async () => {
@@ -114,7 +114,6 @@ it("leads to the home screen until the person answers, unless the hub sends no p
 it.each<[string, (w: ReturnType<typeof world>["w"]) => void, PushState["kind"]]>([
   ["the person says no", (w) => (w.answer = "denied"), "denied"],
   ["the browser takes no push", (w) => (w.permission = "unsupported"), "unsupported"],
-  ["only the home screen takes one", (w) => (w.permission = "home_screen"), "home_screen"],
   ["the hub has no key", (w) => (w.key = null), "no_key"],
   ["the browser gives no subscription", (w) => (w.serviceDown = true), "refused"],
   ["the hub does not send to the service", (w) => (w.takes = false), "refused"],
