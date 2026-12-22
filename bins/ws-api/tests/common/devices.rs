@@ -304,6 +304,7 @@ impl Setup {
             .with_key_directory(ws_identity::IdentityDirectory::with_clock(clock.clone()))
             .with_key_records(records)
             .with_account_standing(ws_identity::IdentityDirectory::with_clock(clock.clone()))
+            .with_reading_access(ws_identity::IdentityDirectory::with_clock(clock.clone()))
             .with_follow_graph(ws_social::SocialGraph::new())
             .with_block_check(ws_social::SocialBlockCheck::new())
             .with_account_exports(registry.account_exports())
