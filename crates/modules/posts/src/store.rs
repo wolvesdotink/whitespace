@@ -284,8 +284,9 @@
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, Caller, DeviceKeyRecord, FollowGraph, HubDirectory, ImageHints, KeyDirectory,
-    ManifestReceipt, ManifestRecords, SignedParts, Standing, publish as publish_event,
+    AccountStanding, Caller, DeviceKeyRecord, FollowGraph, HeldManifest, HeldPost, HubDirectory,
+    ImageHints, KeyDirectory, ManifestReceipt, ManifestRecords, PostStanding, SignedParts,
+    Standing, publish as publish_event,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
@@ -1610,6 +1611,57 @@ pub(crate) async fn published_accounts(
 }
 
 // Moderation.
+
+/// The post `post_id` as the hub holds it, unless it is deleted, with its
+/// manifest from `manifests`, see [`ws_core::PublishedPosts::held_post`].
+/// Unlike [`read`] it asks for no key's standing: a moderator also decides
+/// about a post the hub may not serve. Locks nothing.
+pub(crate) async fn held(
+    conn: &mut PgConnection,
+    post_id: &ContentId,
+    manifests: &dyn ManifestRecords,
+) -> Result<Option<HeldPost>, Failure> {
+    let row: Option<HeldRow> = sqlx::query_as(
+        "SELECT withheld_by IS NOT NULL, delete_on_lift, envelope, record, signer_key_id,
+                media_key_id, manifest_id
+         FROM posts.posts WHERE post_id = $1 AND NOT deleted",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((withheld, deleted, envelope, record, signer, media_key, manifest)) = row else {
+        return Ok(None);
+    };
+    let manifest = match manifest.as_deref().map(text::post_id_from_db).transpose()? {
+        Some(id) => HeldManifest::read(manifests, conn, id).await?,
+        None => None,
+    };
+    Ok(Some(HeldPost {
+        standing: match (withheld, deleted) {
+            (true, true) => PostStanding::WithheldDeleted,
+            (true, false) => PostStanding::Withheld,
+            (false, _) => PostStanding::Published,
+        },
+        envelope,
+        record,
+        signer_key_id: text::key_id_from_db(&signer)?,
+        media_key_id: text::key_id_from_db(&media_key)?,
+        manifest,
+    }))
+}
+
+/// A row of a post that is not deleted: whether a decision withholds it and
+/// whether its author deleted it since, its envelope, record, signer, media
+/// key and manifest id.
+type HeldRow = (
+    bool,
+    bool,
+    Vec<u8>,
+    Vec<u8>,
+    Vec<u8>,
+    Vec<u8>,
+    Option<Vec<u8>>,
+);
 
 /// Withholds the post `post_id` for the decision of the case `case_id`,
 /// on the caller's transaction: no route serves it and [`lock_published`]
