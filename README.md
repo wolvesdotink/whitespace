@@ -32,6 +32,7 @@ crates/       Rust library crates
   ws-mls      Spike: MLS with the pure post-quantum suite through OpenMLS
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
   ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints and previews
+  ws-fetch    Guarded HTTPS fetcher for a storage node's address: address validation, DNS range checks, TLS, size and time limits
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
@@ -349,7 +350,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `report` | `POST /moderation/reports`, `POST /moderation/appeals`, `POST /moderation/complaints` | 6000/60 | 10/3600 | Each report, appeal or complaint is a row a moderator reads. A person reports a few posts a day at most; 10, then one every 6 minutes per account, leaves room for a bad day and stops one account from flooding the queue. A repeated report of the same post spends the budget too |
 | `organisation_write` | `POST /organisations` | 6000/60 | 10/600 | Creating an organisation inserts rows and locks the caller's standing. 10, then one a minute, is enough for anyone and bounds the rows one account adds. A class of its own so creating organisations does not stop the person from editing their profile |
 | `project_write` | `POST /projects` | 6000/60 | 10/600 | Creating a project inserts rows and locks the caller's standing, the same cost as creating an organisation. A class of its own so creating projects does not stop the person from creating organisations |
-| `invitation_write` | `POST /organisations/{id}/invitations`, `DELETE /organisations/{id}/invitations/{invitation_id}`, `POST /organisations/{id}/invitations/{invitation_id}/accept` | 6000/60 | 60/600 | Inviting, accepting, declining or withdrawing invitations insert or delete rows and lock the caller's standing. 60, then one every 10 seconds per account, is enough for an admin who invites a team at once. A class of its own so the team invite does not compete with the 10 of organisation creation |
+| `invitation_write` | `POST /organisations/{id}/invitations`, `DELETE /organisations/{id}/invitations/{invitation_id}`, `POST /organisations/{id}/invitations/{invitation_id}/accept`, `PUT /organisations/{id}/members/{account}`, `DELETE /organisations/{id}/members/{account}`, `POST /organisations/{id}/leave` | 6000/60 | 60/600 | Inviting, accepting, declining or withdrawing invitations and changing, removing or leaving memberships insert or delete rows and lock the caller's standing. 60, then one every 10 seconds per account, is enough for an admin who invites a team at once. A class of its own so the team invite does not compete with the 10 of organisation creation |
 | `key_package_publish` | `POST /messaging/key-packages`, `DELETE /messaging/key-packages` | 6000/60 | 100/3600 | Publishing and deleting MLS key packages. Each publish verifies the key package's MLS signature and certificate. 100 requests an hour for all devices of an account together, where the protocol asks for 100 per device (messaging section 13.1) |
 | `key_package_fetch` | `GET /messaging/key-packages/{account}` | 6000/60 | 50/3600 | Fetching another account's key packages to start a conversation. Each fetch consumes one regular package per device. 50 per hour per account is the protocol's limit (messaging section 13.1) |
 
@@ -638,6 +639,9 @@ The organisations module in `crates/modules/organisations` keeps organisations a
 | `GET /organisations/{id}/members` | yes | The members (any member) |
 | `GET /organisations/invitations` | yes | The caller's own open invitations |
 | `POST /organisations/{id}/invitations/{invitation_id}/accept` | yes | The caller accepts an invitation and becomes a member |
+| `PUT /organisations/{id}/members/{account}` | yes | An admin or owner sets a member's role, or a member lowers their own |
+| `DELETE /organisations/{id}/members/{account}` | yes | An admin or owner removes a member |
+| `POST /organisations/{id}/leave` | yes | The caller leaves the organisation |
 
 A member sees the organisations it belongs to. For anyone else, and for an id that does not exist, the same 404, so the route tells nobody whether an organisation exists. No count of members anywhere. An account creates no organisation while it owns 10 or more; a promotion can take it above. Roles are stored as integers. When an account is deleted, its memberships and received invitations go, and `invited_by` is set to null on the invitations it sent; if the last owner leaves and no admin exists, the organisation closes. The caller's invitation list leaves out invitations whose inviter blocks the caller or vice versa. `crates/modules/organisations/README.md` lists each decision and why.
 

@@ -451,11 +451,33 @@ export const operationTable = {
       }
     }
   },
+  "/organisations/{id}/leave": {
+    "post": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/organisations/{id}/members": {
     "get": {
       "signed": true,
       "success": {
         "200": "json"
+      }
+    }
+  },
+  "/organisations/{id}/members/{account}": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
       }
     }
   },

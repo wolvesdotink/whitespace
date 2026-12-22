@@ -179,7 +179,7 @@ pub mod post;
 pub mod story;
 
 pub use acknowledgement::{ACKNOWLEDGEMENT_VERSION, LeaseAcknowledgement, ObjectState};
-pub use base_url::check_base_url;
+pub use base_url::{check_base_url, check_path};
 pub use clock::TimeFloor;
 pub use connection::{
     CONNECTION_STATEMENT_VERSION, ConnectionStatement, SignedConnectionStatement,
