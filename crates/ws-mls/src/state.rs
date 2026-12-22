@@ -104,6 +104,11 @@ pub enum StateError {
 /// # What the platform must do
 ///
 /// - Write a set of changes entirely or not at all, also through a crash.
+/// - Write one set at a time: take the next [`changes`](Self::changes) only
+///   after [`saved`](Self::saved) or a failed write. Sets that overlap can
+///   bring back a deleted secret or an older ratchet.
+/// - Where [`Records`] reads a copy in memory, change the copy after the
+///   durable write succeeded and before [`saved`](Self::saved).
 /// - Keep one value per name. A write replaces the value and a delete removes
 ///   it, with no history, no soft delete and no backup of the store.
 /// - Open the state once at a time. Two open states, such as two browser tabs
@@ -146,8 +151,17 @@ pub enum StateError {
 ///   MLS mixes four fresh random bytes into the nonce of each message (RFC
 ///   9420, section 6.3.1), so two such messages share a nonce with
 ///   probability 2^-32. Only then does anything leak: how the two plaintexts
-///   differ, and never the message key.
+///   differ, and the key that authenticates the ciphertexts of that one
+///   generation. The message key does not, and a forged message still lacks
+///   the sender's signature.
 /// - Members that read the first message refuse the second.
+/// - A group that went on since the copy was made is lost to the device when
+///   the hub has deleted the commits it acknowledged, or when one of them was
+///   its own, which it cannot process. It is stuck until it is removed and
+///   added again.
+/// - The device can sign a second commit for an epoch it already left. An
+///   honest hub refuses it; a hostile one can split the group with it.
+/// - An MLS identity that was replaced since is back, and matches no leaf.
 /// - Secrets deleted since the copy was made are back, and with them the
 ///   ability to read what was sent to the device in the meantime.
 ///
@@ -220,7 +234,9 @@ impl<R: Records> DeviceState<R> {
     /// Says that the platform wrote `changes`. What changed after they were
     /// taken stays for the next write.
     pub fn saved(&self, changes: &Changes) {
-        // Each seal draws a nonce, so equal bytes are the same write.
+        // Each seal draws a nonce, so equal bytes are the same write. Two
+        // deletes are equal too, and with one set written at a time the
+        // record is gone after either.
         self.pending
             .borrow_mut()
             .retain(|name, value| changes.0.get(name) != Some(value));

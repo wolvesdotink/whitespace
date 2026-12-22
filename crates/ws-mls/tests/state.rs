@@ -7,7 +7,10 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use openmls::prelude::{GroupId, KeyPackageBundle, MlsGroup};
+use openmls::prelude::{
+    GroupId, KeyPackageBundle, MlsGroup, MlsMessageIn, ProcessedMessageContent,
+    tls_codec::Deserialize as _,
+};
 use openmls_traits::OpenMlsProvider as _;
 use openmls_traits::storage::StorageProvider as _;
 use serde_json::Value;
@@ -144,6 +147,40 @@ fn a_device_reopened_after_every_step_goes_on() {
         save(&alice, &disk_a);
         save(&bob, &disk_b);
     }
+}
+
+#[test]
+fn a_leave_outlives_the_process_and_is_committed_after_it() {
+    let ((mut alice, disk_a), (mut bob, disk_b)) = pair();
+    let leaf = bob.leaf_index();
+    let group = bob.group.as_mut().expect("in a group");
+    let (leave, _) = group
+        .propose_remove_member(&bob.provider, &bob.identity.signer, leaf)
+        .expect("propose");
+    save(&bob, &disk_b);
+    let mut bob = reopen(bob, &disk_b);
+
+    let leave = MlsMessageIn::tls_deserialize_exact(serialize(&leave)).expect("decode");
+    let leave = leave.try_into_protocol_message().expect("a handshake");
+    let group = alice.group.as_mut().expect("in a group");
+    let processed = group.process_message(&alice.provider, leave).expect("read");
+    let ProcessedMessageContent::ProposalMessage(proposal) = processed.into_content() else {
+        panic!("not a proposal");
+    };
+    group
+        .store_pending_proposal(alice.provider.storage(), *proposal)
+        .expect("queue");
+    save(&alice, &disk_a);
+    let mut alice = reopen(alice, &disk_a);
+
+    let group = alice.group.as_mut().expect("in a group");
+    let (commit, _, _) = group
+        .commit_to_pending_proposals(&alice.provider, &alice.identity.signer)
+        .expect("commit");
+    group.merge_pending_commit(&alice.provider).expect("merge");
+    assert_eq!(group.members().count(), 1);
+    bob.receive(&serialize(&commit)).expect("merge the leave");
+    assert!(!bob.is_active());
 }
 
 #[test]

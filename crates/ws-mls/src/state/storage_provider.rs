@@ -253,6 +253,9 @@ impl<R: Records> StorageProvider<V> for DeviceState<R> {
         let reference = to_value(reference).map_err(format)?;
         let mut proposals = self.proposals(group)?;
         proposals.retain(|(queued, _)| *queued != reference);
+        if proposals.is_empty() {
+            return self.remove(Kind::Proposals, group);
+        }
         self.put(Kind::Proposals, group, &proposals)
     }
 
