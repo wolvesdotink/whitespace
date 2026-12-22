@@ -243,6 +243,7 @@ async fn a_commit_and_its_welcome_wait_until_each_device_acknowledged_them(pool:
     let page = queue(&site, &alice).await;
     assert_eq!(page["entries"][0]["data"], body["commit"]);
     assert_eq!(page["entries"][0]["received_at"], START);
+    assert_eq!(page["entries"][0]["tag"], Value::Null);
     merge(&mut alice);
     // The tree is for the device whose welcome waits.
     let refused = tree(&site, &alice, 1).await;
