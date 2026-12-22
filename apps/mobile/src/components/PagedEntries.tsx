@@ -2,6 +2,8 @@ import type { MessageId } from "@whitespace/i18n";
 import { PillButton, Text } from "@whitespace/ui";
 import type { ReactNode } from "react";
 import { useIntl } from "react-intl";
+import { View } from "react-native";
+import { useShowMore } from "../page/useShowMore";
 import { useSnapshot } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
 import { ProblemNotice } from "./ProblemNotice";
@@ -34,6 +36,7 @@ export function PagedEntries<T extends { readonly id: string }>({
 }) {
   const intl = useIntl();
   const { first, items, more, refreshing } = useSnapshot(list);
+  const { showMore, rowRef } = useShowMore(list);
   return (
     <>
       {(first.kind === "idle" || first.kind === "loading") && (
@@ -53,11 +56,15 @@ export function PagedEntries<T extends { readonly id: string }>({
       {first.kind === "ready" && items.length === 0 && (
         <Text testID={`${testID}-empty`}>{intl.formatMessage({ id: words.empty })}</Text>
       )}
-      {items.map(children)}
+      {items.map((entry) => (
+        <View key={entry.id} ref={rowRef(entry.id)} tabIndex={-1}>
+          {children(entry)}
+        </View>
+      ))}
       {more.kind === "idle" && (
         <PillButton
           label={intl.formatMessage({ id: words.more })}
-          onPress={() => void list.loadMore()}
+          onPress={showMore}
           disabled={refreshing}
         />
       )}
@@ -71,7 +78,7 @@ export function PagedEntries<T extends { readonly id: string }>({
           problem={more.problem}
           action={{
             label: intl.formatMessage({ id: "common.tryAgain" }),
-            onPress: () => void list.loadMore(),
+            onPress: showMore,
             disabled: refreshing,
           }}
         />
