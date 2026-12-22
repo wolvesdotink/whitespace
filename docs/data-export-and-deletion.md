@@ -10,7 +10,7 @@ The hub signs a header with its directory key that names the account, the reques
 
 Inside, the file is JSON Lines: one JSON object per line. The first line names the format, the account, the hub and the time of the export. Then come the records, grouped by module, and a last line that counts them. A file without that last line, or whose count does not match, is incomplete. It holds:
 
-- Identity contains the account ID, its root public key, its signed device certificates, stored revocations and sign-outs, the case id and the end of each suspension that no complaint ended, and the replay records the hub still holds.
+- Identity contains the account ID, its root public key, whether the account shows what it publishes only to people who are signed in, its signed device certificates, stored revocations and sign-outs, the case id and the end of each suspension that no complaint ended, and the replay records the hub still holds.
 - **Profiles**: the profile (handle, display name, bio, when it was created and changed), when the handle last changed, the handles held for the account after it gave them up, and those a moderator's decision removed, each with its case id.
 - **Social**: the accounts the person follows and the accounts that follow them, newest first; the posts the person likes; and for each of the person's posts, the accounts that like it, newest like first. Deleted accounts are left out.
 - **Posts**: every post as the person signed it, with the hub's publication record and times, and the publication request the hub stored with it. A deleted post shows its id, its times and its request, without the content.

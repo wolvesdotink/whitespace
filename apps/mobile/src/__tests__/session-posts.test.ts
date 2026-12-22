@@ -106,6 +106,17 @@ describe("posts of other accounts", () => {
     expect(rootKeyRequests(hub, AUTHOR)).toBe(1);
   });
 
+  it("take no other post for the one that was asked for", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    const { posts, directory } = signedPage();
+    hub.queue("GET /posts/{post_id}", { status: 200, body: { ...posts[0], directory } });
+    expect(await api.readPost(IMAGE_POST_ID, new AbortController().signal)).toEqual({
+      ok: true,
+      value: { id: IMAGE_POST_ID, kind: "unverified" },
+    });
+  });
+
   it("show a post signed by a revoked device key as unverified, in its place", async () => {
     const { hub, api } = await signedIn();
     hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
@@ -456,6 +467,13 @@ describe("profiles", () => {
       ok: true,
       value: { account: B, handle: "bea" },
     });
+  });
+
+  it("show also from an account that only signed-in people may read", async () => {
+    const { hub, api } = await signedIn();
+    hub.profiles.set(B, profile(B, "bea"));
+    hub.closed.add(B);
+    expect(await api.readProfileOf(B)).toMatchObject({ ok: true, value: { account: B } });
   });
 
   it("are refused when the hub answers for another account or handle", async () => {

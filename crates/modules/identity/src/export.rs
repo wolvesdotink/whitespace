@@ -63,6 +63,7 @@ async fn write(
             "root_key_id": text::hex(KeyId::of(&root_key).as_bytes()),
             "recorded_at": found.recorded_at,
             "id_issued_at": found.issued_at,
+            "signed_in_only": found.signed_in_only,
         }),
     )
     .await?;

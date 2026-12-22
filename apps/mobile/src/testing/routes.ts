@@ -38,6 +38,7 @@ import ReportsScreen from "../app/reports";
 import SignInScreen from "../app/sign-in-with-phrase";
 import AccountPageScreen from "../app/u/[handle]";
 import WelcomeScreen from "../app/welcome";
+import WhoCanSeeScreen from "../app/who-can-see";
 import OrganisationsScreen from "../app/your-organisations";
 import ProjectsScreen from "../app/your-projects";
 
@@ -74,6 +75,7 @@ export const ROUTES = {
   "platform-costs": CostsScreen,
   "legal-texts/[document]": LegalRoute,
   "export-data": ExportDataScreen,
+  "who-can-see": WhoCanSeeScreen,
   decisions: DecisionsScreen,
   reports: ReportsScreen,
   inbox: NotificationsScreen,

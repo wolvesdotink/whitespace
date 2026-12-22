@@ -3,12 +3,14 @@
 
 /**
  * For each path and method of the spec: whether the operation needs a
- * `Whitespace-Signature` header, and which success statuses carry a JSON body.
+ * `Whitespace-Signature` header, whether it takes a reading pass, and which
+ * success statuses carry a JSON body.
  */
 export const operationTable = {
   "/comments/by-post/{post_id}": {
     "get": {
       "signed": false,
+      "pass": true,
       "success": {
         "200": "json"
       }
@@ -232,6 +234,28 @@ export const operationTable = {
       "success": {
         "200": "json",
         "201": "json"
+      }
+    }
+  },
+  "/identity/readers": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/identity/reading-pass": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
       }
     }
   },
@@ -733,6 +757,7 @@ export const operationTable = {
   "/posts/by-account/{account}": {
     "get": {
       "signed": false,
+      "pass": true,
       "success": {
         "200": "json"
       }
@@ -741,6 +766,7 @@ export const operationTable = {
   "/posts/explore": {
     "get": {
       "signed": false,
+      "pass": true,
       "success": {
         "200": "json"
       }
@@ -765,6 +791,7 @@ export const operationTable = {
   "/posts/{post_id}": {
     "get": {
       "signed": false,
+      "pass": true,
       "success": {
         "200": "json"
       }
@@ -786,6 +813,7 @@ export const operationTable = {
   "/profiles/by-account/{account}": {
     "get": {
       "signed": false,
+      "pass": true,
       "success": {
         "200": "json"
       }
@@ -815,12 +843,22 @@ export const operationTable = {
   "/profiles/search": {
     "get": {
       "signed": false,
+      "pass": true,
       "success": {
         "200": "json"
       }
     }
   },
   "/profiles/{handle}": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/profiles/{handle}/account": {
     "get": {
       "signed": false,
       "success": {
@@ -1110,9 +1148,18 @@ export const operationTable = {
       }
     }
   },
+  "/staff/reading-pass": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/stories/by-account/{account}": {
     "get": {
       "signed": false,
+      "pass": true,
       "success": {
         "200": "json"
       }

@@ -30,8 +30,14 @@ import { COSTS_PATH } from "../costs/routes";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { LEGAL_PATH } from "../legal/routes";
 import { DocumentTitle } from "../navigation/DocumentTitle";
+import { PageNeedsAccount, useWantedPage } from "../navigation/wanted";
 import { OPEN_REPORT_PATH } from "../report/openReport";
-import { needsOnboarding, SessionProvider, useSession } from "../session/SessionProvider";
+import {
+  isVisitor,
+  needsOnboarding,
+  SessionProvider,
+  useSession,
+} from "../session/SessionProvider";
 import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
 
 // If the native module refuses, the splash hides on its own and startup
@@ -211,6 +217,12 @@ function Navigation() {
   // plain cover lies over the tabs, so they do not flash up before onboarding.
   const onboarding = needsOnboarding(state);
   const signedIn = state.status === "signed_in" && !onboarding;
+  const { status } = state;
+  const needsAccount = useWantedPage(
+    status === "loading" ? status : isVisitor(state) ? "visitor" : "other",
+    status === "signed_in" ? state.api.account : null,
+    signedIn,
+  );
   // The public pages read nothing of this device, so the cover leaves them
   // be: a link to one does not wait for the client core.
   const pathname = usePathname();
@@ -235,13 +247,16 @@ function Navigation() {
         aria-hidden={loading}
         importantForAccessibility={loading ? "no-hide-descendants" : "auto"}
       >
-        <Routes
-          onboarding={onboarding}
-          signedIn={signedIn}
-          withAccount={state.status === "signed_in"}
-          withPhrase={state.status === "signed_in" && state.phraseDue}
-          empty={state.status === "none"}
-        />
+        <PageNeedsAccount value={needsAccount}>
+          <Routes
+            onboarding={onboarding}
+            signedIn={signedIn}
+            withAccount={state.status === "signed_in"}
+            withPhrase={state.status === "signed_in" && state.phraseDue}
+            empty={state.status === "none"}
+            visitor={isVisitor(state)}
+          />
+        </PageNeedsAccount>
       </View>
       {loading && <LoadingCover />}
       {state.status === "signed_in" && <Announcements api={state.api} />}
@@ -279,6 +294,7 @@ function Routes({
   withAccount,
   withPhrase,
   empty,
+  visitor,
 }: {
   onboarding: boolean;
   signedIn: boolean;
@@ -287,6 +303,8 @@ function Routes({
   withPhrase: boolean;
   /** This device holds no account, so one can sign in. */
   empty: boolean;
+  /** The app is open for a person without an account, see `isVisitor`. */
+  visitor: boolean;
 }) {
   const intl = useIntl();
   return (
@@ -298,10 +316,6 @@ function Routes({
           it cannot show yet. */}
       <Stack.Protected guard={!onboarding} redirectTo="welcome">
         <Stack.Screen name="(tabs)" />
-        <Stack.Screen
-          name="u/[handle]"
-          options={{ title: intl.formatMessage({ id: "accountPage.tabTitle" }) }}
-        />
         <Stack.Screen
           name="followers"
           options={{ title: intl.formatMessage({ id: "people.followersTitle" }) }}
@@ -317,10 +331,6 @@ function Routes({
         <Stack.Screen
           name="likes/[post]"
           options={{ title: intl.formatMessage({ id: "likers.title" }) }}
-        />
-        <Stack.Screen
-          name="post-comments/[post]"
-          options={{ title: intl.formatMessage({ id: "comments.title" }) }}
         />
         <Stack.Screen
           name="hidden-comments/[post]"
@@ -357,6 +367,17 @@ function Routes({
         <Stack.Screen
           name="new-project"
           options={{ title: intl.formatMessage({ id: "newProject.title" }) }}
+        />
+      </Stack.Protected>
+      {/* What people share: a device without an account reads these too. */}
+      <Stack.Protected guard={!onboarding || visitor} redirectTo="welcome">
+        <Stack.Screen
+          name="u/[handle]"
+          options={{ title: intl.formatMessage({ id: "accountPage.tabTitle" }) }}
+        />
+        <Stack.Screen
+          name="post-comments/[post]"
+          options={{ title: intl.formatMessage({ id: "comments.title" }) }}
         />
       </Stack.Protected>
       <Stack.Protected guard={signedIn}>
@@ -410,6 +431,10 @@ function Routes({
         <Stack.Screen
           name="export-data"
           options={{ title: intl.formatMessage({ id: "exportData.title" }) }}
+        />
+        <Stack.Screen
+          name="who-can-see"
+          options={{ title: intl.formatMessage({ id: "readers.title" }) }}
         />
         <Stack.Screen
           name="decisions"

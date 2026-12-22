@@ -16,6 +16,7 @@ import {
   useTheme,
   webElement,
 } from "@whitespace/ui";
+import { useIsFocused } from "expo-router";
 import {
   createContext,
   memo,
@@ -187,7 +188,7 @@ class Nearness {
   }
 }
 
-const NearContext = createContext<Nearness>(new Nearness());
+const NearContext = createContext<Pick<Nearness, "subscribe" | "has">>(new Nearness());
 
 /**
  * How much of a post's text names it, in graphemes: about one line, enough
@@ -544,6 +545,25 @@ const TimelineEntry = memo(function TimelineEntry({
     />
   );
 });
+
+/** One post outside a list, whole, with its images fetched while its screen is in view. */
+export function SinglePost({
+  item,
+  images,
+}: {
+  item: Extract<TimelineItem, { kind: "text" | "post" }>;
+  images: ImageStore;
+}) {
+  // As blocks, since the card of a long text shows only its start.
+  const blocks = item.kind === "post" ? item.blocks : [{ kind: "text" as const, text: item.text }];
+  const focused = useIsFocused();
+  const near = useMemo(() => ({ subscribe: () => () => {}, has: () => focused }), [focused]);
+  return (
+    <NearContext value={near}>
+      <PostEntry item={{ ...item, kind: "post", blocks }} images={images} />
+    </NearContext>
+  );
+}
 
 type HeaderItem = Pick<
   Extract<TimelineItem, { kind: "text" }>,

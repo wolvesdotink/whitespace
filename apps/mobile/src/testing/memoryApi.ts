@@ -40,6 +40,7 @@ import {
   type Post,
   type PostComment,
   type PublicProfile,
+  type Readers,
   type ReportsPage,
   type SearchPage,
   type Statement,
@@ -307,7 +308,7 @@ export function memoryApi(
   const sentReplaces: (string | undefined)[] = [];
   /** What each signed comment says, by its id. */
   const signedComments = new Map<string, { postId: string; text: string }>();
-  /** The signal of each read of comments, in order. */
+  /** The signal of each read of comments and of the post above them, in order. */
   const commentSignals: AbortSignal[] = [];
   /** What each signed story says, by its id. */
   const signedStories = new Map<string, Pick<Story, "content" | "language" | "paidPartnership">>();
@@ -334,6 +335,7 @@ export function memoryApi(
   const uploaded: { contentId: string; bytes: Uint8Array | Blob }[] = [];
   /** The originals whose manifests an abandon deleted. */
   const released_: string[] = [];
+  let readers: Readers = "everybody";
   let signed = 0;
   let runs = 0;
   let abandons = 0;
@@ -499,6 +501,13 @@ export function memoryApi(
       if (answer !== undefined) return answer;
       const { items, nextCursor } = page(state.posts.get(account) ?? [], cursor);
       return { ok: true, value: { posts: items, nextCursor } };
+    },
+    readPost: async (postId, signal) => {
+      commentSignals.push(signal);
+      const post = [...state.posts.values()].flat().find((one) => one.id === postId);
+      if (post === undefined) return { ok: false, problem: { kind: "post_gone" } };
+      requests.push(`GET /posts/${postId}`);
+      return { ok: true, value: post };
     },
     readExplore: async (cursor) => {
       requests.push(`GET /posts/explore${cursor === null ? "" : `?cursor=${cursor}`}`);
@@ -1108,6 +1117,17 @@ export function memoryApi(
         ok: true,
         value: { name: exportFileName(OWN, exportedAt), records: 7, exportedAt },
       };
+    },
+    readReaders: async () => {
+      requests.push("GET /identity/readers");
+      return (await queued<Readers>("readReaders")) ?? { ok: true, value: readers };
+    },
+    setReaders: async (wanted) => {
+      requests.push(`PUT /identity/readers ${wanted}`);
+      const answer = queued<Readers>("setReaders");
+      if (answer !== undefined) return answer;
+      readers = wanted;
+      return { ok: true, value: readers };
     },
     readUsage: async (before) => {
       requests.push(`GET /costs/usage${before === null ? "" : `?before=${before}`}`);

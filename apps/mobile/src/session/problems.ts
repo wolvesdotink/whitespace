@@ -163,6 +163,13 @@ export type Problem =
   /** The hub refused this device's request. */
   | { readonly kind: "refused" }
   /**
+   * The account shows this only to people who are signed in (401
+   * `sign_in_required`), and the read went without a reading pass.
+   */
+  | { readonly kind: "sign_in_required" }
+  /** The same refusal to a person without an account, whom only an account helps. */
+  | { readonly kind: "signed_in_only" }
+  /**
    * The hub answered 429 `rate_limited`: too many requests from this
    * address or this account. `retryAt` is when a new request can pass, in
    * seconds since the Unix epoch, if the hub said.
@@ -497,6 +504,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
           ? { kind: "creation_refused" }
           : { kind: "sign_in", why: "refused" };
       }
+      if (code === "sign_in_required") return { kind: "sign_in_required" };
       if (error.status === 404 && code === "unknown_account") return { kind: "unknown_account" };
       if (error.status === 404 && code === "post_not_found") return { kind: "post_gone" };
       if (context === "report" && error.status === 404 && code === "comment_not_found") {
@@ -604,6 +612,10 @@ export function messageOf(problem: Problem): {
       return { id: "problem.clock" };
     case "refused":
       return { id: "problem.refused" };
+    case "sign_in_required":
+      return { id: "problem.signInRequired" };
+    case "signed_in_only":
+      return { id: "visitor.signedInOnly" };
     case "rate_limited":
       return problem.retryAt === undefined
         ? { id: "problem.rateLimited" }

@@ -6,10 +6,11 @@
 // own-comments.test.tsx.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { Stack } from "expo-router";
-import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { router, Stack } from "expo-router";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { AccessibilityInfo, Text } from "react-native";
 import { FeedScreen } from "../feed/FeedScreen";
+import type { ImageRead } from "../images/read";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type { CommentsPage, Outcome } from "../session/controller";
 import {
@@ -27,7 +28,7 @@ import {
   write,
 } from "../testing/comments";
 import { inSentence, LONG_NAME, RTL_NAME } from "../testing/fixtures";
-import { deferred, memoryApi, OWN, refused } from "../testing/memoryApi";
+import { deferred, imagePost, memoryApi, OWN, photo, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -57,10 +58,13 @@ it("shows each comment with its writer and its text, oldest first, and pages on 
   memory.world.comments.get(P)?.push(comment("k4", B, "The second writer again."));
   await renderComments(memory);
   expect(await screen.findByText("The light is lovely.")).toBeOnTheScreen();
-  expect(screen.getAllByTestId("byline").map((row) => within(row).getAllByText(/./)[0])).toEqual([
-    screen.getByText(RTL_NAME),
-    screen.getByText(LONG_NAME),
-  ]);
+  // The post itself stands first, with its author.
+  expect(screen.getByText("Morning light on the harbour.")).toBeOnTheScreen();
+  expect(
+    screen
+      .getAllByTestId("byline")
+      .flatMap((row) => [LONG_NAME, RTL_NAME].filter((name) => within(row).queryByText(name))),
+  ).toEqual([LONG_NAME, RTL_NAME, LONG_NAME]);
   expect(screen.getByText(`A word without end: ${"a".repeat(300)}`)).toBeOnTheScreen();
   expect(screen.queryByText("No profile here.")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: en["comments.loadMore"] }));
@@ -131,10 +135,40 @@ it("stops its read when the person leaves", async () => {
   memory.queue("readComments", deferred<Outcome<CommentsPage>>().promise);
   await renderComments(memory);
   await screen.findByText(en["comments.loading"]);
-  expect(memory.commentSignals.map((signal) => signal.aborted)).toEqual([false]);
+  // The post and its comments.
+  expect(memory.commentSignals.map((signal) => signal.aborted)).toEqual([false, false]);
   await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
   expect(await screen.findByText(HOME)).toBeOnTheScreen();
-  expect(memory.commentSignals.map((signal) => signal.aborted)).toEqual([true]);
+  expect(memory.commentSignals.map((signal) => signal.aborted)).toEqual([true, true]);
+});
+
+it("holds the comment field until the post stands above it, under its own heading", async () => {
+  const memory = memoryApi(world());
+  const page = deferred<Outcome<CommentsPage>>();
+  memory.queue("readComments", page.promise);
+  await renderComments(memory);
+  await screen.findByText(en["comments.loading"]);
+  expect(screen.queryByTestId("comment-writer")).toBeNull();
+  await act(async () => page.resolve(refused({ kind: "unreachable" })));
+  expect(await screen.findByTestId("comment-writer")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+  expect(await screen.findByRole("heading", { name: en["comments.post"] })).toBeOnTheScreen();
+});
+
+it("stops the download of the post's photo while another screen is on top", async () => {
+  const signals: AbortSignal[] = [];
+  const held = (signal: AbortSignal) => {
+    signals.push(signal);
+    return deferred<ImageRead>().promise;
+  };
+  const posts = new Map([[OWN, [imagePost(OWN_POST, OWN, [photo("held")], 1_800_000_100)]]]);
+  await renderComments(
+    memoryApi({ ...world(), posts, images: new Map([["held", held]]) }),
+    OWN_POST,
+  );
+  await waitFor(() => expect(signals).toHaveLength(1));
+  await act(() => router.push(`/hidden-comments/${OWN_POST}`));
+  await waitFor(() => expect(signals[0]?.aborted).toBe(true));
 });
 
 it("shows an own comment once when the list already shows it published", async () => {
@@ -163,7 +197,7 @@ const hideName = (name: string) => en["comments.hideName"].replace("{name}", inS
 it.each([
   ["the post's author, on another account's comment only", OWN_POST, OWN, 1],
   ["a reader who is not the author, the writer of a comment included", P, B, 0],
-  ["a reader whose link did not name the author", OWN_POST, undefined, 0],
+  ["the author, from an address that does not name them", OWN_POST, undefined, 1],
 ])("offers Hide, the hidden comments and the toggle to %s", async (_, post, author, hides) => {
   const memory = memoryApi({
     ...authorWorld(),
@@ -265,15 +299,16 @@ it("says why the switch failed, and offers no retry once a page says that commen
 });
 
 it.each([
-  ["a reader", undefined, 0],
-  ["the author, with the switch", OWN, 1],
-])("shows the closed form for %s", async (_, author, switches) => {
+  ["a reader", P, 0],
+  ["the author, with the switch", OWN_POST, 1],
+])("shows the closed form for %s", async (_, post, switches) => {
   const memory = memoryApi({
     ...authorWorld(),
-    closedPosts: new Set([OWN_POST]),
-    ownComments: new Map([[OWN_POST, [own("o1", "waiting"), own("o2", "rephrase", "mockery")]]]),
+    comments: new Map([[post, [comment("k1", C, "Not nice.")]]]),
+    closedPosts: new Set([post]),
+    ownComments: new Map([[post, [own("o1", "waiting"), own("o2", "rephrase", "mockery")]]]),
   });
-  await renderComments(memory, OWN_POST, author);
+  await renderComments(memory, post);
   expect(await screen.findByTestId("closed-notice")).toHaveTextContent(en["comments.closed"]);
   expect(screen.queryByTestId("comment-writer")).toBeNull();
   expect(screen.getByText("Not nice.")).toBeOnTheScreen();

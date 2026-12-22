@@ -1,0 +1,205 @@
+// A shared address on a device without an account, through the whole app:
+// what a visitor reads, what it leaves behind, and where an account made
+// from there leads. The hub's answers are signed as the real hub signs them.
+
+import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
+import { MESSAGES } from "@whitespace/i18n";
+import { router } from "expo-router";
+import { act, screen, waitFor } from "expo-router/testing-library";
+import type { SessionChannel } from "../session/environment-types";
+import { createAccount, fillProfile, openAppAt, press } from "../testing/app";
+import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
+import { deferred } from "../testing/memoryApi";
+import { confirmSignOut, putPhraseOff, typePhrase } from "../testing/phrase";
+import {
+  environmentFor,
+  memoryChannels,
+  newDevice,
+  startedController,
+  type TestDevice,
+} from "../testing/session";
+import {
+  AUTHOR,
+  HUB_ROOT_KEY,
+  ROOT_KEY_STATEMENT,
+  SIGNED_AT,
+  signedPage,
+  TEXT,
+} from "../testing/signedPosts";
+
+jest.mock("expo-localization", () => ({ useLocales: () => [{ languageTag: "en-US" }] }));
+jest.mock("../legal/useLegalText", () => ({
+  useLegalText: () => ({ state: { kind: "none" }, retry: () => {} }),
+}));
+
+jest.mock("../session/config", () => ({
+  ...jest.requireActual("../session/config"),
+  buildWebUrl: () => "https://app.example",
+}));
+
+const en = MESSAGES.en;
+const PAGE = "/u/aurelia";
+const BY_ACCOUNT = "GET /profiles/by-account/{account}";
+const POST = `/post-comments/${signedPage().posts[0]?.post_id}`;
+
+let crypto: WhitespaceCrypto;
+beforeAll(async () => {
+  crypto = await loadCrypto();
+});
+
+/** A hub with one account and its one post. */
+function hubWithAuthor() {
+  const hub = fakeHub(crypto, SIGNED_AT);
+  hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+  hub.pages.set(AUTHOR, signedPage());
+  hub.profiles.set(AUTHOR, {
+    account: AUTHOR,
+    handle: "aurelia",
+    display_name: "Aurelia",
+    bio: null,
+    created_at: SIGNED_AT,
+    updated_at: SIGNED_AT,
+    held_handles: [],
+    next_handle_change_at: null,
+  });
+  return hub;
+}
+
+function open(
+  url: string,
+  hub = hubWithAuthor(),
+  device = newDevice(),
+  channel: SessionChannel = memoryChannels().open(),
+) {
+  return openAppAt(url, environmentOf(hub, device, channel));
+}
+
+const environmentOf = (hub: FakeHub, device: TestDevice, channel: SessionChannel) =>
+  environmentFor(
+    device,
+    { fetch: hub.fetch, hubRootKey: HUB_ROOT_KEY },
+    { now: () => SIGNED_AT * 1000, channel },
+  );
+
+it.each([
+  ["an account's page", PAGE, "GET /profiles/aurelia"],
+  ["the account behind an old handle", `/u/old.name?account=${AUTHOR}`, BY_ACCOUNT],
+  ["what an account published", PAGE, "GET /posts/by-account/{account}"],
+  ["a post", POST, "GET /posts/{post_id}"],
+])("says that %s is for people who are signed in, without a retry", async (_, url, route) => {
+  const hub = hubWithAuthor();
+  hub.queue(route, problem(401, "sign_in_required"));
+  await open(url, hub);
+  expect(await screen.findByText(en["visitor.signedInOnly"])).toBeOnTheScreen();
+  expect(screen.getByTestId("visitor-line")).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+});
+
+it("starts the report of a page from the handle as the form reads it", async () => {
+  const hub = hubWithAuthor();
+  hub.queue("GET /profiles/aurelia", problem(401, "sign_in_required"));
+  await open("/u/@Aurelia", hub);
+  await press("link", en["visitor.report"]);
+  const field = await screen.findByLabelText(en["openReport.address"]);
+  expect(field).toHaveDisplayValue("https://app.example/u/aurelia");
+});
+
+it("shows a visitor an account's page and a post, keeps nothing of it, and leads back once they have an account", async () => {
+  const hub = hubWithAuthor();
+  const device = newDevice();
+  const kept = [jest.spyOn(device.store, "set"), jest.spyOn(device.store, "replace")];
+  const first = await open(PAGE, hub, device);
+  expect(await screen.findByText(TEXT)).toBeOnTheScreen();
+  expect(screen.getByTestId("visitor-line")).toBeOnTheScreen();
+  expect(screen.queryByTestId("like-control")).toBeNull();
+  expect(screen.queryByTestId("follow-control")).toBeNull();
+  await press("link", en["comments.open"]);
+  expect(await screen.findByText(en["comments.emptyTitle"])).toBeOnTheScreen();
+  expect(screen).toHavePathname(POST);
+  expect(screen.getByText(TEXT)).toBeOnTheScreen();
+  expect(screen.queryByTestId("comment-writer")).toBeNull();
+  expect(hub.requests.filter((request) => request.signed)).toEqual([]);
+  for (const write of kept) expect(write).not.toHaveBeenCalled();
+
+  await press("link", "create an account");
+  await createAccount(en);
+  await fillProfile(en, "quill", "Quill");
+  expect(await screen.findByTestId("comment-writer")).toBeOnTheScreen();
+  expect(screen).toHavePathname(POST);
+  await first.unmount();
+
+  // The next start, slow to read what this device holds, never takes them for a visitor.
+  const held = deferred<void>();
+  const get = device.store.get.bind(device.store);
+  const reads = jest.spyOn(device.store, "get").mockImplementation(async (key) => {
+    await held.promise;
+    return get(key);
+  });
+  const before = hub.requests.length;
+  await open(PAGE, hub, device);
+  await waitFor(() => expect(reads).toHaveBeenCalled());
+  await act(async () => router.setParams({ account: AUTHOR }));
+  expect(hub.requests).toHaveLength(before);
+  await act(async () => held.resolve());
+  await putPhraseOff(en);
+  expect(await screen.findByText(TEXT)).toBeOnTheScreen();
+  expect(screen.queryByTestId("visitor-line")).toBeNull();
+});
+
+it.each([
+  ["a tab", "/explore", en["explore.empty"]],
+  ["a page over the tabs", "/following", en["people.emptyTitle"]],
+])("says that %s needs an account, and leads there", async (_, url, shown) => {
+  await open(url);
+  expect(await screen.findByText(en["welcome.pageNeedsAccount"])).toBeOnTheScreen();
+  await createAccount(en);
+  await fillProfile(en, "quill", "Quill");
+  expect(await screen.findByText(shown)).toBeOnTheScreen();
+  expect(screen).toHavePathname(url);
+});
+
+it("says that the deletion needs an account, promises no way there, and leads home", async () => {
+  await open("/delete-account");
+  expect(await screen.findByText(en["welcome.formNeedsAccount"])).toBeOnTheScreen();
+  await createAccount(en);
+  await fillProfile(en, "quill", "Quill");
+  expect(await screen.findByText(en["feed.emptyTitle"])).toBeOnTheScreen();
+  expect(screen).toHavePathname("/");
+});
+
+it("forgets the page once the visitor goes back from it, and once a session ends during onboarding", async () => {
+  await open("/following");
+  await createAccount(en);
+  await act(() => router.navigate("/account"));
+  await press("button", en["account.signOut"]);
+  await confirmSignOut(en);
+  await press("button", en["signedOut.remove"]);
+  await press("button", en["signedOut.confirmRemove"]);
+  await screen.findByRole("heading", { name: en["welcome.title"] });
+  expect(screen.queryByText(en["welcome.pageNeedsAccount"])).toBeNull();
+
+  await act(() => router.replace(PAGE));
+  await screen.findByText(TEXT);
+  await press("button", en["common.back"]);
+  await createAccount(en);
+  await fillProfile(en, "quill", "Quill");
+  await waitFor(() => expect(screen).toHavePathname("/"));
+});
+
+it("gives the reason instead of a visitor's page when another tab ends the session", async () => {
+  const hub = hubWithAuthor();
+  const device = newDevice();
+  const channels = memoryChannels();
+  await open(PAGE, hub, device, channels.open());
+  await press("link", "create an account");
+  await press("button", en["welcome.create"]);
+  await typePhrase(en);
+  await press("button", en["recovery.finish"]);
+  await fillProfile(en, "quill", "Quill");
+  await screen.findByTestId("follow-control");
+  const other = await startedController(environmentOf(hub, device, channels.open()));
+  await act(() => other.signOut());
+  expect(await screen.findByTestId("welcome-ended")).toBeOnTheScreen();
+  expect(screen.queryByTestId("visitor-line")).toBeNull();
+  other.dispose();
+});
