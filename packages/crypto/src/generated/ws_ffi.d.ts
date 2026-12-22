@@ -366,7 +366,7 @@ export class SignedStatement {
 }
 
 /**
- * A signed text story.
+ * A signed story.
  */
 export class SignedStory {
     private constructor();

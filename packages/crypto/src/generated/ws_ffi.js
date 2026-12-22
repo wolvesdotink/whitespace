@@ -1282,7 +1282,7 @@ export class SignedStatement {
 if (Symbol.dispose) SignedStatement.prototype[Symbol.dispose] = SignedStatement.prototype.free;
 
 /**
- * A signed text story.
+ * A signed story.
  */
 export class SignedStory {
     static __wrap(ptr) {
