@@ -4609,11 +4609,13 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "ws-core",
  "ws-crypto",
  "ws-process",
  "ws-protocol",
  "ws-storage",
  "ws-storage-http",
+ "zeroize",
 ]
 
 [[package]]
