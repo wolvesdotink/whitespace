@@ -89,7 +89,8 @@ impl RootKeyChange {
     ///
     /// - [`Error::UnsupportedAlgorithm`] if a key is not ML-DSA-87.
     /// - [`Error::Malformed`] if the two keys are the same, a device key or
-    ///   an extension type is listed twice, or no device goes on.
+    ///   an extension type is listed twice, no device goes on, or the
+    ///   previous change is 32 zero bytes, which stand for none.
     /// - [`Error::OverLimit`] for more than
     ///   [`MAX_ROOT_KEY_CHANGE_DEVICES`] devices or too many extensions.
     /// - [`Error::Signing`] if signing fails.
@@ -103,7 +104,8 @@ impl RootKeyChange {
             return Err(Error::UnsupportedAlgorithm);
         }
         let (old, new) = (old_root_key.verifying_key(), new_root_key.verifying_key());
-        if old == new {
+        let zeros = |hash: &ContentHash| *hash.as_bytes() == [0; 32];
+        if old == new || fields.previous_change.as_ref().is_some_and(zeros) {
             return Err(Error::Malformed);
         }
         if fields.devices.len() > MAX_ROOT_KEY_CHANGE_DEVICES {

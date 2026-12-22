@@ -766,6 +766,12 @@ fn a_root_key_change_is_signed_only_if_a_verifier_accepts_it() {
     ] {
         assert_eq!(sign_change(devices, old, new), Err(error));
     }
+
+    // It would read back as the first change of the account.
+    let mut fields = verified.contents().fields().clone();
+    fields.previous_change = Some(ContentHash::from_bytes(&[0; 32]).unwrap());
+    let signed = RootKeyChange::sign(fields, &identity_key("root"), &identity_key("other-root"));
+    assert_eq!(signed, Err(Error::Malformed));
 }
 
 // Account deletion.
