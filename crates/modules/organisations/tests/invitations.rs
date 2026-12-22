@@ -300,7 +300,9 @@ async fn a_repeat_accept_answers_404(pool: sqlx::PgPool) {
         .await;
     let inv_id = inv.body["id"].as_str().unwrap();
 
-    site.accept(target, inv_id).await.assert_status(StatusCode::OK);
+    site.accept(target, inv_id)
+        .await
+        .assert_status(StatusCode::OK);
     // Second accept: the invitation is gone.
     let reply = site.accept(target, inv_id).await;
     reply.assert_refused(StatusCode::NOT_FOUND, "invitation_not_found");
@@ -479,12 +481,14 @@ async fn erasing_the_inviter_keeps_the_invitation(pool: sqlx::PgPool) {
     // Add a second owner so the org does not close when we erase the first.
     make_admin(&site, &org_id, 3).await;
     let org_bytes = common::hex_to_bytes(&org_id);
-    sqlx::query("UPDATE organisations.members SET role = 3 WHERE organisation = $1 AND account = $2")
-        .bind(&org_bytes)
-        .bind(&account(3).as_bytes()[..])
-        .execute(&site.pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE organisations.members SET role = 3 WHERE organisation = $1 AND account = $2",
+    )
+    .bind(&org_bytes)
+    .bind(&account(3).as_bytes()[..])
+    .execute(&site.pool)
+    .await
+    .unwrap();
 
     let target = account(2);
     TestStanding::add(&site.pool, target).await;

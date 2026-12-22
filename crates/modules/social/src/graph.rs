@@ -41,7 +41,11 @@ impl FollowGraph for SocialGraph {
         conn: &'a mut PgConnection,
         account: &'a AccountId,
     ) -> LookupFuture<'a, Vec<AccountId>> {
-        Box::pin(async move { store::following_all(conn, account).await.map_err(lookup_error) })
+        Box::pin(async move {
+            store::following_all(conn, account)
+                .await
+                .map_err(lookup_error)
+        })
     }
 }
 
@@ -68,6 +72,10 @@ impl BlockCheck for SocialBlockCheck {
         a: &'a AccountId,
         b: &'a AccountId,
     ) -> LookupFuture<'a, bool> {
-        Box::pin(async move { store::blocked_between(conn, a, b).await.map_err(lookup_error) })
+        Box::pin(async move {
+            store::blocked_between(conn, a, b)
+                .await
+                .map_err(lookup_error)
+        })
     }
 }

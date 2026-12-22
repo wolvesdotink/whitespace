@@ -2,6 +2,8 @@
 //! from `sqlx::test`, a stand-in verifier of signed requests, and
 //! requests to the routes.
 
+#![allow(dead_code, reason = "shared test helpers used by different test targets")]
+
 use std::sync::Arc;
 
 use axum::Router;
@@ -477,13 +479,7 @@ impl Site {
     }
 
     /// `POST /organisations/{org_id}/invitations` as `caller`.
-    pub async fn invite(
-        &self,
-        caller: AccountId,
-        org_id: &str,
-        target: &str,
-        role: &str,
-    ) -> Reply {
+    pub async fn invite(&self, caller: AccountId, org_id: &str, target: &str, role: &str) -> Reply {
         let body = json!({"account": target, "role": role});
         self.call(
             "POST",
@@ -552,12 +548,7 @@ impl Site {
     }
 
     /// `DELETE /organisations/{org_id}/invitations/{inv_id}` as `caller`.
-    pub async fn withdraw(
-        &self,
-        caller: AccountId,
-        org_id: &str,
-        inv_id: &str,
-    ) -> Reply {
+    pub async fn withdraw(&self, caller: AccountId, org_id: &str, inv_id: &str) -> Reply {
         self.call(
             "DELETE",
             &format!("/organisations/{org_id}/invitations/{inv_id}"),

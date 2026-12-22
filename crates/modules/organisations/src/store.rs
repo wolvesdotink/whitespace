@@ -12,6 +12,14 @@ use ws_protocol::AccountId;
 use crate::error::{Code, Failure};
 use crate::text;
 
+/// A row of (id, org_id, name, role, invited_by, created_at) from the
+/// invitations table joined with the organisation.
+type InvRow = (Vec<u8>, Vec<u8>, String, i16, Vec<u8>, time::OffsetDateTime);
+
+/// A row of (id, account, role, invited_by, created_at) from the org-
+/// side invitation list.
+type OrgInvRow = (Vec<u8>, Vec<u8>, i16, Vec<u8>, time::OffsetDateTime);
+
 /// How many organisations one account may own at most: 10. A promotion
 /// by the deletion handler can take it above.
 pub const OWNER_LIMIT: u32 = 10;
@@ -598,7 +606,6 @@ pub(crate) enum Invited {
 /// organisation row FOR SHARE, then the unique constraint on
 /// (organisation, account) serialises two invitations of the same
 /// target.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn invite(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -622,9 +629,7 @@ pub(crate) async fn invite(
     }
 
     // The target must be active: not the caller, not deleted, not unknown.
-    if caller == target
-        || standings.get(1).copied() != Some(ws_core::Standing::Active)
-    {
+    if caller == target || standings.get(1).copied() != Some(ws_core::Standing::Active) {
         tx.rollback().await?;
         return Err(Failure::refuse(
             Code::CannotInviteAccount,
@@ -706,12 +711,11 @@ pub(crate) async fn invite(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some((inv_id, inv_role, inv_by, inv_at)) = existing {
-        let org_name: String = sqlx::query_scalar(
-            "SELECT name FROM organisations.organisations WHERE id = $1",
-        )
-        .bind(&org_id[..])
-        .fetch_one(&mut *tx)
-        .await?;
+        let org_name: String =
+            sqlx::query_scalar("SELECT name FROM organisations.organisations WHERE id = $1")
+                .bind(&org_id[..])
+                .fetch_one(&mut *tx)
+                .await?;
         tx.rollback().await?;
         return Ok(Invited::Existing(InvitationView {
             id: text::org_from_db(&inv_id)?,
@@ -742,12 +746,11 @@ pub(crate) async fn invite(
 
     // 7. Insert the invitation.
     let inv_id = random_id()?;
-    let org_name: String = sqlx::query_scalar(
-        "SELECT name FROM organisations.organisations WHERE id = $1",
-    )
-    .bind(&org_id[..])
-    .fetch_one(&mut *tx)
-    .await?;
+    let org_name: String =
+        sqlx::query_scalar("SELECT name FROM organisations.organisations WHERE id = $1")
+            .bind(&org_id[..])
+            .fetch_one(&mut *tx)
+            .await?;
     let created_at: time::OffsetDateTime = sqlx::query_scalar(
         "INSERT INTO organisations.invitations (id, organisation, account, role, invited_by)
          VALUES ($1, $2, $3, $4, $5)
@@ -786,37 +789,36 @@ pub(crate) async fn my_invitations(
     let mut tx = begin_read(pool).await?;
     refuse_deleted_caller(&mut tx, standing, caller).await?;
     let fetch = i64::from(limit).saturating_add(1);
-    let rows: Vec<(Vec<u8>, Vec<u8>, String, i16, Vec<u8>, time::OffsetDateTime)> =
-        if let Some((ts, inv_id)) = before {
-            sqlx::query_as(
-                "SELECT i.id, i.organisation, o.name, i.role, i.invited_by, i.created_at
+    let rows: Vec<InvRow> = if let Some((ts, inv_id)) = before {
+        sqlx::query_as(
+            "SELECT i.id, i.organisation, o.name, i.role, i.invited_by, i.created_at
                  FROM organisations.invitations i
                  JOIN organisations.organisations o ON o.id = i.organisation
                  WHERE i.account = $1
                    AND (i.created_at, i.id) < ($2, $3)
                  ORDER BY i.created_at DESC, i.id DESC
                  LIMIT $4",
-            )
-            .bind(id(caller))
-            .bind(ts)
-            .bind(&inv_id[..])
-            .bind(fetch)
-            .fetch_all(&mut *tx)
-            .await?
-        } else {
-            sqlx::query_as(
-                "SELECT i.id, i.organisation, o.name, i.role, i.invited_by, i.created_at
+        )
+        .bind(id(caller))
+        .bind(ts)
+        .bind(&inv_id[..])
+        .bind(fetch)
+        .fetch_all(&mut *tx)
+        .await?
+    } else {
+        sqlx::query_as(
+            "SELECT i.id, i.organisation, o.name, i.role, i.invited_by, i.created_at
                  FROM organisations.invitations i
                  JOIN organisations.organisations o ON o.id = i.organisation
                  WHERE i.account = $1
                  ORDER BY i.created_at DESC, i.id DESC
                  LIMIT $2",
-            )
-            .bind(id(caller))
-            .bind(fetch)
-            .fetch_all(&mut *tx)
-            .await?
-        };
+        )
+        .bind(id(caller))
+        .bind(fetch)
+        .fetch_all(&mut *tx)
+        .await?
+    };
     tx.commit().await?;
     let more = i64::try_from(rows.len()).unwrap_or(i64::MAX) > i64::from(limit);
     let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
@@ -854,10 +856,7 @@ pub(crate) struct InvitationPage {
 
 /// Encodes a cursor from created_at and invitation id, with prefix "i".
 pub(crate) fn encode_inv_cursor(ts: time::OffsetDateTime, inv_id: &[u8; 16]) -> String {
-    let micros = ts
-        .unix_timestamp_nanos()
-        .checked_div(1_000)
-        .unwrap_or(0);
+    let micros = ts.unix_timestamp_nanos().checked_div(1_000).unwrap_or(0);
     format!("i{}:{}", micros, text::hex(inv_id))
 }
 
@@ -917,9 +916,10 @@ pub(crate) async fn accept(
 
     // The invitation must be for the caller.
     let inv_account_id = text::org_from_db(&inv_account)?;
-    if &inv_account_id != <&[u8; 16]>::try_from(&caller.as_bytes()[..]).map_err(|_| {
-        Failure::Internal("caller id wrong length")
-    })? {
+    if &inv_account_id
+        != <&[u8; 16]>::try_from(&caller.as_bytes()[..])
+            .map_err(|_| Failure::Internal("caller id wrong length"))?
+    {
         tx.rollback().await?;
         return Err(Failure::refuse(
             Code::InvitationNotFound,
@@ -1115,10 +1115,7 @@ pub(crate) struct MemberPage {
 
 /// Encodes a member cursor from joined_at and account id, prefix "m".
 pub(crate) fn encode_member_cursor(ts: time::OffsetDateTime, account: &[u8; 16]) -> String {
-    let micros = ts
-        .unix_timestamp_nanos()
-        .checked_div(1_000)
-        .unwrap_or(0);
+    let micros = ts.unix_timestamp_nanos().checked_div(1_000).unwrap_or(0);
     format!("m{}:{}", micros, text::hex(account))
 }
 
@@ -1250,44 +1247,41 @@ pub(crate) async fn list_org_invitations(
     }
 
     let fetch = i64::from(limit).saturating_add(1);
-    let rows: Vec<(Vec<u8>, Vec<u8>, i16, Vec<u8>, time::OffsetDateTime)> =
-        if let Some((ts, inv_id)) = before {
-            sqlx::query_as(
-                "SELECT i.id, i.account, i.role, i.invited_by, i.created_at
+    let rows: Vec<OrgInvRow> = if let Some((ts, inv_id)) = before {
+        sqlx::query_as(
+            "SELECT i.id, i.account, i.role, i.invited_by, i.created_at
                  FROM organisations.invitations i
                  WHERE i.organisation = $1
                    AND (i.created_at, i.id) < ($2, $3)
                  ORDER BY i.created_at DESC, i.id DESC
                  LIMIT $4",
-            )
-            .bind(&org_id[..])
-            .bind(ts)
-            .bind(&inv_id[..])
-            .bind(fetch)
-            .fetch_all(&mut *tx)
-            .await?
-        } else {
-            sqlx::query_as(
-                "SELECT i.id, i.account, i.role, i.invited_by, i.created_at
+        )
+        .bind(&org_id[..])
+        .bind(ts)
+        .bind(&inv_id[..])
+        .bind(fetch)
+        .fetch_all(&mut *tx)
+        .await?
+    } else {
+        sqlx::query_as(
+            "SELECT i.id, i.account, i.role, i.invited_by, i.created_at
                  FROM organisations.invitations i
                  WHERE i.organisation = $1
                  ORDER BY i.created_at DESC, i.id DESC
                  LIMIT $2",
-            )
-            .bind(&org_id[..])
-            .bind(fetch)
-            .fetch_all(&mut *tx)
-            .await?
-        };
+        )
+        .bind(&org_id[..])
+        .bind(fetch)
+        .fetch_all(&mut *tx)
+        .await?
+    };
     tx.commit().await?;
 
     let more = i64::try_from(rows.len()).unwrap_or(i64::MAX) > i64::from(limit);
     let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut items = Vec::with_capacity(rows.len().min(limit_usize));
     let mut last_cursor = None;
-    for (inv_id, inv_account, role, invited_by, created_at) in
-        rows.into_iter().take(limit_usize)
-    {
+    for (inv_id, inv_account, role, invited_by, created_at) in rows.into_iter().take(limit_usize) {
         let inv_id = text::org_from_db(&inv_id)?;
         last_cursor = Some(encode_inv_cursor(created_at, &inv_id));
         items.push(InvitationView {
@@ -1356,20 +1350,19 @@ pub(crate) async fn export_invitations_page(
     after_inv: Option<[u8; 16]>,
 ) -> Result<Vec<InvitationExportRow>, Failure> {
     let after = after_inv.map(|id| id.to_vec()).unwrap_or_default();
-    let rows: Vec<(Vec<u8>, Vec<u8>, String, i16, Vec<u8>, time::OffsetDateTime)> =
-        sqlx::query_as(
-            "SELECT i.id, i.organisation, o.name, i.role, i.invited_by, i.created_at
+    let rows: Vec<InvRow> = sqlx::query_as(
+        "SELECT i.id, i.organisation, o.name, i.role, i.invited_by, i.created_at
              FROM organisations.invitations i
              JOIN organisations.organisations o ON o.id = i.organisation
              WHERE i.account = $1 AND i.id > $2
              ORDER BY i.id
              LIMIT $3",
-        )
-        .bind(id(account))
-        .bind(after)
-        .bind(EXPORT_PAGE)
-        .fetch_all(&mut *conn)
-        .await?;
+    )
+    .bind(id(account))
+    .bind(after)
+    .bind(EXPORT_PAGE)
+    .fetch_all(&mut *conn)
+    .await?;
     let mut out = Vec::with_capacity(rows.len());
     for (inv_id, org_id, org_name, role, invited_by, created_at) in rows {
         out.push(InvitationExportRow {

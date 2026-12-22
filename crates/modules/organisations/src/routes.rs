@@ -684,13 +684,10 @@ async fn invite(
 ) -> Result<Response, Failure> {
     let org_id = path_org_id(org_id)?;
     no_query(&signed)?;
-    let input: InviteInput = serde_json::from_slice(signed.body()).map_err(|_| {
-        malformed("The body is not a valid JSON object with account and role.")
-    })?;
-    let target: [u8; 16] =
-        text::parse_hex::<16>(input.account.as_bytes()).ok_or_else(|| {
-            malformed("account is 32 lowercase hex digits.")
-        })?;
+    let input: InviteInput = serde_json::from_slice(signed.body())
+        .map_err(|_| malformed("The body is not a valid JSON object with account and role."))?;
+    let target: [u8; 16] = text::parse_hex::<16>(input.account.as_bytes())
+        .ok_or_else(|| malformed("account is 32 lowercase hex digits."))?;
     let target = ws_protocol::AccountId::from_bytes(target);
     let role = store::parse_role(&input.role).ok_or_else(|| {
         Failure::refuse(Code::InvalidRole, "role is member, editor, admin or owner.")
@@ -724,9 +721,7 @@ async fn invite(
             )
                 .into_response())
         }
-        store::Invited::Existing(v) => {
-            Ok((StatusCode::OK, Json(inv_view(&v))).into_response())
-        }
+        store::Invited::Existing(v) => Ok((StatusCode::OK, Json(inv_view(&v))).into_response()),
     }
 }
 
@@ -758,14 +753,8 @@ async fn list_my_invitations(
     let limit = page_limit(limit)?;
     let before = decode_inv_cursor(cursor)?;
     let caller = signed.caller().account();
-    let page = store::my_invitations(
-        state.pool(),
-        standing(&state)?,
-        &caller,
-        before,
-        limit,
-    )
-    .await?;
+    let page =
+        store::my_invitations(state.pool(), standing(&state)?, &caller, before, limit).await?;
     Ok(Json(InvitationPage {
         invitations: page.items.iter().map(inv_view).collect(),
         next_cursor: page.next,
@@ -979,23 +968,12 @@ async fn withdraw_invitation(
     Path((org_id_str, inv_id_str)): Path<(String, String)>,
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
-    let org_id =
-        text::parse_hex::<16>(org_id_str.as_bytes()).ok_or_else(|| {
-            malformed("An organisation id is 32 lowercase hex digits.")
-        })?;
-    let inv_id =
-        text::parse_hex::<16>(inv_id_str.as_bytes()).ok_or_else(|| {
-            malformed("An invitation id is 32 lowercase hex digits.")
-        })?;
+    let org_id = text::parse_hex::<16>(org_id_str.as_bytes())
+        .ok_or_else(|| malformed("An organisation id is 32 lowercase hex digits."))?;
+    let inv_id = text::parse_hex::<16>(inv_id_str.as_bytes())
+        .ok_or_else(|| malformed("An invitation id is 32 lowercase hex digits."))?;
     no_query(&signed)?;
     let caller = signed.caller().account();
-    store::withdraw(
-        state.pool(),
-        standing(&state)?,
-        &caller,
-        &org_id,
-        &inv_id,
-    )
-    .await?;
+    store::withdraw(state.pool(), standing(&state)?, &caller, &org_id, &inv_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

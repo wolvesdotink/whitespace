@@ -118,9 +118,7 @@ impl Code {
             Self::NotFound | Self::InvitationNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
             Self::Forbidden => StatusCode::FORBIDDEN,
-            Self::CannotInviteAccount | Self::InvalidRole => {
-                StatusCode::UNPROCESSABLE_ENTITY
-            }
+            Self::CannotInviteAccount | Self::InvalidRole => StatusCode::UNPROCESSABLE_ENTITY,
             Self::AlreadyAMember => StatusCode::CONFLICT,
         }
     }
