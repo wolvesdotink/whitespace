@@ -733,6 +733,57 @@ pub async fn serve(
     }
 }
 
+/// Like [`serve`], and once `shutdown` ends, closes the listener, shuts
+/// every connection down as [`serve_connection_until`] does, and waits at
+/// most `drain_timeout` for them. A request in progress gets its answer; a
+/// connection that waits for its next request closes at once. Connections
+/// still running when the deadline passes are abandoned.
+pub async fn serve_draining(
+    listener: TcpListener,
+    router: Router,
+    limits: Limits,
+    shutdown: impl Future<Output = ()> + Send,
+    drain_timeout: Duration,
+) {
+    let header_read_timeout = limits.header_read_timeout;
+    let admission = ConnectionAdmission::new(&limits);
+    let connections = tokio_util::task::TaskTracker::new();
+    let draining = tokio_util::sync::CancellationToken::new();
+    let mut shutdown = std::pin::pin!(shutdown);
+    loop {
+        let (stream, _) = tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok(accepted) => accepted,
+                Err(error) => {
+                    tracing::warn!(%error, "accept failed");
+                    continue;
+                }
+            },
+            () = &mut shutdown => break,
+        };
+        if let Some((stream, permit)) = admission.admit(stream) {
+            let router = router.clone();
+            let draining = draining.clone().cancelled_owned();
+            connections.spawn(async move {
+                serve_connection_until(stream, router, header_read_timeout, draining).await;
+                drop(permit);
+            });
+        }
+    }
+    drop(listener);
+    draining.cancel();
+    connections.close();
+    if tokio::time::timeout(drain_timeout, connections.wait())
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            timeout_secs = drain_timeout.as_secs(),
+            "drain deadline elapsed with connections still in flight",
+        );
+    }
+}
+
 /// Serves `router` on one connection over HTTP/1.1, until the connection
 /// ends or a request aborts it.
 ///
@@ -911,6 +962,52 @@ mod tests {
         assert!(text.starts_with("HTTP/1.1 200 OK"), "{text}");
         assert!(text.ends_with("done"), "{text}");
         server.await.unwrap();
+    }
+
+    /// A drain closes a connection that waits for its next request, so the
+    /// loop returns long before its timeout.
+    #[tokio::test]
+    async fn a_drain_closes_a_connection_that_waits_for_its_next_request() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let router = Router::new().route("/ok", axum::routing::get(|| async { "ok" }));
+        let stop = Arc::new(Notify::new());
+        // Only the drain may close the connection: the time a connection
+        // gets for its next request's headers is as long as the drain's.
+        let limits = Limits {
+            header_read_timeout: Duration::from_secs(3600),
+            ..Limits::default()
+        };
+        let server = tokio::spawn({
+            let stop = Arc::clone(&stop);
+            let shutdown = async move { stop.notified().await };
+            serve_draining(
+                listener,
+                router,
+                limits,
+                shutdown,
+                Duration::from_secs(3600),
+            )
+        });
+        let client = tokio::net::TcpStream::connect(address).await.unwrap();
+        let mut client = tokio::io::BufReader::new(client);
+        client
+            .write_all(b"GET /ok HTTP/1.1\r\nhost: x\r\n\r\n")
+            .await
+            .unwrap();
+        let (status, body) = read_answer(&mut client, false).await;
+        assert_eq!(
+            (status.as_str(), body.as_slice()),
+            ("HTTP/1.1 200 OK", &b"ok"[..])
+        );
+        stop.notify_one();
+        // Without the signal to each connection, this one would stay open
+        // for the whole drain timeout and take further requests.
+        tokio::time::timeout(Duration::from_secs(30), server)
+            .await
+            .expect("the drain waited for an idle connection")
+            .unwrap();
+        assert_eq!(client.read(&mut [0u8; 1]).await.unwrap(), 0);
     }
 
     /// The host's layers see the peer of the connection in every request.
