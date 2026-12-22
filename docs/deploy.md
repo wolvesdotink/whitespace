@@ -24,14 +24,17 @@ Commands start with the machine they run on in a comment.
 ```sh
 # build machine
 cargo build --release --locked -p ws-rootkey
-cp -r deploy target/release/ws-rootkey /media/stick/
+mkdir -p /media/stick/tools/bin
+cp -r deploy /media/stick/tools/
+cp target/release/ws-rootkey /media/stick/tools/bin/
 ```
 
 ```sh
 # offline machine
-cd /media/stick && export WS_ROOTKEY=$PWD/ws-rootkey
-deploy/keys.sh new ~/whitespace-keys
-deploy/keys.sh certify ~/whitespace-keys
+cp -r /media/stick/tools ~/whitespace-tools
+chmod -R u+x ~/whitespace-tools
+~/whitespace-tools/deploy/keys.sh new ~/whitespace-keys
+~/whitespace-tools/deploy/keys.sh certify ~/whitespace-keys
 cp ~/whitespace-keys/root/root.public ~/whitespace-keys/secrets/*.ssh.pub /media/stick/
 ```
 
@@ -48,15 +51,15 @@ cat > ~/whitespace.tfvars <<EOF
 ssh_public_keys = ["$(cat ~/.ssh/id_ed25519.pub)"]
 ssh_allowed_ips = ["192.0.2.10/32"]
 backup = { ssh_public_keys = ["$(cat /media/stick/hub.ssh.pub)", "$(cat /media/stick/database.ssh.pub)"] }
+backup_password = "$(openssl rand -base64 30)Aa1!"
 EOF
 read -rs HCLOUD_TOKEN && export HCLOUD_TOKEN
-TF_VAR_backup_password="$(openssl rand -base64 30)Aa1!" && export TF_VAR_backup_password
 tofu -chdir=infra init
 tofu -chdir=infra apply -var-file="$HOME/whitespace.tfvars"
 tofu -chdir=infra output
 ```
 
-`192.0.2.10` stands for the address you work from. Keep the password beside the state: every later `apply` asks for it.
+`192.0.2.10` stands for the address you work from. Keep `~/whitespace.tfvars` beside the state, and as secret: it holds the Storage Box's password, and every later `apply` needs the file.
 
 ## 3. Point the names at the hub
 
@@ -93,11 +96,11 @@ The comments of the file say what each line takes. Compare the fingerprints with
 ```sh
 # offline machine
 cp /media/stick/{site.env,backup.known_hosts} ~/whitespace-keys/
-deploy/keys.sh pack ~/whitespace-keys ~/whitespace-keys/site.env
+~/whitespace-tools/deploy/keys.sh pack ~/whitespace-keys ~/whitespace-keys/site.env
 cp -r ~/whitespace-keys/{hub,database} /media/stick/
 ```
 
-`hub` and `database` on the stick hold secrets. Delete them from it once both servers are set up.
+`hub` and `database` on the stick hold secrets. Every step that carries them to a server deletes them from the stick, but a deleted file can be read back: use the stick for nothing else and lock it away.
 
 ## 6. Set up both servers
 
@@ -105,7 +108,7 @@ cp -r ~/whitespace-keys/{hub,database} /media/stick/
 # build machine
 for server in database hub; do
   read -rp "address of the $server server: " address
-  rsync -a "/media/stick/$server/" "root@$address:/etc/whitespace/"
+  rsync -a --chown=root:root --chmod=D711,F600 "/media/stick/$server/" "root@$address:/etc/whitespace/" && rm -r "/media/stick/$server"
   rsync ~/releases/whitespace-*.tar.gz "root@$address:"
 done
 ssh root@<database> 'tar xzf whitespace-*.tar.gz && whitespace-*/deploy/setup.sh database'
@@ -113,7 +116,7 @@ ssh root@<hub> 'tar xzf whitespace-*.tar.gz && whitespace-*/deploy/setup.sh hub 
 curl -s https://hub.example.org/openapi.json | head -c 100
 ```
 
-`setup.sh database` ends with a first backup. `setup.sh hub worker` ends once the hub answers and its files are backed up. Both can run again at any time and change only what differs.
+`setup.sh` formats a volume only if every byte of it is zero, and reads all of it to know, which takes a few minutes the first time. `setup.sh database` ends with a first backup. `setup.sh hub worker` ends once the hub answers and its files are backed up. Both can run again at any time and change only what differs.
 
 ## 7. Enrol the first owner
 
@@ -122,13 +125,13 @@ Open `https://admin.example.org` in the browser you will work in, press "Make a 
 ```sh
 # offline machine
 echo 'WS_STAFF_FIRST_OWNER_KEY=<the public key>' >> ~/whitespace-keys/site.env
-deploy/keys.sh pack ~/whitespace-keys ~/whitespace-keys/site.env
+~/whitespace-tools/deploy/keys.sh pack ~/whitespace-keys ~/whitespace-keys/site.env
 cp -r ~/whitespace-keys/hub /media/stick/
 ```
 
 ```sh
 # build machine
-rsync -a /media/stick/hub/ root@<hub>:/etc/whitespace/
+rsync -a --chown=root:root --chmod=D711,F600 /media/stick/hub/ root@<hub>:/etc/whitespace/ && rm -r /media/stick/hub
 ssh root@<hub> '/opt/whitespace/current/deploy/setup.sh hub worker && journalctl -u ws@api -o cat | grep "first owner is enrolled"'
 ```
 
@@ -141,7 +144,7 @@ Type the `staff` of that line into the admin app. You are signed in as the owner
 ssh root@<hub> 'NOW=$(($(date +%s) + 25 * 86400)) /opt/whitespace/check.sh'
 ```
 
-This asks what will be overdue in 25 days: the three key certificates and the backup. The lines must arrive at your alert address. Do the same on the database server. A server that is switched off sends nothing, so look at the hub from outside now and then, or let an uptime service do it.
+This asks what will be overdue in 25 days: the three key certificates and the backup. The lines must arrive at your alert address. Do the same on the database server. A server that is switched off sends nothing, so look at the hub from outside now and then, or let an uptime service do it. Nothing outside notices when `check.sh` on the database server falls silent: run this drill there once a month.
 
 ## What runs by itself
 
@@ -151,7 +154,7 @@ This asks what will be overdue in 25 days: the three key certificates and the ba
 | Every minute at the latest | The database's log goes to the backups |
 | Every hour | New files go to the backups |
 | Every night | A full backup of the database |
-| Every day | `check.sh` posts what is overdue: a failed service or background step, a backup older than a day, a key or TLS certificate with less than ten days left |
+| Every day | `check.sh` posts what is overdue: a service that failed or keeps restarting, a failed background step, a backup older than a day, a key or TLS certificate with less than ten days left |
 | Every day | Ubuntu's `unattended-upgrades` installs security updates, those of Postgres and Caddy too |
 
 Caddy renews the TLS certificates itself.
@@ -162,14 +165,14 @@ The certificates of the hub's keys hold for 30 days. When they end, the hub stop
 
 ```sh
 # offline machine
-deploy/keys.sh certify ~/whitespace-keys
-deploy/keys.sh pack ~/whitespace-keys ~/whitespace-keys/site.env
+~/whitespace-tools/deploy/keys.sh certify ~/whitespace-keys
+~/whitespace-tools/deploy/keys.sh pack ~/whitespace-keys ~/whitespace-keys/site.env
 cp -r ~/whitespace-keys/hub /media/stick/
 ```
 
 ```sh
 # build machine
-rsync -a /media/stick/hub/ root@<hub>:/etc/whitespace/
+rsync -a --chown=root:root --chmod=D711,F600 /media/stick/hub/ root@<hub>:/etc/whitespace/ && rm -r /media/stick/hub
 ssh root@<hub> /opt/whitespace/current/deploy/setup.sh hub worker
 ```
 
@@ -209,7 +212,7 @@ RESTORE=1 whitespace-*/deploy/setup.sh hub worker
 
 If both were lost, start with the database. Switch the old database server off first if it still runs: two servers must not write to one backup.
 
-`infra/` refuses to replace the database server or a volume, on purpose. For a lost server that still exists there, rebuild it in the console and set it up; for a volume that is gone, `tofu state rm` it and apply.
+`infra/` refuses to replace the database server or a volume, on purpose. For a lost server that still exists there, rebuild it in the console and set it up; for a volume that is gone, `tofu state rm` it and apply. The database server's rebuild protection refuses the rebuild at first: lift it in the console, and the next `tofu apply` sets it again. A new server or volume has a new address or id. Correct `DATABASE_IP`, `APP_IPS` and the volumes in the site file, pack again and carry both folders over before `setup.sh`, and correct the DNS if the hub's public address changed.
 
 Be back within three days. The hub keeps a photo as long as a lease it renews in time, and at any moment at least three days of every lease are left (`WS_MEDIA_LEASE_DAYS`, 7). A hub that starts later removes, before it renews anything, the photos whose leases ran out while it was away. No setting changes that today.
 
@@ -219,7 +222,7 @@ Rehearse this twice a year on two fresh servers with a Storage Box snapshot, and
 
 - **The database**: 14 nightly backups and the log from the oldest on, made by pgBackRest and encrypted with AES-256 on the database server.
 - **The files**: hourly snapshots of the last 14 days, made by restic and encrypted with AES-256 on the hub server.
-- **Snapshots of the Storage Box**: seven daily ones, which the servers' keys cannot delete.
+- **Snapshots of the Storage Box**: seven daily ones, which the servers' keys cannot delete. Both servers use the box's one account, so each can delete the other's backups in it; a sub-account for each is not set up yet.
 
 So what a person deletes is gone from the backups after at most 22 days: 14 until the last backup that holds it expires, and eight until the last snapshot of that backup does. If backups fail, the last good ones stay longer, and `check.sh` says so.
 
