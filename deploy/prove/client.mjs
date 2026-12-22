@@ -64,7 +64,23 @@ async function publish(name, seed) {
   });
   assert.equal(result.kind, "published", JSON.stringify(result));
   const record = core.toBase64Url(await store.get("account"));
-  return { account: made.session.accountText, record, post: result.postId, seed };
+  return { made, account: made.session.accountText, record, post: result.postId, seed };
+}
+
+/** Ben reports anna's post and comments on it, and the comment gets through its review. */
+async function answer({ session, client }, post_id) {
+  const at = { language: "en", createdAt: core.systemClock() };
+  const comment = session.signComment(core.fromHex(post_id), "Fine stripes.", at);
+  assert((await core.sendComment({ client, comment })).ok);
+  const report = { post_id, category: "other", ground: "illegal", explanation: "Stripes." };
+  const by = { good_faith: true, name: "Ben Example", email: "ben@example.org" };
+  assert((await client.post("/moderation/reports", { body: { ...report, ...by } })).ok);
+  const viewer = crypto.createViewerState(hubRootKey, core.systemClock);
+  const read = () => core.readPostComments({ client: unsigned, viewer, postId: post_id });
+  for (let tries = 0; (await read()).comments?.length !== 1; tries++) {
+    assert(tries < 200, "the comment still waits");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
 }
 
 async function remove({ account, record }) {
@@ -92,7 +108,9 @@ async function serves({ account, post, seed }) {
 
 const [command, ...names] = process.argv.slice(2);
 if (command === "publish") {
-  const [anna, ben] = [await publish("anna", 1), await publish("ben", 2)];
+  const [anna, { made, ...ben }] = [await publish("anna", 1), await publish("ben", 2)];
+  await answer(made, anna.post);
+  delete anna.made;
   writeFileSync(STATE, JSON.stringify({ anna, ben }));
 } else if (command === "delete") {
   await remove(state()[names[0]]);
