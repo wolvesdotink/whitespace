@@ -38,6 +38,8 @@
 //! a hub without a reviewer; another value refuses to start.
 //! `WS_API_LEGAL_TEXTS_DIR` names the operator's legal texts, as for
 //! `ws-api`. Without it the hub publishes none.
+//! `WS_WEB_PUSH_KEY` and `WS_WEB_PUSH_CONTACT` turn web push on, as for
+//! `ws-api`. A push goes out only with `--handlers`.
 //! `WS_STAFF_FIRST_OWNER_KEY` is the staff key of the first owner, as for
 //! `ws-api`: the hub enrols it in its fresh database before it serves and
 //! prints the owner's staff id in `first_owner`, where `ws-api` logs it.
@@ -457,6 +459,10 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     let vars = ws_app::config::Vars::from_process();
     let state = match ws_api::legal::LegalTexts::from_vars(&vars)? {
         Some(texts) => state.with_extension(texts),
+        None => state,
+    };
+    let state = match ws_app::config::web_push(&vars)? {
+        Some(web_push) => state.with_push_provider(web_push),
         None => state,
     };
     let review_state = state.clone();
