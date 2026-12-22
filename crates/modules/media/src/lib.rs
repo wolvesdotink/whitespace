@@ -71,7 +71,8 @@
 //! [`store_derived`] uploads an object the hub made from an original of a
 //! manifest, and [`attach_derivation`] records that the hub made it, in a
 //! derivation the hub media key signed, and leases it with the manifest.
-//! [`scan_next_video`] derives the segments and playlists of a video.
+//! [`scan_next_video`] derives the segments and playlists of a video, and the
+//! registration attaches them.
 //!
 //! # Account deletion
 //!
@@ -94,8 +95,8 @@
 //!
 //! # Not done yet
 //!
-//! - Manifests with a video, whose scan has a route of its own, or with an AVIF
-//!   or HEIC image: the hub refuses all with `media_type_not_supported`.
+//! - Manifests with an AVIF or HEIC image, which the hub refuses with
+//!   `media_type_not_supported`.
 //! - A scan of what an image or a video shows (moderation). The scans check
 //!   the structure, the limits and the metadata.
 //! - Display hints and previews from the scan, for posts section 10.4.
@@ -262,6 +263,11 @@ impl Module for Media {
                 9,
                 "scans of videos",
                 include_str!("../migrations/0009_video_scans.sql"),
+            ),
+            Migration::new(
+                10,
+                "facts of videos",
+                include_str!("../migrations/0010_video_facts.sql"),
             ),
         ]
     }

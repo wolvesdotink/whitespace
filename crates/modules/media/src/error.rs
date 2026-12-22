@@ -7,7 +7,7 @@ use ws_core::{LookupError, Problem};
 use ws_protocol::ContentId;
 
 /// The `Retry-After` of a refusal that sending again later can fix:
-/// `rate_limited` and `unavailable`.
+/// `rate_limited`, `unavailable` and `scan_pending`.
 pub const RETRY_AFTER_SECS: u64 = 5;
 
 /// A machine-readable error code, the `code` member of a problem.
@@ -131,10 +131,14 @@ pub enum Code {
     /// `scan_not_found`: the hub knows of no scan of this object for the
     /// caller, or the caller's account does not hold the object.
     ScanNotFound,
+    /// `scan_pending`: the hub still scans a video or derives what a player
+    /// streams. The app waits and asks again; it uploads nothing again. With
+    /// `objects`.
+    ScanPending,
     /// `scan_failed`: the hub gave up a scan of a video that failed again and
     /// again. The app reports the video once more.
     ScanFailed,
-    /// `video_too_long`: longer than a post may hold or the hub reads. The
+    /// `video_too_long`: longer than a post or a story may hold or the hub reads. The
     /// `video_` codes stand for files of sound too.
     VideoTooLong,
     /// `video_too_large`: the file has too many bytes.
@@ -155,7 +159,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 46] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -193,6 +197,7 @@ impl Code {
         Self::ImageLocationMetadata,
         Self::ImagePersonalMetadata,
         Self::ScanNotFound,
+        Self::ScanPending,
         Self::ScanFailed,
         Self::VideoTooLong,
         Self::VideoTooLarge,
@@ -221,7 +226,7 @@ impl Code {
     /// Whether a refusal with this code is a finding about an object a
     /// manifest lists: the provider does not serve it, serves it with
     /// another size or other bytes, it is of a type the hub does not scan,
-    /// or the scanner refused it. Every other code, such as `unavailable`
+    /// or a scan refused it. Every other code, such as `unavailable`
     /// for a provider that is not ready, says nothing about the objects.
     pub(crate) fn is_about_an_object(self) -> bool {
         matches!(
@@ -231,6 +236,7 @@ impl Code {
                 | Self::SizeMismatch
                 | Self::HashMismatch
         ) || Self::IMAGE.contains(&self)
+            || self.as_str().starts_with("video_")
     }
 
     /// The code as it appears in the `code` member of a problem.
@@ -273,6 +279,7 @@ impl Code {
             Self::ImageLocationMetadata => "image_location_metadata",
             Self::ImagePersonalMetadata => "image_personal_metadata",
             Self::ScanNotFound => "scan_not_found",
+            Self::ScanPending => "scan_pending",
             Self::ScanFailed => "scan_failed",
             Self::VideoTooLong => "video_too_long",
             Self::VideoTooLarge => "video_too_large",
@@ -293,9 +300,10 @@ impl Code {
     /// provider holds, is 422, and so are objects that do not match their
     /// entries or that the scan refuses. Objects the provider does not hold, a full account and a
     /// deleted manifest id are 409: the hub's records rule them out until
-    /// something changes. Too many uploads at once is 429, an unknown
-    /// manifest, scan or delist list 404, a hub without hosted storage or a provider that is
-    /// not ready 503, as is a scan the hub gave up, and a deleted account 410.
+    /// something changes, and so does a scan that has not ended. Too many
+    /// uploads at once is 429, an unknown manifest, scan or delist list 404, a
+    /// hub without hosted storage or a provider that is not ready 503, as is a
+    /// scan the hub gave up, and a deleted account 410.
     pub const fn status(self) -> StatusCode {
         match self {
             Self::Malformed
@@ -333,7 +341,8 @@ impl Code {
             Self::ObjectsMissing
             | Self::StorageFull
             | Self::ManifestDeleted
-            | Self::ManifestInUse => StatusCode::CONFLICT,
+            | Self::ManifestInUse
+            | Self::ScanPending => StatusCode::CONFLICT,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::ManifestNotFound | Self::ScanNotFound | Self::NotFound => StatusCode::NOT_FOUND,
             Self::HostedStorageOff | Self::Unavailable | Self::ScanFailed => {
@@ -458,7 +467,9 @@ impl IntoResponse for Failure {
                 }
                 let response = problem.into_response();
                 match code {
-                    Code::RateLimited | Code::Unavailable => with_retry_after(response),
+                    Code::RateLimited | Code::Unavailable | Code::ScanPending => {
+                        with_retry_after(response)
+                    }
                     _ => response,
                 }
             }

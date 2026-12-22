@@ -5,7 +5,8 @@ use core::ops::Range;
 
 use crate::audio::AudioDesc;
 use crate::error::{Limit, Refusal};
-use crate::{MAX_MOOV_BYTES, Rotation, VideoDesc, VideoInput};
+use crate::moov::shown_size;
+use crate::{MAX_MOOV_BYTES, VideoDesc, VideoInput};
 
 mod aac;
 mod avc;
@@ -280,14 +281,10 @@ impl Parsed {
             gap = gap.saturating_add(sample.size.into());
             largest_gap = largest_gap.max(gap);
         }
-        let (coded_width, coded_height) = (picture.format.width, picture.format.height);
-        let (display_width, display_height) = match picture.rotation {
-            Rotation::None | Rotation::Cw180 => (coded_width, coded_height),
-            Rotation::Cw90 | Rotation::Cw270 => (coded_height, coded_width),
-        };
+        let (display_width, display_height) = shown_size(&picture);
         Ok(VideoDesc {
-            coded_width,
-            coded_height,
+            coded_width: picture.format.width,
+            coded_height: picture.format.height,
             display_width,
             display_height,
             rotation: picture.rotation,

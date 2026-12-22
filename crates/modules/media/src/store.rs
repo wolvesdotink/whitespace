@@ -377,6 +377,7 @@ use crate::hosted::{
 use crate::keys::GrantKey;
 use crate::scan::{self, Verdict};
 use crate::text;
+use crate::video::VIDEO_TYPES;
 
 pub(crate) use derivation::{Hub, ServedDerivation};
 pub(crate) use video::{CLAIM_SECS, Job, claim, reclaim_scans, settle};
@@ -966,6 +967,12 @@ pub(crate) async fn register(
     signed: &SignedManifest,
     env: &Env,
 ) -> Result<Outcome, Failure> {
+    let hub = Hub {
+        pool,
+        directory,
+        accounts,
+        hosted,
+    };
     let manifest_id = signed.content_id();
     let account = caller.account();
     let signer = signed.signer_key_id();
@@ -1005,7 +1012,7 @@ pub(crate) async fn register(
                         &account,
                         earlier.received_at,
                     ) {
-                        match scan_objects(pool, hosted, account, &manifest).await {
+                        match scan_objects(&hub, account, &manifest).await {
                             Ok(()) => {}
                             Err(Failure::Refused { code, .. }) if code.is_about_an_object() => {}
                             Err(failure) => return Err(failure),
@@ -1033,7 +1040,7 @@ pub(crate) async fn register(
     };
     if let Some(manifest) = &precheck {
         check::locations(manifest, &hosted.storage.provider_id())?;
-        scan_objects(pool, hosted, account, manifest).await?;
+        scan_objects(&hub, account, manifest).await?;
     }
 
     // Step 2. The account's standing, shared, before the lease: a
@@ -1293,17 +1300,28 @@ enum Scanned {
 /// an object that anyone who knows its content id can fetch at this
 /// moment. An object that goes away between the first question and its
 /// fetch is answered as absent too.
+///
+/// A video or a file of sound is served, for this, only if the account holds
+/// it, since its verdict comes from bytes that nobody else need know of. It
+/// is not scanned here: the hub looks up its verdict before it scans an
+/// image, and answers `scan_pending` while there is none.
 async fn scan_objects(
-    pool: &PgPool,
-    hosted: &HostedMedia,
+    hub: &Hub<'_>,
     account: AccountId,
     manifest: &Manifest,
 ) -> Result<(), Failure> {
+    let Hub { pool, hosted, .. } = *hub;
     let mut images = Vec::new();
+    let mut videos = Vec::new();
     let mut unsupported = Vec::new();
     for entry in manifest.objects() {
         match scan::scanned_type(entry.media_type()) {
             Some(image) => images.push((entry, image)),
+            None if VIDEO_TYPES.contains(&entry.media_type())
+                && entry.role() == ObjectRole::Original =>
+            {
+                videos.push((entry.id(), entry.media_type()));
+            }
             None => unsupported.push(entry.id()),
         }
     }
@@ -1314,19 +1332,21 @@ async fn scan_objects(
     // Whether the provider serves each object at its size, without its
     // bytes, before any verdict is looked up.
     let mut unserved = Unserved::default();
-    for (entry, _) in &images {
-        match hosted
-            .storage
-            .object_size(entry.id())
-            .await
-            .map_err(storage)?
-        {
+    for entry in manifest.objects() {
+        let size = if VIDEO_TYPES.contains(&entry.media_type()) {
+            hosted.storage.held_size(account, entry.id())
+        } else {
+            hosted.storage.object_size(entry.id())
+        };
+        match size.await.map_err(storage)? {
             None => unserved.absent.push(entry.id()),
             Some(served) if served != entry.size() => unserved.size.push(entry.id()),
             Some(_) => {}
         }
     }
     unserved.refuse()?;
+    hub.check_videos(account, manifest.expires_at().is_some(), &videos)
+        .await?;
     let mut refused = Vec::new();
     for (entry, image) in images {
         match scan_object(pool, hosted, account, entry, image).await? {
@@ -1338,6 +1358,12 @@ async fn scan_objects(
         }
     }
     unserved.refuse()?;
+    refuse_first(&refused)
+}
+
+/// Refuses with the code of the first of `refused` and every object refused
+/// with that code.
+fn refuse_first(refused: &[(Code, ContentId)]) -> Result<(), Failure> {
     if let Some(&(code, _)) = refused.first() {
         let objects = refused
             .iter()
@@ -1572,7 +1598,8 @@ async fn lacks_hints(conn: &mut PgConnection, manifest_id: &ContentId) -> Result
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (
              SELECT 1 FROM media.manifest_objects o
-             WHERE o.manifest_id = $1 AND o.source IS NULL AND NOT EXISTS (
+             WHERE o.manifest_id = $1 AND o.source IS NULL
+               AND o.media_type NOT IN (16, 20) AND NOT EXISTS (
                  SELECT 1 FROM media.scanned_objects s
                  WHERE s.content_id = o.content_id AND s.size = o.size
                    AND s.media_type = o.media_type AND s.verdict = 'accepted'))",

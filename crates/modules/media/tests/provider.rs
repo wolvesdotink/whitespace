@@ -1690,7 +1690,7 @@ async fn a_media_type_the_hub_does_not_scan_is_refused_before_any_fetch(pool: Pg
     let avif = object(3, 1000);
     let items = [
         image(&still, MediaType::Png, ObjectRole::Original),
-        image(&video, MediaType::Mp4, ObjectRole::Original),
+        image(&video, MediaType::QuickTime, ObjectRole::Original),
         image(&avif, MediaType::Avif, ObjectRole::Original),
     ];
     world
@@ -2173,6 +2173,14 @@ fn recording(fixture: &str) -> Vec<u8> {
     std::fs::read(format!("{fixtures}/{fixture}")).unwrap_or_else(|err| panic!("{err}"))
 }
 
+/// An original of the media type `media_type`.
+fn original(bytes: &[u8], media_type: MediaType) -> Item {
+    Item {
+        media_type,
+        ..Item::of(bytes)
+    }
+}
+
 impl World {
     /// Reports (`PUT`) or reads (`GET`) the scan of the video `id`, and gives
     /// its state and code.
@@ -2215,49 +2223,73 @@ impl World {
     }
 }
 
-/// An accepted file leaves everything a player streams at the provider, listed
-/// in the order of a derivation, and a verdict that names nobody.
+/// The whole way of an original: no manifest names it before the hub scanned
+/// it, and the manifest is accepted with everything a player streams. The
+/// verdict keeps what a post needs to know and names nobody.
 #[sqlx::test(migrations = false)]
-async fn a_scan_stores_what_a_player_streams(pool: PgPool) {
+async fn a_scanned_video_registers_with_its_segments(pool: PgPool) {
     let world = World::new(pool).await;
     let quill = world.site.creator(account(1), 1).await;
-    for (file, media_type) in [("good.mp4", 16), ("sound.m4a", 20)] {
-        let id = world.upload(&quill, &clean_copy(file)).await;
-        let path = format!("/media/scans/{media_type}/{}", id.to_text());
-        let report = world.site.call("PUT", &path, Some(quill.account)).await;
-        assert_eq!(report.assert_status(StatusCode::OK)["state"], "waiting");
+    for (file, media_type, facts) in [
+        ("rotated.mp4", MediaType::Mp4, (Some(320), Some(240), true)),
+        (
+            "no_audio.mp4",
+            MediaType::Mp4,
+            (Some(320), Some(240), false),
+        ),
+        ("sound.m4a", MediaType::AudioMp4, (None, None, true)),
+    ] {
+        let bytes = clean_copy(file);
+        let id = world.upload(&quill, &bytes).await;
+        let envelope = quill.manifest_with(&[original(&bytes, media_type)], START, None);
+        // Nobody reported it: the registration does.
+        let early = world.site.register(&quill, &envelope).await;
+        early.assert_refused_objects(StatusCode::CONFLICT, "scan_pending", &[id]);
+        assert!(early.header("retry-after").is_some());
+
         assert!(world.scan().await);
-        let read = world.site.call("GET", &path, Some(quill.account)).await;
-        assert_eq!(
-            read.assert_status(StatusCode::OK),
-            &json!({"content_id": id.to_text(), "media_type": media_type, "state": "accepted", "code": null})
-        );
-        let (objects, roles, account): (Vec<Vec<u8>>, Vec<i16>, Option<Vec<u8>>) = sqlx::query_as(
-            "SELECT object_ids, object_roles, account FROM media.video_scans
+        let row: (i64, Option<i32>, Option<i32>, bool, Option<Vec<u8>>) = sqlx::query_as(
+            "SELECT duration_ms, width, height, sound, account FROM media.video_scans
              WHERE content_id = $1",
         )
         .bind(&id.to_bytes()[..])
         .fetch_one(&world.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!((roles, account), (vec![5, 5, 4, 4], None), "{file}");
-        let mut stored = Vec::new();
-        for object in &objects {
-            let id = ContentId::from_bytes(object).unwrap_or_else(|err| panic!("{err}"));
-            stored.push((id, bytes_of(&world.provider, id).await));
-        }
-        // The last playlist, where a player starts, names the one before it,
-        // and that one the segments.
-        for (list, named) in [(3, 2), (2, 1), (2, 0)] {
-            let text = String::from_utf8_lossy(&stored[list].1);
-            assert!(text.contains(&stored[named].0.to_text()), "{file}");
-        }
+        assert_eq!((row.1, row.2, row.3), facts, "{file}");
+        assert!((1000..1100).contains(&row.0), "{file}: {} ms", row.0);
+        assert_eq!(row.4, None);
+
+        world
+            .site
+            .register(&quill, &envelope)
+            .await
+            .assert_status(StatusCode::CREATED);
+        let signed = unb64(
+            world.derivation(&envelope).await["derivation"]
+                .as_str()
+                .unwrap_or_default(),
+        );
+        let now = UnixTime::from_secs(START);
+        let manifest = SignedManifest::from_bytes(&envelope)
+            .and_then(|signed| signed.verify(quill.key.verifying_key(), now))
+            .unwrap_or_else(|err| panic!("{err}"));
+        let derivation = SignedDerivation::from_bytes(&signed)
+            .and_then(|signed| signed.verify(media_key().verifying_key(), &manifest, now))
+            .unwrap_or_else(|err| panic!("{err}"));
+        let objects = derivation.contents().objects();
+        let types: Vec<MediaType> = objects.iter().map(ObjectEntry::media_type).collect();
+        let list = MediaType::HlsPlaylist;
+        assert_eq!(types, [media_type, media_type, list, list], "{file}");
+        // The last playlist, where a player starts, names the one before it.
+        let start = bytes_of(&world.provider, objects[3].id()).await;
+        assert!(String::from_utf8_lossy(&start).contains(&objects[2].id().to_text()));
     }
     assert!(!world.scan().await);
 }
 
-/// A file with a name or a place in it is refused, and the hub makes nothing
-/// from it.
+/// A file with a name or a place in it is refused, for the report and for the
+/// manifest, and the hub makes nothing from it.
 #[sqlx::test(migrations = false)]
 async fn a_video_that_is_no_clean_copy_is_refused(pool: PgPool) {
     let world = World::new(pool).await;
@@ -2269,6 +2301,13 @@ async fn a_video_that_is_no_clean_copy_is_refused(pool: PgPool) {
     assert_eq!(world.video(&quill, "GET", id).await, refused);
     // A verdict stays, whoever reports the bytes again.
     assert_eq!(world.video(&quill, "PUT", id).await, refused);
+    let envelope = quill.manifest_with(&[original(&bytes, MediaType::Mp4)], START, None);
+    let reply = world.site.register(&quill, &envelope).await;
+    reply.assert_refused_objects(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "video_not_clean_copy",
+        &[id],
+    );
     assert_eq!(world.stored_files(), 1);
 }
 
@@ -2291,6 +2330,9 @@ async fn a_verdict_is_only_for_an_account_that_holds_the_video(pool: PgPool) {
         read.assert_refused(StatusCode::NOT_FOUND, "scan_not_found");
         let report = world.site.call("PUT", &path, Some(wren.account)).await;
         report.assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[id]);
+        let envelope = wren.manifest_with(&[original(known, MediaType::Mp4)], START, None);
+        let manifest = world.site.register(&wren, &envelope).await;
+        manifest.assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[id]);
     }
 
     world.set_clock(START + 3600).await;
@@ -2372,4 +2414,47 @@ async fn a_scan_stores_nothing_after_a_deletion_or_a_delisting(pool: PgPool) {
         .await;
     world.site.renew().await;
     assert_eq!(world.count(scans).await, 0);
+}
+
+/// A story holds a video of at most a minute. Its segments may be gone when
+/// it registers: the hub makes them again, and the same story, by then too old
+/// to be a new one, gets them.
+#[sqlx::test(migrations = false)]
+async fn a_story_gets_the_segments_that_were_gone(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let bytes = clean_copy("good.mp4");
+    let id = world.report(&quill, &bytes).await;
+    assert!(world.scan().await);
+    let later = START + 3600;
+    world.set_clock(later).await;
+    world.upload(&quill, &bytes).await;
+    world.pass(HOLD_ENDS).await;
+    assert_eq!(world.stored_files(), 1);
+
+    let video = [original(&bytes, MediaType::Mp4)];
+    let story = quill.manifest_with(&video, HOLD_ENDS, Some(HOLD_ENDS + 86_400));
+    world
+        .sql("UPDATE media.video_scans SET duration_ms = duration_ms + 60000")
+        .await;
+    let long = world.site.register(&quill, &story).await;
+    long.assert_refused_objects(StatusCode::UNPROCESSABLE_ENTITY, "video_too_long", &[id]);
+    world
+        .sql("UPDATE media.video_scans SET duration_ms = duration_ms - 60000")
+        .await;
+
+    let gone = world.site.register(&quill, &story).await;
+    gone.assert_refused_objects(StatusCode::CONFLICT, "scan_pending", &[id]);
+    assert_eq!(
+        world.video(&quill, "GET", id).await,
+        json!(["waiting", null])
+    );
+    assert!(world.scan().await);
+    world.set_clock(HOLD_ENDS + 400).await;
+    world
+        .site
+        .register(&quill, &story)
+        .await
+        .assert_status(StatusCode::OK);
+    assert_eq!(world.derivation(&story).await["source"], id.to_text());
 }
