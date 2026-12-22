@@ -26,7 +26,7 @@ The script names each one that is missing and stops. The file holds `NAME=value`
 |---|---|---|
 | `WS_HUB_URL` | both | The hub's address, `https://` and the host |
 | `WS_HUB_ROOT_KEY` | both | The full path of the hub's `root.public`, the public key |
-| `WS_WEB_APP_URL` | both | The web app's address, `https://` and the host, without a port. Its links open the app |
+| `WS_WEB_APP_URL` | both | The web app's address, `https://` and the host, without a port. Its links open the app, and the app shares them |
 | `WS_APP_VERSION` | both | What people see, such as `1.0.0` |
 | `WS_APP_BUILD` | both | A whole number, higher with each upload, at most 2100000000 |
 | `WS_FIREBASE_CONFIG` | Android | What `base64 -w0 google-services.json` prints, on macOS `base64 -i google-services.json` |
