@@ -29,7 +29,7 @@ export type DecisionsWords = EntriesWords & {
 
 /**
  * A page of the account's own records, newest first, in pages: the
- * decisions about its posts and comments, its reports and its notifications. The list
+ * decisions about its content, its reports and its notifications. The list
  * is read again each time the page opens, and the page asks the hub at no
  * other time.
  */

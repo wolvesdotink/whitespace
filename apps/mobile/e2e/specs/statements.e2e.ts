@@ -9,12 +9,13 @@
 // leads to the statements, and then the mark is gone. The writer of a
 // comment a moderator removed follows its notification to the statement
 // with the comment's text and complains, and its reporter reads the
-// removal.
+// removal. The author of a removed story reads the whole decision.
 
 import { createApiClient } from "@whitespace/api-client";
 import {
   fromHex,
   loadCrypto,
+  publishStory,
   StaffClient,
   type StaffKey,
   sendComment,
@@ -77,15 +78,20 @@ const lodgedOn = (seconds: number) => onDay("statements.complaintLodged", second
 const REVERSAL = "The post quotes the call in order to criticise it, which the law allows.";
 
 /**
- * Someone reports the post `postId`, and the hub's first owner removes it
- * as illegal. Returns the case id and the owner's client and signer.
+ * Someone reports the post or story `id`, and the hub's first owner removes
+ * it as illegal. Returns the case id and the owner's client and signer.
  */
-async function removeAsOwner(stack: Stack, ownerKey: StaffKey, postId: string) {
+async function removeAsOwner(
+  stack: Stack,
+  ownerKey: StaffKey,
+  id: string,
+  member: "post_id" | "story_id" = "post_id",
+) {
   const crypto = await loadCrypto();
   const rootKey = Buffer.from(stack.hubRootKey, "base64url");
   const reporter = await imageAuthor(crypto, { url: stack.hubUrl, rootKey }, newProfile("Rae"));
   const report = await reporter.client.post("/moderation/reports", {
-    body: { post_id: postId, category: "hate", ground: "guideline", explanation: "Hateful." },
+    body: { [member]: id, category: "hate", ground: "guideline", explanation: "Hateful." },
   });
   if (!report.ok) throw new Error(report.error.message);
   if (stack.firstOwner === undefined) throw new Error("the hub enrolled no first owner");
@@ -93,7 +99,7 @@ async function removeAsOwner(stack: Stack, ownerKey: StaffKey, postId: string) {
   const owner = new StaffClient({ baseUrl: stack.hubUrl, signer, allowCleartextSigning: true });
   const queue = await owner.cases();
   if (!queue.ok) throw new Error(queue.error.message);
-  const caseId = queue.data.cases.find((open) => open.content.post_id === postId)?.case_id ?? "";
+  const caseId = queue.data.cases.find((open) => open.content[member] === id)?.case_id ?? "";
   const decided = await owner.decide(caseId, {
     outcome: "removed",
     ground: "illegal",
@@ -443,4 +449,46 @@ test("the writer of a removed comment reads the statement with the comment and c
   const entry = reporter.page.getByTestId("report");
   await expect(entry.getByText(named("reports.removed"), { exact: true })).toBeVisible();
   await expect(entry.getByText(text("statements.incomplete"))).toHaveCount(0);
+});
+
+test("the author of a removed story follows the notification to the whole decision @desktop", async ({
+  page,
+  stack,
+  ownerKey,
+  shoot,
+}) => {
+  await signedInAccount(page);
+  const author = await ownAuthor(page, await loadCrypto(), stack);
+  const story = author.session.signStory("A story a moderator will remove.", {
+    language: "en",
+    createdAt: systemClock(),
+  });
+  expect(await publishStory({ client: author.client, story })).toEqual({ ok: true });
+  await removeAsOwner(stack, ownerKey, story.storyIdText, "story_id");
+  await expect
+    .poll(async () => {
+      const answer = await author.client.get("/notifications/mine");
+      return answer.ok ? answer.data.notifications.length : answer.error.message;
+    })
+    .toBe(1);
+  await openApp(page, "/profile");
+  await openAccount(page);
+  await page.getByRole("link", { name: text("notifications.linkNew"), exact: true }).click();
+  await page
+    .getByTestId("notification")
+    .getByRole("link", { name: text("statements.link") })
+    .click();
+  const statement = page.getByTestId("statement");
+  for (const sentence of [
+    text("statements.storyEnd"),
+    text("statements.illegal", { law: isolated(LAW), content: "story" }),
+    EXPLANATION,
+    text("statements.storyNotShown"),
+    text("statements.complaintPossible"),
+  ]) {
+    await expect(statement.getByText(sentence, { exact: true })).toBeVisible();
+  }
+  await expect(statement.getByText(text("statements.incomplete"))).toHaveCount(0);
+  await shoot(page, "statement about a story");
+  await expectAccessible(page, "statement about a story");
 });

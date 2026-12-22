@@ -12,7 +12,8 @@ import type { ImageStore } from "../state/images";
  * its picture filling the frame, drawn as a post's picture is, with the
  * caption above the frame. With `onStep`, a tap on the end half goes on,
  * on the start half back; the viewer's buttons do the same for a keyboard
- * and a screen reader, so the frame is no control of its own.
+ * and a screen reader, so the frame is no control of its own. The picture
+ * is fetched only while `wanted` holds.
  */
 export function StoryFrame({
   content,
@@ -21,6 +22,7 @@ export function StoryFrame({
   onStep,
   store,
   testID = "story",
+  wanted = true,
 }: {
   content: StoryContent;
   caption: string;
@@ -28,6 +30,7 @@ export function StoryFrame({
   onStep?: (step: 1 | -1) => void;
   store: ImageStore;
   testID?: string;
+  wanted?: boolean;
 }) {
   const theme = useTheme();
   const width = useRef(0);
@@ -51,7 +54,12 @@ export function StoryFrame({
         onPress={step}
         style={{ flex: 1 }}
       >
-        <StoryPhoto image={content.image} store={store} testID={`${testID}-image`} />
+        <StoryPhoto
+          image={content.image}
+          store={store}
+          testID={`${testID}-image`}
+          wanted={wanted}
+        />
       </Pressable>
     );
   } else {
@@ -104,8 +112,16 @@ export function StoryFrame({
   );
 }
 
-/** A story's picture, wanted from the store while it is on screen. */
-function StoryPhoto(props: { image: PostImage; store: ImageStore; testID: string }) {
-  useWanted(props.store, props.image, true);
+/** A story's picture, wanted from the store while `wanted` holds. */
+function StoryPhoto({
+  wanted,
+  ...props
+}: {
+  image: PostImage;
+  store: ImageStore;
+  testID: string;
+  wanted: boolean;
+}) {
+  useWanted(props.store, props.image, wanted);
   return <PostPhoto {...props} />;
 }

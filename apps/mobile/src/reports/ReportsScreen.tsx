@@ -1,13 +1,15 @@
+import type { MessageId } from "@whitespace/i18n";
 import { Panel, Text } from "@whitespace/ui";
 import { useIntl } from "react-intl";
 import { NAMED_LABELS } from "../i18n/namedLabels";
+import type { Subject } from "../report/report";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
 import { Complaint } from "../statements/Complaint";
 import { DecisionsPage, type DecisionsWords, say } from "../statements/DecisionsPage";
-import { dateOf } from "../statements/sentences";
-import { commentOf, type ReportEntry, reportText } from "./reports";
+import { dateOf, type Line } from "../statements/sentences";
+import { type ReportEntry, reportText, subjectOf } from "./reports";
 
 const WORDS: DecisionsWords = {
   title: "reports.title",
@@ -17,6 +19,27 @@ const WORDS: DecisionsWords = {
   more: "reports.more",
   loadingMore: "reports.loadingMore",
 };
+
+const HEADINGS: Readonly<Record<Subject["kind"], MessageId>> = {
+  post: "reports.heading",
+  comment: "reports.commentHeading",
+  story: "reports.storyHeading",
+};
+
+/** What a report names, by its ids. */
+function namedBy(subject: Subject): readonly Line[] {
+  switch (subject.kind) {
+    case "post":
+      return [{ id: "reports.post", values: { postId: subject.post } }];
+    case "comment":
+      return [
+        { id: "reports.comment", values: { commentId: subject.comment } },
+        { id: "reports.commentPost", values: { postId: subject.post } },
+      ];
+    case "story":
+      return [{ id: "reports.story", values: { storyId: subject.story } }];
+  }
+}
 
 /** The account's reports, newest first, each with where it stands and, once decided, the redress. */
 export function ReportsScreen({ api }: { api: AccountApi }) {
@@ -29,10 +52,9 @@ export function ReportsScreen({ api }: { api: AccountApi }) {
 }
 
 /**
- * One report of a post or of a comment. It names the post, and the comment,
- * by id and reads nothing of them: the hub sends no more, the app has no
- * page for one post, and the person reported it as harmful (app README,
- * "Decisions").
+ * One report. It names what was reported by id and reads nothing of it: the
+ * hub sends no more, the app has no page for one post, and the person
+ * reported it as harmful (app README, "Decisions").
  */
 function ReportPanel({
   api,
@@ -47,14 +69,11 @@ function ReportPanel({
   const { report } = entry;
   const text = reportText(report);
   const decision = report.decision ?? null;
-  const comment = commentOf(report);
+  const subject = subjectOf(report);
   return (
     <Panel gap="md" testID="report">
       <Text variant="title" level={2}>
-        {intl.formatMessage(
-          { id: comment === null ? "reports.heading" : "reports.commentHeading" },
-          { date: dateOf(report.received_at) },
-        )}
+        {intl.formatMessage({ id: HEADINGS[subject.kind] }, { date: dateOf(report.received_at) })}
       </Text>
       {!text.complete && <Text>{intl.formatMessage({ id: "statements.incomplete" })}</Text>}
       {text.status.map((line) => (
@@ -91,17 +110,11 @@ function ReportPanel({
           ))}
         </>
       )}
-      {comment !== null && (
-        <Text variant="caption" tone="muted" selectable>
-          {intl.formatMessage({ id: "reports.comment" }, { commentId: comment })}
+      {namedBy(subject).map((line) => (
+        <Text key={line.id} variant="caption" tone="muted" selectable>
+          {say(intl, line)}
         </Text>
-      )}
-      <Text variant="caption" tone="muted" selectable>
-        {intl.formatMessage(
-          { id: comment === null ? "reports.post" : "reports.commentPost" },
-          { postId: report.post_id },
-        )}
-      </Text>
+      ))}
       <Text variant="caption" tone="muted" selectable>
         {intl.formatMessage({ id: "reports.reference" }, { reportId: entry.id })}
       </Text>
