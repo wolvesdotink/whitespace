@@ -59,8 +59,10 @@ test("the device store keeps a value for the next start and replaces only the on
 
 test("a store that could not unlock rejects, and tries again on the next call", async () => {
   let locked = true;
+  let unlocks = 0;
   const { secrets } = deviceStore({
     unlock: () => {
+      unlocks++;
       if (locked) throw new Error("the phone is locked");
     },
     forgetRootKey: () => {},
@@ -68,6 +70,8 @@ test("a store that could not unlock rejects, and tries again on the next call", 
   await expect(secrets.get("account")).rejects.toThrow("the phone is locked");
   locked = false;
   expect(await secrets.get("account")).toBeNull();
+  expect(await secrets.get("account")).toBeNull();
+  expect(unlocks).toBe(2);
 });
 
 test("random values fill the view they are given and nothing beside it", () => {
