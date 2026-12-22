@@ -399,7 +399,7 @@ Parsing, in this order:
 
 ### 9.2 Who signs, and how fresh
 
-The hub directory key signs provider entries, with the freshness bound of section 10. The provider's identity key signs nothing in version 1 (storage section 3), so the hub's signature is the only evidence for the addresses. That is enough because addresses are location hints: a false address can make a download fail or reveal who fetches it, but cannot change content, which the content id checks (storage section 6.5). A false identity key cannot be listed for a provider id, because the provider id is the key id of the identity key.
+The hub directory key signs provider entries, with the freshness bound of section 10. The provider's identity key signs connection statements (storage section 6.7), but the hub's signature on the provider entry is the only evidence viewers see for the addresses. That is enough because addresses are location hints: a false address can make a download fail or reveal who fetches it, but cannot change content, which the content id checks (storage section 6.5). A false identity key cannot be listed for a provider id, because the provider id is the key id of the identity key.
 
 Rejected alternative: the provider signs its own entry. It would protect only the addresses, which content ids already make harmless, and would need every provider to sign again at least daily.
 

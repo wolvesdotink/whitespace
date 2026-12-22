@@ -161,3 +161,10 @@ describe("PillButton on the web", () => {
     expect(plain.hasAttribute("aria-pressed")).toBe(false);
   });
 });
+
+test("a pill with a describing text points at it, so a screen reader reads the text after the name", async () => {
+  const pill = await show(
+    <PillButton testID="pill" label="Uphold" describedBy="hint-1" onPress={() => {}} />,
+  );
+  expect(pill.getAttribute("aria-describedby")).toBe("hint-1");
+});
