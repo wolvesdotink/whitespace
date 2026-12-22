@@ -252,3 +252,21 @@ async fn the_removal_is_done_for_a_post_nobody_liked_and_for_a_second_delivery(p
         assert_eq!(site.like_rows(post).await, (0, 0));
     }
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_like_that_waits_for_a_block_is_refused(pool: PgPool) {
+    let (site, gates, quills) = setup(pool).await;
+    let (quill, moss) = (account(QUILL), account(MOSS));
+    let gate = gates.arm(Point::ChangeRecorded);
+    let blocker = site.clone();
+    let block = tokio::spawn(async move { blocker.block(quill, moss).await });
+    gate.reached().await;
+    let like = spawn_like(&site, moss, quills, true);
+    site.wait_for_lock_waiters(1).await;
+    gate.release();
+    join(block).await.assert_status(StatusCode::CREATED);
+    join(like)
+        .await
+        .assert_refused(StatusCode::CONFLICT, "like_not_allowed");
+    assert_eq!(site.like_rows(quills).await, (0, 0));
+}

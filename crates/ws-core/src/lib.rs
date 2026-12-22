@@ -36,6 +36,8 @@
 //!   a handler. [`DeviceRevoked`] tells the messaging and notifications
 //!   modules that a device key was revoked, [`AccountKeysChanged`] the
 //!   notifications module that the other devices of an account should look.
+//!   [`AccountBlocked`] tells the comments module that an account blocked
+//!   another.
 //!   [`PostDeleted`] tells the modules that keep records about
 //!   a post that its account deleted it, [`PostRemoved`] tells the
 //!   media module that a moderator withheld a post, [`CommentRemoved`]
@@ -137,6 +139,7 @@
 )]
 
 mod auth;
+mod blocks;
 mod commission;
 mod dispatch;
 mod erasure;
@@ -227,6 +230,7 @@ pub use usage::{
     format_day, parse_amount, parse_day,
 };
 
+pub use blocks::AccountBlocked;
 #[cfg(any(test, feature = "testing"))]
 pub use commission::FixedRate;
 pub use commission::{CommissionRate, Earned, PaymentCosts, PaymentTotals};

@@ -17,6 +17,7 @@
 //! - The account standing is two tables of `test_identity`. A deletion
 //!   locks the account row, deletes its device keys and publishes
 //!   `identity.account_deleted`.
+//! - The blocks are a table of `test_social`.
 //! - The signing directory signs nothing: it answers each key with bytes
 //!   that name it, and records every call.
 //! - The reviewer answers by the text: a text that starts with
@@ -31,6 +32,11 @@
 //! The tests in `bins/ws-api` run the routes with the real collaborators.
 
 #![allow(dead_code, reason = "each test target uses part of these helpers")]
+
+#[path = "../../../../ws-core/tests/support/site.rs"]
+mod site;
+
+pub use site::TestBlockCheck;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -928,12 +934,14 @@ impl Site {
                 .await
                 .unwrap_or_else(|err| panic!("{err}"));
         }
+        TestBlockCheck::install(&pool).await;
         let hub = TestHubDirectory::default();
         let reviewer = TestReviewer::default();
         let mut state = AppState::new(pool.clone())
             .with_request_verifier(TestVerifier)
             .with_key_directory(TestDirectory)
             .with_account_standing(TestStanding)
+            .with_block_check(TestBlockCheck)
             .with_published_posts(TestPosts)
             .with_hub_directory(hub.clone())
             .with_account_exports(registry.account_exports())
@@ -1147,6 +1155,32 @@ impl Site {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         ws_core::PublishedComments::lift(&ws_comments::CommentRecords, &mut conn, &id, case_id)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// Waits until a backend of this test's database waits for a lock.
+    pub async fn wait_for_lock_waiter(&self) {
+        let waits = "SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+             WHERE a.datname = current_database() AND NOT l.granted)";
+        let waited = async {
+            while !sqlx::query_scalar::<_, bool>(waits)
+                .fetch_one(&self.pool)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"))
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(30), waited)
+            .await
+            .unwrap_or_else(|_| panic!("no backend ever waited for a lock"));
+    }
+
+    /// Lifts every block.
+    pub async fn unblock(&self) {
+        sqlx::query("DELETE FROM test_social.blocks")
+            .execute(&self.pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
     }

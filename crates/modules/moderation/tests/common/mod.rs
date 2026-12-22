@@ -27,6 +27,9 @@
 
 #![allow(dead_code, reason = "each test target uses part of these helpers")]
 
+#[path = "../../../../ws-core/tests/support/site.rs"]
+mod site;
+
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -44,6 +47,8 @@ use ws_core::{
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
+
+use site::TestBlockCheck;
 
 pub const MODERATOR: [u8; 16] = [0x99; 16];
 
@@ -598,6 +603,7 @@ impl Site {
             .execute(&pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
+        TestBlockCheck::install(&pool).await;
         let state = AppState::new(pool.clone())
             .with_request_verifier(Accounts)
             .with_staff_verifier(Staff)
@@ -608,6 +614,7 @@ impl Site {
             .with_published_profiles(NoProfiles)
             .with_media_delisting(Delisting)
             .with_account_standing(Standings)
+            .with_block_check(TestBlockCheck)
             .with_account_suspension(NoSuspensions)
             .with_key_directory(KeyDir);
         let (router, _) = registry.router().split_for_parts();

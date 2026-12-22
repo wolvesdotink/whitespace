@@ -210,14 +210,14 @@ pub struct TestBlockCheck;
 impl TestBlockCheck {
     pub async fn install(pool: &PgPool) {
         for sql in [
-            "CREATE SCHEMA test_social",
-            "CREATE TABLE test_social.blocks (blocker bytea, blocked bytea)",
+            "CREATE SCHEMA IF NOT EXISTS test_social",
+            "CREATE TABLE IF NOT EXISTS test_social.blocks (blocker bytea, blocked bytea)",
         ] {
             sqlx::query(sql).execute(pool).await.unwrap();
         }
     }
 
-    pub async fn block(pool: &PgPool, blocker: AccountId, blocked: AccountId) {
+    pub async fn block(pool: impl sqlx::PgExecutor<'_>, blocker: AccountId, blocked: AccountId) {
         sqlx::query("INSERT INTO test_social.blocks (blocker, blocked) VALUES ($1, $2)")
             .bind(&blocker.as_bytes()[..])
             .bind(&blocked.as_bytes()[..])
@@ -248,6 +248,21 @@ impl BlockCheck for TestBlockCheck {
             .fetch_all(conn)
             .await?;
             Ok(rows.into_iter().map(AccountId::from_bytes).collect())
+        })
+    }
+
+    /// Waits for a [`TestBlockCheck::block`] in progress.
+    fn lock_blocked_between<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        a: &'a AccountId,
+        b: &'a AccountId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            sqlx::query("LOCK TABLE test_social.blocks IN SHARE MODE")
+                .execute(&mut *conn)
+                .await?;
+            self.blocked_between(conn, a, b).await
         })
     }
 }
