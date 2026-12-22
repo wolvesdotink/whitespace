@@ -3609,6 +3609,34 @@ export interface components {
              */
             deleted_at: number;
         };
+        /** @description What the hub derived from an original of a manifest. */
+        DerivationView: {
+            /**
+             * @description The content ids of the derived objects the hub delisted, which are
+             *     all of them once it delisted the original. A viewer does not show
+             *     them and deletes its cached copies.
+             */
+            delisted: string[];
+            /**
+             * @description The derivation envelope the hub media key signed, structure type 3
+             *     of docs/protocol/storage.md, in base64url without padding. It lists
+             *     the derived objects.
+             */
+            derivation: string;
+            /**
+             * @description Where to fetch the derived objects, apart from the lost and the
+             *     delisted ones. Empty once the hub clock reaches the deadline that
+             *     makes the manifest's own objects `unconfirmed`.
+             */
+            locations: components["schemas"]["LocationView"][];
+            /**
+             * @description The content ids of the derived objects that the latest recorded
+             *     acknowledgement reported absent.
+             */
+            lost: string[];
+            /** @description The content id of the original, 66 lowercase hex digits. */
+            source: string;
+        };
         /** @description One device's stock in the count response. */
         DeviceStockEntry: {
             /** @description The device key id, 64 hex digits. */
@@ -4068,6 +4096,11 @@ export interface components {
         ManifestView: {
             /** @description The account the manifest names, 32 lowercase hex digits. */
             account: string;
+            /**
+             * @description What the hub derived from the originals of the manifest, in the
+             *     order of the originals. The member is absent if it derived nothing.
+             */
+            derivations?: components["schemas"]["DerivationView"][];
             /**
              * Format: int64
              * @description The story's expiry time by the creator's clock, or null.

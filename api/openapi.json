@@ -13813,6 +13813,48 @@
           }
         }
       },
+      "DerivationView": {
+        "type": "object",
+        "description": "What the hub derived from an original of a manifest.",
+        "required": [
+          "source",
+          "derivation",
+          "locations",
+          "lost",
+          "delisted"
+        ],
+        "properties": {
+          "delisted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The content ids of the derived objects the hub delisted, which are\nall of them once it delisted the original. A viewer does not show\nthem and deletes its cached copies."
+          },
+          "derivation": {
+            "type": "string",
+            "description": "The derivation envelope the hub media key signed, structure type 3\nof docs/protocol/storage.md, in base64url without padding. It lists\nthe derived objects."
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocationView"
+            },
+            "description": "Where to fetch the derived objects, apart from the lost and the\ndelisted ones. Empty once the hub clock reaches the deadline that\nmakes the manifest's own objects `unconfirmed`."
+          },
+          "lost": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The content ids of the derived objects that the latest recorded\nacknowledgement reported absent."
+          },
+          "source": {
+            "type": "string",
+            "description": "The content id of the original, 66 lowercase hex digits."
+          }
+        }
+      },
       "DeviceStockEntry": {
         "type": "object",
         "description": "One device's stock in the count response.",
@@ -14631,6 +14673,13 @@
           "account": {
             "type": "string",
             "description": "The account the manifest names, 32 lowercase hex digits."
+          },
+          "derivations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DerivationView"
+            },
+            "description": "What the hub derived from the originals of the manifest, in the\norder of the originals. The member is absent if it derived nothing."
           },
           "expires_at": {
             "type": [
