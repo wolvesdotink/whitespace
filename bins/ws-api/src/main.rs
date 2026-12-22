@@ -304,10 +304,7 @@ fn export_account(named: [&str; 3], file: &str) -> ExitCode {
 fn delete_account(named: [&str; 3], confirm: Option<&str>) -> ExitCode {
     on_account(named, async |pool, subject, order| {
         let expected = subject.confirmation();
-        let typed = match confirm {
-            Some(typed) => typed.to_owned(),
-            None => ask(&expected)?,
-        };
+        let typed = confirm.map_or_else(|| ask(&expected), |typed| Ok(typed.to_owned()))?;
         if typed.trim() != expected {
             return Err(format!("that is not {expected}, so nothing was deleted"));
         }
