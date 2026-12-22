@@ -19,10 +19,11 @@ export function webPush(): PushPlatform {
   // Missing on a page without HTTPS, in some private windows, and on an
   // iPhone or iPad outside a web app on the home screen.
   if (!("serviceWorker" in navigator && "PushManager" in window && "Notification" in window)) {
-    return { ...NO_PUSH, permission: () => (inTabOfIos() ? "home_screen" : "unsupported") };
+    return { ...NO_PUSH, permission: async () => (inTabOfIos() ? "home_screen" : "unsupported") };
   }
   return {
-    permission: () => Notification.permission,
+    kind: "web",
+    permission: async () => Notification.permission,
     ask: async () => (await Notification.requestPermission()) === "granted",
     subscribe: async (key, words) => {
       // The worker takes its words from its address, since it has no

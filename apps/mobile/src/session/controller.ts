@@ -698,7 +698,7 @@ export interface AccountApi {
   /** What the hub can wake, and whether it wakes this device. */
   readPush(): Promise<Outcome<components["schemas"]["PushSettings"]>>;
   /** Registers a browser's `endpoint` for this device. `false`: the hub takes none of that service. */
-  registerPush(endpoint: string): Promise<Outcome<boolean>>;
+  registerPush(target: components["schemas"]["NewPushTarget"]): Promise<Outcome<boolean>>;
   removePush(): Promise<Outcome<null>>;
   /** What the person chose about pushes on this device (`push/push.ts`). */
   pushChoice(): AccountValue<string>;
@@ -904,7 +904,7 @@ export class SessionController {
     ) {
       this.#forget(before.account);
     }
-    // However the account left, no push to this browser has a reader any
+    // However the account left, no push to this device has a reader any
     // more. The hub ends its own part with the sign-out or the deletion.
     if (before.status !== state.status && ["none", "signed_out"].includes(state.status)) {
       this.#ready?.push?.end().catch(() => {});
@@ -2711,8 +2711,8 @@ export class SessionController {
           ? { ok: true, value: answer.data }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
-      registerPush: async (endpoint) => {
-        const answer = await hub.put("/notifications/push", { body: { kind: "web", endpoint } });
+      registerPush: async (target) => {
+        const answer = await hub.put("/notifications/push", { body: target });
         if (answer.ok) return { ok: true, value: true };
         const error = answer.error;
         return error.kind === "problem" &&
