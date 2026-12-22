@@ -6,15 +6,18 @@
 //! start with an error), starts the delist poller and the sweep, and
 //! serves the router until `shutdown` is cancelled or the claim's
 //! connection drops. [`adopt`] adopts existing unbound storage, as
-//! `ws-node --adopt-storage` runs.
+//! `ws-node --adopt-storage` runs. [`connect`] says whom the node serves,
+//! as `ws-node --connect` runs, also while the node serves.
 //!
 //! The node holds no hub key that signs anything: it only verifies. It
 //! does not depend on `ws-app`'s module list, on any module crate or on
 //! `ws-api`.
 
 pub mod config;
+pub mod connect;
 pub mod identity;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use sqlx::PgPool;
@@ -47,6 +50,16 @@ pub enum NodeError {
     /// The identity key could not be loaded or created.
     #[error("identity: {0}")]
     Identity(#[from] identity::NodeIdentityError),
+    /// `--connect` named another hub than the one the node is connected to,
+    /// whose root key id this holds in hex.
+    #[error(
+        "this node is connected to the hub with the root key id {0}, and a node serves one \
+         hub. Another hub needs a node with a database and a directory of its own"
+    )]
+    OtherHub(String),
+    /// Signing the connection statement failed.
+    #[error("connection statement: {0}")]
+    Statement(#[from] ws_protocol::Error),
     /// The provider could not open, migrate, claim or recover.
     #[error("{0}")]
     Storage(#[from] ProviderError),
@@ -73,6 +86,11 @@ impl From<ws_storage::StorageError> for NodeError {
     fn from(error: ws_storage::StorageError) -> Self {
         Self::Storage(error.into())
     }
+}
+
+/// Lowercase hex, the text form of a key id.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The node's provider id: the key id of its identity key, which this
@@ -123,6 +141,7 @@ pub async fn run(
     let (provider_id, backend, state, claim) = claim(config, &pool, ClaimMode::Bind).await?;
     let options = ProviderOptions {
         uploads: UploadPolicy::new()
+            .serve_only(Arc::new(connect::Connected(pool.clone())))
             .max_stored_bytes(config.max_account_bytes)
             .max_concurrent_uploads(config.max_uploads),
         ..ProviderOptions::default()
@@ -177,8 +196,9 @@ pub async fn run(
 }
 
 /// Adopts existing unbound storage for a node: validates the files
-/// against the state, binds them, and releases the claim. `ws-node
-/// --adopt-storage` runs it.
+/// against the state, binds them, serves the accounts the state names, and
+/// releases the claim. `ws-node --adopt-storage` runs it, and a repeat
+/// changes nothing.
 ///
 /// # Errors
 ///
@@ -186,6 +206,7 @@ pub async fn run(
 /// provider or directory, or the validation finds a mismatch.
 pub async fn adopt(config: &Config, pool: PgPool) -> Result<(), NodeError> {
     let (_, _, _, claim) = claim(config, &pool, ClaimMode::Adopt).await?;
+    connect::serve_stored_accounts(&pool).await?;
     claim.release().await;
     info!("storage adopted");
     Ok(())

@@ -14,16 +14,17 @@
 //! knows. The client core uploads that file and no other.
 //!
 //! [`inspect`] is [`describe`] and then the rules for a file that is stored
-//! and served as it is: it is a clean copy, byte by byte up to its samples,
-//! its durations agree, and it is within the limits. The hub uses it.
+//! and served as it is: it is a clean copy, byte by byte up to its samples
+//! and unit by unit in those of the video, its durations agree, and it is
+//! within the limits. The hub uses it.
 //!
 //! # Bound on bytes read
 //!
 //! The parser reads through [`VideoInput`]: the header of each box of the
 //! file, at most 256 of them, and one `moov` of at most [`MAX_MOOV_BYTES`].
-//! `inspect` reads up to the samples a second time. Only `clean_copy` reads
-//! `mdat`, through a buffer of fixed size. The README says why 4 MiB is
-//! enough.
+//! `inspect` reads up to the samples a second time, and then in the video
+//! samples what lies between the slices. Only `clean_copy` reads all of
+//! `mdat`, through a buffer of fixed size. The README gives the bounds.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -52,6 +53,7 @@ mod copy;
 mod error;
 mod moov;
 mod parse;
+mod units;
 
 pub use error::{Limit, Refusal};
 
@@ -84,7 +86,8 @@ pub const MAX_SHORT_SIDE: u32 = 1080;
 ///
 /// The hub implements this over a stream from storage. The client core
 /// implements it over a file on the device. Tests implement it on a byte
-/// slice.
+/// slice. The bytes must not change while a call of this crate reads them:
+/// `clean_copy` reads the samples twice.
 pub trait VideoInput {
     /// Read exactly `buf.len()` bytes starting at `offset`.
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), std::io::Error>;
@@ -228,6 +231,9 @@ pub struct VideoDesc {
 /// outside the allowlist. The client core uses this to understand a phone's
 /// recording before it writes the clean copy.
 ///
+/// It reads no samples: which are sync samples is what `stss` says, and the
+/// sizes are those before the filter.
+///
 /// Returns `Err` for structurally invalid files, missing video tracks, or
 /// codecs the parser cannot read (not H.264, not AAC-LC).
 pub fn describe(input: &(impl VideoInput + ?Sized)) -> Result<VideoDesc, Refusal> {
@@ -250,10 +256,12 @@ pub fn clean_copy(
     max_duration_secs: u32,
     out: &mut (impl std::io::Write + ?Sized),
 ) -> Result<VideoDesc, Refusal> {
-    let parsed = parse::parse_file(input)?;
+    let mut parsed = parse::parse_file(input)?;
     one_of_each(&parsed.desc)?;
-    let plan = copy::plan(parsed.movie)?;
-    let desc = inspect(&plan, max_duration_secs)?;
+    // Before the cut, which starts at a sync sample.
+    units::filter(input, &mut parsed.movie.video)?;
+    let plan = copy::plan(&mut parsed.movie)?;
+    let (desc, _) = check(&plan, max_duration_secs)?;
     plan.write(input, out)?;
     Ok(desc)
 }
@@ -279,6 +287,19 @@ pub fn inspect(
     input: &(impl VideoInput + ?Sized),
     max_duration_secs: u32,
 ) -> Result<VideoDesc, Refusal> {
+    let (desc, mut movie) = check(input, max_duration_secs)?;
+    if units::filter(input, &mut movie.video)? {
+        return Err(Refusal::NotACleanCopy);
+    }
+    Ok(desc)
+}
+
+/// Every rule of [`inspect`] but the one for what the samples hold, of which
+/// it reads nothing.
+fn check(
+    input: &(impl VideoInput + ?Sized),
+    max_duration_secs: u32,
+) -> Result<(VideoDesc, parse::Movie), Refusal> {
     let file_len = input.len();
     if file_len > MAX_FILE_BYTES {
         return Err(Refusal::OverLimit(Limit::FileSize));
@@ -319,8 +340,9 @@ pub fn inspect(
     if desc.largest_sync_gap_bytes > MAX_SYNC_GAP_BYTES {
         return Err(Refusal::OverLimit(Limit::SyncGap));
     }
-    if !copy::plan(parsed.movie)?.is(input, parsed.payload_start)? {
+    let mut movie = parsed.movie;
+    if !copy::plan(&mut movie)?.is(input, parsed.payload_start)? {
         return Err(Refusal::NotACleanCopy);
     }
-    Ok(desc)
+    Ok((desc, movie))
 }

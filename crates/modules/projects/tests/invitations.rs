@@ -4,23 +4,15 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{Reply, Site, TestBlockCheck, TestStanding, account, hex, parse_hex_id};
+use common::{Site, TestBlockCheck, TestStanding, account, hex};
 use sqlx::PgPool;
 use ws_protocol::AccountId;
 
 const NOWHERE: &str = "ffffffffffffffffffffffffffffffff";
 
-/// The values of `field` in the list `key` of a page.
-fn column<'a>(reply: &'a Reply, key: &str, field: &str) -> Vec<&'a str> {
-    let rows = reply.assert_status(StatusCode::OK)[key].as_array().unwrap();
-    rows.iter()
-        .map(|row| row[field].as_str().unwrap())
-        .collect()
-}
-
 /// The role of `who`, as the page of `project` shows it to them.
 async fn role(site: &Site, who: AccountId, project: &str) -> String {
-    let reply = site.get_one(who, project).await;
+    let reply = site.ask("GET", who, &format!("/{project}")).await;
     reply.assert_status(StatusCode::OK)["role"]
         .as_str()
         .unwrap()
@@ -31,9 +23,8 @@ async fn role(site: &Site, who: AccountId, project: &str) -> String {
 async fn who_may_invite_whom_with_which_role(pool: PgPool) {
     let site = Site::start(pool).await;
     let project = site.project_of(1).await;
-    let id = parse_hex_id(&project);
-    site.insert_member(&id, site.person(2).await, 1).await;
-    site.insert_member(&id, site.person(3).await, 0).await;
+    site.join(&project, 2, 1).await;
+    site.join(&project, 3, 0).await;
     site.person(4).await;
     // Everybody has a block with account 90, and account 99 does not exist.
     site.person(90).await;
@@ -128,7 +119,7 @@ async fn a_project_holds_a_hundred_open_invitations(pool: PgPool) {
                 decode(lpad(to_hex(n), 32, '0'), 'hex'), 0
          FROM generate_series(1, 99) n",
     )
-    .bind(&parse_hex_id(&project)[..])
+    .bind(ws_core::parse_hex::<16>(project.as_bytes()).unwrap())
     .execute(&site.pool)
     .await
     .unwrap();
@@ -164,9 +155,12 @@ async fn two_accepts_at_once_make_one_member(pool: PgPool) {
     assert_eq!(body["project"], project);
     assert_eq!(body["role"], "admin");
     assert_eq!(second, first);
-    assert_eq!(site.membership_count(bob).await, 1);
+    let admins = "SELECT count(*) FROM projects.members WHERE role = 1";
+    assert_eq!(site.count(admins).await, 1);
     let open = site.ask("GET", bob, "/invitations").await;
-    assert!(column(&open, "invitations", "id").is_empty());
+    assert!(open.column("invitations", "id").is_empty());
+    // A repeat finds no invitation, but the membership.
+    assert_eq!(site.ask("POST", bob, &accept).await, first);
 }
 
 #[sqlx::test]
@@ -174,8 +168,7 @@ async fn an_invitation_that_is_gone_cannot_be_accepted(pool: PgPool) {
     let site = Site::start(pool).await;
     let owner = account(1);
     let project = site.project_of(1).await;
-    site.insert_member(&parse_hex_id(&project), site.person(2).await, 1)
-        .await;
+    site.join(&project, 2, 1).await;
     let bob = site.person(3).await;
     for (label, remover) in [("declined", 3), ("withdrawn by an admin", 2)] {
         let path = site.invited(owner, &project, bob, "contributor").await;
@@ -185,13 +178,13 @@ async fn an_invitation_that_is_gone_cannot_be_accepted(pool: PgPool) {
         }
         let reply = site.ask("POST", bob, &format!("{path}/accept")).await;
         reply.assert_refused(StatusCode::NOT_FOUND, "invitation_not_found");
-        assert_eq!(site.membership_count(bob).await, 0, "{label}");
+        let joined = "SELECT count(*) FROM projects.members WHERE role = 0";
+        assert_eq!(site.count(joined).await, 0, "{label}");
     }
 
     let closing = site.project_of(4).await;
     let path = site.invited(account(4), &closing, bob, "admin").await;
-    TestStanding::delete(&site.pool, account(4)).await;
-    site.run_outbox().await;
+    site.erase(4).await;
     let reply = site.ask("POST", bob, &format!("{path}/accept")).await;
     reply.assert_refused(StatusCode::NOT_FOUND, "invitation_not_found");
 }
@@ -232,7 +225,7 @@ async fn a_stranger_learns_nothing(pool: PgPool) {
             assert_eq!(ask(path).await, real, "{method} {path}");
         }
     }
-    let nowhere = site.get_one(stranger, NOWHERE).await;
+    let nowhere = site.ask("GET", stranger, &format!("/{NOWHERE}")).await;
     for who in [stranger, bob] {
         for list in ["", "/members", "/invitations"] {
             let reply = site.ask("GET", who, &format!("/{project}{list}")).await;
@@ -242,9 +235,9 @@ async fn a_stranger_learns_nothing(pool: PgPool) {
     held.rollback().await.unwrap();
 
     let own = site.ask("GET", bob, "/invitations").await;
-    assert_eq!(column(&own, "invitations", "name"), ["Alpha"]);
+    assert_eq!(own.column("invitations", "name"), ["Alpha"]);
     let others = site.ask("GET", stranger, "/invitations").await;
-    assert!(column(&others, "invitations", "id").is_empty());
+    assert!(others.column("invitations", "id").is_empty());
 }
 
 /// An invitation counts only for its account and only in its project: its
@@ -271,10 +264,10 @@ async fn an_invitation_counts_for_one_account_in_one_project(pool: PgPool) {
     for (seed, project, invited) in [(1, &alpha, 2), (2, &beta, 1)] {
         let open = format!("/{project}/invitations");
         let reply = site.ask("GET", account(seed), &open).await;
-        assert_eq!(column(&reply, "invitations", "id").len(), invited);
+        assert_eq!(reply.column("invitations", "id").len(), invited);
         let members = format!("/{project}/members");
         let reply = site.ask("GET", account(seed), &members).await;
-        let accounts = column(&reply, "members", "account");
+        let accounts = reply.column("members", "account");
         assert_eq!(accounts, [hex(account(seed).as_bytes())]);
     }
 }
@@ -283,9 +276,8 @@ async fn an_invitation_counts_for_one_account_in_one_project(pool: PgPool) {
 async fn members_read_the_members_and_admins_the_invitations(pool: PgPool) {
     let site = Site::start(pool).await;
     let project = site.project_of(1).await;
-    let id = parse_hex_id(&project);
-    site.insert_member(&id, site.person(2).await, 1).await;
-    site.insert_member(&id, site.person(3).await, 0).await;
+    site.join(&project, 2, 1).await;
+    site.join(&project, 3, 0).await;
     let bob = site.person(4).await;
     let path = site.invited(account(1), &project, bob, "admin").await;
 
@@ -295,34 +287,17 @@ async fn members_read_the_members_and_admins_the_invitations(pool: PgPool) {
     );
     for seed in [1, 2, 3] {
         let reply = site.ask("GET", account(seed), &members).await;
-        assert_eq!(column(&reply, "members", "account").len(), 3, "{seed}");
+        assert_eq!(reply.column("members", "account").len(), 3, "{seed}");
         assert_eq!(reply.body.as_object().unwrap().len(), 2, "no count");
     }
     for seed in [1, 2] {
         let reply = site.ask("GET", account(seed), &open).await;
-        let accounts = column(&reply, "invitations", "account");
+        let accounts = reply.column("invitations", "account");
         assert_eq!(accounts, [hex(bob.as_bytes())], "{seed}");
     }
     for (method, path) in [("GET", &open), ("DELETE", &path)] {
         let reply = site.ask(method, account(3), path).await;
         reply.assert_refused(StatusCode::FORBIDDEN, "forbidden");
-    }
-}
-
-/// Follows a list in pages of one and returns `field` of every row.
-async fn follow(site: &Site, who: AccountId, path: &str, key: &str, field: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut query = "limit=1".to_owned();
-    loop {
-        let reply = site.ask("GET", who, &format!("{path}?{query}")).await;
-        let rows = column(&reply, key, field);
-        // A short page or an empty one would tell of a row left out.
-        assert_eq!(rows.len(), 1, "{path}");
-        found.push(rows[0].to_owned());
-        let Some(cursor) = reply.body["next_cursor"].as_str() else {
-            return found;
-        };
-        query = format!("limit=1&cursor={cursor}");
     }
 }
 
@@ -332,24 +307,22 @@ async fn follow(site: &Site, who: AccountId, path: &str, key: &str, field: &str)
 async fn pages_hold_every_row_once(pool: PgPool) {
     let site = Site::start(pool).await;
     let project = site.project_of(1).await;
-    let id = parse_hex_id(&project);
     for seed in 2..5 {
-        site.insert_member(&id, site.person(seed).await, 0).await;
+        site.join(&project, seed, 0).await;
         site.invited(account(1), &project, site.person(seed + 10).await, "admin")
             .await;
     }
-    for sql in [
+    site.run(&[
         "UPDATE projects.members SET joined_at = '2026-06-15 12:00:00.000100+00'",
         "UPDATE projects.invitations SET created_at = '2026-06-15 12:00:00.000100+00'",
-    ] {
-        sqlx::query(sql).execute(&site.pool).await.unwrap();
-    }
+    ])
+    .await;
     for (list, key, seeds) in [
         ("members", "members", vec![1, 2, 3, 4]),
         ("invitations", "invitations", vec![12, 13, 14]),
     ] {
         let path = format!("/{project}/{list}");
-        let mut found = follow(&site, account(1), &path, key, "account").await;
+        let mut found = site.follow(account(1), &path, key, "account").await;
         found.sort();
         let all: Vec<String> = seeds.iter().map(|&s| hex(account(s).as_bytes())).collect();
         assert_eq!(found, all, "{list}");
@@ -381,7 +354,9 @@ async fn a_page_of_project_invitations_does_not_tell_of_a_block(pool: PgPool) {
             _ => TestBlockCheck::block(&site.pool, account(seed), reader).await,
         }
     }
-    let shown = follow(&site, reader, "/invitations", "invitations", "invited_by").await;
+    let shown = site
+        .follow(reader, "/invitations", "invitations", "invited_by")
+        .await;
     assert_eq!(shown, [35, 30].map(|s| hex(account(s).as_bytes())));
 
     let hidden = &paths[1];
@@ -389,7 +364,7 @@ async fn a_page_of_project_invitations_does_not_tell_of_a_block(pool: PgPool) {
     reply.assert_refused(StatusCode::NOT_FOUND, "invitation_not_found");
     let list = hidden.rsplit_once('/').unwrap().0;
     let open = site.ask("GET", account(31), list).await;
-    assert_eq!(column(&open, "invitations", "id").len(), 1);
+    assert_eq!(open.column("invitations", "id").len(), 1);
 }
 
 #[sqlx::test]
@@ -421,12 +396,8 @@ async fn a_deleted_caller_gets_410_on_every_route(pool: PgPool) {
 async fn an_invitation_outlives_its_inviter_and_not_the_invited(pool: PgPool) {
     let site = Site::start(pool).await;
     let project = site.project_of(1).await;
-    let (admin, bob, carol) = (
-        site.person(2).await,
-        site.person(3).await,
-        site.person(4).await,
-    );
-    site.insert_member(&parse_hex_id(&project), admin, 1).await;
+    let admin = site.join(&project, 2, 1).await;
+    let (bob, carol) = (site.person(3).await, site.person(4).await);
     let path = site.invited(admin, &project, bob, "contributor").await;
     site.invited(admin, &project, carol, "contributor").await;
     let export = site.export(bob).await;
@@ -471,9 +442,7 @@ async fn the_longest_serving_admin_follows_the_owner(pool: PgPool) {
     let project = site.project_of(1).await;
     // The contributor joined before the admins, and account 3 before 2.
     for (seed, role, day) in [(4, 0, 1), (3, 1, 2), (2, 1, 3), (5, 1, 4)] {
-        let member = site.person(seed).await;
-        site.insert_member(&parse_hex_id(&project), member, role)
-            .await;
+        let member = site.join(&project, seed, role).await;
         sqlx::query("UPDATE projects.members SET joined_at = make_timestamptz(2026, 6, $1, 0, 0, 0) WHERE member = $2")
             .bind(day)
             .bind(&member.as_bytes()[..])
@@ -481,20 +450,18 @@ async fn the_longest_serving_admin_follows_the_owner(pool: PgPool) {
             .await
             .unwrap();
     }
-    let erase = async |seed| {
-        TestStanding::delete(&site.pool, account(seed)).await;
-        site.run_outbox().await;
-    };
-
-    erase(1).await;
+    site.erase(1).await;
     assert_eq!(role(&site, account(3), &project).await, "owner");
     assert_eq!(role(&site, account(2), &project).await, "admin");
-    erase(5).await;
+    site.erase(5).await;
     assert_eq!(role(&site, account(2), &project).await, "admin");
-    erase(3).await;
+    site.erase(3).await;
     assert_eq!(role(&site, account(2), &project).await, "owner");
-    erase(2).await;
+    site.erase(2).await;
     assert_eq!(role(&site, account(4), &project).await, "contributor");
-    erase(4).await;
-    assert_eq!(site.project_count().await, 0);
+    site.erase(4).await;
+    assert_eq!(
+        site.count("SELECT count(*) FROM projects.projects").await,
+        0
+    );
 }

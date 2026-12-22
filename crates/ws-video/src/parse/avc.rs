@@ -3,6 +3,7 @@
 
 use super::boxes::{Cursor, Noted, only_entry, walk};
 use crate::error::Refusal;
+use crate::units::unescape;
 use crate::{ColourDesc, H264Profile};
 
 /// What a player decodes the video track as.
@@ -113,7 +114,9 @@ fn read_avcc(body: &[u8], size: (u32, u32)) -> Result<Format, Refusal> {
 /// It must start with the `stated` profile, constraint flags and level.
 /// Returns the cropped width and height.
 fn read_sps(rest: &[u8], stated: [u8; 3], profile: H264Profile) -> Result<(u32, u32), Refusal> {
-    let mut r = Bits(unescape(rest)?.into_iter());
+    let bytes = unescape(rest)?.into_iter();
+    let bits = bytes.flat_map(|byte| MASKS.map(|mask| byte & mask != 0));
+    let mut r = Bits(bits.collect::<Vec<_>>().into_iter());
     for byte in stated {
         for mask in MASKS {
             if r.bit()? != (byte & mask != 0) {
@@ -197,26 +200,6 @@ fn skip_scaling_list(r: &mut Bits, size: u32) -> Result<(), Refusal> {
 
 /// The bits of a byte, the highest first.
 const MASKS: [u8; 8] = [0x80, 0x40, 0x20, 0x10, 8, 4, 2, 1];
-
-/// The bits of a parameter set without its emulation prevention bytes. Three
-/// bytes that would start or end a unit are refused: decoders stop there.
-fn unescape(nal: &[u8]) -> Result<Vec<bool>, Refusal> {
-    let mut bits = Vec::new();
-    let mut zeros = 0u8;
-    for byte in nal {
-        match (zeros, byte) {
-            (2, 3) => {
-                zeros = 0;
-                continue;
-            }
-            (2, 0..=2) => return Err(Refusal::Malformed("a parameter set ends early")),
-            (_, 0) => zeros = zeros.saturating_add(1),
-            _ => zeros = 0,
-        }
-        bits.extend(MASKS.map(|mask| byte & mask != 0));
-    }
-    Ok(bits)
-}
 
 /// Reads a parameter set bit by bit.
 struct Bits(std::vec::IntoIter<bool>);

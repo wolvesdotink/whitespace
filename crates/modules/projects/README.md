@@ -34,8 +34,6 @@ Bodies:
 
 Every list takes a `cursor` and a `limit` of 1 to 100, 50 by default.
 
-A retry with the same `creation_key` and a different name or description answers 200 with the stored project and compares nothing.
-
 A `GET` with a body is refused (413). A deleted account gets 410 `account_deleted` on every route.
 
 The codes of the invitation routes: `forbidden` (403, the caller is a contributor), `invitation_not_found` (404), `already_a_member` and `invitation_limit_reached` (409), `invalid_role` and `cannot_invite_account` (422). `src/error.rs` lists every code.
@@ -86,13 +84,6 @@ The `projects` section of the account export lists the account's memberships: th
 - **Rate limit class `invitation_write`, shared with the organisations module.** One budget for one person's invitation writes. Rejected: a class of its own, which doubles what one account can send.
 - **Rate limit class `project_write` with 10/600.** Same budget as `organisation_write`. A class of its own so creating projects does not stop the person from creating organisations. Rejected: sharing `organisation_write`, which ties two unrelated actions.
 - **The name and description rules live in `ws_core::text`, shared with the organisations module.** One set of rules, one place to fix a defect. Each module maps the shared error to its own problem codes. Rejected: a copy per module, which means three places to fix one rule (profiles, organisations, projects).
-- **The crate is in `HOSTILE_CRATES`.** Signed requests come from anyone on the internet, and the module parses the body, the query, the path and the text itself. Rejected: leaving it out, which lets a panic or wrap-around on bytes from strangers pass unnoticed.
-
-## Tests
-
-`tests/projects.rs`: creating makes the owner; a repeat makes no second (with created_at on both); the owner reads the project (200 with id, name, description, created_at, is_private, role, Cache-Control), a non-member and a missing id get the same 404; the list holds exactly the caller's; the ownership limit, and a repeat at the limit answers the stored project; deletion of the owner removes the project, creation keys are gone even when another member keeps a project alive, and the deleted account gets 410 on each route; the export; a GET with a body is refused.
-
-`tests/invitations.rs`: who may invite, what each reader sees, two accepts at once, invitations that are gone, blocks, pages, and what a deleted account leaves.
 
 ## Not here yet
 

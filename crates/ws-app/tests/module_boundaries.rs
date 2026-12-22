@@ -309,6 +309,17 @@ fn only_the_staff_module_verifies_staff_requests_and_only_the_hub_and_ws_ops_ins
     );
 }
 
+/// The empty signing context names no purpose, so a second use of it would
+/// let a signature for one pass as the other. `ws-crypto` defines it.
+#[test]
+fn only_ws_mls_signs_with_the_empty_context() {
+    assert_eq!(
+        sources_holding(&metadata(&workspace_manifest()), "SigningContext::mls"),
+        ["ws-crypto", "ws-mls"],
+        "only ws-mls may use SigningContext::mls"
+    );
+}
+
 /// Writes a workspace with module crates `a` to `f`, where every crate but
 /// `a` depends on `a` in another way, and `f` also on a crate outside
 /// `crates/modules`.

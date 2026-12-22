@@ -8,19 +8,19 @@
 //! 3. Invitation rows: `FOR UPDATE` in [`accept`], through the unique
 //!    constraint in [`invite`], through the delete in [`remove`].
 
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
-use ws_core::{AccountStanding, BlockCheck, Standing};
+use ws_core::{
+    AccountStanding, BlockCheck, Page, Position, Standing, begin_read_as, begin_write,
+    begin_write_as, begin_write_on, one_more,
+};
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
-use crate::store::{
-    ERASE_BATCH, EXPORT_PAGE, ROLE_ADMIN, begin, begin_read, deleted, encode_cursor, id,
-    lookup_failure, random_id, refuse_deleted_caller,
-};
+use crate::store::{ERASE_BATCH, EXPORT_PAGE, ROLE_ADMIN, id, not_a_member, random_id};
 
 /// How many open invitations one project may hold at most.
-pub const INVITATION_LIMIT: i64 = 100;
+const INVITATION_LIMIT: i64 = 100;
 
 /// The cursor prefix of the caller's own invitations.
 pub(crate) const CURSOR_MINE: char = 'i';
@@ -28,9 +28,6 @@ pub(crate) const CURSOR_MINE: char = 'i';
 pub(crate) const CURSOR_PROJECT: char = 'v';
 /// The cursor prefix of a project's members.
 pub(crate) const CURSOR_MEMBER: char = 'm';
-
-/// The position a page starts after: the time and the id of a row.
-pub(crate) type Position = (OffsetDateTime, [u8; 16]);
 
 /// One open invitation.
 #[derive(Debug, Clone)]
@@ -80,10 +77,7 @@ async fn hide_deleted_inviters(
         .iter()
         .filter_map(|inv| inv.invited_by.map(AccountId::from_bytes))
         .collect();
-    let gone = standing
-        .deleted(conn, &inviters)
-        .await
-        .map_err(lookup_failure)?;
+    let gone = standing.deleted(conn, &inviters).await?;
     for inv in invitations {
         inv.invited_by = inv
             .invited_by
@@ -100,10 +94,7 @@ async fn blocked(
     inviters: impl Iterator<Item = [u8; 16]>,
 ) -> Result<Vec<AccountId>, Failure> {
     let inviters: Vec<AccountId> = inviters.map(AccountId::from_bytes).collect();
-    blocks
-        .blocked_among(conn, caller, &inviters)
-        .await
-        .map_err(lookup_failure)
+    Ok(blocks.blocked_among(conn, caller, &inviters).await?)
 }
 
 /// The caller's role in the project, or the 404 that a project which does
@@ -133,14 +124,6 @@ async fn member_role(
     .await?)
 }
 
-/// The one 404 of the routes that name a project.
-pub(crate) fn not_a_member() -> Failure {
-    Failure::refuse(
-        Code::NotFound,
-        "No project with this id exists, or the caller is not a member.",
-    )
-}
-
 fn below_admin() -> Failure {
     Failure::refuse(Code::Forbidden, "Only an admin or the owner may do this.")
 }
@@ -154,24 +137,6 @@ fn invitation_not_found() -> Failure {
         Code::InvitationNotFound,
         "No open invitation with this id for the caller.",
     )
-}
-
-/// Begins a writing transaction and locks the caller's standing. A deleted
-/// caller gets 410.
-async fn begin_for(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    caller: &AccountId,
-) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = begin(pool).await?;
-    let standings = standing
-        .lock_standing(&mut tx, std::slice::from_ref(caller))
-        .await
-        .map_err(lookup_failure)?;
-    if standings.contains(&Standing::Deleted) {
-        return Err(deleted());
-    }
-    Ok(tx)
 }
 
 /// The owner or an admin of `project` invites `target` with `role`.
@@ -190,16 +155,11 @@ pub(crate) async fn invite(
     target: &AccountId,
     role: i16,
 ) -> Result<(Invitation, bool), Failure> {
-    let mut tx = begin(pool).await?;
-    let standings = standing
-        .lock_standing(&mut tx, &[*caller, *target])
-        .await
-        .map_err(lookup_failure)?;
-    if standings.first() == Some(&Standing::Deleted) {
-        return Err(deleted());
-    }
+    let (mut tx, target_standing) = begin_write_on::<Code>(pool, standing, caller, target).await?;
 
-    // The join locks nothing for a caller who is not a member.
+    // The join locks nothing for a caller who is not a member. It reads the
+    // role before it waits for the lock, which holds while no route lowers a
+    // role or removes a member: a route that does must read it again here.
     let (caller_role, project_name): (i16, String) = sqlx::query_as(
         "SELECT m.role, p.name FROM projects.members m
          JOIN projects.projects p ON p.id = m.project
@@ -258,11 +218,8 @@ pub(crate) async fn invite(
         ));
     }
 
-    if standings.get(1) != Some(&Standing::Active)
-        || blocks
-            .blocked_between(&mut tx, caller, target)
-            .await
-            .map_err(lookup_failure)?
+    if target_standing != Standing::Active
+        || blocks.blocked_between(&mut tx, caller, target).await?
     {
         return Err(cannot_invite());
     }
@@ -314,7 +271,7 @@ pub(crate) async fn accept(
     project: &[u8; 16],
     inv_id: &[u8; 16],
 ) -> Result<Accepted, Failure> {
-    let mut tx = begin_for(pool, standing, caller).await?;
+    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
 
     // Only a member or an invited person takes the lock, or waits for it:
     // to anyone else a project that is locked would answer later than one
@@ -397,7 +354,7 @@ pub(crate) async fn remove(
     project: &[u8; 16],
     inv_id: &[u8; 16],
 ) -> Result<(), Failure> {
-    let mut tx = begin_for(pool, standing, caller).await?;
+    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
     let role = member_role(&mut tx, project, caller).await?;
     if role.is_some_and(|role| role < ROLE_ADMIN) {
         return Err(below_admin());
@@ -414,30 +371,6 @@ pub(crate) async fn remove(
     .await?;
     tx.commit().await?;
     Ok(())
-}
-
-/// One page of a list, and the cursor of the next page.
-#[derive(Debug, Clone)]
-pub(crate) struct Page<T> {
-    pub(crate) items: Vec<T>,
-    pub(crate) next: Option<String>,
-}
-
-/// The first `limit` of `rows`, with a cursor after the last of them when
-/// there are more.
-fn page<T>(
-    mut rows: Vec<T>,
-    limit: usize,
-    prefix: char,
-    position: impl Fn(&T) -> Position,
-) -> Page<T> {
-    let more = rows.len() > limit;
-    rows.truncate(limit);
-    let next = rows.last().filter(|_| more).map(|row| {
-        let (at, key) = position(row);
-        encode_cursor(prefix, at, &key)
-    });
-    Page { items: rows, next }
 }
 
 /// The most rows one batch of [`mine`] reads.
@@ -457,8 +390,7 @@ pub(crate) async fn mine(
     mut after: Option<Position>,
     limit: usize,
 ) -> Result<Page<Invitation>, Failure> {
-    let mut tx = begin_read(pool).await?;
-    refuse_deleted_caller(&mut tx, standing, caller).await?;
+    let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
     let mut batch = one_more(limit);
     let mut shown = Vec::new();
     let mut ended = false;
@@ -492,14 +424,9 @@ pub(crate) async fn mine(
         batch = batch.saturating_mul(2).min(MAX_BATCH);
     }
     hide_deleted_inviters(&mut tx, standing, &mut shown).await?;
-    Ok(page(shown, limit, CURSOR_MINE, |inv| {
+    Ok(Page::new(shown, limit, CURSOR_MINE, |inv| {
         (inv.created_at, inv.id)
     }))
-}
-
-/// How many rows to read to know whether a page of `limit` has a next one.
-fn one_more(limit: usize) -> i64 {
-    i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1)
 }
 
 /// The open invitations of a project, newest first, for its owner and its
@@ -512,8 +439,7 @@ pub(crate) async fn of_project(
     after: Option<Position>,
     limit: usize,
 ) -> Result<Page<Invitation>, Failure> {
-    let mut tx = begin_read(pool).await?;
-    refuse_deleted_caller(&mut tx, standing, caller).await?;
+    let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
     if require_member(&mut tx, project, caller).await? < ROLE_ADMIN {
         return Err(below_admin());
     }
@@ -534,7 +460,7 @@ pub(crate) async fn of_project(
     .await?;
     let mut items: Vec<Invitation> = rows.into_iter().map(from_row).collect();
     hide_deleted_inviters(&mut tx, standing, &mut items).await?;
-    Ok(page(items, limit, CURSOR_PROJECT, |inv| {
+    Ok(Page::new(items, limit, CURSOR_PROJECT, |inv| {
         (inv.created_at, inv.id)
     }))
 }
@@ -551,8 +477,7 @@ pub(crate) async fn members(
     after: Option<Position>,
     limit: usize,
 ) -> Result<Page<Member>, Failure> {
-    let mut tx = begin_read(pool).await?;
-    refuse_deleted_caller(&mut tx, standing, caller).await?;
+    let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
     require_member(&mut tx, project, caller).await?;
     let rows: Vec<Member> = sqlx::query_as(
         "SELECT member, role, joined_at FROM projects.members
@@ -567,9 +492,12 @@ pub(crate) async fn members(
     .bind(one_more(limit))
     .fetch_all(&mut *tx)
     .await?;
-    Ok(page(rows, limit, CURSOR_MEMBER, |&(account, _, at)| {
-        (at, account)
-    }))
+    Ok(Page::new(
+        rows,
+        limit,
+        CURSOR_MEMBER,
+        |&(account, _, at)| (at, account),
+    ))
 }
 
 /// Removes the invitations a deleted account received, and clears
@@ -580,7 +508,7 @@ pub(crate) async fn members(
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     let me = id(account);
     loop {
-        let mut tx = begin(pool).await?;
+        let mut tx = begin_write(pool).await?;
         let projects: Vec<Vec<u8>> = sqlx::query_scalar(
             "SELECT DISTINCT project FROM projects.invitations
              WHERE account = $1 OR invited_by = $1
