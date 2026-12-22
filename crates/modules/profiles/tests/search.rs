@@ -96,7 +96,7 @@ async fn search_matches_handle_prefix_and_name_words(pool: PgPool) {
 async fn search_deleted_inside_a_page(pool: PgPool) {
     let site = Site::start(pool).await;
     // 45 profiles of which 40 in a row are deleted: a walk finds the 5
-    // live ones, before and after the erasure of the others.
+    // live ones.
     for i in 1u8..=45 {
         TestStanding::add(&site.pool, account(i)).await;
         let handle = format!("srch{i:03}");
@@ -108,10 +108,8 @@ async fn search_deleted_inside_a_page(pool: PgPool) {
     let live = ["srch045", "srch044", "srch043", "srch042", "srch001"];
     let first = "/profiles/search?q=Searchable&sort=newest&limit=1";
     assert_eq!(walk(&site, first).await, live);
-    site.run_outbox().await;
-    assert_eq!(walk(&site, first).await, live);
 
-    // With the 44 newest deleted, the first page holds the one live
+    // With the 44 newest deleted and none erased yet, the first page holds the one live
     // profile and no cursor: an empty page with a cursor would tell that
     // accounts were deleted, and which one it stopped at.
     for i in 42u8..=45 {
@@ -126,6 +124,8 @@ async fn search_deleted_inside_a_page(pool: PgPool) {
         assert_eq!(handles(&reply), ["srch001"], "sort={sort}");
         assert!(reply.body["next_cursor"].is_null(), "sort={sort}");
     }
+    site.run_outbox().await;
+    assert_eq!(walk(&site, first).await, ["srch001"]);
 
     // A deleted account with live ones after it, where the last fetch
     // reaches the end of the matches and holds more than the page: the

@@ -194,7 +194,7 @@ A post whose signing key was revoked at or before its receipt time reads as `pos
 
 A random sample of recent posts, the same for every caller in the same hour. The first request of an hour draws it: from the posts of the 24 hours before the hour began, not deleted and not withheld, the three newest of each account, in the order of BLAKE3(seed, post id), and of those the first 500 whose account the hub did not delete. The seed is 32 random bytes, dropped after the draw, so nobody can know an order before it is drawn or choose a post's place in it. Nothing about the caller and no count decides anything: the request is not signed, and the hub stores nothing about who looked.
 
-The draw is stored, and a page reads the stored order with the checks of every public read, so a post that is deleted, withheld or signed by a revoked key leaves the sample at once. Until then such a post uses one of its account's three places. A walk within one hour shows each post once.
+The draw is stored, and a page reads the stored order with the checks of every public read, so a post that is deleted, withheld or signed by a revoked key leaves the sample at once. Nothing takes its place until the next draw. The draw itself leaves out deleted and withheld posts, but not those of a revoked key: such a post still uses one of its account's three places. A walk within one hour shows each post once.
 
 A draw reads all posts of the day: 0.65 seconds and 60 MB with 500,000 posts, once an hour, while the other requests for Explore wait. A hub with many more draws in the worker, which is a later change.
 

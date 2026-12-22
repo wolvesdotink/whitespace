@@ -720,8 +720,8 @@ async fn follow_pages(
     }
 }
 
-/// Finding 4: the newest four of five invitations from blocked inviters,
-/// limit=1: following the cursors reaches the fifth.
+/// The newest four of five invitations stand behind a block: the first page
+/// of one holds the fifth.
 #[sqlx::test]
 async fn a_page_of_invitations_does_not_tell_of_a_block(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
