@@ -22,6 +22,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | Every user-facing string goes through the translation layer, in English and German, in `apps/mobile` and `apps/admin` | tests `apps/mobile/src/__tests__/no-hardcoded-strings.test.ts`, `apps/mobile/src/__tests__/messages.test.ts` |
 | `api/openapi.json` matches the code | test `bins/ws-api/tests/openapi.rs` |
 | The generated client matches `api/openapi.json` | test `packages/api-client/test/generated.test.ts` |
+| Every unsigned read of what an account published asks who may read it: with the setting on, it refuses or leaves out the content without a reading pass. A new unsigned route fails until it is read there or listed as one without content | test `every_unsigned_read_of_content_asks_who_may_read_it` in `bins/ws-api/tests/readers.rs` |
 | Every route has a rate limit class, or the hub does not start | `route_classes` in `bins/ws-api/src/rate_limit.rs`, test `a_route_without_a_class_stops_the_start` in `bins/ws-api/tests/rate_limit.rs` |
 | No `unsafe` | `unsafe_code = "forbid"` in `Cargo.toml` |
 | Licences, advisories, sources of dependencies | `deny.toml`, CI job `deny` |

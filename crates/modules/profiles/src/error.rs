@@ -162,6 +162,9 @@ pub(crate) struct Refused;
 pub(crate) enum Failure {
     /// The request breaks a rule. The client gets the code.
     Refused(Refusal),
+    /// The account shows its content only to people who are signed in, and
+    /// the request carries no reading pass.
+    SignInRequired,
     /// The database failed.
     Database(sqlx::Error),
     /// The module's own records are inconsistent.
@@ -229,6 +232,7 @@ impl IntoResponse for Failure {
                 }
                 response
             }
+            Self::SignInRequired => ws_core::sign_in_required(),
             Self::Database(err) => {
                 error!(error = %ws_core::loggable_database_error(&err), "profiles: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)

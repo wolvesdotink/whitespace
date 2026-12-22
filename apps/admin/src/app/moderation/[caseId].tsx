@@ -248,6 +248,7 @@ function CaseBody({
   const postId = view.content.post_id ?? null;
   const author = authorOf(view.content);
   const { read: post, open: openPost } = usePost(
+    client,
     hub,
     kind === "post" || kind === "comment" ? postId : null,
     kind === "post" ? (view.content.author ?? null) : null,

@@ -107,6 +107,8 @@ export function fakeHub(
   const created = new Set<string>();
   const revoked = new Set<string>();
   const profiles = new Map<string, Profile>();
+  /** Accounts whose profile a read without the reading pass does not get. */
+  const closed = new Set<string>();
   const takenHandles = new Set<string>(["taken"]);
   /** When the hub recorded the deletion of each deleted account. */
   const deleted = new Map<string, number>();
@@ -225,7 +227,10 @@ export function fakeHub(
       case "GET /moderation/statements":
         return answer(200, { statements: [], comment_statements: [], next_cursor: null });
       case "GET /profiles/by-account/{account}": {
-        const profile = profiles.get(pathname.split("/")[3] ?? "");
+        const profile = profiles.get(named);
+        const pass = new Headers(init.headers).get("Whitespace-Reading-Pass");
+        if (closed.has(named) && pass !== "pass")
+          return json(401, problem(401, "sign_in_required").body);
         return profile === undefined
           ? answer(404, problem(404, "profile_not_found").body)
           : answer(200, publicView(profile));
@@ -271,6 +276,8 @@ export function fakeHub(
     signedKeys.set(signer.account, keys);
 
     switch (route) {
+      case "GET /identity/reading-pass":
+        return answer(200, { pass: "pass", renew_in: 3300 });
       case "GET /profiles/me": {
         const profile = profiles.get(signer.account);
         return profile === undefined
@@ -351,6 +358,7 @@ export function fakeHub(
     fetch,
     requests,
     profiles,
+    closed,
     pages,
     rootKeys,
     providers,

@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, DeviceKeyRecord, FollowGraph, HubDirectory, KeyDirectory, ManifestReceipt,
-    ManifestRecords, ObjectHints,
+    ManifestRecords, ObjectHints, Reader,
 };
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
@@ -181,15 +181,21 @@ async fn servable(
 
 /// The live stories of `account`, newest first, at most [`MAX_LIVE_STORIES`]:
 /// of the newest stories that are not deleted, not withheld and not ended by
-/// the hub clock, those [`servable`] keeps. One snapshot.
+/// the hub clock, those [`servable`] keeps. One snapshot. Fails with `sign_in_required`
+/// for an account that keeps its stories from `reader`, whether it has any
+/// or not.
 pub(crate) async fn live(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     manifest_records: &dyn ManifestRecords,
+    reader: &Reader,
     account: AccountId,
 ) -> Result<Vec<Served>, Failure> {
     let mut tx = begin_snapshot(pool).await?;
+    if !reader.may_read(&mut tx, &account).await? {
+        return Err(Failure::SignInRequired);
+    }
     let now = directory.peek_hub_clock(&mut tx).await?;
     let stories = unended(&mut tx, &[account], now, MAX_LIVE_STORIES).await?;
     let stories = servable(&mut tx, directory, hub, manifest_records, stories, now).await?;

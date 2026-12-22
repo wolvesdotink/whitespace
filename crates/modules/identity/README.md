@@ -17,6 +17,31 @@ Rate limit classes of `ws-api`: reservations and account creation are `account_c
 
 The routes for an account's keys, certificates, revocations and sign-outs answer 410 `account_deleted` for a deleted account. A request signed by a key of a deleted account gets 401 `wrong_signer`, like a key the hub never knew.
 
+## Who may read what an account publishes
+
+An account shows what it publishes to everybody, or only to people who are signed in (`PUT /identity/readers`). The setting holds from the answer on, for everything published before and after: the profile, the posts and stories, the comments under the account's posts, and its comments under the posts of others. The module keeps it with the account and exports it as `signed_in_only`. Other modules ask through `ws_core::Reader`, which every unsigned read of an account's content takes.
+
+The public reads stay unsigned, so the hub is not told who reads what. A reader who is signed in sends a reading pass in the header `Whitespace-Reading-Pass`:
+
+- `GET /identity/reading-pass` answers `{"pass", "renew_in"}`. The pass is 32 random bytes, drawn once for each hour of the hub clock and the same for everybody who asks in that hour, staff included (`GET /staff/reading-pass`). It opens reads in its own hour and the next.
+- The hub keeps the passes in its database and deletes one when it ends. So a restart changes nothing, all processes of a hub hand out and take the same pass, and there is no key to keep.
+- Without a pass, a list leaves out what is only for signed-in people. A direct read of it answers 401 `sign_in_required`. A pass that ended or was never one answers 401 `reading_pass_refused`, and never a list with items missing.
+
+What this does not do:
+
+- A pass that leaks opens the reads for up to two hours, and nobody can withdraw it alone.
+- Whoever has an account can hand the pass on, or copy what they read.
+- A photo at a storage provider stays readable for whoever has its address, because the provider knows no accounts and no passes.
+- Copies made while the account showed its content to everybody stay where they are.
+- The hub sees that an account fetched a pass, about once an hour while its app is used. It records no more of that than of any signed request. A hub that wanted to could still compare addresses and times of that request with those of the reads, or hand each account another pass. The pass is there so that an honest hub need not learn it.
+
+Decisions:
+
+- **One pass for everybody.** Rejected: a pass for each person, whose bytes would tie that person's reads together; blind signatures, of which none in use withstands a quantum computer; signed reads, which tell the hub who reads what.
+- **`sign_in_required` tells that the post or the account exists.** A person who opens a link learns that signing in helps. Rejected: the 404 of a missing post, which tells them that it is gone.
+- **A stranger's read is bounded.** A search ends for a reader without a pass once it looked at about 1,000 matches, and the list of a post's comments after about 1,000 comments, also if open ones follow. When nine of ten accounts are closed, a full page of 50 looks at about 750. Without the bound, one search over 100,000 matches of closed accounts took 2.4 seconds on a development build. Rejected: a short page with a cursor, which would name a closed account.
+- **The account id of a handle stays public** (`GET /profiles/{handle}/account`). A new device finds its account by the handle before it has a key to sign with (section 6.3 of the identity protocol). Rejected: no sign-in with the recovery phrase for an account that closed its content.
+
 ## Account deletion
 
 **Who.** The account's root key signs an account deletion, structure type 21 (section 9.5 of the identity protocol). It names the account and this hub, and is valid for 300 seconds on each side of its signing time. A device key cannot delete an account, so a stolen phone cannot end its owner's account. A person who lost every device still holds the root key and can delete.
@@ -59,6 +84,7 @@ A request that passed the check just before the decision does not publish after 
 
 - **One gate, by rate limit class.** Rejected: a check in each module, which a new route can forget; and a second declaration for each route beside its class.
 - **Reports, complaints and blocks stay open.** Everyone may report illegal content (article 16 of the Digital Services Act), and the budget of `report` bounds a flood. Rejected: closing reports, which would leave a person without protection.
+- **Who may read what the account published stays its choice, in both directions.** The suspension leaves what was published before where it is, and what a decision withheld stays withheld whatever the setting says. The cost: a suspended account can still open to everybody what only signed-in people could read. Rejected: allowing only the closing, which would keep a person until the end of the suspension on a choice made by mistake.
 - **Encrypted conversations go on, and reach nobody new.** A suspended account starts no group, brings no other account into one and fetches no key packages of others, since that reaches people who did not ask for it. It still adds and removes its own devices, removes members and leaves. Rejected: closing messages too, which would cut a person off from the people they already talk to for something they published.
 - **`DELETE` is open in the classes that `LimitClass::open_to_suspended` names**, where it takes back what the account put there. In an organisation or a project the account ends its own membership, declines an invitation and withdraws one it sent, and touches no other member or invitation. Rejected: every `DELETE`, which let a suspended owner remove other people.
 - **`POST /{id}/leave` waits for the end of the suspension**, as it shares its class with inviting. Rejected: a class of its own, one more setting for a small gain.
@@ -133,7 +159,7 @@ The last line is the end line. A bundle without it is incomplete:
 
 | Kind | Data |
 |---|---|
-| `account` (one) | `account`, `root_key`, `root_key_id`, `recorded_at` (when the hub recorded the root key), `id_issued_at` (when the hub handed out the id) |
+| `account` (one) | `account`, `root_key`, `root_key_id`, `recorded_at` (when the hub recorded the root key), `id_issued_at` (when the hub handed out the id), `signed_in_only` (whether the account shows what it publishes only to people who are signed in) |
 | `device` (one per device key, by key id) | `key_id`, `certificate` (the envelope as received), `recorded_at`, `revocation`: `null` or `kind` (`device_revocation` or `sign_out`), `envelope`, `recorded_at` (R) |
 | `suspension` (one per suspension that no complaint ended) | `case_id`, `ends_at` |
 | `replay_record` (one per accepted request still remembered) | `key_id`, `nonce`, `expires_at` |

@@ -339,6 +339,9 @@ async function accountWithHandle(handle: string) {
     body: { handle, display_name: "Someone" },
   });
   if (!profile.ok) throw new Error(profile.error.message);
+  // A sign-in finds the account also when only signed-in people see its profile.
+  const closed = await created.client.put("/identity/readers", { body: { readers: "signed_in" } });
+  if (!closed.ok) throw new Error(closed.error.message);
   return { created, handle, rootKey, phrase: rootKey.phrase() };
 }
 
