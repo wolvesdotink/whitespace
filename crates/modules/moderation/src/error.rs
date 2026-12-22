@@ -25,6 +25,7 @@ pub(crate) enum Code {
     ReversalNotBuilt,
     CommentNotFound,
     CannotPublish,
+    StoryNotFound,
 }
 
 impl Code {
@@ -46,6 +47,7 @@ impl Code {
             Self::ReversalNotBuilt => "reversal_not_built",
             Self::CommentNotFound => "comment_not_found",
             Self::CannotPublish => "cannot_publish",
+            Self::StoryNotFound => "story_not_found",
         }
     }
 
@@ -63,6 +65,7 @@ impl Code {
             | Self::ReversalNotBuilt => StatusCode::UNPROCESSABLE_ENTITY,
             Self::PostNotFound
             | Self::CommentNotFound
+            | Self::StoryNotFound
             | Self::CaseNotFound
             | Self::DecisionNotFound
             | Self::ComplaintNotFound => StatusCode::NOT_FOUND,

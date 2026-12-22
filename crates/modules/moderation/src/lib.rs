@@ -1,19 +1,20 @@
 //! The moderation module: reports of content, the cases moderators work
 //! on and their decisions, in the Postgres schema `moderation`.
 //!
-//! A signed-in person reports a published post, or a comment others can
-//! see under one. The report opens a case for the content, or joins the
-//! open case it already has: one open case per piece of content. Staff who hold the permission `moderate`
-//! read the queue of open cases and each case with its reports, and every
-//! case read writes an entry to the staff log through
-//! [`ws_core::StaffLog`], on the route's transaction.
+//! A signed-in person reports a published post, a comment others can see under
+//! one, or a live story. The report opens a case for the content, or joins the
+//! open case it already has: one open case per piece of content. Staff who
+//! hold the permission `moderate` read the queue of open cases and each case
+//! with its reports, and every case read writes an entry to the staff log
+//! through [`ws_core::StaffLog`], on the route's transaction.
 //!
 //! A moderator decides a case once: no action, or the content is no
 //! longer shown. The decision closes the case, and its staff log entry and,
 //! for a removal, the event [`ws_core::PostRemoved`] or
 //! [`ws_core::CommentRemoved`] commit with it. A removal withholds the post through
 //! [`ws_core::PublishedPosts::withhold`], or the comment through
-//! [`ws_core::PublishedComments::withhold`], in the decision's
+//! [`ws_core::PublishedComments::withhold`], or the story through
+//! [`ws_core::PublishedStories::withhold`], in the decision's
 //! transaction.
 //!
 //! Nobody else learns that a post was reported, by whom or how often: the
@@ -43,10 +44,11 @@
 //!
 //! | Route | What it does |
 //! |---|---|
-//! | `POST /moderation/reports` | The signed-in caller reports a post or a comment |
+//! | `POST /moderation/reports` | The signed-in caller reports a post, a comment or a story |
 //! | `GET /moderation/cases` | The open cases, `illegal` first, then oldest first |
 //! | `GET /moderation/cases/{case_id}` | One case with its reports and its decision |
 //! | `GET /moderation/cases/{case_id}/comment` | The comment a case names, in any state, or that it is gone |
+//! | `GET /moderation/cases/{case_id}/story` | The story a case names, also after its end, or that it is gone |
 //! | `POST /moderation/cases/{case_id}/decision` | Decides the case |
 //! | `GET /moderation/statements` | The statements of reasons about the caller's own content |
 //! | `GET /moderation/reports` | The caller's own reports, each with its case's decision |
@@ -84,17 +86,19 @@ mod store;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
+use ws_core::{AccountExport, AppState, LookupFuture, Migration, Module, StoryCases, Subscription};
+use ws_protocol::ContentId;
 
 pub use routes::{
-    AppealReceived, CaseComment, CaseCommentDirectory, CaseCommentState, CaseList, CaseSummary,
-    CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary,
-    ComplaintView, Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS, NewAppeal,
-    NewComplaint, NewComplaintDecision, NewDecision, NewRemoval, NewReport, OwnReport,
-    OwnReportDecision, OwnReportList, ReplacingRemoval, ReportReceived, ReportView, Statement,
-    StatementList,
+    AppealReceived, CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseStory,
+    CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
+    ComplaintSummary, ComplaintView, Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS,
+    NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewRemoval, NewReport, OwnReport,
+    OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportReceived, ReportView,
+    Statement, StatementList,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -288,12 +292,28 @@ closed_set! {
         /// A comment, named by its writer and its comment id, with the
         /// post it stands under.
         Comment = "comment",
+        /// A story, named by its author and its story id.
+        Story = "story",
     }
 }
 
 /// Bytes as lowercase hex digits.
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The module's answer to the stories module: which stories its cases need.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Cases;
+
+impl StoryCases for Cases {
+    fn needed<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<ContentId>> {
+        Box::pin(store::needed_stories(conn, story_ids))
+    }
 }
 
 /// The moderation module.
@@ -368,6 +388,11 @@ impl Module for Moderation {
                 11,
                 "cases of deleted accounts",
                 include_str!("../migrations/0011_deleted_author.sql"),
+            ),
+            Migration::new(
+                12,
+                "cases of stories",
+                include_str!("../migrations/0012_story_cases.sql"),
             ),
         ]
     }

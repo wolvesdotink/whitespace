@@ -54,6 +54,8 @@ ws-ffi.workspace = true
 # The display hints the scan derives, compared with what a post read
 # serves in tests/media.rs.
 ws-imaging.workspace = true
+ws-messaging.workspace = true
+ws-moderation.workspace = true
 ws-profiles.workspace = true
 
 [lints]

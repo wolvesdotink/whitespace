@@ -716,7 +716,7 @@ The statement of reasons of moderation section 6, which never says who reported.
 | MLS commit | 1 MiB, at most 32 Adds (section 7.5) |
 | MLS welcome | 256 KiB, without the tree (section 8.6) |
 | MLS proposal to leave (section 7.8) | 32 KiB |
-| Group info and tree of epoch 0 (section 8.6) | 256 KiB each |
+| Group info and tree of epoch 0 (section 8.6) | 25 KiB each, as a key package |
 | Ratchet tree fetch | 2 MiB (section 8.6) |
 | Plaintext text message | 10000 bytes of UTF-8, 2000 grapheme clusters |
 | Attachment blob (encrypted) | 100 MiB |

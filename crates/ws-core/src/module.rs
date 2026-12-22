@@ -17,6 +17,7 @@ use crate::record_signer::HubRecordSigner;
 use crate::records::{
     AccountStanding, BlockCheck, FollowGraph, HubDirectory, KeyDirectory, KeyRecords,
     ManifestRecords, ManifestUsers, MediaDelisting, PublishedComments, PublishedPosts,
+    PublishedStories, StoryCases,
 };
 use crate::review::CommentReviewer;
 use crate::staff::{StaffLog, StaffRequestVerifier};
@@ -51,6 +52,8 @@ pub struct AppState {
     manifest_users: Option<Arc<dyn ManifestUsers>>,
     published_posts: Option<Arc<dyn PublishedPosts>>,
     published_comments: Option<Arc<dyn PublishedComments>>,
+    published_stories: Option<Arc<dyn PublishedStories>>,
+    story_cases: Option<Arc<dyn StoryCases>>,
     media_delisting: Option<Arc<dyn MediaDelisting>>,
     hub_directory: Option<Arc<dyn HubDirectory>>,
     comment_reviewer: Option<Arc<dyn CommentReviewer>>,
@@ -78,6 +81,8 @@ impl AppState {
             manifest_users: None,
             published_posts: None,
             published_comments: None,
+            published_stories: None,
+            story_cases: None,
             media_delisting: None,
             hub_directory: None,
             comment_reviewer: None,
@@ -175,6 +180,18 @@ impl AppState {
     /// Sets the source of published comments, their writers and posts.
     pub fn with_published_comments(mut self, comments: impl PublishedComments) -> Self {
         self.published_comments = Some(Arc::new(comments));
+        self
+    }
+
+    /// Sets the source of published stories and their accounts.
+    pub fn with_published_stories(mut self, stories: impl PublishedStories) -> Self {
+        self.published_stories = Some(Arc::new(stories));
+        self
+    }
+
+    /// Sets the source of which stories a moderation case still needs.
+    pub fn with_story_cases(mut self, cases: impl StoryCases) -> Self {
+        self.story_cases = Some(Arc::new(cases));
         self
     }
 
@@ -284,6 +301,16 @@ impl AppState {
         self.published_comments.as_deref()
     }
 
+    /// The source of published stories and their accounts, if one is set.
+    pub fn published_stories(&self) -> Option<&dyn PublishedStories> {
+        self.published_stories.as_deref()
+    }
+
+    /// The source of which stories a moderation case needs, if one is set.
+    pub fn story_cases(&self) -> Option<&dyn StoryCases> {
+        self.story_cases.as_deref()
+    }
+
     /// The hub's delist list, if it is set.
     pub fn media_delisting(&self) -> Option<&dyn MediaDelisting> {
         self.media_delisting.as_deref()
@@ -324,6 +351,8 @@ impl fmt::Debug for AppState {
             .field("manifest_users", &self.manifest_users.is_some())
             .field("published_posts", &self.published_posts.is_some())
             .field("published_comments", &self.published_comments.is_some())
+            .field("published_stories", &self.published_stories.is_some())
+            .field("story_cases", &self.story_cases.is_some())
             .field("media_delisting", &self.media_delisting.is_some())
             .field("hub_directory", &self.hub_directory.is_some())
             .field("comment_reviewer", &self.comment_reviewer.is_some())

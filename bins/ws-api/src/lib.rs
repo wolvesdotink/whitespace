@@ -390,7 +390,14 @@ pub fn state(
         ))
         .with_published_posts(ws_posts::PostsRecords)
         .with_published_comments(ws_comments::CommentRecords)
-        .with_media_delisting(Delister(ws_posts::PostsManifests))
+        .with_published_stories(ws_stories::StoryRecords::new(
+            IdentityDirectory::new(),
+            MediaRecords,
+        ))
+        .with_media_delisting(Delister(ws_stories::ChainedManifestUsers::new(
+            ws_posts::PostsManifests,
+            IdentityDirectory::new(),
+        )))
         .with_record_signer(media_key)
 }
 
@@ -574,7 +581,7 @@ pub fn with_hosted_media(state: AppState, media: HostedMedia) -> AppState {
 /// Mounts the hosted provider's router under `/hosted-storage` of `app`.
 ///
 /// The router comes after the API's middleware, so none of it applies:
-/// not the 1 MiB body limit, which an upload passes, not the request
+/// not the body limit of the API, which an upload passes, not the request
 /// timeout, which a long download passes, and not the problem layer. The
 /// provider's router has its own limits and answers by
 /// `docs/protocol/storage-http.md`. Module names are identifiers without

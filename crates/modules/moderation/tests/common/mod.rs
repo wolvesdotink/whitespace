@@ -36,10 +36,10 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
-    AccountStanding, AppState, Caller, CommentOf, HeldComment, LookupFuture, MediaDelisting,
-    ModuleRegistry, Problem, PublishedComments, PublishedPosts, RequestVerifier, StaffCaller,
-    StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture,
-    Standing, UnverifiedRequest, VerifyFuture,
+    AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldStory, LookupFuture,
+    MediaDelisting, ModuleRegistry, Problem, PublishedComments, PublishedPosts, PublishedStories,
+    RequestVerifier, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
+    StaffRequestVerifier, StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -346,12 +346,52 @@ impl PublishedComments for Comments {
     }
 }
 
+/// Holds no story: `bins/ws-api/tests/story_reports.rs` runs the cases of
+/// stories against the real module.
+pub struct NoStories;
+
+impl PublishedStories for NoStories {
+    fn lock_live<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a ContentId,
+    ) -> LookupFuture<'a, Option<AccountId>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn held_story<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a ContentId,
+    ) -> LookupFuture<'a, Option<HeldStory>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn withhold<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a ContentId,
+        _: [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn lift<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a ContentId,
+        _: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 /// Records each post whose media a decision lists, on the decision's
 /// connection.
 pub struct Delisting;
 
 impl MediaDelisting for Delisting {
-    fn delist_post_media<'a>(
+    fn delist_media<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         post_id: &'a ContentId,
@@ -503,6 +543,7 @@ impl Site {
             .with_staff_log(Log)
             .with_published_posts(Posts)
             .with_published_comments(Comments)
+            .with_published_stories(NoStories)
             .with_media_delisting(Delisting)
             .with_account_standing(Standings)
             .with_key_directory(KeyDir);

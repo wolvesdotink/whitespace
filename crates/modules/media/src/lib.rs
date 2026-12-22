@@ -241,7 +241,11 @@ impl Module for Media {
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {
-        vec![erasure::erase_on_deletion(), erasure::delist_on_removal()]
+        vec![
+            erasure::erase_on_deletion(),
+            erasure::delist_on_removal(),
+            erasure::delist_on_story_removal(),
+        ]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
