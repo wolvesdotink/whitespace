@@ -220,7 +220,8 @@ async fn a_root_key_statement_pins_the_recorded_root_key(pool: PgPool) {
     site.set_clock(START + 8).await;
     let path = format!("/directory/accounts/{}/root-key", hex(quill.id.as_bytes()));
     let reply = site.get(&path).await;
-    assert_eq!(reply.cache_control(), "public, max-age=43200");
+    // A shared cache keeps the answer from before a change for 5 minutes only.
+    assert_eq!(reply.cache_control(), "public, max-age=43200, s-maxage=300");
     let statement = SignedRootKeyStatement::from_bytes(&reply.bytes("statement"))
         .unwrap_or_else(|err| panic!("{err}"));
     let mut viewer = site.viewer(&quill, START + 8).await;
@@ -559,6 +560,8 @@ async fn a_cache_keeps_no_answer_past_the_signing_window(pool: PgPool) {
         site.standing(&laptop).await.cache_control(),
         "public, max-age=1"
     );
+    let path = format!("/directory/accounts/{}/root-key", hex(quill.id.as_bytes()));
+    assert_eq!(site.get(&path).await.cache_control(), "public, max-age=1");
 }
 
 /// An account with more keys than one request signs: the first request

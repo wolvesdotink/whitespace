@@ -7,7 +7,7 @@
 import type { ApiClient, ApiError, components } from "@whitespace/api-client";
 import { claimedAccount, fromBase64, fromHex } from "./bytes.ts";
 import type { Clock, Session, SignedComment, VerifiedComment, ViewerState } from "./core.ts";
-import { addCertificates, pinAccount } from "./directory.ts";
+import { addCertificates, checkWithPins, pinAccount } from "./directory.ts";
 
 type Schemas = components["schemas"];
 
@@ -81,14 +81,16 @@ function pageRequest(options: PageOptions) {
 function checkEach<E extends { readonly comment_id: string }, C>(
   entries: readonly E[],
   check: (entry: E) => C,
+  failed?: (entry: E, error: unknown) => void,
 ) {
   const comments: C[] = [];
   const failedIds: string[] = [];
   for (const entry of entries) {
     try {
       comments.push(check(entry));
-    } catch {
+    } catch (error: unknown) {
       failedIds.push(entry.comment_id);
+      failed?.(entry, error);
     }
   }
   return { comments: Object.freeze(comments), failedIds };
@@ -313,7 +315,7 @@ export async function verifyComments(options: {
 > {
   const { viewer, entries } = options;
   addCertificates(viewer, options.directory.hub_key_certificates);
-  const writers = new Set<string>();
+  const writers = new Map<Schemas["PublishedComment"], string>();
   for (const entry of entries) {
     let writer: string | null = null;
     try {
@@ -321,11 +323,11 @@ export async function verifyComments(options: {
     } catch {
       // Not base64url: the comment fails on its own.
     }
-    if (writer !== null) writers.add(writer);
+    if (writer !== null) writers.set(entry, writer);
   }
   const aborts: ApiError[] = [];
   await Promise.all(
-    [...writers].map(async (account) => {
+    [...new Set(writers.values())].map(async (account) => {
       const error = await pinAccount(options.client, viewer, account, options.signal);
       if (error?.kind === "network" && error.aborted) aborts.push(error);
     }),
@@ -335,7 +337,7 @@ export async function verifyComments(options: {
   if (abort !== undefined) return { ok: false, error: abort };
   const requestedPost = fromHex(options.postId);
   let standings: Uint8Array[] | undefined;
-  const { comments, failedIds } = checkEach(entries, (entry): PublishedComment => {
+  const check = (entry: Schemas["PublishedComment"]): PublishedComment => {
     // Decoded inside the check: standings that do not decode fail the
     // comments, not the page.
     standings ??= options.directory.key_standings.map(fromBase64);
@@ -347,6 +349,16 @@ export async function verifyComments(options: {
     });
     if (comment.commentIdText !== entry.comment_id) throw new Error("another comment id");
     return Object.freeze({ comment, publishedAt: entry.published_at });
-  });
+  };
+  const { comments, failedIds } = await checkWithPins(
+    options.client,
+    viewer,
+    options.signal,
+    (failed) =>
+      checkEach(entries, check, (entry, error) => {
+        const writer = writers.get(entry);
+        if (writer !== undefined) failed(writer, error);
+      }),
+  );
   return { ok: true, comments, failedIds };
 }

@@ -35,6 +35,7 @@ export type CryptoCore = Pick<
   | "openRootKey"
   | "loadViewerState"
   | "pinServedRootKey"
+  | "checkWithPins"
   | "saveViewerState"
   | "unixSecondsFromMillis"
   | "fromBase64"

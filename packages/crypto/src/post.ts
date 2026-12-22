@@ -6,7 +6,7 @@
 import { type ApiClient, type ApiError, ApiProblem } from "@whitespace/api-client";
 import { claimedAccount, fromBase64, fromHex } from "./bytes.ts";
 import type { VerifiedPost, ViewerState } from "./core.ts";
-import { addCertificates, pinAccount } from "./directory.ts";
+import { addCertificates, checkWithPins, pinAccount } from "./directory.ts";
 
 /** What `readPost` found. */
 export type PostRead =
@@ -61,15 +61,22 @@ export async function readPost(options: {
     if (author === null) return { kind: "unverified" };
     const error = await pinAccount(client, viewer, author, options.signal);
     if (error?.kind === "network") return { kind: "failed", error };
-    const post = viewer.verifyPost({
-      record: fromBase64(view.publication),
-      post: fromBase64(view.post),
-      ...(view.manifest != null && { manifest: fromBase64(view.manifest) }),
-      standings: view.directory.key_standings.map(fromBase64),
-      requestedPost: fromHex(postId),
-      requestedAccount: fromHex(author),
+    return await checkWithPins(client, viewer, options.signal, (failed): PostRead => {
+      try {
+        const post = viewer.verifyPost({
+          record: fromBase64(view.publication),
+          post: fromBase64(view.post),
+          ...(view.manifest != null && { manifest: fromBase64(view.manifest) }),
+          standings: view.directory.key_standings.map(fromBase64),
+          requestedPost: fromHex(postId),
+          requestedAccount: fromHex(author),
+        });
+        return { kind: "verified", post, delisted: view.delisted };
+      } catch (failure: unknown) {
+        failed(author, failure);
+        return { kind: "unverified" };
+      }
     });
-    return { kind: "verified", post, delisted: view.delisted };
   } catch {
     return { kind: "unverified" };
   }

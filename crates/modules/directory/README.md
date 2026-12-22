@@ -14,7 +14,7 @@ Mounted under `/directory`. None takes a signature or a query. A query gets 400 
 | `GET /hub-root-key` | The hub root key, unsigned: a reader that was not built with it takes it only if its key id is the one it knows | `public, max-age=3600` |
 | `GET /key-standings/{key_id}` | The key standing (type 49) of one device key. 404 `unknown_key` for a key the hub has no record of, or that a root key change of its account left out | `public, max-age=N` |
 | `GET /accounts/{account}/key-standings` | The key standings of every device key of the account, revoked ones included, in ascending order of key id, without those a root key change left out. 404 `unknown_account` | `public, max-age=N`, or `no-store` for an empty list |
-| `GET /accounts/{account}/root-key` | `statement`, the root key statement (type 50), and `changes`, every root key change of the account (type 20), oldest first, both of one moment. 404 `unknown_account` | `public, max-age=N` |
+| `GET /accounts/{account}/root-key` | `statement`, the root key statement (type 50), and `changes`, every root key change of the account (type 20), oldest first, both of one moment. 404 `unknown_account` | `public, max-age=N, s-maxage=300`, so that a reader who asks past their own cache meets the answer from before a change for at most 5 minutes |
 | `GET /providers/{provider_id}` | The provider entry (type 51) of a provider in the settings. 404 `unknown_provider` | `public, max-age=N` |
 
 The oldest answer and the remaining signing window determine `max-age` at the final clock reading. The signing window can reduce the lifetime below 21,600 seconds. `max-age` is at most 43,200 seconds minus the oldest answer's age, and a lifetime of 0 gives `no-store`. Every refusal is `no-store`.

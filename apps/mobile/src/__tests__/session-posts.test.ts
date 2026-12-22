@@ -119,6 +119,22 @@ describe("posts of other accounts", () => {
     });
   });
 
+  it("verify again with the changes that the browser's cache did not hold yet", async () => {
+    const { hub, api } = await signedIn({
+      fetch: (hub) => async (input, init) => {
+        const cached = String(input).endsWith("/root-key") && init.cache !== "reload";
+        return cached
+          ? Response.json({ statement: SUCCESSOR_STATEMENT, changes: [] })
+          : hub.fetch(input, init);
+      },
+    });
+    hub.rootKeys.set(AUTHOR, SUCCESSOR_STATEMENT);
+    hub.rootKeyChanges.set(AUTHOR, [rootKeyChange(crypto)]);
+    hub.pages.set("feed", signedPage());
+    const verified = { ok: true, value: { posts: [{ kind: "text", author: AUTHOR }] } };
+    expect(await api.readFeed(null)).toMatchObject(verified);
+  });
+
   it("show a post signed by a revoked device key as unverified, in its place", async () => {
     const { hub, api } = await signedIn();
     hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
@@ -286,7 +302,7 @@ describe("posts of other accounts", () => {
 });
 
 describe("posts that claim the own account", () => {
-  it("never take the own root key from the hub, so a key the hub made up verifies nothing", async () => {
+  it("verify nothing with a root key that the hub made up for the own account", async () => {
     // The hub hands this device the fixture's account id, and states a
     // root key for it that the hub chose: the fixture's, which signed the
     // post. The device's own root key is another one.
@@ -301,7 +317,6 @@ describe("posts that claim the own account", () => {
     expect(await api.readFeed(null)).toEqual(unverified);
     expect(await api.readPostsOf(AUTHOR, null)).toEqual(unverified);
     expect(await api.readPosts(null)).toEqual(unverified);
-    expect(rootKeyRequests(hub, AUTHOR)).toBe(0);
   });
 });
 

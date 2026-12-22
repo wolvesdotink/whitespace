@@ -1967,7 +1967,9 @@ export class SessionController {
       try {
         const viewer = await this.#viewerFor(env, crypto, account);
         addCertificates(env.core, viewer, page);
-        const posts = verifyPage(env.core, viewer, lookupOf(viewer), account, page);
+        const posts = await env.core.checkWithPins(hub, viewer, undefined, (failed) =>
+          verifyPage(env.core, viewer, lookupOf(viewer), account, page, failed),
+        );
         // Not after the record left this tab or the store: the slot then
         // belongs to another account, or to none. Another tab can still
         // replace the record between this read and the save; the new
@@ -3052,7 +3054,10 @@ export class SessionController {
       authors.delete(own);
       await Promise.all([...authors].map((author) => this.#pin(env, viewer, hub, author)));
       if (!live() || this.#othersPins !== viewer) return unexpected;
-      const posts = verifyPage(env.core, viewer, lookupOf(viewer), list, page);
+      const posts = await env.core.checkWithPins(hub, viewer, undefined, (failed) =>
+        verifyPage(env.core, viewer, lookupOf(viewer), list, page, failed),
+      );
+      if (!live() || this.#othersPins !== viewer) return unexpected;
       return { ok: true, value: { posts, nextCursor: page.next_cursor ?? null } };
     } catch {
       return unexpected;
@@ -3305,8 +3310,8 @@ function addCertificates(core: CryptoCore, viewer: ViewerState, page: PostsToVer
  * stays in its place as `unverified`, so the order of the list stays the
  * hub's and nothing is hidden without a trace. `account` is the account
  * whose list the page is, or `null` for the feed, whose posts name their
- * own authors. `addresses` is the directory lookup of `viewer`, and each
- * image of a verified post keeps it.
+ * own authors. `failed` hears why a post did not verify. `addresses` is the
+ * directory lookup of `viewer`, and each image of a verified post keeps it.
  */
 function verifyPage(
   core: CryptoCore,
@@ -3314,6 +3319,7 @@ function verifyPage(
   addresses: ProviderAddresses,
   account: string | null,
   page: PostsToVerify,
+  failed: (author: string, error: unknown) => void,
 ): Post[] {
   const accountBytes = account === null ? undefined : core.fromHex(account);
   let standings: Uint8Array[] | undefined;
@@ -3363,7 +3369,9 @@ function verifyPage(
         paidPartnership: post.paidPartnership,
         publishedAt: post.publishedAt,
       };
-    } catch {
+    } catch (error: unknown) {
+      const author = account ?? claimedAuthorOf(core, view.post);
+      if (author !== null) failed(author, error);
       return { id: view.post_id, kind: "unverified" };
     }
   });

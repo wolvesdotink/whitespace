@@ -8205,7 +8205,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The statement. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer, or `no-store` if that is 0. */
+            /** @description The statement. `Cache-Control: public, max-age=N, s-maxage=300`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer. Without `s-maxage` if N is at most 300, and `no-store` if it is 0. */
             200: {
                 headers: {
                     [name: string]: unknown;

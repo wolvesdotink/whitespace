@@ -15,10 +15,15 @@ import {
   MemorySecretStore,
   openRootKey,
   prepareReplacement,
+  publishStory,
   readAccountRecord,
+  readAccountStories,
+  readPost,
+  readPostComments,
   replacePhrase,
   resumeReplacement,
   type SecretStore,
+  sendComment,
   signInWithPhrase,
   systemClock,
   toHex,
@@ -33,7 +38,7 @@ let crypto: WhitespaceCrypto;
 
 beforeAll(async () => {
   crypto = await loadCrypto();
-  hub = await startHub();
+  hub = await startHub({ env: { WS_TEST_HUB_REVIEWER: "pass" } });
 });
 
 afterAll(() => stopAllHubs());
@@ -287,6 +292,64 @@ test("a new phrase that opens another account is refused before anything is sign
   });
   expect(await readAccountRecord(first)).toMatchObject({ replacing: false });
   expect(await replacePhrase(crypto, { ...options, newPhrase: next })).toEqual({ ok: true });
+});
+
+test("a reader who pinned the replaced root key verifies what a device with the new words signed", async () => {
+  const { first, phrase, next } = await threeDevices();
+  const publish = async (store: SecretStore, text: string) => {
+    const session = await loadSession(crypto, store, hub.rootKey);
+    if (session === null) throw new Error("signed out");
+    const client = createApiClient({ ...settings(store), signer: session.signer() });
+    const blocks = [{ kind: "text", text }] as const;
+    const post = session.signPost({ blocks, language: "en" }, { createdAt: systemClock() });
+    const path = { post_id: post.postIdText };
+    expect(await client.put("/posts/{post_id}", { path, body: post.body })).toMatchObject({
+      ok: true,
+    });
+    return { client, session, post };
+  };
+  const { post: old, session } = await publish(first, "Before the change.");
+  const client = createApiClient(settings(first, caching()));
+  const author = session.accountText;
+  const pinned = async () => {
+    const viewer = crypto.createViewerState(hub.rootKey);
+    const read = await readPost({ client, viewer, postId: old.postIdText, author });
+    expect(read).toMatchObject({ kind: "verified" });
+    return viewer;
+  };
+  const readers = [await pinned(), await pinned(), await pinned()] as const;
+
+  const options = { ...settings(first), oldPhrase: phrase, newPhrase: next, keep: [] };
+  expect(await replacePhrase(crypto, options)).toEqual({ ok: true });
+  const joined = await signIn(next);
+  if (typeof joined === "string") throw new Error(joined);
+  const device = await publish(joined, "After the change.");
+  const createdAt = systemClock();
+  const story = device.session.signStory("After it too.", { language: "en", createdAt });
+  expect(await publishStory({ client: device.client, story })).toEqual({ ok: true });
+  const comment = device.session.signComment(old.postId, "And this.", { createdAt });
+  expect(await sendComment({ client: device.client, comment })).toMatchObject({ ok: true });
+
+  const postId = device.post.postIdText;
+  const read = await readPost({ client, viewer: readers[0], postId, author });
+  expect(read).toMatchObject({ kind: "verified" });
+  const stories = await readAccountStories({ client, viewer: readers[1], account: author });
+  expect(stories).toMatchObject({ failed: 0, stories: [{}] });
+  // The reviewer publishes the comment in its own time.
+  const page = async () => {
+    const answer = await client.get("/comments/by-post/{post_id}", {
+      path: { post_id: old.postIdText },
+    });
+    return answer.ok ? answer.data.comments.length : 0;
+  };
+  let tries = 0;
+  while ((await page()) === 0) {
+    tries += 1;
+    if (tries > 100) throw new Error("the comment was not published");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  const comments = await readPostComments({ client, viewer: readers[2], postId: old.postIdText });
+  expect(comments).toMatchObject({ failed: 0, comments: [{}] });
 });
 
 /** Calls `then` once, after the answer to the first request to a URL with `part`. */
