@@ -7,12 +7,15 @@
 // the real hub covers signing and verification.
 
 import {
+  type ImageStoryResumable,
   MemoryPendingStore,
   type PendingPost,
   type ProviderAddresses,
   type PublishResult,
   type Refusal,
   type RetryReason,
+  type SignedStory,
+  unixSecondsFromMillis,
 } from "@whitespace/crypto";
 import type { ImageRead, PostImage } from "../images/read";
 import { storedSeen } from "../notifications/seen";
@@ -23,6 +26,7 @@ import {
   type ComplaintAbout,
   type ComplaintReceived,
   constructText,
+  type ImageStoryRun,
   isPostId,
   type Notification,
   type Outcome,
@@ -56,6 +60,7 @@ type Method = Exclude<
   | "photos"
   | "preparePost"
   | "publishPost"
+  | "publishImageStory"
   | "abandonPost"
   | "pendingStore"
   | "openedStorage"
@@ -98,6 +103,19 @@ export type PublishStep =
       readonly signed?: boolean;
     }
   | { readonly kind: "hang"; readonly at?: "upload" | "uploaded" };
+
+/**
+ * How the next run of `publishImageStory` ends. Without a step the hub
+ * publishes the story. `signed` says whether the core still holds a signed
+ * story: with it the run sent `PUT /stories/{id}`, without it the run
+ * stopped before, or an answer proved that the hub published none. With
+ * `stored`, the hub published the story and only the answer was lost. A
+ * promise: the run waits for the step it gives.
+ */
+export type ImageStoryStep = { readonly signed: boolean; readonly stored?: boolean } & (
+  | { readonly kind: "retry"; readonly reason: RetryReason; readonly after: number | null }
+  | { readonly kind: "refused"; readonly problem: Problem }
+);
 
 /**
  * How the next `abandonPost` ends. Without a step it answers as the hub
@@ -266,7 +284,10 @@ export function memoryApi(
   /** The signal of each read of comments, in order. */
   const commentSignals: AbortSignal[] = [];
   /** What each signed story says, by its id. */
-  const signedStories = new Map<string, { text: string; language: string | null }>();
+  const signedStories = new Map<string, Pick<Story, "content" | "language">>();
+  /** Every run of `publishImageStory`, as the app asked for it, in order. */
+  const imageStoryRuns: ImageStoryRun[] = [];
+  const imageStorySteps: (ImageStoryStep | undefined | Promise<ImageStoryStep | undefined>)[] = [];
   /** The signal of each read of stories, in order. */
   const storySignals: AbortSignal[] = [];
   /** The addresses of decoded images the app released, in order. */
@@ -322,6 +343,29 @@ export function memoryApi(
     state.following
       .flatMap((account) => state.posts.get(account) ?? [])
       .sort((a, b) => publishedOf(b) - publishedOf(a));
+
+  /** The id stands for the signed bytes: a text signed twice is two stories, as with a real signature. */
+  const signStory = (story: Pick<Story, "content" | "language">): SignedStory => {
+    const id = `story-${signedStories.size + 1}`;
+    signedStories.set(id, story);
+    return {
+      envelope: new Uint8Array(),
+      storyId: new Uint8Array(33),
+      storyIdText: id,
+      body: { story: id },
+    };
+  };
+  /** As the hub publishes a signed story: once, also when it comes again. */
+  const storeStory = (id: string) => {
+    const own = state.stories.get(OWN) ?? [];
+    const story = signedStories.get(id);
+    if (story === undefined || own.some((held) => held.id === id)) return;
+    const at = state.time;
+    state.stories.set(OWN, [
+      ...own,
+      { ...story, id, account: OWN, publishedAt: at, expiresAt: at + 86400 },
+    ]);
+  };
 
   const api: AccountApi = {
     account: OWN,
@@ -637,44 +681,45 @@ export function memoryApi(
       };
     },
     storyTime: () => state.time,
-    signStory: (text, language) => {
-      // The id stands for the signed bytes: the same text signed twice is
-      // two stories, as with a real signature's creation time.
-      const id = `story-${signedStories.size + 1}`;
-      signedStories.set(id, { text: constructText(text), language });
-      return {
-        ok: true,
-        value: {
-          envelope: new Uint8Array(),
-          storyId: new Uint8Array(33),
-          storyIdText: id,
-          body: { story: id },
-        },
-      };
-    },
+    signStory: (text, language) => ({
+      ok: true,
+      value: signStory({ content: { kind: "text", text: constructText(text) }, language }),
+    }),
     publishStory: async (signed) => {
       const id = signed.storyIdText;
       requests.push(`PUT /stories/${id}`);
       // A queued refusal comes before the hub holds the story.
       const answer = await queued<null>("publishStory");
       if (answer?.ok === false) return answer;
-      const own = state.stories.get(OWN) ?? [];
-      const { text, language } = signedStories.get(id) ?? { text: "", language: null };
-      if (!own.some((story) => story.id === id)) {
-        const at = state.time;
-        state.stories.set(OWN, [
-          ...own,
-          {
-            id,
-            account: OWN,
-            content: { kind: "text", text },
-            language,
-            publishedAt: at,
-            expiresAt: at + 86400,
-          },
-        ]);
-      }
+      storeStory(id);
       return { ok: true, value: null };
+    },
+    publishImageStory: async (run) => {
+      imageStoryRuns.push(run);
+      const step = await imageStorySteps.shift();
+      if (run.signal.aborted) return { kind: "aborted" };
+      const { photo: copy, altText, language, resumable: before } = run;
+      const held: ImageStoryResumable = {
+        contentId: copy.contentId,
+        signer: "",
+        upload: { step: "held" },
+        provider: null,
+        manifest: null,
+        story: null,
+      };
+      if (step !== undefined && !step.signed) return { ...step, resumable: held };
+      // As the core: a story signed before goes out as it was signed.
+      const image = photo(copy.contentId, copy.width / copy.height, constructText(altText));
+      const story = before?.story ?? {
+        signed: signStory({ content: { kind: "image", image }, language }),
+        createdAt: unixSecondsFromMillis(state.time * 1000),
+      };
+      const id = story.signed.storyIdText;
+      requests.push(`PUT /stories/${id}`);
+      if (step === undefined || step.stored === true) storeStory(id);
+      return step === undefined
+        ? { kind: "published", storyId: id, publication: new Uint8Array() }
+        : { ...step, resumable: { ...held, story } };
     },
     deleteStory: async (storyId) => {
       requests.push(`DELETE /stories/${storyId}`);
@@ -1074,6 +1119,11 @@ export function memoryApi(
     /** Ends the next runs of `publishPost` with these steps, in order. */
     publishSteps(...steps: (PublishStep | Promise<PublishStep>)[]) {
       publishSteps.push(...steps);
+    },
+    imageStoryRuns,
+    /** Ends the next runs of `publishImageStory` with these steps, in order. */
+    imageStorySteps(...steps: typeof imageStorySteps) {
+      imageStorySteps.push(...steps);
     },
     /** Ends the next calls of `abandonPost` with these steps, in order. */
     abandonSteps(...steps: (AbandonStep | Promise<AbandonStep>)[]) {
