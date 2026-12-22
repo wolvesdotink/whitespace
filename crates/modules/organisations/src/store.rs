@@ -485,12 +485,21 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         tx.commit().await?;
     }
 
-    // Delete creation keys in a separate transaction that holds no
-    // organisation lock. This avoids a deadlock where the cascade from
-    // a deleted organisation waits on a creation_keys row this
-    // transaction locks, while this transaction waits on an
-    // organisation row the other erasure holds.
+    // Delete the creation keys in a transaction of their own, which
+    // holds no organisation lock, and lock them by organisation first.
+    // Another erasure that closes several organisations takes their
+    // creation keys through the cascade in the same order, so the two
+    // can wait for each other but never in a cycle.
     let mut tx = begin(pool).await?;
+    sqlx::query(
+        "SELECT 1 FROM organisations.creation_keys
+         WHERE account = $1
+         ORDER BY organisation
+         FOR UPDATE",
+    )
+    .bind(me)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("DELETE FROM organisations.creation_keys WHERE account = $1")
         .bind(me)
         .execute(&mut *tx)

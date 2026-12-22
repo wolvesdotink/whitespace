@@ -1,3 +1,6 @@
+//! What a caller of the organisations routes sees, and what an erased
+//! account leaves behind.
+
 mod common;
 
 use axum::body::Body;
@@ -197,27 +200,19 @@ async fn concurrent_creations_hold_the_limit_and_same_key_gives_one(pool: PgPool
             s.create(account(2), "Same", "", &key(99)).await
         }));
     }
-    let (mut id_201, mut ts_201) = (String::new(), 0i64);
-    let (mut n201, mut n200) = (0u32, 0u32);
+    let mut statuses = Vec::new();
+    let mut answers = Vec::new();
     for h in handles {
         let r = h.await.unwrap();
-        match r.status {
-            StatusCode::CREATED => {
-                id_201 = r.body["id"].as_str().unwrap().into();
-                ts_201 = r.body["created_at"].as_i64().unwrap();
-                n201 += 1;
-            }
-            StatusCode::OK => {
-                if !id_201.is_empty() {
-                    assert_eq!(r.body["id"].as_str().unwrap(), id_201);
-                    assert_eq!(r.body["created_at"].as_i64().unwrap(), ts_201);
-                }
-                n200 += 1;
-            }
-            s => panic!("unexpected {s}"),
-        }
+        statuses.push(r.status);
+        answers.push((r.body["id"].clone(), r.body["created_at"].clone()));
     }
-    assert_eq!((n201, n200), (1, 7));
+    statuses.sort();
+    let mut expected = vec![StatusCode::OK; 7];
+    expected.push(StatusCode::CREATED);
+    assert_eq!(statuses, expected);
+    assert!(answers[0].0.is_string() && answers[0].1.is_i64());
+    assert!(answers.iter().all(|a| *a == answers[0]), "{answers:?}");
 }
 
 #[sqlx::test]
@@ -432,10 +427,12 @@ async fn promotion_on_erasure_and_close_without_admin(pool: PgPool) {
     }
     let early = time::OffsetDateTime::from_unix_timestamp(1_000_000).unwrap();
     let later = time::OffsetDateTime::from_unix_timestamp(2_000_000).unwrap();
+    // The earliest wins over the smaller id, and of two that joined at
+    // the same instant the smaller id wins over the first inserted.
     for (a, t) in [
         (account(4), early),
+        (account(3), early),
         (account(2), later),
-        (account(3), later),
     ] {
         sqlx::query(ins_mem_at)
             .bind(&oa[..])
@@ -453,17 +450,27 @@ async fn promotion_on_erasure_and_close_without_admin(pool: PgPool) {
         .execute(&mut *tx)
         .await
         .unwrap();
+    sqlx::query(
+        "INSERT INTO organisations.creation_keys (account, client_key, organisation)
+         VALUES ($1, $2, $3)",
+    )
+    .bind(&account(5).as_bytes()[..])
+    .bind(&[9u8; 16][..])
+    .bind(&ob[..])
+    .execute(&mut *tx)
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     TestStanding::delete(&site.pool, owner).await;
     site.run_outbox().await;
-    let new_owner: Option<Vec<u8>> = sqlx::query_scalar(
+    let owners: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT account FROM organisations.members WHERE organisation = $1 AND role = 3",
     )
     .bind(&oa[..])
-    .fetch_optional(&site.pool)
+    .fetch_all(&site.pool)
     .await
     .unwrap();
-    assert_eq!(new_owner.as_deref(), Some(&account(4).as_bytes()[..]));
+    assert_eq!(owners, vec![account(3).as_bytes().to_vec()]);
     let left: i64 =
         sqlx::query_scalar("SELECT count(*) FROM organisations.organisations WHERE id = $1")
             .bind(&ob[..])
@@ -471,11 +478,21 @@ async fn promotion_on_erasure_and_close_without_admin(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(left, 0);
-    let m: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM organisations.members WHERE organisation = $1")
+    for (table, count) in [
+        (
+            "members",
+            "SELECT count(*) FROM organisations.members WHERE organisation = $1",
+        ),
+        (
+            "creation_keys",
+            "SELECT count(*) FROM organisations.creation_keys WHERE organisation = $1",
+        ),
+    ] {
+        let rows: i64 = sqlx::query_scalar(count)
             .bind(&ob[..])
             .fetch_one(&site.pool)
             .await
             .unwrap();
-    assert_eq!(m, 0);
+        assert_eq!(rows, 0, "{table}");
+    }
 }
