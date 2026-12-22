@@ -14,17 +14,12 @@ export function say(
   return intl.formatMessage({ id }, values);
 }
 
-/** The status word from a map whose `unrecognised` key is the fallback. */
+/** The word for `status` in `known`, or the one for `unrecognised`. */
 export function statusWordIn(
   status: string,
-  known: Readonly<Record<string, AdminMessageId>>,
-  fallback: AdminMessageId,
+  known: Readonly<Record<string, AdminMessageId>> & { readonly unrecognised: AdminMessageId },
 ): AdminMessageId {
-  if (Object.hasOwn(known, status)) {
-    const word = known[status];
-    if (word !== undefined) return word;
-  }
-  return fallback;
+  return (Object.hasOwn(known, status) ? known[status] : undefined) ?? known.unrecognised;
 }
 
 /** "Location {location}, country {country}" */

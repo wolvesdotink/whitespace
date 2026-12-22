@@ -953,15 +953,25 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const costsHeld = new Promise<void>((resolve) => {
     releaseCosts = resolve;
   });
+  let costsSent = 0;
   await page.route("**/costs/entries", async (route) => {
-    if (route.request().method() === "POST") await costsHeld;
+    if (route.request().method() === "POST") {
+      costsSent += 1;
+      await costsHeld;
+    }
     await route.continue();
   });
-  await page.getByRole("button", { name: en["costs.confirm"] }).click();
+  // Two presses before the page draws the button as disabled send one request.
+  await page.getByRole("button", { name: en["costs.confirm"] }).evaluate((confirm) => {
+    if (!(confirm instanceof HTMLElement)) throw new Error("the button is no element");
+    confirm.click();
+    confirm.click();
+  });
   await expect(page.getByRole("button", { name: en["costs.sending"] })).toBeVisible();
   releaseCosts();
   await expectAnnounced(page, "announcement", en["costs.added"]);
   await expect(page.getByTestId("costs-success")).toHaveText(en["costs.added"]);
+  expect(costsSent).toBe(1);
   await page.unroute("**/costs/entries");
   // After an addition the form is empty for the next entry and the id field has focus.
   await expect(costsId).toHaveValue("");
@@ -982,6 +992,17 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   if (!costsLog.ok) throw new Error(costsLog.error.message);
   const costsEntry = costsLog.data.entries.find(({ action }) => action === "costs_enter");
   expect(costsEntry).toBeDefined();
+  // The owner takes the role while an entry is typed: the hub refuses it, and
+  // the section and its link go, without a reload.
+  await costsId.fill(`${costRunId}-late`);
+  await costsMonth.fill("2026-11");
+  await costsAmount.fill("1.00");
+  const demoted = await admin.owner.setRoles(staffId, ["moderator"]);
+  if (!demoted.ok) throw new Error(demoted.error.message);
+  await page.getByRole("button", { name: en["costs.submit"] }).click();
+  await page.getByRole("button", { name: en["costs.confirm"] }).click();
+  await expect(page.getByText(en["costs.not_in_role"])).toBeVisible();
+  await expect(costsLink).toHaveCount(0);
 
   // A key the hub no longer accepts leads back to the staff id, with the reason.
   const revoked = await admin.owner.revokeMember(staffId);

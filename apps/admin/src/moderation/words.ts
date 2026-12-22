@@ -26,6 +26,12 @@ export function kindOf(content: ContentRef): Kind | null {
   return kind === "comment" && content.comment_id != null ? kind : null;
 }
 
+/** Whether the case is closed. The state is read as a string, see `wordFor`. */
+export function closed(view: CaseView): boolean {
+  const state: string = view.state;
+  return state === "closed";
+}
+
 /** A time of the hub, seconds since the Unix epoch, in the reader's words. */
 export function when(intl: IntlShape, seconds: number): string {
   return intl.formatDate(seconds * 1000, { dateStyle: "medium", timeStyle: "short" });
@@ -70,6 +76,16 @@ export function wordFor(
 ): AdminMessageId | null {
   const id = `${prefix}.${value}`;
   return isMessageId(id) ? id : null;
+}
+
+/** A closed-set value in words, or the value itself, shown as text, for one this version does not know. */
+export function word(
+  t: (id: AdminMessageId) => string,
+  prefix: "category" | "ground" | "outcome" | "reason",
+  value: string,
+): string {
+  const id = wordFor(prefix, value);
+  return id === null ? plain(value) : t(id);
 }
 
 function isMessageId(id: string): id is AdminMessageId {
@@ -141,26 +157,16 @@ export function commentSentence(
 }
 
 /**
- * Whether the comment of an appeal case is in a state where the appeal
- * can no longer publish it, as one sentence, or `null` when it can
- * (`held` or `rephrase`) or while the read runs. `gone` is a kind of
- * its own in `CommentShown`, not a state under `text`.
+ * The sentence, with its values, that the appeal can no longer publish the
+ * comment, or `null` when it can (`held` or `rephrase`), when its state is
+ * not known, and while the read runs.
  */
-export function appealCommentNotice(shown: CommentShown | null): AdminMessageId | null {
-  if (shown === null) return null;
-  if (shown.kind === "gone") return "case.appeal_comment_notice";
-  if (shown.kind !== "text") return null;
-  const { state } = shown;
-  if (state === "held" || state === "rephrase") return null;
-  return "case.appeal_comment_notice";
-}
-
-/** The values for `case.appeal_comment_notice`, or empty. */
-export function appealCommentNoticeValues(shown: CommentShown | null): Record<string, string> {
-  if (shown === null) return {};
-  if (shown.kind === "gone") return { state: "gone" };
-  if (shown.kind !== "text") return {};
-  return { state: shown.state };
+export function appealCommentNotice(
+  shown: CommentShown | null,
+): readonly [AdminMessageId, { readonly state: string }] | null {
+  const state = shown?.kind === "text" ? shown.state : shown?.kind === "gone" ? "gone" : null;
+  if (state === null || state === "held" || state === "rephrase") return null;
+  return ["case.appeal_comment_notice", { state }];
 }
 
 const NOT_SERVED = {
