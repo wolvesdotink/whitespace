@@ -805,6 +805,16 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
     "profile",
   ],
   [
+    "a removal of a post that closed its author's account after a suspension",
+    decision({ outcome: "removed", withheld: true, account_closed: "after_suspension" }),
+    false,
+    [
+      "The decision withholds the post: the hub no longer serves it.",
+      "With this decision the hub closed the account of the post's author, after an earlier suspension. It stays closed unless a complaint reverses this decision.",
+    ],
+    "post",
+  ],
+  [
     "a removal of a comment that closed its writer's account, reversed by a complaint",
     decision({ outcome: "removed", withheld: true, account_closed: "after_suspension" }),
     true,
