@@ -257,6 +257,8 @@ async fn the_removal_is_done_for_a_post_nobody_liked_and_for_a_second_delivery(p
 async fn a_like_that_waits_for_a_block_is_refused(pool: PgPool) {
     let (site, gates, quills) = setup(pool).await;
     let (quill, moss) = (account(QUILL), account(MOSS));
+    // Both have their rows, so the like waits for the lock and not for an insert.
+    site.follow(moss, quill).await;
     let gate = gates.arm(Point::ChangeRecorded);
     let blocker = site.clone();
     let block = tokio::spawn(async move { blocker.block(quill, moss).await });

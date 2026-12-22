@@ -196,3 +196,28 @@ async fn a_waiting_comment_is_published_through_the_model_server_the_setting_nam
     let shown = page.json()["comments"][0]["comment"].clone();
     assert_eq!(unb64(&shown), envelope);
 }
+
+/// The event of a block reaches the comments module through the worker's
+/// own state.
+#[sqlx::test(migrations = false)]
+async fn a_block_takes_a_published_comment_out_of_the_post(pool: PgPool) {
+    let setup = Setup::start(pool.clone()).await;
+    let quill = setup.device().await;
+    let moss = setup.device().await;
+    let post = publish(&setup, &quill, "A photo.").await;
+    send(&setup, &moss, &comment(&moss, &post, "Nice light.")).await;
+    assert_eq!(review(&setup).await.decided, 1);
+
+    let block = format!("/social/blocks/{}", hex(moss.account.as_bytes()));
+    let blocked = setup.call(&quill, "PUT", &block).await;
+    assert_eq!(blocked.status, StatusCode::CREATED);
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    let config = ws_core::DispatcherConfig::default();
+    ws_core::Dispatcher::new(ws_app::handler_state(pool), &registry, config)
+        .unwrap_or_else(|err| panic!("{err}"))
+        .run_until_idle()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let page = setup.send(get(&format!("/comments/by-post/{post}"))).await;
+    assert_eq!(page.json()["comments"], json!([]));
+}
