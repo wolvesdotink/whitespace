@@ -168,8 +168,8 @@ pub enum Error {
     #[error("missing signature")]
     MissingSignature,
 
-    /// An account deletion names another hub than the one that verifies
-    /// it: its audience is not the verifier's own.
+    /// An account deletion or a root key change names another hub than the
+    /// one that verifies it: its audience is not the verifier's own.
     #[error("wrong audience")]
     WrongAudience,
 
@@ -179,6 +179,21 @@ pub enum Error {
     /// that every error code of the specification has one variant.
     #[error("replayed")]
     Replayed,
+
+    /// A root key change does not follow the account's earlier ones.
+    #[error("broken chain")]
+    BrokenChain,
+
+    /// The device that asks is new, and what it asks for needs one that is
+    /// not (section 9.7 of `docs/protocol/identity.md`). Like
+    /// [`Error::Replayed`], only a server returns it.
+    #[error("device too new")]
+    DeviceTooNew,
+
+    /// A waiting revocation pauses the device key that signed the request.
+    /// Like [`Error::Replayed`], only a server returns it.
+    #[error("device paused")]
+    DevicePaused,
 
     /// Signing failed: the random source failed, or FIPS 204 rejection
     /// sampling ran past its bound.
@@ -224,6 +239,9 @@ impl Error {
             Self::MissingSignature => "missing_signature",
             Self::WrongAudience => "wrong_audience",
             Self::Replayed => "replayed",
+            Self::BrokenChain => "broken_chain",
+            Self::DeviceTooNew => "device_too_new",
+            Self::DevicePaused => "device_paused",
             Self::Signing => "signing_failed",
         }
     }
@@ -268,6 +286,9 @@ mod tests {
             Error::MissingSignature,
             Error::WrongAudience,
             Error::Replayed,
+            Error::BrokenChain,
+            Error::DeviceTooNew,
+            Error::DevicePaused,
             Error::Signing,
         ];
         let mut codes: Vec<_> = all.iter().map(|e| e.code()).collect();
