@@ -1,11 +1,13 @@
-// Writing a text story: one press makes one story, a lost answer sends the
+// Writing a story, a text or a photo: one press makes one story, a lost answer sends the
 // same signed story again, each refusal keeps the text and says why, the
 // story stays while the person is elsewhere and ends with the session, and
-// the sentences about expiry show until this device published once.
+// the sentences about expiry show until this device published once. The
+// states of a photo story's runs are in story-draft.test.ts.
 
+import { png } from "@whitespace/crypto/test-png";
 import { MESSAGES } from "@whitespace/i18n";
 import { router, Stack } from "expo-router";
-import { act, fireEvent, screen } from "expo-router/testing-library";
+import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { createIntl } from "react-intl";
 import { Text } from "react-native";
 import type { AccountApi, Outcome } from "../session/controller";
@@ -14,6 +16,7 @@ import { endStores } from "../state/accountStores";
 import { storedFlag } from "../stories/publishedHere";
 import { StoryWriter } from "../stories/StoryWriter";
 import { deferred, memoryApi, OWN, refused } from "../testing/memoryApi";
+import { memoryPhotos } from "../testing/memoryPhotos";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -239,4 +242,77 @@ it("shows another account none of the story the last one wrote", async () => {
   endStores(first.api);
   await renderWriter();
   expect(field()).toHaveDisplayValue("");
+});
+
+describe("a photo", () => {
+  const DESCRIPTION = "Description of Photo 1 of 1";
+  const hill = { name: "hill.png", blob: new Blob([png(160, 120, 1)]) };
+
+  async function renderWithPhotos() {
+    const photos = memoryPhotos();
+    const memory = await renderWriter(memoryApi({}, { photos: photos.kit }));
+    return { memory, photos };
+  }
+
+  const add = () => fireEvent.press(publishButton(en["storyWriter.addPhoto"]));
+
+  it("shows the copy in the viewer's frame, takes its description, and publishes it without the text", async () => {
+    const { memory, photos } = await renderWithPhotos();
+    await write();
+    photos.pick(hill);
+    await add();
+    const describe = await screen.findByLabelText(DESCRIPTION);
+    expect(screen.queryByLabelText(en["storyWriter.label"])).toBeNull();
+    expect(screen.getByText(/One photo has no description yet/)).toBeOnTheScreen();
+    await fireEvent.changeText(describe, "a".repeat(1501));
+    expect(publishButton(en["storyWriter.publish"])).toBeDisabled();
+    await fireEvent.changeText(describe, " A green hill. ");
+    expect(screen.queryByText(/no description yet/)).toBeNull();
+    const shown = within(screen.getByTestId("story-preview")).getByLabelText("A green hill.");
+    expect(JSON.stringify(shown)).toContain(photos.made[0]);
+    await fireEvent.press(publishButton(en["storyWriter.publish"]));
+    expect(await screen.findByText("stories screen")).toBeOnTheScreen();
+    expect(screen.getByTestId("announcements")).toHaveTextContent(en["storyWriter.published"]);
+    // The whole height of a photo 160 by 120, in the 9:16 frame.
+    expect(memory.imageStoryRuns[0]?.photo).toMatchObject({ aspect: 4, width: 68, height: 120 });
+    expect(memory.world.stories.get(OWN)).toMatchObject([
+      { content: { kind: "image", image: { altText: "A green hill." } } },
+    ]);
+  });
+
+  it("says why it did not take a file, and brings the text back when the photo goes", async () => {
+    const { photos } = await renderWithPhotos();
+    await write();
+    photos.pick({ name: "notes.txt", blob: new Blob(["A list"]) });
+    await add();
+    expect(await screen.findByTestId("story-refused")).toHaveTextContent(
+      "notes.txt is not a photo the app can read. Choose a JPEG, PNG or WebP photo.",
+    );
+    expect(field()).toHaveDisplayValue(WORDS);
+    photos.pick(hill);
+    await add();
+    await fireEvent.press(
+      await screen.findByRole("button", { name: en["storyWriter.removePhoto"] }),
+    );
+    expect(field()).toHaveDisplayValue(WORDS);
+    expect(screen.queryByTestId("story-refused")).toBeNull();
+  });
+
+  it("says why it waits, and opens the own stories after Try now", async () => {
+    const { memory, photos } = await renderWithPhotos();
+    photos.pick(hill);
+    await add();
+    await screen.findByLabelText(DESCRIPTION);
+    memory.imageStorySteps({ kind: "retry", reason: "unavailable", after: 60, signed: false });
+    await fireEvent.press(publishButton(en["storyWriter.publish"]));
+    expect(screen.getByText(en["compose.wait.unavailable"])).toBeOnTheScreen();
+    expect(screen.getByText(/The app tries again at/)).toBeOnTheScreen();
+    await fireEvent.press(publishButton(en["compose.tryNow"]));
+    expect(await screen.findByText("stories screen")).toBeOnTheScreen();
+  });
+
+  it("has no button where the platform cannot pick", async () => {
+    await renderWriter();
+    expect(screen.queryByRole("button", { name: en["storyWriter.addPhoto"] })).toBeNull();
+  });
 });
