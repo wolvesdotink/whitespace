@@ -33,7 +33,7 @@ The format, version 1, is described in [`crates/modules/identity/README.md`](../
 
 ## What deletion removes
 
-A person deletes their account with their root key, the key that created the account. A device alone cannot do it, so someone who steals a phone cannot delete its owner's account. The deletion names the hub. The hub accepts a correctly signed deletion when its clock is within 300 seconds of the signing time. Deletion status becomes `complete` once all deliveries for events naming the account are done and the dispatcher removes those events and their deliveries.
+A person deletes their account with their root key, the key that created the account. A device key alone cannot do it. The recovery phrase holds the root key, and a signed-in device does not keep it once the person confirmed the phrase, so deleting the account takes the phrase (section 6.2 of the identity protocol). The app has no screen for the phrase yet: today the device that created the account still holds the root key and signs the deletion with it. The deletion names the hub. The hub accepts a correctly signed deletion when its clock is within 300 seconds of the signing time. Deletion status becomes `complete` once all deliveries for events naming the account are done and the dispatcher removes those events and their deliveries.
 
 The deletion takes effect at once. There is no waiting period and no undo.
 
@@ -169,7 +169,7 @@ These are not covered yet:
 
 ## Decisions to confirm
 
-- The root key alone can delete an account, and a device cannot.
+- The root key alone can delete an account, and a device key cannot.
 - When a post or its author is deleted, the comments under it go too, those of other writers included. Keeping them without their post would leave answers to nothing; handing them back to their writers would need a place to show them.
 - No waiting period and no undo.
 - A handle stays reserved for nobody for 30 days.

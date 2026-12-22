@@ -1125,7 +1125,8 @@ export class SessionController {
   /**
    * Signs this device out, as identity protocol section 9.2 says: the device
    * key signs a sign-out, the hub records it, and then the device deletes
-   * its key. The root key stays on the device.
+   * its key. If only the recovery phrase has the root key, the record goes
+   * with it and the welcome screen shows. Otherwise the root key stays.
    *
    * If the hub does not take the sign-out, the device stays signed in and
    * the screen shows why. A hub that answers 404 `unknown_account` or 410
@@ -1208,9 +1209,13 @@ export class SessionController {
         await this.#settle({ problem, resumePending: false });
         return;
       }
-      let marked: AccountRecord | null;
+      let marked: AccountRecord | "removed" | null;
       try {
         marked = await env.core.markSignedOut(env.store, record);
+        if (marked === "removed") {
+          env.progress.clear(state.account);
+          await forgetViewerState(env.store);
+        }
       } catch (error: unknown) {
         await this.#settle({ problem: problemOfThrown(error), resumePending: false });
         return;
@@ -1219,7 +1224,7 @@ export class SessionController {
       // another tab can have signed this account out, removed it and made
       // another one, whose onboarding step must stay. `markSignedOut` then
       // finds another record and returns `null`.
-      if (marked === null || marked.id !== state.record) {
+      if (marked === null || marked === "removed") {
         await this.#settle({ resumePending: false });
         return;
       }
@@ -1358,14 +1363,18 @@ export class SessionController {
       } finally {
         rootKey?.dispose();
       }
-      let marked: AccountRecord | null;
+      let marked: AccountRecord | "removed" | null;
       try {
         marked = await env.core.markSignedOut(env.store, record);
+        if (marked === "removed") {
+          env.progress.clear(state.account);
+          await forgetViewerState(env.store);
+        }
       } catch (error: unknown) {
         await this.#settle({ problem: problemOfThrown(error), resumePending: false });
         return;
       }
-      if (marked === null || marked.id !== state.record) {
+      if (marked === null || marked === "removed") {
         await this.#settle({ resumePending: false });
         return;
       }
@@ -1475,7 +1484,6 @@ export class SessionController {
       await this.#settle({ problem, resumePending: false });
       return;
     }
-    result.rootKey.dispose();
     result.session.dispose();
     // The step is stored before the record is finalized, so a restart
     // between the two still shows the recovery screen.
@@ -2715,15 +2723,12 @@ export class SessionController {
   ): Promise<ViewerState | null> {
     if (!(await stored())) return null;
     const made = crypto.createViewerState(env.hub.hubRootKey, this.#clock(env));
-    let rootKey: RootKey | null = null;
     try {
-      rootKey = await env.core.loadRootKey(crypto, env.store);
-      if (rootKey !== null) made.pinOwnRootKey(env.core.fromHex(account), rootKey.verifyingKey);
+      const rootKey = await env.core.loadRootPublicKey(crypto, env.store);
+      if (rootKey !== null) made.pinOwnRootKey(env.core.fromHex(account), rootKey);
     } catch (error: unknown) {
       made.dispose();
       throw error;
-    } finally {
-      rootKey?.dispose();
     }
     if (!live()) {
       made.dispose();
@@ -2840,13 +2845,8 @@ export class SessionController {
     viewer ??= crypto.createViewerState(env.hub.hubRootKey, this.#clock(env));
     const accountBytes = env.core.fromHex(account);
     if (viewer.pinnedRootKey(accountBytes) === null) {
-      let rootKey: RootKey | null = null;
-      try {
-        rootKey = await env.core.loadRootKey(crypto, env.store);
-        if (rootKey !== null) viewer.pinOwnRootKey(accountBytes, rootKey.verifyingKey);
-      } finally {
-        rootKey?.dispose();
-      }
+      const rootKey = await env.core.loadRootPublicKey(crypto, env.store);
+      if (rootKey !== null) viewer.pinOwnRootKey(accountBytes, rootKey);
     }
     this.#viewer = viewer;
     return viewer;

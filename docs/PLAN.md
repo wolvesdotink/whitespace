@@ -111,7 +111,7 @@ How this plays out:
 
 What stays classical, because we do not control it: public TLS certificates, Stripe, Apple and Google push services, app store signing. Push messages carry a wake-up signal and no content. Code served to a browser, the web build and the admin app included, is only as trustworthy as the TLS that serves it, so a signing key in a browser depends on TLS. See "Staff and roles".
 
-What strict post-quantum rules out: passkeys, Sign in with Apple, Sign in with Google. Login is email plus a device key. Recovery uses a recovery phrase or a second signed-in device.
+What strict post-quantum rules out: passkeys, Sign in with Apple, Sign in with Google. Login is email plus a device key. Recovery uses a recovery phrase, which is the only copy of the account's root key: a signed-in device holds its own key and cannot add or block another device without the phrase.
 
 Library choice is open. aws-lc-rs and libcrux are the candidates. A spike in phase 1 picks one based on clean cross-compilation to iOS, Android and wasm, and on passing the NIST known-answer vectors on each target.
 
@@ -395,7 +395,7 @@ Rules that make it work with real uploads:
 The whole codebase is public from the first commit.
 
 - One licence for everything: AGPL-3.0. Anyone can use, change and self-host Whitespace. Whoever runs a changed version as a service must publish the changes, so nobody can add ads and close the code.
-- One exception: the JPEG decoder of `ws-imaging` follows libjpeg-turbo and carries the IJG licence's conditions, see `crates/ws-imaging/licenses/libjpeg-turbo`.
+- One exception: the JPEG decoder of `ws-imaging` follows libjpeg-turbo and carries the IJG licence's conditions, see `crates/ws-imaging/licenses/libjpeg-turbo`. The word list of the recovery phrase is an unaltered MIT file, see `crates/ws-ffi/third_party/bip39`.
 - The storage protocol is also written up as a plain specification in `docs/`. Someone who wants a storage provider under another licence can implement it from the spec without touching our crates.
 - Apple's store terms conflict with the AGPL for code we do not own. Contributors sign a short agreement that lets us ship their code through the app stores.
 - `cargo deny` checks every dependency's licence in CI.

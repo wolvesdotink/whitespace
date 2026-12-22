@@ -4,7 +4,7 @@ Status: draft, 2026-12-12. The reference implementation is the `directory` modul
 
 This document defines how a verifier learns which keys belong to whom: the hub's own keys, the device keys and root key of each account, and the identity key and addresses of each storage provider. Every answer is a signed statement that a verifier checks itself. It is written so that anyone can build a hub, an app or a verifier from this text alone, under any licence, without our code.
 
-It covers what is signed, how it is encoded, how it is verified and how fresh it must be. It does not cover the HTTP API that carries the answers. Section 13 states what that binding must carry. Root key rotation and recovery, key transparency and the recovery phrase are not part of version 1; section 18 lists them.
+It covers what is signed, how it is encoded, how it is verified and how fresh it must be. It does not cover the HTTP API that carries the answers. Section 13 states what that binding must carry. Root key rotation, recovery after a compromise and key transparency are not part of version 1; section 18 lists them.
 
 The storage protocol, `docs/protocol/storage.md`, the identity protocol, `docs/protocol/identity.md`, and the posts protocol, `docs/protocol/posts.md`, are the companion documents. This document reuses their conventions, their envelope and their error codes, and refers to their sections as "storage section N", "identity section N" and "posts section N". Storage section 12 lists what a directory must answer and the requirements it must meet. This document is that directory.
 

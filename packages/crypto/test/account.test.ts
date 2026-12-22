@@ -14,12 +14,15 @@ import {
   discardDamagedAccountRecord,
   discardPendingAccount,
   finalizeAccount,
+  forgetRootKey,
   fromBase64,
   loadCrypto,
   loadRootKey,
+  loadRootPublicKey,
   loadSession,
   MemorySecretStore,
   markSignedOut,
+  openRootKey,
   readAccountRecord,
   resumeAccount,
   type SecretStore,
@@ -150,9 +153,9 @@ describe("a matching acknowledgement", () => {
     expect(created.record).toMatchObject({ state: "acknowledged", revision: 2, attempts: 1 });
     expect(created.record.account).toBe(created.session.accountText);
     expect(await readAccountRecord(store)).toEqual(created.record);
-    // Not established yet: the keys are only in the record.
+    // Not established yet: the session is only in the record.
     expect(await loadSession(crypto, store, f.hubRootKey)).toBeNull();
-    expect(await loadRootKey(crypto, store)).toBeNull();
+    const rootKey = await loadRootPublicKey(crypto, store);
 
     // The acknowledgement is unsigned, so the enrolment can still be sent.
     const resent = acknowledged(await resumeAccount(crypto, options(store, hub.fetch)));
@@ -165,9 +168,7 @@ describe("a matching acknowledgement", () => {
     const finalized = await finalizeAccount(crypto, store, f.hubRootKey, resent.record);
     expect(finalized).toMatchObject({ id: created.record.id, state: "finalized", revision: 4 });
     expect(await resumeAccount(crypto, options(store, hub.fetch))).toBeNull();
-    expect(hexOf((await loadRootKey(crypto, store))?.keyId ?? new Uint8Array())).toBe(
-      hexOf(created.rootKey.keyId),
-    );
+    expect((await loadRootKey(crypto, store))?.verifyingKey).toEqual(rootKey);
     const session = await loadSession(crypto, store, f.hubRootKey);
     expect(hexOf(session?.deviceKeyId ?? new Uint8Array())).toBe(
       hexOf(created.session.deviceKeyId),
@@ -683,7 +684,6 @@ describe("signing out", () => {
     expect(await markSignedOut(store, created.record)).toBeNull();
     const finalized = await finalizeAccount(crypto, store, f.hubRootKey, created.record);
     if (finalized === null) throw new Error("not finalized");
-    expect(await markSignedOut(store, { ...finalized, revision: 0 })).toBeNull();
     expect(await markSignedOut(store, { ...finalized, id: "00".repeat(16) })).toBeNull();
 
     const signedOut = await markSignedOut(store, finalized);
@@ -692,8 +692,8 @@ describe("signing out", () => {
     expect(await readAccountRecord(store)).toEqual(signedOut);
 
     expect(await loadSession(crypto, store, f.hubRootKey)).toBeNull();
-    const root = await loadRootKey(crypto, store);
-    expect(hexOf(root?.keyId ?? new Uint8Array())).toBe(hexOf(created.rootKey.keyId));
+    // The root key can be the only copy, so it stays until it is confirmed.
+    expect(await loadRootKey(crypto, store)).not.toBeNull();
     expect(await resumeAccount(crypto, options(store, hub.fetch))).toBeNull();
     expect(await finalizeAccount(crypto, store, f.hubRootKey, finalized)).toBeNull();
     expect(await discardPendingAccount(store, signedOut as AccountRecord)).toBe(false);
@@ -701,6 +701,107 @@ describe("signing out", () => {
     const bytes = await store.get("account");
     const device = created.session.exportForDeviceStorage();
     expect(bytes !== null && containsBytes(bytes, device.subarray(device.length - 32))).toBe(false);
+    expect(await forgetRootKey(crypto, store, finalized)).toBe("removed");
+    expect(await store.get("account")).toBeNull();
+  });
+});
+
+describe("forgetting the root key", () => {
+  test("leaves the public half, and signing out then leaves nothing", async () => {
+    const store = new MemorySecretStore();
+    const hub = fakeHub(["ack", "ack"]);
+    const { record } = acknowledged(await createAccount(crypto, options(store, hub.fetch)));
+    const root = await loadRootKey(crypto, store);
+    if (root === null) throw new Error("no root key");
+
+    const forgotten = await forgetRootKey(crypto, store, record);
+    expect(forgotten).toEqual({ ...record, revision: 3, rootKey: "phrase_only" });
+    expect(await forgetRootKey(crypto, store, record)).toEqual(forgotten);
+    expect(await loadRootKey(crypto, store)).toBeNull();
+    expect(await loadRootPublicKey(crypto, store)).toEqual(root.verifyingKey);
+    const seed = root.exportForDeviceStorage().subarray(6);
+    expect(containsBytes((await store.get("account")) ?? seed, seed)).toBe(false);
+
+    // The certificate is in the record, so the enrolment can still be sent.
+    const resent = acknowledged(await resumeAccount(crypto, options(store, hub.fetch)));
+    expect(hub.attempts[1]?.body).toBe(hub.attempts[0]?.body);
+    const finalized = await finalizeAccount(crypto, store, f.hubRootKey, resent.record);
+    if (finalized === null) throw new Error("not finalized");
+    expect(await loadSession(crypto, store, f.hubRootKey)).not.toBeNull();
+    expect(await markSignedOut(store, finalized)).toBe("removed");
+    expect(await store.get("account")).toBeNull();
+  });
+
+  test("does nothing to a creation the hub has not acknowledged", async () => {
+    const { store, bytes } = await lostRecord();
+    const record = await readAccountRecord(store);
+    if (record === null) throw new Error("no record");
+    expect(await forgetRootKey(crypto, store, record)).toBeNull();
+    expect(await store.get("account")).toEqual(bytes);
+  });
+
+  test("goes on after another tab's write, and leaves another account alone", async () => {
+    const inner = new MemorySecretStore();
+    const { record } = acknowledged(
+      await createAccount(crypto, options(inner, fakeHub(["ack"]).fetch)),
+    );
+    const store: SecretStore = {
+      get: (name) => inner.get(name),
+      set: (name, value) => inner.set(name, value),
+      delete: (name) => inner.delete(name),
+      replace: async (name, expected, next) => {
+        await finalizeAccount(crypto, inner, f.hubRootKey, record);
+        return inner.replace(name, expected, next);
+      },
+    };
+    expect(await forgetRootKey(crypto, store, record)).toMatchObject({
+      state: "finalized",
+      rootKey: "phrase_only",
+    });
+    // A tab that read the record before still signs this account out.
+    expect(await markSignedOut(inner, record)).toBe("removed");
+
+    const other = await lostRecord(["ack"]);
+    acknowledged(await resumeAccount(crypto, options(other.store, other.hub.fetch)));
+    expect(await forgetRootKey(crypto, other.store, record)).toBeNull();
+    expect(await loadRootKey(crypto, other.store)).not.toBeNull();
+  });
+
+  test("the phrase opens the root key of the signed-in account and of no other", async () => {
+    const store = new MemorySecretStore();
+    const { record } = acknowledged(
+      await createAccount(crypto, options(store, fakeHub(["ack"]).fetch)),
+    );
+    const phrase = (await loadRootKey(crypto, store))?.phrase() ?? "";
+    const open = (text: string) => openRootKey(crypto, store, text);
+    expect(await open(phrase)).toEqual({ ok: false, step: "not_signed_in" });
+    await finalizeAccount(crypto, store, f.hubRootKey, record);
+    await forgetRootKey(crypto, store, record);
+
+    const opened = await open(phrase);
+    expect(opened.ok && opened.rootKey.phrase()).toBe(phrase);
+    expect(await open(crypto.generateRootKey().phrase())).toEqual({
+      ok: false,
+      step: "other_root_key",
+    });
+    expect(await open("abandon")).toMatchObject({ step: "phrase", fault: { kind: "wrong_count" } });
+    // Opening it stores nothing.
+    expect(await loadRootKey(crypto, store)).toBeNull();
+  });
+
+  test("a public half that does not load makes the record damaged", async () => {
+    const store = new MemorySecretStore();
+    const { record } = acknowledged(
+      await createAccount(crypto, options(store, fakeHub(["ack"]).fetch)),
+    );
+    await forgetRootKey(crypto, store, record);
+    const bytes = await store.get("account");
+    if (bytes === null) throw new Error("no record");
+    const [root, ...rest] = partsOf(bytes);
+    await store.set("account", withParts(bytes, [root?.subarray(1) ?? bytes, ...rest]));
+    await expect(loadRootPublicKey(crypto, store)).rejects.toBeInstanceOf(
+      AccountRecordDamagedError,
+    );
   });
 });
 
@@ -821,7 +922,7 @@ describe("a store that rejects", () => {
 
 // The record layout of src/account.ts, rebuilt here so the tests can make
 // records that pass the checksum and are wrong in one other way.
-const headerLength = 46;
+const headerLength = 47;
 
 function crc32(bytes: Uint8Array): number {
   let c = 0xffffffff;
@@ -902,7 +1003,8 @@ describe("a damaged record", () => {
       ["a changed attempt count", damage(good, 29, (good[29] ?? 0) ^ 1)],
       ["a changed checksum", damage(good, good.length - 1, (good[good.length - 1] ?? 0) ^ 1)],
       ["another magic", resealed(damage(good, 0, 0))],
-      ["another format version", resealed(damage(good, 4, 1))],
+      ["an earlier format version", resealed(damage(good, 4, 2))],
+      ["an unknown place of the root key", resealed(damage(good, 46, 3))],
       ["an unknown state", resealed(damage(good, 5, 9))],
       ["a truncated record", resealed(good.subarray(0, good.length - 1))],
       [
@@ -1436,12 +1538,20 @@ function withRevision(bytes: Uint8Array, revision: number): Uint8Array {
 describe("the revision limit", () => {
   const max = 0xffff_ffff;
 
-  test("an attempt leaves room to acknowledge, finalize and sign out", async () => {
+  test("an attempt leaves room to acknowledge, finalize, and sign out or forget the root key", async () => {
     const { bytes, hub } = await lostRecord(["ack"]);
     const store = new MemorySecretStore();
     await store.set("account", withRevision(bytes, max - 4));
     const created = acknowledged(await resumeAccount(crypto, options(store, hub.fetch)));
     expect(created.record).toMatchObject({ state: "acknowledged", revision: max - 2 });
+    // The other way to use the last one is to forget the root key.
+    const other = new MemorySecretStore();
+    await other.set("account", (await store.get("account")) ?? bytes);
+    const forgotten = await forgetRootKey(crypto, other, created.record);
+    if (forgotten === null || forgotten === "removed") throw new Error("not forgotten");
+    expect(await finalizeAccount(crypto, other, f.hubRootKey, forgotten)).toMatchObject({
+      revision: max,
+    });
     const finalized = await finalizeAccount(crypto, store, f.hubRootKey, created.record);
     expect(finalized).toMatchObject({ state: "finalized", revision: max - 1 });
     if (finalized === null) throw new Error("not finalized");
