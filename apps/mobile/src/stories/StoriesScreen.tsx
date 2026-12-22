@@ -19,7 +19,7 @@ import { useLeave } from "../people/useLeave";
 import { type AccountApi, isAccountId, type Story } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
-import { useAdvance } from "./advance";
+import { type AdvanceStory, IMAGE_STORY_MS, readingTimeMs, useAdvance } from "./advance";
 import { StoryFrame } from "./StoryFrame";
 import { useShownStories } from "./useStories";
 
@@ -44,10 +44,12 @@ const web = Platform.OS === "web";
  * only those the client core verified, and each only until it stops by
  * the protocol's rule, also while it is on screen. Next, previous and
  * close are buttons; a tap on the end half of the story goes on, on the
- * start half back. Each story also moves on by itself after its reading
- * time, unless paused. After the last story the screen closes. Nothing is
- * sent when a story shows or moves on. The device remembers that it was opened, for the
- * story row's ring (`OpenedStories`).
+ * start half back. Each story also moves on by itself after its time,
+ * unless paused. An image story's time starts when its picture shows
+ * and stands still while it loads or after it failed. After the last
+ * story the screen closes. Nothing is sent when a story shows or moves
+ * on. The device remembers that it was opened, for the story row's ring
+ * (`OpenedStories`).
  *
  * On the account's own stories, "Delete story" deletes the one on screen
  * after a question. The next story shows then, or the one before it, or
@@ -59,7 +61,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const leave = useLeave();
-  const { announcer, opened } = storesFor(api);
+  const { announcer, opened, images } = storesFor(api);
   const [read, setRead] = useState<Read>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   // The story the person went to; `null` shows the first.
@@ -71,6 +73,8 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   const [playing, setPlaying] = useState<boolean | null>(null);
   const reduceMotion = useAccessibilitySetting("reduceMotion");
   const screenReader = useAccessibilitySetting("screenReader", !web);
+  // Whether the current image story's picture is showing.
+  const [imageShowing, setImageShowing] = useState(false);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` starts a new read.
   useEffect(() => {
@@ -117,6 +121,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   useEffect(() => {
     if (shownId === undefined || shownId === chosen) return;
     setChosen(shownId);
+    setImageShowing(false);
     if (chosen !== null) announcer.say("stories.endedNext");
   }, [shownId, chosen, announcer]);
   // The buttons left with the last story; its sentence and Close stay,
@@ -134,6 +139,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
       return;
     }
     setChosen(target.id);
+    setImageShowing(false);
     // At the first story Previous turns off, so its focus goes to Next.
     if (button && index + step === 0) focus(next.current);
     announcer.say("stories.shown", { ago: agoOf(api, target, intl) });
@@ -144,7 +150,19 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   // react-native-web answers yes, so the web goes by reduced motion alone.
   const still = reduceMotion !== false || (!web && screenReader !== false);
   const paused = playing === null ? still : !playing;
-  useAdvance(story, paused, () => go(1));
+
+  const advanceStory: AdvanceStory | undefined =
+    story === undefined
+      ? undefined
+      : {
+          id: story.id,
+          ms:
+            story.content.kind === "text"
+              ? readingTimeMs(story.content.text)
+              : IMAGE_STORY_MS,
+          ready: story.content.kind === "text" || imageShowing,
+        };
+  useAdvance(advanceStory, paused, () => go(1));
 
   const deleteStory = async (id: string) => {
     const answer = await api.deleteStory(id);
@@ -156,6 +174,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
         : current,
     );
     setChosen(after?.id ?? null);
+    setImageShowing(false);
     // The control left with its story.
     focus(start.current);
     announcer.say("stories.deleted");
@@ -202,8 +221,10 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
           </Text>
         ) : (
           <StoryFrame
-            text={story.text}
+            content={story.content}
             onStep={go}
+            store={images}
+            {...(story.content.kind === "image" && { onShowing: setImageShowing })}
             caption={intl.formatMessage(
               { id: "stories.published" },
               { ago: agoOf(api, story, intl) },

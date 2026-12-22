@@ -664,7 +664,14 @@ export function memoryApi(
         const at = state.time;
         state.stories.set(OWN, [
           ...own,
-          { id, account: OWN, text, language, publishedAt: at, expiresAt: at + 86400 },
+          {
+            id,
+            account: OWN,
+            content: { kind: "text", text },
+            language,
+            publishedAt: at,
+            expiresAt: at + 86400,
+          },
         ]);
       }
       return { ok: true, value: null };

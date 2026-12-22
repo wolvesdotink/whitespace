@@ -185,7 +185,7 @@ export function StoryWriter({
       </Panel>
       <View style={{ height: PREVIEW_HEIGHT }}>
         <StoryFrame
-          text={constructText(text)}
+          content={{ kind: "text", text: constructText(text) }}
           caption={intl.formatMessage({ id: "storyWriter.previewCaption" })}
           label={intl.formatMessage({ id: "storyWriter.preview" })}
           testID="story-preview"
