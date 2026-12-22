@@ -7,6 +7,7 @@ import {
   loadCrypto,
   MemorySecretStore,
   readAccountRecord,
+  resumeAccount,
   type WhitespaceCrypto,
 } from "@whitespace/crypto";
 import { readHubConfig } from "../session/config";
@@ -409,6 +410,39 @@ describe("creating an account", () => {
       status: "pending",
       problem: { kind: "creation_refused" },
     });
+  });
+
+  it("starts over without asking when the hub refuses the terms, and takes the new ones", async () => {
+    const { device, hub } = setup();
+    hub.queue("POST /identity/accounts", problem(409, "terms_not_current"));
+    const controller = await start(device, hub);
+    await controller.create();
+    expect(controller.getState()).toEqual({
+      status: "none",
+      busy: false,
+      problem: { kind: "terms_changed" },
+    });
+    expect(await device.store.get("account")).toBeNull();
+    await controller.create();
+    expect(signedIn(controller.getState()).step).toBe("recovery");
+  });
+
+  it("goes on with an account another tab got while the hub refused the terms here", async () => {
+    const { device, hub } = setup();
+    const fetch: FakeHub["fetch"] = async (url, init) => {
+      if (!url.endsWith("/identity/accounts")) return hub.fetch(url, init);
+      const { store } = device;
+      const options = { baseUrl: "https://hub.example", hubRootKey, store, fetch: hub.fetch };
+      expect((await resumeAccount(crypto, options))?.ok).toBe(true);
+      const { status, body } = problem(409, "terms_not_current");
+      return new Response(JSON.stringify(body), {
+        status,
+        headers: { "Content-Type": "application/problem+json" },
+      });
+    };
+    const controller = await start(device, { ...hub, fetch });
+    await controller.create();
+    expect(signedIn(controller.getState())).toMatchObject({ step: "recovery", problem: null });
   });
 
   it("keeps a 404 of another kind at creation a refusal that a retry may cure", async () => {

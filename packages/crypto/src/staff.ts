@@ -16,6 +16,7 @@ import {
   type OpsClient,
   type opsPaths,
   type PathsWith,
+  ReadingPasses,
   type SignatureInput,
 } from "@whitespace/api-client";
 import { fromBase64, fromHex } from "./bytes.ts";
@@ -100,6 +101,8 @@ function withSignal(signal: AbortSignal | undefined): { signal?: AbortSignal } {
  */
 export class StaffClient {
   readonly #client: ApiClient;
+  /** For the unsigned reads of what a case names, fetched with `GET /staff/reading-pass`. */
+  readonly readingPasses = new ReadingPasses(() => this.#client.get("/staff/reading-pass"));
 
   constructor(config: StaffClientConfig) {
     this.#client = createApiClient(clientConfig(config));

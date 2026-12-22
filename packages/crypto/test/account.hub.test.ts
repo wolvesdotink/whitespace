@@ -2,6 +2,7 @@
 // routes, its registry and its signature verifier. Every key, body and
 // signature comes from this package and the typed client.
 
+import { join } from "node:path";
 import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
   type CreateAccountResult,
@@ -328,6 +329,40 @@ test("the hub verifies signatures over percent-encoded queries, empty and JSON b
   expect(!f.ok && f.error.kind === "problem" && f.error.is("bad_signature")).toBe(true);
 });
 
+test("a hub with terms takes the text it answered with, also when the first answer is lost", async () => {
+  const texts = join(__dirname, "../../../apps/mobile/e2e/support/legal-texts");
+  const { url: baseUrl, rootKey: hubRootKey } = await startHub({
+    env: { WS_API_LEGAL_TEXTS_DIR: texts },
+  });
+  const shown = await createApiClient({ baseUrl }).get("/legal/{document}/{language}", {
+    path: { document: "terms", language: "de" },
+  });
+  if (!shown.ok) throw new Error(shown.error.message);
+  const create = (text: typeof shown.data, store: SecretStore, send?: FetchFunction) =>
+    createAccount(crypto, {
+      ...settings(store, send),
+      baseUrl,
+      hubRootKey,
+      terms: { text, minimumAge: 16 },
+    });
+
+  const other = { ...shown.data, applies_from: "2027-01-02" };
+  const refused = await create(other, new MemorySecretStore());
+  if (refused.ok || refused.error.kind !== "problem") throw new Error("not refused");
+  expect(refused.error.is("terms_not_current")).toBe(true);
+
+  const store = new MemorySecretStore();
+  const lost = await create(shown.data, store, async (url, init) => {
+    const response = await fetch(url, init);
+    if (new URL(String(url)).pathname !== "/identity/accounts") return response;
+    expect(response.status).toBe(201);
+    throw new TypeError("connection reset");
+  });
+  expect(lost).toMatchObject({ ok: false, step: "account", outcome: "unknown" });
+  const again = await resumeAccount(crypto, { ...settings(store), baseUrl, hubRootKey });
+  expect(again?.ok).toBe(true);
+});
+
 /** An account with a profile, and what a person needs to sign in to it. */
 async function accountWithHandle(handle: string) {
   const store = new MemorySecretStore();
@@ -339,6 +374,9 @@ async function accountWithHandle(handle: string) {
     body: { handle, display_name: "Someone" },
   });
   if (!profile.ok) throw new Error(profile.error.message);
+  // A sign-in finds the account also when only signed-in people see its profile.
+  const closed = await created.client.put("/identity/readers", { body: { readers: "signed_in" } });
+  if (!closed.ok) throw new Error(closed.error.message);
   return { created, handle, rootKey, phrase: rootKey.phrase() };
 }
 

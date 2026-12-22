@@ -163,6 +163,11 @@ export type Problem =
   /** The hub refused this device's request. */
   | { readonly kind: "refused" }
   /**
+   * The account shows this only to people who are signed in (401
+   * `sign_in_required`), and the read went without a reading pass.
+   */
+  | { readonly kind: "sign_in_required" }
+  /**
    * The hub answered 429 `rate_limited`: too many requests from this
    * address or this account. `retryAt` is when a new request can pass, in
    * seconds since the Unix epoch, if the hub said.
@@ -180,6 +185,8 @@ export type Problem =
    * again cannot help; only starting over can.
    */
   | { readonly kind: "creation_refused" }
+  /** 409 `terms_not_current`: no account, because the terms the person accepted changed. */
+  | { readonly kind: "terms_changed" }
   /** The text is no recovery phrase (identity protocol section 6.1). */
   | { readonly kind: "phrase"; readonly fault: PhraseFault }
   /**
@@ -489,6 +496,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (error.status === 409 && code === "block_limit_reached") {
         return { kind: "block_limit" };
       }
+      if (context === "creation" && error.status === 409 && code === "terms_not_current") {
+        return { kind: "terms_changed" };
+      }
       if (
         (context === "creation" || context === "sign_in") &&
         FINAL_CREATION_REFUSALS.some((r) => r.status === error.status && r.code === code)
@@ -497,6 +507,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
           ? { kind: "creation_refused" }
           : { kind: "sign_in", why: "refused" };
       }
+      if (code === "sign_in_required") return { kind: "sign_in_required" };
       if (error.status === 404 && code === "unknown_account") return { kind: "unknown_account" };
       if (error.status === 404 && code === "post_not_found") return { kind: "post_gone" };
       if (context === "report" && error.status === 404 && code === "comment_not_found") {
@@ -604,6 +615,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.clock" };
     case "refused":
       return { id: "problem.refused" };
+    case "sign_in_required":
+      return { id: "problem.signInRequired" };
     case "rate_limited":
       return problem.retryAt === undefined
         ? { id: "problem.rateLimited" }
@@ -618,6 +631,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.deviceNotAccepted" };
     case "creation_refused":
       return { id: "problem.creationRefused" };
+    case "terms_changed":
+      return { id: "problem.termsChanged" };
     case "phrase":
       return problem.fault.kind === "wrong_word"
         ? { id: "signIn.error.wrong_word", values: { number: problem.fault.position } }

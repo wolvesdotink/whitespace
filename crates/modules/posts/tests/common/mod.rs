@@ -1021,6 +1021,7 @@ impl Site {
             .with_key_directory(TestDirectory)
             .with_follow_graph(TestGraph)
             .with_account_standing(TestStanding)
+            .with_reading_access(ws_core::ReadableByAll)
             .with_account_exports(registry.account_exports())
             .with_hub_directory(hub.clone())
             .with_manifest_records(TestManifests)

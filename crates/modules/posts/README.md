@@ -11,12 +11,14 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | Route | Signed | Does | Answers |
 |---|---|---|---|
 | `PUT /posts/{post_id}` | yes | Publishes a post of the caller | 201 published, 200 published before, 400, 401, 403, 409, 413, 422, 503 |
-| `GET /posts/{post_id}` | no | The post and its record | 200, 400, 404, 500, 503 |
+| `GET /posts/{post_id}` | no | The post and its record | 200, 400, 401, 404, 500, 503 |
 | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller | 204, 400, 401, 404, 410, 413 |
-| `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages | 200, 400, 500, 503 |
-| `GET /posts/explore` | no | A random sample of recent posts, in pages | 200, 400, 500, 503 |
+| `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages | 200, 400, 401, 500, 503 |
+| `GET /posts/explore` | no | A random sample of recent posts, in pages | 200, 400, 401, 500, 503 |
 | `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 410, 413, 500, 503 |
 | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed | 200, 400, 401, 404, 413, 500, 503 |
+
+The three unsigned reads take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a post and a creator's posts answer 401 `sign_in_required`, whether the account has any or not, and explore leaves the posts out.
 
 Rate limit classes of `ws-api`: `PUT` and `DELETE /posts/{post_id}` are `post_write` and the feed is `feed`, both limited per client and per account. The three public reads, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The author's read of a withheld post is `account_read`, limited per client and per account, like every signed read of the caller's own records. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 

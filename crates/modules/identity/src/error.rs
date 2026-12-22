@@ -7,8 +7,9 @@ use ws_core::Problem;
 /// A machine-readable error code. Every code of section 16 of
 /// `docs/protocol/identity.md` that the hub can return, plus codes of the
 /// HTTP API, which the protocol leaves open: `key_in_use`, `revoked`,
-/// `unknown_account`, `account_exists`, `account_deleted`, `not_deleted`,
-/// `account_busy`, `export_in_progress` and `export_busy`.
+/// `unknown_account`, `account_exists`, `terms_not_current`,
+/// `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`
+/// and `export_busy`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Code {
     /// `malformed`
@@ -49,6 +50,9 @@ pub enum Code {
     /// `account_exists`: the account was already created, with another
     /// first certificate.
     AccountExists,
+    /// `terms_not_current`: the request that creates an account does not
+    /// accept a text of the terms the hub serves now.
+    TermsNotCurrent,
     /// `account_deleted`: the hub deleted the account. Nothing more can be
     /// done for it.
     AccountDeleted,
@@ -70,7 +74,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -89,6 +93,7 @@ impl Code {
         Self::Revoked,
         Self::UnknownAccount,
         Self::AccountExists,
+        Self::TermsNotCurrent,
         Self::AccountDeleted,
         Self::NotDeleted,
         Self::AccountBusy,
@@ -118,6 +123,7 @@ impl Code {
             Self::Revoked => "revoked",
             Self::UnknownAccount => "unknown_account",
             Self::AccountExists => "account_exists",
+            Self::TermsNotCurrent => "terms_not_current",
             Self::AccountDeleted => "account_deleted",
             Self::NotDeleted => "not_deleted",
             Self::AccountBusy => "account_busy",
@@ -202,6 +208,7 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             Code::KeyInUse
             | Code::Revoked
             | Code::AccountExists
+            | Code::TermsNotCurrent
             | Code::AccountBusy
             | Code::ExportInProgress,
             _,
