@@ -7,6 +7,7 @@ import {
   type ApiClient,
   type ApiError,
   ApiProblem,
+  type components,
   createApiClient,
   type FetchFunction,
 } from "@whitespace/api-client";
@@ -42,6 +43,14 @@ export interface CreateAccountOptions {
   readonly fetch?: FetchFunction;
   /** Passed to `createApiClient`. Only for a hub on the same machine. */
   readonly allowCleartextSigning?: boolean;
+}
+
+/** What the person agreed to on the screen that makes the account. */
+export interface AcceptedTerms {
+  /** The answer to `GET /legal/terms/{language}`, as the app got it and showed it. */
+  readonly text: components["schemas"]["LegalText"];
+  /** The age, in years, that the person confirmed to have reached. */
+  readonly minimumAge: number;
 }
 
 /**
@@ -311,11 +320,12 @@ export class AccountRecordDamagedError extends Error {
  */
 export async function createAccount(
   crypto: WhitespaceCrypto,
-  options: CreateAccountOptions,
+  options: CreateAccountOptions & { readonly terms?: AcceptedTerms },
 ): Promise<CreateAccountResult> {
   checkHubKey(crypto, options.hubRootKey);
   await checkSlotFree(options.store);
   const unsigned = createApiClient({ baseUrl: options.baseUrl, ...transportOf(options) });
+  const terms = options.terms && acceptanceOf(crypto, options.terms);
 
   const rootKey = crypto.generateRootKey();
   let held: Held;
@@ -326,7 +336,7 @@ export async function createAccount(
     if (!reserved.ok) return { ok: false, step: "reservation", error: reserved.error };
 
     const account = fromHex(reserved.data.account);
-    held = await claim(crypto, options, rootKey, "held", account);
+    held = await claim(crypto, options, rootKey, "held", account, terms);
   } finally {
     rootKey.dispose();
   }
@@ -411,6 +421,12 @@ async function findAccount(
   }
 }
 
+/** The hub writes compact JSON, so writing the parsed text again gives the bytes it answered with. */
+function acceptanceOf(crypto: WhitespaceCrypto, { text, minimumAge }: AcceptedTerms): Acceptance {
+  const body = new TextEncoder().encode(JSON.stringify(text));
+  return { version: crypto.sha256Text(body), minimum_age: minimumAge };
+}
+
 async function checkSlotFree(store: SecretStore): Promise<void> {
   const existing = await store.get("account");
   // No new root key is sealed under a key that is due to end.
@@ -430,6 +446,7 @@ async function claim(
   rootKey: RootKey,
   place: RootKeyPlace,
   account: Uint8Array,
+  terms?: Acceptance,
 ): Promise<Held> {
   const clock = options.clock ?? systemClock;
   const session = crypto.generateSession(account, options.hubRootKey);
@@ -439,7 +456,10 @@ async function claim(
     const rootPublic = rootKey.verifyingKey;
     const body =
       place === "held"
-        ? session.createAccountBody(certificate, rootPublic, clock())
+        ? {
+            ...session.createAccountBody(certificate, rootPublic, clock()),
+            ...(terms && { terms }),
+          }
         : session.addDeviceBody(certificate, rootPublic, clock());
 
     // Nothing irreversible has happened yet. From the next step on the hub
@@ -954,8 +974,9 @@ interface Keys {
 /**
  * Loads the keys of a parsed record and checks that they belong to it: the
  * session is for the record's account, and an enrolment body is exactly the
- * one this session builds from its certificate, so the certificate is
- * signed by this root key for this account and this device key.
+ * one this session builds from its certificate, with the terms the record
+ * names, so the certificate is signed by this root key for this account and
+ * this device key.
  */
 function openKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Parsed): Keys {
   const rootPublic = rootPublicOf(crypto, parsed);
@@ -979,7 +1000,10 @@ function openKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Pars
         const certificate = fromBase64(body.certificate);
         const latest = unixSeconds(maxUnixSeconds);
         return "account" in body
-          ? own.createAccountBody(certificate, rootPublic, latest)
+          ? {
+              ...own.createAccountBody(certificate, rootPublic, latest),
+              ...(body.terms && { terms: body.terms }),
+            }
           : own.addDeviceBody(certificate, rootPublic, latest);
       }, "not_yet_valid");
       if (JSON.stringify(rebuilt) !== JSON.stringify(body)) throw new AccountRecordDamagedError();
@@ -1003,6 +1027,8 @@ function checkKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Par
  * does not (`POST /identity/accounts/{account}/certificates`).
  */
 type EnrolmentBody = NewAccountBody | NewCertificateBody;
+
+type Acceptance = NonNullable<NewAccountBody["terms"]>;
 
 /** The keys, the body and the parsed bytes of the record a call works on. */
 interface Held {

@@ -462,6 +462,52 @@ async fn a_creation_that_waited_for_its_reservation_reads_the_clock_after(pool: 
 }
 
 #[sqlx::test(migrations = false)]
+async fn the_first_of_two_copies_decides_a_creation_whose_terms_changed(pool: PgPool) {
+    let (hub, gates) = gated_hub(pool.clone()).await;
+    let [old, new] = ["terms v1", "terms v2"].map(|text| hub.publishing(&[text]));
+    let root = root_key();
+    for (late, early, answers, accounts) in [
+        (&old, &new, [StatusCode::CONFLICT, StatusCode::NOT_FOUND], 0),
+        (&new, &old, [StatusCode::CREATED, StatusCode::OK], 1),
+    ] {
+        let id = hub.reserve(&root).await;
+        let device = device_key();
+        let body = serde_json::json!({
+            "account": hex(id.as_bytes()),
+            "certificate": b64(&certificate(&root, id, &device, T0)),
+            "terms": {
+                "version": "d24a52646caca68ff74fe2234eb81cea6588e7166fc195d54961ec7c0a6a6535",
+                "minimum_age": 16,
+            },
+        });
+        let copy = || hub.signed_post("/identity/accounts", &body, &device, id);
+
+        // One copy read the terms of its process and stops before its
+        // transaction, while the other one runs to its end.
+        let verified = gates.arm(Point::RequestVerified);
+        let waiting = tokio::spawn({
+            let (hub, request) = (late.clone(), copy());
+            async move { hub.send(request).await }
+        });
+        verified.reached().await;
+        let first = early.send(copy()).await;
+        verified.release();
+        let second = waiting.await.unwrap_or_else(|err| panic!("{err}"));
+
+        assert_eq!(
+            [first.status, second.status],
+            answers,
+            "{first:?} {second:?}"
+        );
+        let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.terms_acceptances")
+            .fetch_one(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(recorded, accounts);
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_replay_after_cleanup_is_refused_as_expired(pool: PgPool) {
     let hub = Hub::start(pool.clone()).await;
     let account = hub.create_account().await;

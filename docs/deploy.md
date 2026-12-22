@@ -14,6 +14,7 @@ You need:
 
 - a Hetzner Cloud project with an API token that may read and write, and a domain whose DNS you control. This page uses `example.org`;
 - an **offline machine** with Linux on x86-64 and an encrypted disk. It holds every secret, and it never goes online;
+- the operator's **legal texts**, checked by a lawyer: [What the operator must write](legal-texts.md);
 - a **build machine** with Linux on x86-64, a checkout of this repository, Rust, Node 24, pnpm and OpenTofu (versions in [CONTRIBUTING.md](../CONTRIBUTING.md) and `infra/versions.tf`). Its C library must be no newer than the servers': Ubuntu 26.04 or 24.04 will do;
 - an address that takes a `POST` with a line of text and shows it to you, such as a webhook of your chat. The servers send it what is overdue: the host's name and one sentence, never a person's data.
 
@@ -91,11 +92,13 @@ ssh-keyscan -p 23 "$(tofu -chdir=infra output -json backup | jq -r .host)" > /me
 ssh-keygen -lf /media/stick/backup.known_hosts
 ```
 
-The comments of the file say what each line takes. Compare the fingerprints with the ones Hetzner publishes for Storage Boxes. Then carry the stick to the offline machine:
+The comments of the file say what each line takes. Compare the fingerprints with the ones Hetzner publishes for Storage Boxes.
+
+Put the five legal texts into `/media/stick/legal-texts`: [What the operator must write](legal-texts.md) gives their names, their form and what they have to say. The hub does not start without them. Then carry the stick to the offline machine:
 
 ```sh
 # offline machine
-cp /media/stick/{site.env,backup.known_hosts} ~/whitespace-keys/
+cp -r /media/stick/{site.env,backup.known_hosts,legal-texts} ~/whitespace-keys/
 ~/whitespace-tools/deploy/keys.sh pack ~/whitespace-keys ~/whitespace-keys/site.env
 cp -r ~/whitespace-keys/{hub,database} /media/stick/
 ```
@@ -177,6 +180,10 @@ ssh root@<hub> /opt/whitespace/current/deploy/setup.sh hub worker
 ```
 
 The hub is away for a few seconds, and Caddy holds requests that long.
+
+## Change a legal text
+
+Keep the old version with its dates, change the file in `~/whitespace-keys/legal-texts` on the offline machine, and run `pack` and the commands after it as for a renewal, without `certify`. To take a file away, for a text you no longer offer in one language, delete it in `/etc/whitespace/legal-texts` on the hub too: the copy only adds and replaces. The hub reads the texts at its restart, which `setup.sh` does.
 
 ## Update
 

@@ -75,7 +75,6 @@ test("a browser that turned pushes on shows one for a sign-in elsewhere, and it 
   const other = await (await newContext()).newPage();
   await openApp(other);
   await other.getByRole("link", { name: text("welcome.signIn") }).click();
-  await other.getByTestId("sign-in-handle").fill(profile.handle);
   await other.getByTestId("phrase").fill(phrase);
   await other.getByRole("button", { name: text("signIn.submit") }).click();
   await expectTabs(other);
