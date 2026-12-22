@@ -956,8 +956,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await page.getByRole("button", { name: en["costs.confirm"] }).click();
   await expect(page.getByRole("button", { name: en["costs.sending"] })).toBeVisible();
   releaseCosts();
-  await expect(page.getByText(en["costs.added"])).toBeVisible();
   await expectAnnounced(page, "announcement", en["costs.added"]);
+  await expect(page.getByText(en["costs.added"]).first()).toBeVisible();
   await page.unroute("**/costs/entries");
   // After an addition the form is empty for the next entry and the id field has focus.
   await expect(costsId).toHaveValue("");
@@ -971,8 +971,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await costsNote.fill("invoice R-4711");
   await page.getByRole("button", { name: en["costs.submit"] }).click();
   await page.getByRole("button", { name: en["costs.confirm"] }).click();
-  await expect(page.getByText(en["costs.already"])).toBeVisible();
   await expectAnnounced(page, "announcement", en["costs.already"]);
+  await expect(page.getByText(en["costs.already"]).first()).toBeVisible();
   // The staff log shows the entry.
   const costsLog = await admin.owner.log();
   if (!costsLog.ok) throw new Error(costsLog.error.message);
