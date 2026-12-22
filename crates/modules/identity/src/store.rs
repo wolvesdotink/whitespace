@@ -387,6 +387,27 @@ pub(crate) async fn root_key<'e>(
     )
 }
 
+/// The account whose current root key is `root_key`, if there is one. The
+/// unique index `accounts_root_key` lets there be no second.
+pub(crate) async fn account_of_root_key(
+    pool: &PgPool,
+    root_key: &[u8],
+) -> Result<Option<AccountId>, Failure> {
+    let account: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT account FROM identity.accounts WHERE sha256(root_key) = sha256($1)",
+    )
+    .bind(root_key)
+    .fetch_optional(pool)
+    .await?;
+    account
+        .map(|bytes| {
+            <[u8; 16]>::try_from(bytes)
+                .map(AccountId::from_bytes)
+                .map_err(|_| Failure::Internal("account id of the wrong length in the database"))
+        })
+        .transpose()
+}
+
 /// What happened to a device key that could not be inserted.
 enum Conflict {
     /// The key is certified for this account already, and not revoked.
@@ -604,7 +625,8 @@ pub(crate) enum Creation {
 
 /// Creates `account` with `root_key` and its first device key, closes the
 /// reservation and accepts `request`, the enrolment request of section
-/// 10.8 signed by that device key, all in one transaction. A refusal
+/// 10.8 signed by that device key, all in one transaction. Refuses with
+/// `account_exists` if the root key has another account. A refusal
 /// leaves no account, device key or replay record of the request. A
 /// refusal after the hub clock reading commits that reading, as section
 /// 11 asks.
@@ -636,15 +658,26 @@ pub(crate) async fn create_account(
     };
     let expires_at = UnixTime::from_secs(from_db(expires_at)?);
 
-    sqlx::query(
+    // Waits for a creation or deletion of another account with this root
+    // key to end. Neither ever needs the reservation held here.
+    let inserted = sqlx::query(
         "INSERT INTO identity.accounts (account, root_key, recorded_at, creation_key_id)
-         VALUES ($1, $2, 0, $3)",
+         VALUES ($1, $2, 0, $3)
+         ON CONFLICT DO NOTHING",
     )
     .bind(&account.as_bytes()[..])
     .bind(root_key)
     .bind(&device.key_id.as_bytes()[..])
     .execute(&mut *tx)
-    .await?;
+    .await?
+    .rows_affected();
+    if inserted == 0 {
+        return Err(Failure::refuse(
+            Code::AccountExists,
+            Place::Content,
+            "This root key already has an account.",
+        ));
+    }
     if let Err(conflict) = insert_device(&mut tx, account, device).await? {
         // Dropping the transaction rolls it back: no account, and the
         // reservation stays open for another device key.
