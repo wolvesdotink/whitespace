@@ -73,6 +73,7 @@ curl -s "$HUB/legal/terms/de" | sha256sum
   - A handle stays reserved for 30 days after a deletion.
   - Encrypted messages wait for a device for at most 30 days. The hub cannot read them, but it knows which accounts are in a group.
   - A story ends after 24 hours. One that somebody reported stays while its case is open, for 184 days after the decision, and while a complaint is open.
+  - A post that a moderator removed stays while the removal stands, also after its author deleted it, and moderators can read it. It goes with the account.
   - Reports, complaints and decisions stay without a limit today, with the name and email address in a report of illegal content, whether it came with an account or without. So do the record about an account at the payment provider and the records of payments. The operator has to decide a limit.
 - **Reports without an account.** Anyone can send one. The hub stores the report, the digest of the code that reads it, and for illegal content the name and email address; it stores no network address and sends no email. The statement says who reads them, why, and for how long, to people who never made an account.
 - **Network addresses.** The hub counts requests per address in memory and writes no address to its logs. What a proxy in front of it logs is the operator's to state.

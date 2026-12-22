@@ -513,6 +513,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/identity/account-lookups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find the account of a root key.
+         * @description For a device that signs in with the recovery phrase, which gives the
+         *     root key and nothing else (section 6.3 of the identity protocol). A
+         *     root key has at most one account.
+         *
+         *     Not signed: the device has no key yet, and a root key is public. A root
+         *     key that no account has and that of a deleted account get the same
+         *     answer.
+         */
+        post: operations["find_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/identity/accounts": {
         parameters: {
             query?: never;
@@ -1398,8 +1424,7 @@ export interface paths {
          * @description Each report shows its category, ground, explanation and the time the
          *     hub received it, and for an `illegal` report the name and email address
          *     the reporter gave. No report names the reporter's account. The case
-         *     names the content; read the post through the routes that serve it to
-         *     everyone. Every read writes an entry `case_read` to the staff log.
+         *     names the content; the routes below this one read it. Every read writes an entry `case_read` to the staff log.
          */
         get: operations["get_case"];
         put?: never;
@@ -1480,6 +1505,30 @@ export interface paths {
          *     gets the first, unchanged; any other decision of a closed case is refused.
          */
         post: operations["decide_case"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/cases/{case_id}/post": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The post a case is about. Requires `moderate`.
+         * @description The post as the hub holds it now, also while a removal withholds it, with
+         *     its signed bytes and the directory answers to verify them as for `GET
+         *     /posts/{post_id}`, or `gone` with nothing. `state` says what moderation
+         *     decisions left of it. Every read writes an entry `case_read` to the staff
+         *     log before it answers.
+         */
+        get: operations["get_case_post"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2520,30 +2569,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/profiles/{handle}/account": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Read which account has a handle.
-         * @description Public, no signature. A device that signs in with a recovery phrase
-         *     finds its account here before it has a key to sign with, so the route
-         *     also answers for an account that shows its profile only to people who
-         *     are signed in. It returns nothing of the profile, and answers 404 as
-         *     `GET /profiles/{handle}` does.
-         */
-        get: operations["account_of"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/projects": {
         parameters: {
             query?: never;
@@ -3468,6 +3493,14 @@ export interface components {
              */
             root_key_recorded_at: number;
         };
+        /** @description The root key to find the account of. */
+        AccountLookup: {
+            /**
+             * @description The root key's encoded ML-DSA-87 verifying key, tag byte `0x41`
+             *     included, in base64url without padding.
+             */
+            root_key: string;
+        };
         /** @description One page of a list of accounts. */
         AccountPage: {
             /** @description The accounts of this page, newest first. */
@@ -3551,8 +3584,9 @@ export interface components {
          */
         CaseCommentState: "published" | "hidden" | "withheld" | "held" | "rephrase" | "gone";
         /**
-         * @description The key directory's answers a moderator needs to verify the comment or
-         *     the story a case names, as the public reads serve them (section 9 of
+         * @description The key directory's answers a moderator needs to verify the post, the
+         *     comment or the story a case names, as the public reads serve them
+         *     (section 11 of docs/protocol/posts.md, section 9 of
          *     docs/protocol/comments.md and of docs/protocol/stories.md).
          */
         CaseDirectory: {
@@ -3581,6 +3615,40 @@ export interface components {
              */
             next_cursor?: string | null;
         };
+        /**
+         * @description The post a case is about, as the hub holds it now. The hub does not vouch
+         *     for it: a client verifies the signatures as for `GET /posts/{post_id}`.
+         */
+        CasePost: {
+            /**
+             * @description The post's author, the `author` of the case, 32 lowercase hex
+             *     digits, or null once the hub deleted that account.
+             */
+            author?: string | null;
+            /**
+             * @description The content ids of the manifest's objects the hub delisted, whose
+             *     bytes its provider no longer serves.
+             */
+            delisted: string[];
+            /** @description The directory answers to verify the post, empty when gone. */
+            directory: components["schemas"]["CaseDirectory"];
+            /**
+             * @description The manifest envelope of a post with images in base64url without
+             *     padding, null for one without and when gone.
+             */
+            manifest?: string | null;
+            /** @description The post envelope in base64url without padding, null when gone. */
+            post?: string | null;
+            /** @description The publication record in base64url without padding, null when gone. */
+            record?: string | null;
+            /** @description What moderation decisions left of the post. */
+            state: components["schemas"]["CasePostState"];
+        };
+        /**
+         * @description What moderation decisions left of the post a case names.
+         * @enum {string}
+         */
+        CasePostState: "published" | "withheld" | "withheld_deleted" | "gone";
         /**
          * @description The profile a case names: the words the case is about, beside what the
          *     profile says now. A profile is not signed, so the hub vouches for both.
@@ -3974,8 +4042,10 @@ export interface components {
             kind: components["schemas"]["ContentKind"];
             /**
              * @description The post id, 66 lowercase hex digits: the post, or the post the
-             *     comment stands under. Read the post through `GET /posts/{post_id}`
-             *     and the comment through `GET /moderation/cases/{case_id}/comment`.
+             *     comment stands under. Read a reported post through
+             *     `GET /moderation/cases/{case_id}/post`, a comment through
+             *     `GET /moderation/cases/{case_id}/comment` and the post above it
+             *     through `GET /posts/{post_id}`.
              *     Absent for a story and a profile, whose words a moderator reads
              *     through `GET /moderation/cases/{case_id}/profile`.
              */
@@ -4535,6 +4605,15 @@ export interface components {
              */
             newest_story_id: string;
         };
+        /** @description The account of a root key. */
+        FoundAccount: {
+            /**
+             * @description The account id, 32 lowercase hex digits. The hub's word alone: a
+             *     device checks it with the account's root key statement, from
+             *     `GET /directory/accounts/{account}/root-key`.
+             */
+            account: string;
+        };
         /** @description What an upload grant is for. */
         GrantBody: {
             /** @description The content id of the bytes to upload, 66 lowercase hex digits. */
@@ -4597,11 +4676,6 @@ export interface components {
             epoch: number;
             /** @description The group id, 64 hex digits. */
             group_id: string;
-        };
-        /** @description The account that has a handle. */
-        HandleAccount: {
-            /** @description The account id, 32 lowercase hex digits. */
-            account: string;
         };
         /** @description The body of a successful health check. */
         Health: {
@@ -8476,6 +8550,57 @@ export interface operations {
             };
         };
     };
+    find_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountLookup"];
+            };
+        };
+        responses: {
+            /** @description The account of the root key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundAccount"];
+                };
+            };
+            /** @description `malformed`: the body or key does not parse. `unsupported_algorithm`: the key is not ML-DSA-87. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unknown_account`: no account has this root key. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     create_account: {
         parameters: {
             query?: never;
@@ -8543,7 +8668,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate. `terms_not_current`: the request accepts no text of the terms that the hub serves now, and the reservation is closed. */
+            /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account. `terms_not_current`: the request accepts no text of the terms that the hub serves now, and the reservation is closed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11435,6 +11560,83 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_case_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case id, 32 lowercase hex digits. */
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The post. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CasePost"];
+                };
+            };
+            /** @description `malformed`: the case id does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_not_found`: no case has this id. `post_not_found`: the case is about no post, also when it is about a comment under one. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15193,47 +15395,6 @@ export interface operations {
                     "Cache-Control"?: string;
                     /** @description `whitespace-reading-pass` */
                     Vary?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    account_of: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The handle, in any case. */
-                handle: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The account. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HandleAccount"];
-                };
-            };
-            /** @description `profile_not_found`: no profile has this handle. */
-            404: {
-                headers: {
                     [name: string]: unknown;
                 };
                 content: {
