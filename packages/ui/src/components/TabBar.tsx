@@ -141,7 +141,7 @@ export type TabBarProps = {
  * scales it. See `tabHitFlex` for how the tabs share the width.
  *
  * Compact form: while `compact` is set, the capsule shrinks around its bottom
- * centre and lowers a little, with all five icons still in it, so the content
+ * centre and lowers a little, with every icon still in it, so the content
  * gets more room and every tab is still one tap away. A press on a compact
  * tab grows the bar and opens that tab at once. The change is a transform of
  * the capsule only: a spring on the native driver on iOS and Android, and a

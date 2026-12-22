@@ -164,7 +164,7 @@ it("creates an account, sets up and reads the profile with a post, edits it and 
   await fireEvent.press(screen.getByRole("button", { name: en["profileSetup.save"] }));
 
   // Onboarding ends on the home tab.
-  await fireEvent.press(await button("Profile, tab, 5 of 5"));
+  await fireEvent.press(await button("Profile, tab, 4 of 4"));
   expect(await heading("Flow Test")).toBeOnTheScreen();
   expect(screen.getByText("@flow.test")).toBeOnTheScreen();
   expect(await screen.findByText("0 people follow you · You follow 0", {}, WAIT)).toBeOnTheScreen();
@@ -233,7 +233,7 @@ it("signs in with the words on another device after a lost answer, and deletes t
   await heading(en["pending.signInTitle"]);
   await fireEvent.press(await button(en["pending.tryAgain"]));
   // The account has its profile, so the app opens on the tabs.
-  await fireEvent.press(await button("Profile, tab, 5 of 5"));
+  await fireEvent.press(await button("Profile, tab, 4 of 4"));
   expect(await heading("Walk In")).toBeOnTheScreen();
   const store = new IndexedDbSecretStore(browser.indexedDB);
   expect(await readAccountRecord(store)).toMatchObject({ rootKey: "phrase_only" });
