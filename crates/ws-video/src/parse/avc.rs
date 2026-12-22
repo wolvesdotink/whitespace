@@ -1,0 +1,244 @@
+//! The video codec: `avc1`, `avcC`, the sequence parameter set, `colr` and
+//! `pasp`.
+
+use super::boxes::{Cursor, Noted, only_entry, walk};
+use crate::error::Refusal;
+use crate::{ColourDesc, H264Profile};
+
+/// What a player decodes the video track as.
+pub(crate) struct Format {
+    pub width: u32,
+    pub height: u32,
+    pub profile: H264Profile,
+    pub level: u8,
+    pub colour: Option<ColourDesc>,
+}
+
+/// Reads the video `stsd`. Players decode by the sequence parameter sets, so
+/// each of them must state the size, profile and level the boxes state.
+pub(crate) fn read_stsd(body: &[u8], noted: &mut Noted) -> Result<Format, Refusal> {
+    let (kind, entry) = only_entry(body)?;
+    if kind != *b"avc1" {
+        return Err(Refusal::UnsupportedCodec);
+    }
+    let mut c = Cursor(entry);
+    c.bytes(24)?; // reserved, data reference index, QuickTime fields
+    let size = (c.u16()?.into(), c.u16()?.into());
+    c.bytes(50)?; // resolution, frame count, compressor name, depth
+    let ([avcc], [colr, pasp]) = walk(c.0, [b"avcC"], [b"colr", b"pasp"], noted)?;
+    if let Some(pasp) = pasp {
+        let mut c = Cursor(pasp);
+        c.bytes(8)?; // horizontal and vertical spacing
+        c.finish()?;
+    }
+    let (profile, level) = read_avcc(avcc, size)?;
+    Ok(Format {
+        width: size.0,
+        height: size.1,
+        profile,
+        level,
+        colour: colr.map(read_colr).transpose()?,
+    })
+}
+
+fn read_avcc(body: &[u8], size: (u32, u32)) -> Result<(H264Profile, u8), Refusal> {
+    let mut c = Cursor(body);
+    if c.u8()? != 1 {
+        return Err(Refusal::Malformed("unknown avcC version"));
+    }
+    let stated = c.array()?;
+    let [profile, _, level] = stated;
+    let profile = match profile {
+        66 => H264Profile::Baseline,
+        77 => H264Profile::Main,
+        100 => H264Profile::High,
+        _ => return Err(Refusal::UnsupportedProfile("not Baseline, Main or High")),
+    };
+    c.u8()?; // length of the sample length fields
+    let sets = c.u8()? & 0x1F;
+    for _ in 0..sets {
+        let len = c.u16()?;
+        let mut nal = Cursor(c.bytes(len.into())?);
+        if nal.u8()? & 0x9F != 7 {
+            return Err(Refusal::Malformed("not a sequence parameter set"));
+        }
+        if read_sps(nal.0, stated, profile)? != size {
+            return Err(Refusal::Malformed(
+                "the parameter set and avc1 state another size",
+            ));
+        }
+    }
+    let pictures = c.u8()?;
+    if sets == 0 || pictures == 0 {
+        return Err(Refusal::Malformed("avcC without parameter sets"));
+    }
+    for _ in 0..pictures {
+        let len = c.u16()?;
+        if Cursor(c.bytes(len.into())?).u8()? & 0x9F != 8 {
+            return Err(Refusal::Malformed("not a picture parameter set"));
+        }
+    }
+    // High may repeat the chroma format and the bit depths, and then state
+    // that no parameter set extension follows.
+    if profile == H264Profile::High && !c.0.is_empty() {
+        let [chroma, luma_depth, chroma_depth, extensions] = c.array()?;
+        if [chroma & 3, luma_depth & 7, chroma_depth & 7, extensions] != [1, 0, 0, 0] {
+            return Err(Refusal::UnsupportedProfile("avcC is not 8-bit 4:2:0"));
+        }
+    }
+    c.finish()?;
+    Ok((profile, level))
+}
+
+/// Reads a sequence parameter set after its first byte, up to the cropping.
+/// It must start with the `stated` profile, constraint flags and level.
+/// Returns the cropped width and height.
+fn read_sps(rest: &[u8], stated: [u8; 3], profile: H264Profile) -> Result<(u32, u32), Refusal> {
+    let mut r = Bits(unescape(rest)?.into_iter());
+    for byte in stated {
+        for mask in MASKS {
+            if r.bit()? != (byte & mask != 0) {
+                return Err(Refusal::UnsupportedProfile(
+                    "the parameter set and avcC state another profile or level",
+                ));
+            }
+        }
+    }
+    r.ue()?; // set id
+    if profile == H264Profile::High {
+        if (r.ue()?, r.ue()?, r.ue()?) != (1, 0, 0) {
+            return Err(Refusal::UnsupportedProfile("not 8-bit 4:2:0"));
+        }
+        r.bit()?; // transform bypass
+        if r.bit()? {
+            for size in [16, 16, 16, 16, 16, 16, 64, 64] {
+                skip_scaling_list(&mut r, size)?;
+            }
+        }
+    }
+    r.ue()?; // frame number length
+    match r.ue()? {
+        0 => {
+            r.ue()?; // picture order count length
+        }
+        1 => {
+            r.bit()?;
+            r.ue()?;
+            r.ue()?;
+            for _ in 0..r.ue()? {
+                r.ue()?;
+            }
+        }
+        2 => {}
+        _ => return Err(Refusal::Malformed("unknown picture order count type")),
+    }
+    r.ue()?; // reference frames
+    r.bit()?; // gaps allowed
+    let blocks = (r.ue()?, r.ue()?);
+    if !r.bit()? {
+        return Err(Refusal::UnsupportedProfile("interlaced"));
+    }
+    r.bit()?; // direct 8x8 inference
+    let [left, right, top, bottom] = if r.bit()? {
+        [r.ue()?, r.ue()?, r.ue()?, r.ue()?]
+    } else {
+        [0; 4]
+    };
+    // Macroblocks of 16 pixels; at 4:2:0 cropping counts in twos.
+    let side = |blocks: u32, before: u32, after: u32| {
+        let cropped = before.checked_add(after)?.checked_mul(2)?;
+        let whole = blocks.checked_add(1)?.checked_mul(16)?;
+        whole.checked_sub(cropped).filter(|side| *side > 0)
+    };
+    side(blocks.0, left, right)
+        .zip(side(blocks.1, top, bottom))
+        .ok_or(Refusal::Malformed("the parameter set has no picture"))
+}
+
+fn skip_scaling_list(r: &mut Bits, size: u32) -> Result<(), Refusal> {
+    if !r.bit()? {
+        return Ok(());
+    }
+    // The list ends early where the next scale becomes 0, modulo 256.
+    let mut scale = 8u32;
+    for _ in 0..size {
+        let code = r.ue()?;
+        let step = code.div_ceil(2);
+        scale = if code % 2 == 1 {
+            scale.wrapping_add(step)
+        } else {
+            scale.wrapping_sub(step)
+        } & 0xFF;
+        if scale == 0 {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// The bits of a byte, the highest first.
+const MASKS: [u8; 8] = [0x80, 0x40, 0x20, 0x10, 8, 4, 2, 1];
+
+/// The bits of a parameter set without its emulation prevention bytes. Three
+/// bytes that would start or end a unit are refused: decoders stop there.
+fn unescape(nal: &[u8]) -> Result<Vec<bool>, Refusal> {
+    let mut bits = Vec::new();
+    let mut zeros = 0u8;
+    for byte in nal {
+        match (zeros, byte) {
+            (2, 3) => {
+                zeros = 0;
+                continue;
+            }
+            (2, 0..=2) => return Err(Refusal::Malformed("a parameter set ends early")),
+            (_, 0) => zeros = zeros.saturating_add(1),
+            _ => zeros = 0,
+        }
+        bits.extend(MASKS.map(|mask| byte & mask != 0));
+    }
+    Ok(bits)
+}
+
+/// Reads a parameter set bit by bit.
+struct Bits(std::vec::IntoIter<bool>);
+
+impl Bits {
+    fn bit(&mut self) -> Result<bool, Refusal> {
+        self.0.next().ok_or(Refusal::Truncated)
+    }
+
+    /// An unsigned Exp-Golomb code: as many zeros as bits follow the first
+    /// one. A signed code has the same length.
+    fn ue(&mut self) -> Result<u32, Refusal> {
+        let mut zeros = 0u32;
+        while !self.bit()? {
+            zeros = zeros.saturating_add(1);
+        }
+        if zeros > 31 {
+            return Err(Refusal::Malformed("a parameter set number over 32 bits"));
+        }
+        let mut code = 1u32;
+        for _ in 0..zeros {
+            code = code << 1 | u32::from(self.bit()?);
+        }
+        Ok(code.saturating_sub(1))
+    }
+}
+
+/// Reads `colr`: colour codes only, no ICC profile.
+fn read_colr(body: &[u8]) -> Result<ColourDesc, Refusal> {
+    let mut c = Cursor(body);
+    let ranged = match &c.array()? {
+        b"nclx" => true,
+        b"nclc" => false,
+        _ => return Err(Refusal::Malformed("colr holds no colour codes")),
+    };
+    let colour = ColourDesc {
+        primaries: c.u16()?,
+        transfer: c.u16()?,
+        matrix: c.u16()?,
+        full_range: ranged && c.u8()? & 0x80 != 0,
+    };
+    c.finish()?;
+    Ok(colour)
+}
