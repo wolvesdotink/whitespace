@@ -8,6 +8,7 @@
 //! `test_identity.deleted`. The tests in
 //! `bins/ws-api` run the module with the real collaborators.
 
+use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -417,6 +418,25 @@ impl Site {
         woken
     }
 
+    /// A round whose `sends` pushes are all under way while `meanwhile` runs.
+    async fn round_with(&self, sends: usize, meanwhile: impl Future<Output = ()>) -> Vec<String> {
+        let closed = self.service.gate.lock().await;
+        let over = Cell::new(false);
+        let round = async {
+            let woken = self.round().await;
+            over.set(true);
+            woken
+        };
+        let (round, ()) = tokio::join!(round, async {
+            while !over.get() && self.service.woken.lock().expect("no panic").len() < sends {
+                tokio::task::yield_now().await;
+            }
+            meanwhile.await;
+            drop(closed);
+        });
+        round
+    }
+
     /// Lets every pause end.
     async fn pauses_end(&self) {
         sqlx::query("UPDATE notifications.push_targets SET not_before = now()")
@@ -636,19 +656,15 @@ async fn a_slow_push_holds_up_no_event_and_does_not_count_for_a_later_one(pool: 
     let site = Site::start(pool).await;
     site.devices(&[(1, 1), (1, 2)]).await;
     site.deliver([sign_in(3)]).await;
-    let gate = site.service.gate.clone();
-    let closed = gate.lock().await;
-    let (round, ()) = tokio::join!(site.round(), async {
-        while site.service.woken.lock().expect("no panic").len() < 2 {
-            tokio::task::yield_now().await;
-        }
+    let round = site.round_with(2, async {
         site.deliver([sign_in(4)]).await;
         site.deliver([DeviceRevoked::new(&account(1), &device(2))])
             .await;
-        drop(closed);
     });
-    assert_eq!(round, ["1", "2"]);
-    assert_eq!(site.round().await, ["2"]);
+    assert_eq!(round.await, ["1", "2"]);
+    // A sign-in during the last push does not keep the revoked device.
+    let round = site.round_with(1, site.deliver([sign_in(5)]));
+    assert_eq!(round.await, ["2"]);
     assert!(!site.has_target((1, 2)).await);
     site.pauses_end().await;
     assert_eq!(site.round().await, ["1"]);
