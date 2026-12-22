@@ -329,6 +329,9 @@ jobs:
         run: |
           cargo build --locked -p ws-api --example test_hub
           cargo build --locked -p ws-ops --example test_ops
+      # The unit tests once more, against the native library of the phone app.
+      - if: ${{ matrix.part == 1 }}
+        run: pnpm --filter @whitespace/crypto test:native
       - if: ${{ matrix.part == 1 }}
         run: pnpm --filter @whitespace/crypto test:hub
       - if: ${{ matrix.part == 1 }}

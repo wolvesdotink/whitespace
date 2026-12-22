@@ -78,7 +78,7 @@
 //! | `malformed`, `invalid_cursor`, `invalid_limit` | 400 |
 //! | `post_not_found` | 404 |
 //! | `cannot_follow_self`, `cannot_block_self` | 422 |
-//! | `following_limit_reached`, `follow_not_allowed`, `block_limit_reached` | 409 |
+//! | `following_limit_reached`, `follow_not_allowed`, `like_not_allowed`, `block_limit_reached` | 409 |
 //! | `account_deleted` | 410 |
 //!
 //! Every answer carries `Cache-Control: no-store`.

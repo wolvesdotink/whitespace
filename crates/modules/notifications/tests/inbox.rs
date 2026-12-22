@@ -828,11 +828,13 @@ async fn a_target_the_hub_cannot_wake_is_refused(pool: PgPool) {
     );
     let elsewhere = json!({"kind": "web", "endpoint": "https://a.example/"});
     let iphone = json!({"kind": "apple", "token": "00fc"});
+    let android = json!({"kind": "google", "installation_id": "dQw4"});
     for (target, status, code) in [
         (json!({"kind": "web"}), 400, "malformed"),
         (elsewhere, 422, "push_address_refused"),
         (web(&"a".repeat(2048)), 422, "push_address_refused"),
         (iphone, 422, "push_kind_unavailable"),
+        (android, 422, "push_kind_unavailable"),
     ] {
         let (got, body) = site.register((1, 1), target).await;
         assert_eq!((got.as_u16(), &body["code"]), (status, &json!(code)));
@@ -847,14 +849,17 @@ async fn a_target_the_hub_cannot_wake_is_refused(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn a_phone_is_woken_through_the_service_of_its_kind(pool: PgPool) {
-    let site = Site::start_with(pool, &[PushKind::Web, PushKind::Apple]).await;
+    let site = Site::start_with(pool, &PushKind::ALL).await;
     site.devices(&[(1, 1)]).await;
     let iphone = json!({"kind": "apple", "token": "00fc"});
-    let (status, _) = site.register((1, 2), iphone).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let (_, settings) = site.call("GET", "push", (1, 2), Body::empty()).await;
-    assert_eq!(settings["kinds"], json!(["web", "apple"]));
-    assert_eq!(settings["registered"], "apple");
-    site.deliver([sign_in(3)]).await;
-    assert_eq!(site.round().await, ["00fc", "1"]);
+    let android = json!({"kind": "google", "installation_id": "dQw4"});
+    for (device, kind, target) in [(2, "apple", iphone), (3, "google", android)] {
+        let (status, _) = site.register((1, device), target).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, settings) = site.call("GET", "push", (1, device), Body::empty()).await;
+        assert_eq!(settings["kinds"], json!(["web", "apple", "google"]));
+        assert_eq!(settings["registered"], kind);
+    }
+    site.deliver([sign_in(4)]).await;
+    assert_eq!(site.round().await, ["00fc", "1", "dQw4"]);
 }

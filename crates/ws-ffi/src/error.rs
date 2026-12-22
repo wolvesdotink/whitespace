@@ -20,6 +20,7 @@ macro_rules! codes {
         /// every value. No code carries data, so no error can carry key
         /// bytes, text from a post or anything else a caller passed in.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
         pub enum ErrorCode {
             $( $(#[$doc])* $variant, )*
         }
@@ -163,6 +164,8 @@ impl fmt::Display for ErrorCode {
 /// The message is the code. It never holds an argument of the failed call,
 /// so it is safe to log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
+#[cfg_attr(feature = "uniffi", uniffi::export(Display))]
 pub struct ClientError {
     code: ErrorCode,
 }
