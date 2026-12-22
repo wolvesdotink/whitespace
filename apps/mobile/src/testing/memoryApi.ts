@@ -339,7 +339,7 @@ export function memoryApi(
   /** Every post the client core took, as it took it. */
   const prepared_: { blocks: PendingPost["blocks"]; language: string | null }[] = [];
   /** The bytes of every upload, retries included, in order. */
-  const uploaded: { contentId: string; bytes: Uint8Array | Blob }[] = [];
+  const uploaded: { contentId: string; bytes: Uint8Array | Pick<Blob, "arrayBuffer"> }[] = [];
   /** The originals whose manifests an abandon deleted. */
   const released_: string[] = [];
   let readers: Readers = "everybody";

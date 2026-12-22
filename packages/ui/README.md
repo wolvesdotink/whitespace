@@ -102,6 +102,22 @@ google-chrome --headless --hide-scrollbars --force-device-scale-factor=1 \
 
 The SVG is 1024 by 1024 and fills its whole box, so the window size sets the export size and no margin or transparency appears. Chrome compresses the PNG its own way, so the bytes can differ between versions while the pixels stay the same. Compare the pixels, not the file hash.
 
+The web app's icons are the same picture at the sizes its manifest and iOS ask for. The ring stays inside the circle that a maskable icon keeps, so one file serves both purposes. To make them again:
+
+```sh
+while read -r size name; do
+  icon=$(mktemp --suffix=.svg)
+  sed "s/width=\"1024\" height=\"1024\"/width=\"$size\" height=\"$size\"/" assets/icon.svg > "$icon"
+  google-chrome --headless --hide-scrollbars --force-device-scale-factor=1 \
+    --window-size="$size,$size" --screenshot="$PWD/apps/mobile/public/$name" "file://$icon"
+  rm "$icon"
+done <<'SIZES'
+192 icon-192.png
+512 icon-512.png
+180 apple-touch-icon.png
+SIZES
+```
+
 ## Opening
 
 The ring spreads like a ripple and turns six degrees to level out. Both ends settle together around a fixed centre. The frame stays `#0E0E0D` and the ring stays `#F4F1EB` in both themes. Home starts with the following feed.
@@ -138,7 +154,7 @@ rm "$ring"
 - `PillButton` also takes `disabled`, for an action that is running or not possible yet. Screen readers hear it as unavailable, and its edge and label turn muted. It passes `ref` to its pressable, so a screen can move focus back to it, as after cancelling a confirmation. `IconButton` takes `ref` the same way.
 - `TextField`: a labelled text input with an optional hint and error under it. It draws an outline and no fill, so on a panel it stays one surface. The outline is the surface's muted colour, which meets the 3:1 that WCAG asks of a control's edge (the hairline does not), and the foreground while the field has focus or an error. An error also shows the warning icon and is announced, so it does not rest on colour. Screen readers hear the error and the hint after the label each time the field gets focus: on the web the input names both with `aria-describedby`, because react-native-web drops `accessibilityHint`, and on iOS and Android they are its `accessibilityHint`. Its height grows with the text size and, with `multiline`, with its text. It passes `ref` to its input, for a screen that moves focus to it.
 - `Checkbox`: a confirmation with its label as one 44 pt target. The state shows in the icon's shape, an empty or a ticked box, and screen readers hear a checkbox with its state. On the web, Space toggles it once per press, also when held, and Enter does nothing, as for a native checkbox. `disabled` shows the state, takes no change and is announced as disabled. `hint` stands below the row and is heard after the label.
-- `Notice`: a short message with the warning icon and an optional action, such as an error after a request failed. Screen readers announce it. It draws no surface of its own. `size="caption"` sets its text at caption size, beside help text of that size. The action takes `ref`, for a screen that moves focus to it, as after a failed deletion.
+- `Notice`: a short message with the warning icon and an optional action, such as an error after a request failed. Screen readers announce it: a browser by the role `alert`, and on a phone `Text` reads out what has that role, since React Native does not. It draws no surface of its own. `size="caption"` sets its text at caption size, beside help text of that size. The action takes `ref`, for a screen that moves focus to it, as after a failed deletion.
 
 ## Feed components
 

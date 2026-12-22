@@ -38,7 +38,7 @@ export type ActionScreenProps = {
 /**
  * A screen with content that scrolls and actions that stay at the bottom,
  * for onboarding and forms. It sits on the frame, keeps inside the safe
- * area, and moves the actions above the keyboard on iOS.
+ * area, and moves the actions above the keyboard on iOS and Android.
  */
 export function ActionScreen({
   children,
@@ -59,7 +59,8 @@ export function ActionScreen({
     <SurfaceProvider surface="frame">
       <KeyboardAvoidingView
         testID={testID}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        // Android does not shrink an app that draws behind its system bars.
+        behavior={Platform.OS === "web" ? undefined : "padding"}
         style={{ flex: 1, backgroundColor: theme.colors.frame }}
       >
         <ScrollView

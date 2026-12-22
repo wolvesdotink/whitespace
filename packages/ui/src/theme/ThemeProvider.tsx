@@ -1,4 +1,4 @@
-import { useFonts } from "expo-font";
+import { isLoaded, useFonts } from "expo-font";
 import { createContext, type ReactNode, useContext, useEffect, useMemo } from "react";
 import { I18nManager, useColorScheme } from "react-native";
 import { type ColorScheme, type Colors, palettes } from "../tokens/colors";
@@ -94,7 +94,9 @@ export function ThemeProvider({ children, scheme, direction, lockFont }: ThemePr
   const device = useColorScheme();
   const resolvedScheme: ColorScheme = scheme ?? (device === "dark" ? "dark" : "light");
   const resolvedDirection: Direction = direction ?? (I18nManager.isRTL ? "rtl" : "ltr");
-  const [fontLoaded] = useFonts([typeface]);
+  const [fetched] = useFonts([typeface]);
+  // The iPhone app has the typeface built in, listed by the name of a face.
+  const fontLoaded = fetched || isLoaded("HankenGrotesk-Regular");
   const face = lockFont ? (lockedFace ?? fontLoaded) : fontLoaded;
   // Record the choice when it reaches the screen. A render React abandons
   // must not decide the face for the runtime.

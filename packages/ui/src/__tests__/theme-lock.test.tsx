@@ -5,7 +5,7 @@ import { Text } from "../components/Text";
 import { ThemeProvider } from "../theme/ThemeProvider";
 import { typeface } from "../tokens/typography";
 
-jest.mock("expo-font", () => ({ useFonts: jest.fn() }));
+jest.mock("expo-font", () => ({ useFonts: jest.fn(), isLoaded: jest.fn(() => false) }));
 const mockUseFonts = jest.mocked(useFonts);
 
 const sample = "Sample";

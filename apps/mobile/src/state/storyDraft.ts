@@ -229,6 +229,7 @@ export class StoryDraftStore {
     const kit = this.#api.photos;
     const draft = this.#draft;
     if (!this.#open() || kit === undefined || draft.kind !== "text" || draft.pick === "making") {
+      blob.release?.();
       return;
     }
     this.#set({ ...draft, pick: "making" });
@@ -238,6 +239,7 @@ export class StoryDraftStore {
     } catch {
       prep = { ok: false, refusal: { kind: "undecodable" } };
     }
+    blob.release?.();
     // The text and the language may have changed meanwhile.
     const now = this.#draft;
     if (this.#stop.signal.aborted || now.kind !== "text") {
@@ -360,7 +362,8 @@ export class StoryDraftStore {
   #fail(draft: StoryDraft, problem: Problem): false {
     this.#set({ ...draft, status: { kind: "open", problem } });
     const { id, values } = messageOf(problem);
-    this.#announcer.say(id, values);
+    // A writer on screen shows it as an alert, which says it.
+    if (this.#listeners.size === 0) this.#announcer.say(id, values);
     return false;
   }
 
