@@ -134,23 +134,31 @@ export function caseOutcomesFor(startedBy: string, kind: string | null = null): 
  * What an outcome does, where its name does not say it: for an appeal's
  * outcomes, for the removal of a story, which takes nothing down once the
  * story ended, and for the removal of a profile, which leaves the account
- * and hides nothing once the profile says other words.
+ * and hides nothing once the profile says other words. Where such a removal
+ * leaves the author without a statement, `suspends`, whether the form offers
+ * the suspension now, adds that one brings a statement.
  */
-export function outcomeHintOf(t: Format, outcome: Outcome, content: Shown): string | null {
+export function outcomeHintOf(
+  t: Format,
+  outcome: Outcome,
+  content: Shown,
+  suspends: boolean,
+): string | null {
   if (outcome === "appeal_upheld" || outcome === "appeal_rejected") {
     return t(`decide.outcome_${outcome}_hint`);
   }
   if (outcome !== "removed") return null;
+  const suspend = suspends ? "yes" : "no";
   if (content.kind === "profile") {
     const { shown } = content;
     const words = shown?.kind === "profile" ? shown : null;
     const state = words?.changed != null ? "changed" : (words?.state ?? shown?.kind ?? "loading");
-    return t("decide.outcome_removed_profile_hint", { state });
+    return t("decide.outcome_removed_profile_hint", { state, suspend });
   }
   if (content.kind !== "story") return null;
   const { shown } = content;
   const state = shown === null ? "loading" : "state" in shown ? shown.state : shown.kind;
-  return t("decide.outcome_removed_story_hint", { state });
+  return t("decide.outcome_removed_story_hint", { state, suspend });
 }
 
 /**
@@ -261,7 +269,7 @@ export function questionOf(t: Format, body: NewDecision, kind: Kind, days: strin
   const suspension =
     body.suspend_until == null
       ? ""
-      : ` ${t("decide.question_suspend", { days: Number(days), until: body.suspend_until * 1000 })}`;
+      : ` ${t("decide.question_suspend", { kind, days: Number(days), until: body.suspend_until * 1000 })}`;
   return `${decision}${suspension} ${t("decide.question_once")}`;
 }
 
