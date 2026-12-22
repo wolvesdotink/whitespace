@@ -6502,7 +6502,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "complaint_decide" | "server_reboot" | "costs_enter";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete";
         /**
          * @description What started a case.
          * @enum {string}

@@ -134,13 +134,46 @@ pub(crate) async fn lock_as(
     }
 }
 
+/// Writes `entry` to the staff log for a command on the hub's server, on
+/// the transaction of its change, and returns the entry's seq. `owner` is
+/// who the command was told runs it: nothing proves it, and the actions
+/// logged this way are their own, so no reader takes the actor for a signer.
+/// `None` without writing if `owner` is no current member with a current key
+/// who holds the action's permission. It holds the log's lock as
+/// [`ws_core::StaffLog::append`] does.
+///
+/// # Errors
+///
+/// The database error.
+pub async fn log_on_server(
+    conn: &mut PgConnection,
+    owner: StaffId,
+    entry: StaffLogEntry,
+) -> Result<Option<i64>, sqlx::Error> {
+    let written = async {
+        lock(conn).await?;
+        let current: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM staff.members m JOIN staff.keys k USING (staff)
+                            WHERE staff = $1 AND m.revoked_at IS NULL AND k.revoked_at IS NULL)",
+        )
+        .bind(&owner.as_bytes()[..])
+        .fetch_one(&mut *conn)
+        .await?;
+        if !current || !holds(conn, owner, Some(entry.action.permission())).await? {
+            return Ok(None);
+        }
+        write(conn, Some(owner), entry).await.map(Some)
+    };
+    written.await.map_err(crate::store::database)
+}
+
 /// Writes `entry` with `actor`, `None` for the hub itself, after the
-/// newest entry.
+/// newest entry, and returns its seq.
 pub(crate) async fn write(
     conn: &mut PgConnection,
     actor: Option<StaffId>,
     entry: StaffLogEntry,
-) -> Result<(), Failure> {
+) -> Result<i64, Failure> {
     lock(conn).await?;
     let last: Option<(i64, Vec<u8>)> =
         sqlx::query_as("SELECT seq, hash FROM staff.log ORDER BY seq DESC LIMIT 1")
@@ -173,7 +206,7 @@ pub(crate) async fn write(
     .bind(&hash[..])
     .execute(&mut *conn)
     .await?;
-    Ok(())
+    Ok(seq)
 }
 
 /// What [`check_log`](crate::check_log) found.
