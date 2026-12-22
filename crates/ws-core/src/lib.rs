@@ -34,7 +34,8 @@
 //!   a post that its account deleted it, [`PostRemoved`] tells the
 //!   media module that a moderator withheld a post, [`CommentRemoved`]
 //!   tells the notifications module that a moderator withheld a comment,
-//!   and [`ReportDecided`] that a report's case was decided.
+//!   [`ReportDecided`] that a report's case was decided, and
+//!   [`ComplaintDecided`] that a complaint was decided.
 //! - [`AccountExport`] and [`write_bundle`]: the account export, to which
 //!   each module contributes its section. [`ExportHeaderSigner`] signs its
 //!   header with the hub directory key that the directory module holds.
@@ -151,7 +152,7 @@ pub use limit::{
     classify, limited, operation_class, operations,
 };
 pub use migrate::{Migration, migrate, migrate_core_through};
-pub use moderation::{CommentRemoved, PostRemoved, ReportDecided};
+pub use moderation::{CommentRemoved, ComplaintDecided, PostRemoved, ReportDecided};
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use posts::PostDeleted;

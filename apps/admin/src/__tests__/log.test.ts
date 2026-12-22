@@ -90,6 +90,12 @@ test.each([
     `Mitglied ${A} hat den Neustart des Servers mit der hexadezimalen Id ${R} angefordert.`,
   ],
   [
+    "costs_enter",
+    A,
+    `Member ${A} entered cost entries into the ledger.`,
+    `Mitglied ${A} hat Kosteneinträge in das Kassenbuch eingetragen.`,
+  ],
+  [
     "from_a_newer_hub\u202E",
     A,
     `Member ${A}: “from_a_newer_hub[U+202E]” on ${R}. This version of the admin app does not know this action.`,

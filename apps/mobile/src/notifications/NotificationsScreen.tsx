@@ -16,7 +16,7 @@ const WORDS: DecisionsWords = {
   loadingMore: "notifications.loadingMore",
 };
 
-/** The account's notifications, newest first, each with a link to where the person reads it. */
+/** The account's notifications, newest first, each with the links to where the person reads it. */
 export function NotificationsScreen({ api }: { api: AccountApi }) {
   return (
     <DecisionsPage list={storesFor(api).notifications} words={WORDS} testID="notifications">
@@ -25,12 +25,12 @@ export function NotificationsScreen({ api }: { api: AccountApi }) {
   );
 }
 
-/** One notification, with the link its kind names. */
+/** One notification, with the links its kind names. */
 function NotificationPanel({ entry }: { entry: NotificationEntry }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   const { notification } = entry;
-  const { sentence, link } = notificationSentence(notification);
+  const { sentence, links } = notificationSentence(notification);
   return (
     <Panel gap="md" testID="notification">
       <Text variant="title" level={2}>
@@ -40,7 +40,13 @@ function NotificationPanel({ entry }: { entry: NotificationEntry }) {
         )}
       </Text>
       <Text>{intl.formatMessage({ id: sentence })}</Text>
-      {link && <PillButton label={intl.formatMessage({ id: link.label })} {...linkTo(link.href)} />}
+      {links.map((l) => (
+        <PillButton
+          key={String(l.href)}
+          label={intl.formatMessage({ id: l.label })}
+          {...linkTo(l.href)}
+        />
+      ))}
     </Panel>
   );
 }

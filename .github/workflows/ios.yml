@@ -5,12 +5,28 @@ name: iOS
 # Android. It proves one thing: the Xcode project that expo prebuild makes
 # from app.json compiles and links with the app's dependencies. It signs
 # nothing, starts no simulator and runs no tests. It takes far longer than the
-# other checks, so it runs only when the app, its packages or this file change.
+# other checks, and macOS runners are short: in December 2026 this
+# repository's jobs ran one at a time, and a job that waited 15 minutes for a
+# runner was dropped. So it runs only for a change that
+# can reach the native build: the app's and the packages' files outside their
+# sources, tests, messages and documents (app.json, each package.json, the
+# assets prebuild reads), the lockfile and this file. The Debug build below
+# skips the JavaScript bundle, so a change of TypeScript sources, tests,
+# messages or documents alone cannot change what this job compiles. The lists
+# leave folders out, they do not name what is in: a new folder or file starts
+# the job until someone decides it cannot matter. A package that gains native
+# sources under its src folder must take that folder off the exclusions.
 on:
   pull_request:
     paths:
       - apps/mobile/**
+      - "!apps/mobile/src/**"
+      - "!apps/mobile/e2e/**"
       - packages/**
+      - "!packages/*/src/**"
+      - "!packages/*/test/**"
+      - "!packages/i18n/messages/**"
+      - "!**/*.md"
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
@@ -19,7 +35,13 @@ on:
     branches: [main]
     paths:
       - apps/mobile/**
+      - "!apps/mobile/src/**"
+      - "!apps/mobile/e2e/**"
       - packages/**
+      - "!packages/*/src/**"
+      - "!packages/*/test/**"
+      - "!packages/i18n/messages/**"
+      - "!**/*.md"
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml

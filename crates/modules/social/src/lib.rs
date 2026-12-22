@@ -1,8 +1,9 @@
-//! The social module: the follow graph and the likes of posts.
+//! The social module: the follow graph, blocks and the likes of posts.
 //!
-//! An account follows other accounts and likes posts. The module keeps who
-//! follows whom and the two counts of each account, who likes which post
-//! and the total of each post, and nothing about who reads what.
+//! An account follows other accounts, blocks accounts and likes posts.
+//! The module keeps who follows whom and the two counts of each account,
+//! who blocks whom, who likes which post and the total of each post, and
+//! nothing about who reads what.
 //! It knows an account only by the [`AccountId`] of a signed request or of
 //! a path. It reads no other module's tables and depends on no other
 //! module crate.
@@ -23,6 +24,9 @@
 //! | `GET /social/followers` | The accounts that follow the caller, in pages |
 //! | `DELETE /social/followers/{account}` | The caller removes a follower |
 //! | `GET /social/me` | The caller's two counts |
+//! | `PUT /social/blocks/{account}` | The caller blocks the account |
+//! | `DELETE /social/blocks/{account}` | The caller lifts the block |
+//! | `GET /social/blocks` | The accounts the caller blocks, in pages |
 //! | `PUT /social/post-likes/{post_id}` | The caller likes the post |
 //! | `DELETE /social/post-likes/{post_id}` | The caller takes back its like |
 //! | `GET /social/post-likes` | Whether the caller likes each of up to 50 posts |
@@ -71,8 +75,8 @@
 //! |---|---|
 //! | `malformed`, `invalid_cursor`, `invalid_limit` | 400 |
 //! | `post_not_found` | 404 |
-//! | `cannot_follow_self` | 422 |
-//! | `following_limit_reached` | 409 |
+//! | `cannot_follow_self`, `cannot_block_self` | 422 |
+//! | `following_limit_reached`, `follow_not_allowed`, `block_limit_reached` | 409 |
 //! | `account_deleted` | 410 |
 //!
 //! Every answer carries `Cache-Control: no-store`.
@@ -115,12 +119,14 @@
 //!
 //! # Events
 //!
-//! Each change publishes exactly one event through the outbox, in the same
-//! transaction: `social.followed`, `social.unfollowed` and
-//! `social.follower_removed`, see [`events`]. Each names the two accounts
-//! and nothing else. A request that changes nothing publishes nothing, and
-//! neither does a refused or failed one. A like and an unlike publish
-//! nothing at all.
+//! Each change of the follow graph or the blocks publishes exactly one
+//! event through the outbox, in the same transaction: `social.followed`,
+//! `social.unfollowed`, `social.follower_removed`, `social.blocked` and
+//! `social.unblocked`, see [`events`]. A block that also ends follows
+//! publishes the unfollow and follower-removed events alongside the block
+//! event. Each names the two accounts and nothing else. A request that
+//! changes nothing publishes nothing, and neither does a refused or failed
+//! one. A like and an unlike publish nothing at all.
 //!
 //! # Concurrency
 //!
@@ -168,10 +174,10 @@ use crate::env::Env;
 pub use error::Code;
 pub use graph::SocialGraph;
 pub use routes::{
-    AccountEntry, AccountPage, BODY_LIMIT_BYTES, CountsView, DEFAULT_PAGE_LIMIT, FollowView,
-    LikeView, LikersPage, LikesView, MAX_LIKE_QUERY, MAX_PAGE_LIMIT, NO_STORE,
+    AccountEntry, AccountPage, BODY_LIMIT_BYTES, BlockView, CountsView, DEFAULT_PAGE_LIMIT,
+    FollowView, LikeView, LikersPage, LikesView, MAX_LIKE_QUERY, MAX_PAGE_LIMIT, NO_STORE,
 };
-pub use store::FOLLOWING_LIMIT;
+pub use store::{BLOCK_LIMIT, FOLLOWING_LIMIT};
 
 /// The social module.
 #[derive(Default)]
@@ -216,6 +222,7 @@ impl Module for Social {
                 "likes of posts",
                 include_str!("../migrations/0003_post_likes.sql"),
             ),
+            Migration::new(4, "blocks", include_str!("../migrations/0004_blocks.sql")),
         ]
     }
 

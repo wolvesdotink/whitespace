@@ -179,6 +179,13 @@ export type Problem =
    */
   | { readonly kind: "too_many_waiting" }
   /**
+   * The comment named in `replaces` can no longer be replaced: it was
+   * deleted, is no longer sent back, or the hub has no such comment of
+   * this account (409 `not_replaceable` or 404 `comment_not_found` for
+   * the replaced comment).
+   */
+  | { readonly kind: "not_replaceable" }
+  /**
    * The hub answered the platform's costs with JSON this version of the
    * app cannot read, such as a category a newer hub knows. The same
    * request gets the same answer, so only an update of the app helps.
@@ -309,6 +316,11 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
         if (error.status === 422 && isCommentTextCode(code)) return { kind: "comment_text", code };
         if (error.status === 409 && code === "too_many_waiting")
           return { kind: "too_many_waiting" };
+      }
+      if (context === "comment") {
+        if (error.status === 409 && code === "not_replaceable") return { kind: "not_replaceable" };
+        if (error.status === 404 && code === "comment_not_found")
+          return { kind: "not_replaceable" };
       }
       if (error.status === 409 && code === "following_limit_reached") {
         return { kind: "following_limit" };
@@ -449,6 +461,8 @@ export function messageOf(problem: Problem): {
       return { id: REPORT_FIELD_MESSAGES[problem.field] };
     case "too_many_waiting":
       return { id: "comments.error.tooManyWaiting" };
+    case "not_replaceable":
+      return { id: "comments.error.notReplaceable" };
     case "costs_unreadable":
       // A browser tab gets the newest version by a reload; an installed app
       // only by an update.

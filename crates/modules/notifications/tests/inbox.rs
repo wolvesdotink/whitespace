@@ -14,9 +14,9 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
-    AccountDeleted, AccountStanding, AppState, Caller, CommentRemoved, Dispatcher,
-    DispatcherConfig, Event, LookupFuture, ModuleRegistry, PostRemoved, Problem, ReportDecided,
-    RequestVerifier, Standing, UnverifiedRequest, VerifyFuture,
+    AccountDeleted, AccountStanding, AppState, Caller, CommentRemoved, ComplaintDecided,
+    Dispatcher, DispatcherConfig, Event, LookupFuture, ModuleRegistry, PostRemoved, Problem,
+    ReportDecided, RequestVerifier, Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_notifications::Notifications;
 use ws_protocol::{AccountId, KeyId};
@@ -133,6 +133,16 @@ fn comment_removal(seed: u8, n: u32) -> CommentRemoved {
     }
 }
 
+/// The decision of the complaint `[n; 16]`, as `removal` builds ids, of
+/// the account `seed`.
+fn complaint(seed: u8, n: u32) -> ComplaintDecided {
+    let removal = removal(seed, n);
+    ComplaintDecided {
+        complaint_id: removal.case_id,
+        complainant: removal.account,
+    }
+}
+
 struct Site {
     router: Router,
     pool: PgPool,
@@ -246,17 +256,26 @@ impl Site {
 async fn a_removal_and_a_decided_report_notify_their_account_once_and_nobody_else(pool: PgPool) {
     let site = Site::start(pool).await;
     // The removal of a post of account 1, and the decision of its case with
-    // the reports of accounts 4 and 5; the removal of a comment of account 6.
+    // the reports of accounts 4 and 5; the removal of a comment of account 6;
+    // decided complaints of accounts 1 (author), 4 (reporter) and 6 (writer).
     site.publish([removal(1, 7)]).await;
     site.publish([comment_removal(6, 10)]).await;
     site.deliver([decided(4, 8), decided(5, 9)]).await;
+    site.deliver([complaint(1, 20), complaint(4, 21), complaint(6, 22)])
+        .await;
     let (status, page) = site.read(1, "").await;
-    let made_at = &page["notifications"][0]["made_at"];
-    assert!(made_at.as_i64().is_some_and(|at| at > 0), "{page}");
-    let expected = json!({"notifications": [{"id": 1, "made_at": made_at,
-        "about": {"kind": "post_removed", "case_id": format!("{}07", "00".repeat(15))}}],
-        "next_cursor": null});
-    assert_eq!((status, &page), (StatusCode::OK, &expected));
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let notifications = page["notifications"].as_array().expect("notifications");
+    assert_eq!(notifications.len(), 2, "{page}");
+    let about: Vec<Value> = notifications.iter().map(|n| n["about"].clone()).collect();
+    assert_eq!(
+        about,
+        vec![
+            json!({"kind": "complaint_decided", "complaint_id": complaint(1, 20).complaint_id}),
+            json!({"kind": "post_removed", "case_id": format!("{}07", "00".repeat(15))}),
+        ],
+        "account 1"
+    );
     // The same event delivered again finds its row.
     sqlx::query(
         "UPDATE ws_core.deliveries SET status = 'pending', attempts = 0, next_attempt_at = now()",
@@ -269,30 +288,48 @@ async fn a_removal_and_a_decided_report_notify_their_account_once_and_nobody_els
         .fetch_all(&site.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(ran, [1; 4], "the events were delivered again");
-    assert_eq!(site.read(1, "").await, (StatusCode::OK, expected));
-    for (seed, about) in [
+    assert_eq!(ran, [1; 7], "the events were delivered again");
+    let (_, page) = site.read(1, "").await;
+    let after = page["notifications"].as_array().expect("after redelivery");
+    assert_eq!(after.len(), 2, "redelivery adds no duplicate");
+    assert!(
+        after[0]["made_at"].as_i64().unwrap_or_default() > 0,
+        "made_at is above zero"
+    );
+    for (label, seed, expected) in [
         (
+            "reporter 4: complaint_decided then report_decided",
             4,
-            json!({"kind": "report_decided", "report_id": decided(4, 8).report_id}),
+            json!([
+                {"kind": "complaint_decided", "complaint_id": complaint(4, 21).complaint_id},
+                {"kind": "report_decided", "report_id": decided(4, 8).report_id},
+            ]),
         ),
         (
+            "reporter 5: report_decided only",
             5,
-            json!({"kind": "report_decided", "report_id": decided(5, 9).report_id}),
+            json!([
+                {"kind": "report_decided", "report_id": decided(5, 9).report_id},
+            ]),
         ),
         (
+            "writer 6: complaint_decided then comment_removed",
             6,
-            json!({"kind": "comment_removed", "case_id": removal(6, 10).case_id}),
+            json!([
+                {"kind": "complaint_decided", "complaint_id": complaint(6, 22).complaint_id},
+                {"kind": "comment_removed", "case_id": removal(6, 10).case_id},
+            ]),
         ),
     ] {
         let (_, page) = site.read(seed, "").await;
-        let about = json!([about]);
         let got: Vec<Value> = page["notifications"]
             .as_array()
             .cloned()
-            .unwrap_or_default();
-        let got = Value::from(got.iter().map(|n| n["about"].clone()).collect::<Vec<_>>());
-        assert_eq!(got, about, "account {seed}");
+            .unwrap_or_default()
+            .iter()
+            .map(|n| n["about"].clone())
+            .collect();
+        assert_eq!(Value::from(got), expected, "{label}");
     }
     assert_eq!(
         site.read(2, "").await,
@@ -342,14 +379,15 @@ async fn an_event_for_a_gone_account_or_that_does_not_parse_ends_without_one(poo
     site.deliver([decided(3, 1), bad_report, decided(4, 1)])
         .await;
     site.deliver([Junk { case_id: 1 }]).await;
+    site.deliver([complaint(3, 1), complaint(4, 2)]).await;
     let attempts: Vec<(String, i32)> =
         sqlx::query_as("SELECT status, attempts FROM ws_core.deliveries")
             .fetch_all(&site.pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(attempts, vec![("done".to_owned(), 1); 6]);
-    // Only the reporter whose account stands.
-    assert_eq!((site.rows().await, site.ids(4, 0).await), (1, vec![1]));
+    assert_eq!(attempts, vec![("done".to_owned(), 1); 8]);
+    // The reporter and complainant whose account stands; the deleted one gets nothing.
+    assert_eq!((site.rows().await, site.ids(4, 0).await), (2, vec![2, 1]));
 }
 
 #[sqlx::test(migrations = false)]

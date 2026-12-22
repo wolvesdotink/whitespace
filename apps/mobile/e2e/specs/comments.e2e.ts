@@ -81,16 +81,21 @@ test("a reader opens a post's comments from the post, reads the comment that ver
   const timeline = page.getByTestId("account-timeline");
   await expect(timeline.getByText(BODY, { exact: true })).toBeVisible();
   const link = timeline.getByRole("link", { name: text("comments.open"), exact: true });
-  await expect(link).toHaveAttribute("href", `/post-comments/${postId}`);
+  await expect(link).toHaveAttribute("href", `/post-comments/${postId}?author=${author.account}`);
   await shoot(page, "account page with the way to comments");
   await walkScreen(page, "account page with the way to comments");
   await axe(page, "account page with the way to comments");
+  const listRead = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === `/comments/by-post/${postId}`,
+  );
   await followLink(
     page,
     link,
     () => link.click(),
     () => expect(page.getByRole("heading", { name: text("comments.title") })).toBeVisible(),
   );
+  // The screen's address names the post's author: no request carries it.
+  expect((await (await listRead).allHeaders())["referer"]).toBeUndefined();
 
   const comments = page.getByTestId("comments-timeline");
   const words = comments.getByText(COMMENT, { exact: true });

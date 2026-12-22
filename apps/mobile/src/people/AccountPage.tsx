@@ -215,7 +215,10 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
           menu: (
             <>
               <LikeControl store={likes} postId={post.id} />
-              <CommentsLink postId={post.id} />
+              <CommentsLink
+                postId={post.id}
+                {...(post.kind !== "unverified" && { author: post.author })}
+              />
               {!own && <ReportLink postId={post.id} author={author} />}
             </>
           ),

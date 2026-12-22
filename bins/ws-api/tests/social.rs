@@ -133,6 +133,9 @@ async fn signed_routes_refuse_unsigned_and_foreign_signatures(pool: PgPool) {
         ("GET", "/social/followers".to_owned()),
         ("DELETE", format!("/social/followers/{moss_id}")),
         ("GET", "/social/me".to_owned()),
+        ("PUT", format!("/social/blocks/{moss_id}")),
+        ("DELETE", format!("/social/blocks/{moss_id}")),
+        ("GET", "/social/blocks".to_owned()),
     ];
     for (method, target) in &targets {
         let reply = setup
@@ -171,6 +174,59 @@ async fn errors_from_outside_the_module_are_not_stored(pool: PgPool) {
     assert_eq!(reply.header("cache-control"), "no-store");
 }
 
+/// Blocking with real signatures ends both follows and prevents the
+/// blocked account from following the blocker.
+#[sqlx::test(migrations = false)]
+async fn signed_blocks_end_follows_and_prevent_new_ones(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let quill = setup.device().await;
+    let moss = setup.device().await;
+    let (quill_id, moss_id) = (hex(quill.account.as_bytes()), hex(moss.account.as_bytes()));
+
+    // Both follow each other.
+    let reply = setup
+        .call(&quill, "PUT", &format!("/social/following/{moss_id}"))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    let reply = setup
+        .call(&moss, "PUT", &format!("/social/following/{quill_id}"))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+
+    // Quill blocks moss.
+    let reply = setup
+        .call(&quill, "PUT", &format!("/social/blocks/{moss_id}"))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    assert_eq!(reply.json(), json!({"account": moss_id, "blocked": true}));
+    assert_eq!(reply.header("cache-control"), "no-store");
+
+    // Both follows are gone.
+    let reply = setup.call(&quill, "GET", "/social/me").await;
+    assert_eq!(reply.json()["following_count"], 0);
+    assert_eq!(reply.json()["follower_count"], 0);
+
+    // Moss cannot follow quill.
+    let reply = setup
+        .call(&moss, "PUT", &format!("/social/following/{quill_id}"))
+        .await;
+    assert_refused(&reply, StatusCode::CONFLICT, "follow_not_allowed");
+
+    // The blocks list shows moss.
+    let reply = setup.call(&quill, "GET", "/social/blocks").await;
+    assert_eq!(accounts(&reply), std::slice::from_ref(&moss_id));
+
+    // Quill lifts the block, and moss can follow again.
+    let reply = setup
+        .call(&quill, "DELETE", &format!("/social/blocks/{moss_id}"))
+        .await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
+    let reply = setup
+        .call(&moss, "PUT", &format!("/social/following/{quill_id}"))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+}
+
 /// A path parameter that axum cannot extract, here one that is not UTF-8
 /// once its percent escapes are decoded, gets the module's `malformed`,
 /// and only after the signature check: an unsigned request or a refused
@@ -185,6 +241,8 @@ async fn a_path_that_is_not_utf8_is_malformed_after_the_signature_check(pool: Pg
         ("DELETE", "/social/following"),
         ("GET", "/social/following"),
         ("DELETE", "/social/followers"),
+        ("PUT", "/social/blocks"),
+        ("DELETE", "/social/blocks"),
     ] {
         for bad in ["%FF", "%C3%28", &format!("{}%FF", "a".repeat(30))] {
             let target = format!("{prefix}/{bad}");

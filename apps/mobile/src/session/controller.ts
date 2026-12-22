@@ -472,9 +472,14 @@ export interface AccountApi {
   /**
    * Sends a signed comment and answers the state the hub keeps it in.
    * Sending the same signed comment again names the same comment, so a
-   * retry after a lost answer makes no second one.
+   * retry after a lost answer makes no second one. With `replaces`, the
+   * hub deletes that comment and takes this one in its place.
    */
-  sendComment(comment: SignedComment, signal: AbortSignal): Promise<Outcome<CommentState>>;
+  sendComment(
+    comment: SignedComment,
+    signal: AbortSignal,
+    replaces?: string,
+  ): Promise<Outcome<CommentState>>;
   /** Deletes one of the account's comments, in any state. Deleting it twice is safe. */
   deleteComment(commentId: string): Promise<Outcome<null>>;
   /**
@@ -2074,8 +2079,13 @@ export class SessionController {
           };
         }
       },
-      sendComment: async (comment, signal) => {
-        const answer = await env.core.sendComment({ client: hub, comment, signal });
+      sendComment: async (comment, signal, replaces) => {
+        const answer = await env.core.sendComment({
+          client: hub,
+          comment,
+          signal,
+          ...(replaces !== undefined && { replaces }),
+        });
         return answer.ok
           ? { ok: true, value: answer.state }
           : { ok: false, problem: problemOf(answer.error, "comment") };
