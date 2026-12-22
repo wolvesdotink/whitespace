@@ -344,6 +344,19 @@ fn a_pin_follows_root_key_changes_and_is_stored_with_them() {
             .unwrap()
     };
     let one = change(&first, &second, None, vec![lost.as_bytes().to_vec()]);
+    // Another statement of the root key does not stand for a change.
+    let other = first.revoke_device(account, lost.as_bytes(), NOW).unwrap();
+    let keep = vec![kept.as_bytes().to_vec()];
+    let refused = second.change(
+        account,
+        &f.hub_root_key,
+        &third,
+        Some(other.envelope),
+        keep,
+        vec![],
+        NOW,
+    );
+    assert_eq!(code(refused), ErrorCode::WrongStructureType);
     let two = change(&second, &third, Some(one.clone()), vec![]);
     let follow = |state: &ViewerState, changes| {
         state.pin_root_key(account, &f.successor_statement, changes, NOW)

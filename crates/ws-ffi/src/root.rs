@@ -7,11 +7,11 @@ use ws_protocol::identity::{
     AccountDeletion, DeviceCertificate, DeviceRevocation, DeviceState, ROOT_KEY_ALGORITHM,
     RootKeyChange, RootKeyChangeFields, SignedRootKeyChange,
 };
-use ws_protocol::{KeyId, UnixTime};
+use ws_protocol::{KeyId, StructureType, UnixTime};
 use zeroize::Zeroizing;
 
 use crate::encoding::{self, base64url, hex};
-use crate::error::Result;
+use crate::error::{ErrorCode, Result};
 use crate::phrase::{self, PhraseFault};
 use crate::stored::{self, Kind};
 use crate::{SignedStatement, identity_device_key};
@@ -192,7 +192,12 @@ impl RootKey {
     ///
     /// [`InvalidInput`](crate::ErrorCode::InvalidInput) for an account
     /// that is not 16 bytes, a key id that is not 32 bytes or a hub root key
-    /// that does not decode, the envelope errors of `previous_change`,
+    /// that does not decode,
+    /// [`UnsupportedAlgorithm`](crate::ErrorCode::UnsupportedAlgorithm) for
+    /// a hub root key that is not ML-DSA-87, the envelope errors of
+    /// `previous_change`,
+    /// [`WrongStructureType`](crate::ErrorCode::WrongStructureType) if it
+    /// is another statement,
     /// [`Malformed`](crate::ErrorCode::Malformed) if the two root keys are
     /// the same, a device is listed twice or none goes on,
     /// [`OverLimit`](crate::ErrorCode::OverLimit) for too many devices, and
@@ -215,6 +220,13 @@ impl RootKey {
         let previous = previous_change
             .map(|envelope| SignedRootKeyChange::from_bytes(&envelope))
             .transpose()?;
+        let change = StructureType::RootKeyChange.code();
+        if previous
+            .as_ref()
+            .is_some_and(|p| p.structure_type_code() != change)
+        {
+            return Err(ErrorCode::WrongStructureType.into());
+        }
         let kept = keep.iter().map(|id| (id, DeviceState::GoesOn));
         let ended = end.iter().map(|id| (id, DeviceState::Ended));
         let devices = kept
