@@ -354,19 +354,27 @@ type QueuedRow = (
 
 /// Up to [`PAGE`] open cases after `after`, in the queue's order.
 pub(crate) async fn queue(pool: &PgPool, after: Option<Position>) -> Result<Vec<Queued>, Failure> {
-    // Sorting by `NOT illegal` puts the cases with an illegal report first.
-    // LEFT JOIN so appeal cases with no reports also appear, with count 0
-    // and illegal false.
+    // Each half walks the open cases in the order of `seq` and stops at a
+    // full page, so no page sorts the whole queue. An appeal's case has no
+    // reports and stands in the second half.
     let (illegal, seq) = after.unwrap_or((true, 0));
     let rows: Vec<QueuedRow> = sqlx::query_as(
-        "SELECT c.case_id, c.kind, c.author, c.content_id, c.post_id, c.started_by, c.opened_at,
-                count(r.report_id), coalesce(bool_or(r.ground = 'illegal'), false), c.seq
-         FROM moderation.cases c LEFT JOIN moderation.reports r USING (case_id)
-         WHERE c.state = 'open'
-         GROUP BY c.case_id
-         HAVING (NOT coalesce(bool_or(r.ground = 'illegal'), false), c.seq) > (NOT $1, $2)
-         ORDER BY NOT coalesce(bool_or(r.ground = 'illegal'), false), c.seq
-         LIMIT $3",
+        "WITH page AS (
+             (SELECT c.*, true AS illegal FROM moderation.cases c
+              WHERE c.state = 'open' AND $1 AND c.seq > $2
+                AND EXISTS (SELECT FROM moderation.reports r
+                            WHERE r.case_id = c.case_id AND r.ground = 'illegal')
+              ORDER BY c.seq LIMIT $3)
+             UNION ALL
+             (SELECT c.*, false FROM moderation.cases c
+              WHERE c.state = 'open' AND c.seq > CASE WHEN $1 THEN 0 ELSE $2 END
+                AND NOT EXISTS (SELECT FROM moderation.reports r
+                                WHERE r.case_id = c.case_id AND r.ground = 'illegal')
+              ORDER BY c.seq LIMIT $3))
+         SELECT case_id, kind, author, content_id, post_id, started_by, opened_at,
+                (SELECT count(*) FROM moderation.reports r WHERE r.case_id = page.case_id),
+                illegal, seq
+         FROM page ORDER BY NOT illegal, seq LIMIT $3",
     )
     .bind(illegal)
     .bind(seq)

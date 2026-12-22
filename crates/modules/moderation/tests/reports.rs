@@ -1051,17 +1051,21 @@ async fn a_report_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPool)
 #[sqlx::test(migrations = false)]
 async fn the_queue_needs_moderate_puts_illegal_first_and_pages_oldest_first(pool: PgPool) {
     let site = Site::start(pool).await;
-    let mut posts = Vec::new();
-    for i in 0..52 {
+    // One more of each kind than a page holds, in turns, so one page ends
+    // among the illegal ones and one among the others.
+    let (mut posts, mut others) = (Vec::new(), Vec::new());
+    for i in 0..102 {
         let id = post(&format!("post {i}"));
         site.publish(id, account(1)).await;
-        let body = if i == 30 { illegal(id) } else { guideline(id) };
+        let (body, list) = match i % 2 {
+            0 => (guideline(id), &mut others),
+            _ => (illegal(id), &mut posts),
+        };
         let (status, answer) = site.report(account(10), &body).await;
         assert_eq!(status, StatusCode::CREATED, "{answer}");
-        posts.push(json!(id.to_text()));
+        list.push(json!(id.to_text()));
     }
-    let illegal_one = posts.remove(30);
-    posts.insert(0, illegal_one);
+    posts.append(&mut others);
     let queued: Vec<Value> = site
         .queue()
         .await
