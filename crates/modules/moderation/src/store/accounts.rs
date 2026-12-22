@@ -19,7 +19,8 @@ pub(crate) async fn export_page(
 ) -> Result<Vec<(CaseReport, Content)>, Failure> {
     let rows = sqlx::query(
         "SELECT r.report_id, r.received_at, r.category, r.ground, r.explanation, r.name,
-                    r.email, c.kind, c.author, c.content_id, c.post_id
+                    r.email, c.kind, c.author, c.content_id, c.post_id, c.handle,
+                    c.display_name, c.bio
              FROM moderation.reports r JOIN moderation.cases c USING (case_id)
              WHERE r.reporter = $1 AND r.report_id > $2
              ORDER BY r.report_id LIMIT $3",
@@ -108,12 +109,40 @@ pub(crate) async fn export_appeals(
     .await?)
 }
 
-/// Takes the account off the cases about its content, off its reports and
-/// off its complaints, in batches, each its own transaction. The rows stay.
+/// The columns of a removed profile as its owner exports it: the case id,
+/// the handle, the display name, the bio and the time of the decision.
+pub(crate) type RemovedProfileRow = (Vec<u8>, String, String, Option<String>, i64);
+
+/// The words of `account`'s profile that a decision removed, after the case
+/// id `after`, by case id, at most [`BATCH`]. A case that removed nothing is
+/// left out, since it would tell the account of a report.
+pub(crate) async fn export_removed_profiles(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: &[u8],
+) -> Result<Vec<RemovedProfileRow>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT c.case_id, c.handle, c.display_name, c.bio, d.decided_at
+         FROM moderation.cases c JOIN moderation.decisions d USING (case_id)
+         WHERE c.author = $1 AND c.kind = 'profile' AND d.withheld AND c.case_id > $2
+         ORDER BY c.case_id LIMIT $3",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(after)
+    .bind(BATCH)
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
+/// Takes the account off the cases about its content, with the words of its
+/// profile, off its reports and off its complaints, in batches, each its own transaction. The rows stay.
 /// A second run finds nothing to change.
 pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     for sql in [
-        "UPDATE moderation.cases SET author = NULL WHERE case_id IN (
+        "UPDATE moderation.cases
+         SET author = NULL, handle = NULL, display_name = NULL, bio = NULL,
+             content_id = CASE WHEN kind = 'profile' THEN NULL ELSE content_id END
+         WHERE case_id IN (
              SELECT case_id FROM moderation.cases WHERE author = $1
              ORDER BY seq LIMIT $2 FOR UPDATE)",
         "UPDATE moderation.reports SET reporter = NULL WHERE report_id IN (

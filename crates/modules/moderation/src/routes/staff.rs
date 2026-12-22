@@ -13,16 +13,18 @@ use ws_core::{
 use ws_protocol::{KeyId, UnixTime};
 
 use super::bodies::{
-    CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseStory, CaseStoryState, CaseSummary,
-    CaseView, ComplaintDecisionView, ComplaintList, ComplaintSummary, ComplaintView, Contact,
-    DecisionView, NewComplaintDecision, NewDecision, ReportView,
+    CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseProfile, CaseProfileState,
+    CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList,
+    ComplaintSummary, ComplaintView, Contact, DecisionView, NewComplaintDecision, NewDecision,
+    ReportView,
 };
 use super::parse::{
     EXPLANATION_MAX_CHARS, bounded, case_id_of, cursor, invalid_cursor, malformed, next_cursor,
     one_cursor, parse_decision, parse_hex, parse_removal, read_cursor,
 };
 use super::{
-    PROBLEM, answer, comments, content_ref, restrictions, staff_log, standing, stories, wired,
+    PROBLEM, answer, comments, content_ref, profiles, restrictions, staff_log, standing, stories,
+    wired, words_view,
 };
 use crate::error::{Code, Failure};
 use crate::hex;
@@ -328,6 +330,52 @@ pub(super) async fn get_case_story(
     }))
 }
 
+/// The profile a case names. Requires `moderate`.
+///
+/// The words the profile had when the case opened, which the case is about,
+/// beside what it says now, or `gone` when the owner deleted it. Both go with
+/// the deletion of the account. Every read writes an entry `case_read` to the
+/// staff log before it answers.
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}/profile",
+    tag = "moderation",
+    params(("case_id" = String, Path, description = "The case id, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The profile.", body = CaseProfile),
+        (status = 400, description = "`malformed`: the case id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `profile_not_found`: the case names no profile.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn get_case_profile(
+    State(state): State<AppState>,
+    case_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<CaseProfile>, Failure> {
+    let profile = store::read_case_profile(
+        state.pool(),
+        staff_log(&state)?,
+        profiles(&state)?,
+        standing(&state)?,
+        staff.caller(),
+        case_id_of(case_id)?,
+    )
+    .await?;
+    Ok(Json(CaseProfile {
+        account: profile.account.map(|account| hex(account.as_bytes())),
+        state: match &profile.now {
+            Some(held) if held.withheld => CaseProfileState::Withheld,
+            Some(_) => CaseProfileState::Shown,
+            None => CaseProfileState::Gone,
+        },
+        reported: profile.reported.map(words_view),
+        now: profile.now.map(|held| words_view(held.words)),
+    }))
+}
+
 /// Decide a case. Requires `moderate`.
 ///
 /// The moderator decides no action, or that the content is no longer shown,
@@ -343,10 +391,12 @@ pub(super) async fn get_case_story(
 /// story, for good and for every post that holds the same bytes: from the
 /// answer on the hub issues no grant for them and names them delisted wherever
 /// it serves their manifest, and its provider stops serving them shortly
-/// after, also when the author's account is deleted in between. A comment has
-/// no media, and `delist_media` on its case is refused. A removal of content
-/// its author or the account deletion removed before, or of a story that
-/// ended, still decides the case, and answers `withheld` false: nothing is
+/// after, also when the author's account is deleted in between. A comment and a
+/// profile have no media, and `delist_media` on their cases is refused. A
+/// removed profile is shown to its owner alone, who shows another by saving
+/// one with another handle. A removal of content its author or the account
+/// deletion removed before, of a story that ended, or of a profile that says
+/// other words than the case is about still decides the case, and answers `withheld` false: nothing is
 /// withheld or delisted. Each decision writes an entry `case_decide` to the
 /// staff log, and one that delists the media of content it withheld a second
 /// entry, `media_delist`. The same moderator sending the same decision again
@@ -366,7 +416,7 @@ pub(super) async fn get_case_story(
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn decide_case(
@@ -402,8 +452,8 @@ fn complaint_decision_view(decided: store::ComplaintDecided) -> ComplaintDecisio
 /// The open complaints. Requires `moderate`.
 ///
 /// Each complaint not yet decided, oldest first: its id, the case whose
-/// decision it contests and who lodged it, the author or a reporter, never
-/// an account. Read its text in the case, which writes the staff log.
+/// decision it contests with what that names, and who lodged it, the author
+/// or a reporter, never a reporter's account. Read its text in the case, which writes the staff log.
 /// Pass `cursor` from the last page for the next.
 #[utoipa::path(
     get,
@@ -433,6 +483,7 @@ pub(super) async fn list_complaints(
         .map(|complaint| ComplaintSummary {
             complaint_id: hex(&complaint.complaint_id),
             case_id: hex(&complaint.case_id),
+            content: content_ref(&complaint.content),
             party: complaint.party,
             received_at: complaint.received_at,
         })
@@ -453,7 +504,8 @@ pub(super) async fn list_complaints(
 /// author deleted while it was withheld is deleted instead. On a
 /// comment's case it serves the comment again in its place, hidden if the
 /// post's author had hidden it, unless its writer deleted it meanwhile. A
-/// story is served again until it ends, and one that ended is not.
+/// story is served again until it ends, and one that ended is not. A profile
+/// is shown again unless its owner saved another or deleted it meanwhile.
 /// Reversing a reporter's complaint against no action removes the content
 /// with the `removal` it names, as a decision of a case
 /// removes it: it decides the content's open case, or a new case closed
@@ -483,7 +535,7 @@ pub(super) async fn list_complaints(
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`complaint_not_found`: no complaint has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`complaint_decided`: a moderator decided this complaint before, other than this.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment or a profile delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.", body = Problem, content_type = PROBLEM),
         (status = 503, description = "`busy`: the open case of the post or the comment changed on every attempt; ask again after `Retry-After`.", body = Problem, content_type = PROBLEM),
     ),
 )]
