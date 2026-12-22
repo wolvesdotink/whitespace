@@ -16,6 +16,7 @@
 //! | `DELETE /profiles/me` | yes | Deletes the caller's profile and holds its handle |
 //! | `GET /profiles/{handle}` | no | A profile by handle, in any case |
 //! | `GET /profiles/by-account/{account}` | no | A profile by account id, 32 lowercase hex digits |
+//! | `GET /profiles/search` | no | Profiles whose handle or display name matches a query |
 //!
 //! The account of a signed route is always the one that signed it. No body
 //! or path names it. The fields and their rules are in [`fields`].
@@ -28,10 +29,11 @@
 //!
 //! | Code | Status |
 //! |---|---|
-//! | `malformed` | 400 |
+//! | `malformed`, `query_too_short`, `invalid_sort`, `invalid_cursor`, `invalid_limit` | 400 |
 //! | `too_short`, `too_long`, `invalid_characters`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long`, `handle_reserved` | 422 |
 //! | `handle_taken`, `handle_held`, `handle_change_too_soon` | 409 |
 //! | `profile_not_found` | 404 |
+//! | `account_deleted` | 410 |
 //!
 //! `handle_change_too_soon` comes with `Retry-After`, the time the handle
 //! can change again as an HTTP-date. `GET /profiles/me` gives the same time
@@ -169,7 +171,7 @@ pub use error::Code;
 pub use reserved::RESERVED_HANDLES;
 pub use routes::{
     BODY_LIMIT_BYTES, HeldHandleView, NO_STORE, OwnProfileView, PROFILE_CACHE, PUBLIC_CACHE,
-    ProfileInput, ProfileView,
+    ProfileInput, ProfileView, SearchPage,
 };
 pub use store::{HANDLE_CHANGE_INTERVAL_SECS, HOLD_SECS};
 
@@ -222,6 +224,11 @@ impl Module for Profiles {
                 2,
                 "holds of deleted accounts",
                 include_str!("../migrations/0002_deletion.sql"),
+            ),
+            Migration::new(
+                3,
+                "indexes for profile search",
+                include_str!("../migrations/0003_search.sql"),
             ),
         ]
     }
