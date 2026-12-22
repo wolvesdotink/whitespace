@@ -93,6 +93,12 @@ impl Default for ProviderOptions {
     }
 }
 
+/// The product default for per-account storage: 10 GiB.
+pub const DEFAULT_MAX_STORED_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+
+/// The product default for per-account concurrent uploads.
+pub const DEFAULT_MAX_UPLOADS: u32 = 8;
+
 /// Which accounts a provider stores for, and how much each may use.
 ///
 /// The default serves every account without limits.
