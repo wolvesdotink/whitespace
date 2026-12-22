@@ -44,12 +44,16 @@ impl Site {
         let provider = Arc::new(InMemoryProvider::new(b"secret"));
         provider.set_time(i64::try_from(START).unwrap());
         provider.move_balance(BalanceTransactionKind::TopUp, 100_000, Currency::Eur);
-        let connected = provider.create_connected_account("DE", "a").await.unwrap();
+        let connected = provider
+            .create_connected_account("DE", "", "a")
+            .await
+            .unwrap();
         let enabled = AccountStatus::Enabled;
         provider.set_account_status(&connected, enabled).unwrap();
         let service = PaymentService {
             provider: provider.clone(),
             rates: Arc::new(FixedRate::new(BasisPoints::new(1000).unwrap())),
+            onboarding_page: String::new(),
         };
         Self {
             pool,

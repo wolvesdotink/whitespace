@@ -132,6 +132,7 @@ ws-protocol = { path = "crates/ws-protocol" }
 ws-reviewer-http = { path = "crates/ws-reviewer-http" }
 ws-storage = { path = "crates/ws-storage" }
 ws-storage-http = { path = "crates/ws-storage-http" }
+ws-video = { path = "crates/ws-video" }
 zeroize = "1.9.2"
 
 # Optimise dependencies in dev and test builds; our own crates stay

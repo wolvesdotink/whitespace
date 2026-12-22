@@ -729,6 +729,24 @@ export const organisationProblemCodes = [
 /** A `code` of the organisations module, for `/organisations/...`. */
 export type OrganisationProblemCode = (typeof organisationProblemCodes)[number];
 
+/**
+ * Every `code` of the hub's payments module for an account, in the order of
+ * `crates/modules/payments/src/error.rs`, checked against it by a test.
+ */
+export const paymentProblemCodes = [
+  "malformed",
+  "account_deleted",
+  "payments_off",
+  "words_outdated",
+  "country_not_supported",
+  "country_fixed",
+  "not_started",
+  "provider_unavailable",
+] as const;
+
+/** A `code` of the payments module, for `/payments/onboarding...`. */
+export type PaymentProblemCode = (typeof paymentProblemCodes)[number];
+
 /** Codes the messaging module returns: its own, those of `ws-mls`, those of a certificate. */
 export const messagingProblemCodes = [
   "malformed",

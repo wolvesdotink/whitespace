@@ -1,6 +1,6 @@
 // The client core is a chunk of its own that the app loads after it
 // starts (`loadCore` in session/environment.ts), so the first screen does
-// not wait for 1.28 MB of WebAssembly. Any import of `@whitespace/crypto`,
+// not wait for 1.63 MB of WebAssembly. Any import of `@whitespace/crypto`,
 // or of a subpath of it, that is not a type import puts the core into the
 // bundle every start loads: a value import, a bare or side-effect import,
 // a `require`, or a dynamic `import(` anywhere but the session's loader.

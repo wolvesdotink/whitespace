@@ -2,7 +2,7 @@
 
 Reads untrusted MP4 and QuickTime files for the Whitespace hub, writes the clean copy a device uploads, and repackages it for streaming. [Decision record 0004](../../docs/decisions/0004-video-and-audio.md) says why.
 
-The crate answers a description of the file or a refusal with a code. It decodes no frame. The media module runs `repackage` in the hub. It is steps 1 to 3, 7 and 8 of the pipeline: read the box tree and judge the file, write it anew without what the parser does not know, filter what the samples hold, and cut the file into segments with playlists, for a video and for a file of sound alone.
+The crate answers a description of the file or a refusal with a code. It decodes no frame. The client core (`crates/ws-ffi`, `clean_video` and `clean_sound`) writes the clean copies with it; the media module runs `repackage` in the hub. It is steps 1 to 3, 7 and 8 of the pipeline: read the box tree and judge the file, write it anew without what the parser does not know, filter what the samples hold, and cut the file into segments with playlists, for a video and for a file of sound alone.
 
 ## Four entry points
 
@@ -159,7 +159,7 @@ As audio: one track of AAC-LC at any rate of its table from 7,350 to 96,000 Hz, 
 
 ## Input
 
-The parser reads through `VideoInput`, a trait with `read_at` and `len`. Implementations for `[u8]` and `Vec<u8>` are provided. The hub implements it over a stream from storage; the client core over a file on the device. A stream that only goes forward can serve `inspect` if it keeps the bytes before the samples, which are read twice and are little more than `moov`: the samples are read in rising order, and no byte of them twice. `repackage` reads the samples again after `inspect`, and goes back within each segment, from the video to its sound: a caller with a slow input keeps the part of the file it reads.
+The parser reads through `VideoInput`, a trait with `read_at` and `len`. Implementations for `[u8]` and `Vec<u8>` are provided. The hub will implement it over a stream from storage; the client core implements it over a file that its host holds. A stream that only goes forward can serve `inspect` if it keeps the bytes before the samples, which are read twice and are little more than `moov`: the samples are read in rising order, and no byte of them twice. `repackage` reads the samples again after `inspect`, and goes back within each segment, from the video to its sound: a caller with a slow input keeps the part of the file it reads.
 
 ## Bounds on bytes read and memory
 
