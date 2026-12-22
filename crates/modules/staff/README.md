@@ -35,6 +35,7 @@ A role is a named set of permissions. `Role::permissions` in `src/lib.rs` is the
 | Route | Requires | Does | Answers |
 |---|---|---|---|
 | `GET /staff/me` | any staff | The signer's staff id, roles and permissions | 200, 401 |
+| `GET /staff/reading-pass` | `moderate` | The [reading pass](../identity/README.md#who-may-read-what-an-account-publishes): a moderator reads the post of a case through the public route, and staff have no account that could fetch one | 200, 401, 403 |
 | `GET /staff/members` | `manage_staff` | Every member, revoked ones too, with roles, keys, and when each was enrolled and revoked | 200, 401, 403 |
 | `POST /staff/members` | `manage_staff` | Enrols a member with one staff key and roles; a current key enrolled again answers its member | 200, 400, 401, 403, 409 |
 | `PUT /staff/members/{staff}/roles` | `manage_staff` | Gives a member exactly these roles | 204, 400, 401, 403, 404, 409 |

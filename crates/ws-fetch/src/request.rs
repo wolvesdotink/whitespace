@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
-use hyper::body::Body;
+use hyper::body::{Body, Incoming};
 use hyper::header::{self, HeaderValue};
-use hyper::{Method, Request};
+use hyper::{Method, Request, Response};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -46,7 +46,7 @@ const MAX_RESOLVED: usize = 32;
 
 /// The longest response head. Above the 16 headers and few hundred bytes a
 /// provider sends (binding section 8.3), below what hurts the hub.
-const MAX_RESPONSE_HEAD: usize = 16 * 1024;
+pub(crate) const MAX_RESPONSE_HEAD: usize = 16 * 1024;
 
 /// The most response headers.
 const MAX_RESPONSE_HEADERS: usize = 64;
@@ -86,9 +86,9 @@ pub enum FetchError {
     /// The caller's total deadline passed.
     #[error("the total deadline passed")]
     Deadline,
-    /// The answer carries a compressed encoding.
-    #[error("the answer is compressed")]
-    Encoded,
+    /// The answer carries a compressed encoding. Holds its HTTP status.
+    #[error("the answer is compressed (status {0})")]
+    Encoded(u16),
     /// The body exceeds the caller's size cap. Holds the HTTP status of the
     /// answer, because an error page is often larger than what was asked for.
     #[error("the answer body is too large (status {0})")]
@@ -125,7 +125,7 @@ impl FetchError {
             Self::HeadTimeout => "head_timeout",
             Self::IdleTimeout => "idle_timeout",
             Self::Deadline => "deadline",
-            Self::Encoded => "encoded",
+            Self::Encoded(_) => "encoded",
             Self::TooLarge(_) => "too_large",
             Self::NoSlot => "no_slot",
             Self::NoRoots => "no_roots",
@@ -247,6 +247,30 @@ impl FetchRequest<'_> {
     }
 }
 
+/// The request of [`Fetcher::push`].
+fn build_push(
+    address: &CheckedAddress,
+    target: &str,
+    headers: &[(&str, &str)],
+) -> Result<Request<Full<Bytes>>, FetchError> {
+    if !target.starts_with('/') {
+        return Err(FetchError::InvalidRequest);
+    }
+    // hyper states no length for an empty body, and servers may answer 411
+    // to a `POST` without one.
+    let mut builder = Request::post(target)
+        .header(header::HOST, address.name())
+        .header(header::ACCEPT_ENCODING, "identity")
+        .header(header::CONNECTION, "close")
+        .header(header::CONTENT_LENGTH, 0);
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    builder
+        .body(Full::new(Bytes::new()))
+        .map_err(|_| FetchError::InvalidRequest)
+}
+
 /// A connection as the fetcher uses it.
 pub(crate) trait Connection: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Connection for T {}
@@ -320,11 +344,41 @@ impl Fetcher {
     /// The [`FetchError`] of the first rule that the request, the name's
     /// addresses or the answer break, or of the step that failed.
     pub async fn fetch(&self, req: &FetchRequest<'_>) -> Result<Answer, FetchError> {
-        let request = req.build()?;
-        let deadline = req.total_deadline;
-        let _slot = self.slots.acquire(req.address.name(), deadline).await?;
-        let stream = self.connect(req.address.name(), deadline).await?;
-        send_over(stream, request, req.max_body, deadline).await
+        self.send(req.address, req.build()?, req.max_body, req.total_deadline)
+            .await
+    }
+
+    /// Sends a `POST` without a body to `target` at the push service
+    /// `address`, under the same rules, and reads the answer. `target` is
+    /// the path and query of the endpoint as the service gave it: RFC 8030
+    /// leaves its form to the service, so the path syntax of a node does
+    /// not hold for it.
+    ///
+    /// # Errors
+    ///
+    /// As [`fetch`](Self::fetch).
+    pub async fn push(
+        &self,
+        address: &CheckedAddress,
+        target: &str,
+        headers: &[(&str, &str)],
+        max_body: usize,
+        total_deadline: Instant,
+    ) -> Result<Answer, FetchError> {
+        let request = build_push(address, target, headers)?;
+        self.send(address, request, max_body, total_deadline).await
+    }
+
+    async fn send(
+        &self,
+        address: &CheckedAddress,
+        request: Request<Full<Bytes>>,
+        max_body: usize,
+        deadline: Instant,
+    ) -> Result<Answer, FetchError> {
+        let _slot = self.slots.acquire(address.name(), deadline).await?;
+        let stream = self.connect(address.name(), deadline).await?;
+        send_over(stream, request, max_body, deadline).await
     }
 
     /// Resolves `name`, checks every address, and only then connects to
@@ -410,18 +464,33 @@ pub(crate) async fn send_over(
         .await
         .map_err(|_| FetchError::Unavailable)?;
     let _driver = AbortOnDrop(tokio::spawn(connection));
+    let size = request.body().size_hint().lower();
+    let sent = sender.send_request(request);
+    read_answer(sent, size, max_body, deadline).await
+}
 
+/// Waits for the response to a request with a body of `size` bytes, which
+/// `sent` sends, and reads it under the times and limits of every answer.
+pub(crate) async fn read_answer(
+    sent: impl Future<Output = hyper::Result<Response<Incoming>>>,
+    size: u64,
+    max_body: usize,
+    deadline: Instant,
+) -> Result<Answer, FetchError> {
     // The answer starts after the node read the request, so the head's time
     // starts after the time the body takes at the minimum rate.
-    let end = transfer_time(request.body().size_hint().lower())
+    let end = transfer_time(size)
         .and_then(|sending| sending.checked_add(HEAD_TIMEOUT))
         .map_or(deadline, after);
-    let sent = sender.send_request(request);
     let response = within(sent, end, deadline, FetchError::HeadTimeout)
         .await?
         .map_err(|_| FetchError::Unavailable)?;
 
     let (head, body) = response.into_parts();
+    // Only the HTTP/1.1 connection counts them itself.
+    if head.headers.len() > MAX_RESPONSE_HEADERS {
+        return Err(FetchError::Unavailable);
+    }
     let only = |name, allowed: &[u8]| {
         head.headers
             .get_all(name)
@@ -431,7 +500,7 @@ pub(crate) async fn send_over(
     };
     if !only(header::CONTENT_ENCODING, b"identity") || !only(header::TRANSFER_ENCODING, b"chunked")
     {
-        return Err(FetchError::Encoded);
+        return Err(FetchError::Encoded(head.status.as_u16()));
     }
 
     // The declared length refuses a body over the cap before it is read. It
@@ -476,20 +545,32 @@ pub(crate) async fn send_over(
 
 /// TLS 1.3 with aws-lc-rs, against the system's roots.
 pub(crate) fn build_tls_connector() -> Result<TlsConnector, FetchError> {
+    let config = tls_config(system_roots()?, &[&rustls::version::TLS13])?;
+    Ok(TlsConnector::from(Arc::new(config)))
+}
+
+/// The certificate roots of the system.
+pub(crate) fn system_roots() -> Result<rustls::RootCertStore, FetchError> {
     let mut roots = rustls::RootCertStore::empty();
     let (added, _) =
         roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
     if added == 0 {
         return Err(FetchError::NoRoots);
     }
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::aws_lc_rs::default_provider(),
-    ))
-    .with_protocol_versions(&[&rustls::version::TLS13])
-    .map_err(|_| FetchError::TlsSetup)?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
-    Ok(TlsConnector::from(Arc::new(config)))
+    Ok(roots)
+}
+
+/// TLS of the given versions with aws-lc-rs, against `roots`.
+pub(crate) fn tls_config(
+    roots: rustls::RootCertStore,
+    versions: &[&'static rustls::SupportedProtocolVersion],
+) -> Result<rustls::ClientConfig, FetchError> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    Ok(rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(versions)
+        .map_err(|_| FetchError::TlsSetup)?
+        .with_root_certificates(roots)
+        .with_no_client_auth())
 }
 
 struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);

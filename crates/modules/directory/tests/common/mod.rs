@@ -791,7 +791,7 @@ impl Site {
         let statement =
             SignedRootKeyStatement::from_bytes(&statement).unwrap_or_else(|err| panic!("{err}"));
         state
-            .pin(&account.id, &statement, t(at))
+            .pin(&account.id, &statement, &[], t(at))
             .unwrap_or_else(|err| panic!("{err}"));
         state
     }

@@ -224,7 +224,7 @@ async fn a_root_key_statement_pins_the_recorded_root_key(pool: PgPool) {
         .unwrap_or_else(|err| panic!("{err}"));
     let mut viewer = site.viewer(&quill, START + 8).await;
     let pinned = viewer
-        .pin(&quill.id, &statement, t(START + 8))
+        .pin(&quill.id, &statement, &[], t(START + 8))
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(pinned.contents().root_key(), quill.root.verifying_key());
     assert_eq!(pinned.contents().recorded_at(), t(START + 5));

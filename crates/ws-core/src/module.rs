@@ -14,6 +14,8 @@ use crate::export::{AccountExport, ExportHeaderSigner};
 use crate::message_tagger::MessageTagger;
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
+use crate::push::{PushKind, PushProvider};
+use crate::reading::ReadingAccess;
 use crate::record_signer::{DerivationSigner, HubRecordSigner};
 use crate::records::{
     AccountStanding, AccountSuspension, BlockCheck, FollowGraph, HubDirectory, KeyDirectory,
@@ -46,6 +48,7 @@ pub struct AppState {
     follow_graph: Option<Arc<dyn FollowGraph>>,
     block_check: Option<Arc<dyn BlockCheck>>,
     account_standing: Option<Arc<dyn AccountStanding>>,
+    reading_access: Option<Arc<dyn ReadingAccess>>,
     account_suspension: Option<Arc<dyn AccountSuspension>>,
     account_exports: Arc<[Arc<dyn AccountExport>]>,
     export_signer: Option<Arc<dyn ExportHeaderSigner>>,
@@ -62,6 +65,7 @@ pub struct AppState {
     media_delisting: Option<Arc<dyn MediaDelisting>>,
     hub_directory: Option<Arc<dyn HubDirectory>>,
     comment_reviewer: Option<Arc<dyn CommentReviewer>>,
+    push_providers: Arc<HashMap<PushKind, Arc<dyn PushProvider>>>,
     extensions: Arc<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
 }
 
@@ -79,6 +83,7 @@ impl AppState {
             follow_graph: None,
             block_check: None,
             account_standing: None,
+            reading_access: None,
             account_suspension: None,
             account_exports: Arc::new([]),
             export_signer: None,
@@ -95,6 +100,7 @@ impl AppState {
             media_delisting: None,
             hub_directory: None,
             comment_reviewer: None,
+            push_providers: Arc::default(),
             extensions: Arc::default(),
         }
     }
@@ -144,6 +150,13 @@ impl AppState {
     /// Sets the source of account standings.
     pub fn with_account_standing(mut self, standing: impl AccountStanding) -> Self {
         self.account_standing = Some(Arc::new(standing));
+        self
+    }
+
+    /// Sets the source of who may read an account's content. Without one, a
+    /// route that takes a [`Reader`](crate::Reader) answers 500.
+    pub fn with_reading_access(mut self, access: impl ReadingAccess) -> Self {
+        self.reading_access = Some(Arc::new(access));
         self
     }
 
@@ -248,6 +261,13 @@ impl AppState {
         self
     }
 
+    /// Sets the provider that sends wake-ups of its kind. Without one, no
+    /// device registers a push target of that kind.
+    pub fn with_push_provider(mut self, provider: impl PushProvider) -> Self {
+        Arc::make_mut(&mut self.push_providers).insert(provider.kind(), Arc::new(provider));
+        self
+    }
+
     /// Adds `value`, found again by its type with [`AppState::extension`].
     /// It replaces an earlier value of the same type. A module defines the
     /// type, so that only it and the binary that sets the value name it.
@@ -299,6 +319,11 @@ impl AppState {
     /// The source of account standings, if one is set.
     pub fn account_standing(&self) -> Option<&dyn AccountStanding> {
         self.account_standing.as_deref()
+    }
+
+    /// The source of who may read an account's content, if one is set.
+    pub fn reading_access(&self) -> Option<Arc<dyn ReadingAccess>> {
+        self.reading_access.clone()
     }
 
     /// What suspends accounts, if set.
@@ -381,6 +406,11 @@ impl AppState {
         self.comment_reviewer.as_deref()
     }
 
+    /// The provider that sends wake-ups of `kind`, if one is set.
+    pub fn push_provider(&self, kind: PushKind) -> Option<&dyn PushProvider> {
+        self.push_providers.get(&kind).map(AsRef::as_ref)
+    }
+
     /// The extension of type `T`, if one is set.
     pub fn extension<T: Any + Send + Sync>(&self) -> Option<&T> {
         self.extensions
@@ -401,6 +431,7 @@ impl fmt::Debug for AppState {
             .field("follow_graph", &self.follow_graph.is_some())
             .field("block_check", &self.block_check.is_some())
             .field("account_standing", &self.account_standing.is_some())
+            .field("reading_access", &self.reading_access.is_some())
             .field("account_suspension", &self.account_suspension.is_some())
             .field("account_exports", &self.account_exports.len())
             .field("manifest_records", &self.manifest_records.is_some())
@@ -413,6 +444,7 @@ impl fmt::Debug for AppState {
             .field("media_delisting", &self.media_delisting.is_some())
             .field("hub_directory", &self.hub_directory.is_some())
             .field("comment_reviewer", &self.comment_reviewer.is_some())
+            .field("push_providers", &self.push_providers.keys())
             .field("extensions", &self.extensions.len())
             .finish()
     }

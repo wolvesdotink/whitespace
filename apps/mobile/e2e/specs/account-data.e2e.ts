@@ -1,6 +1,6 @@
 // The account's data: the export downloads one file the app checked, and
-// the deletion, behind a typed handle, ends on the signed-out screen in
-// every open tab while the root key stays in this browser.
+// the deletion, behind a typed handle while this browser holds the root key,
+// ends on the signed-out screen in every open tab and leaves the key there.
 
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
@@ -17,6 +17,7 @@ import {
   openAccount,
   openApp,
   openProfile,
+  putPhraseOff,
   signedInAccount,
   writePost,
 } from "../support/app";
@@ -89,6 +90,7 @@ test("the export downloads one checked file and keeps nothing in the browser @de
   await expect(accountScreen.locator("h1")).toHaveText([text("account.title")]);
   await expect(accountScreen.locator("h2")).toHaveText([
     text("account.dataTitle"),
+    text("recovery.title"),
     text("organisations.title"),
     text("projects.title"),
     text("statements.accountTitle"),
@@ -154,9 +156,15 @@ test("the deletion asks for the handle, then signs out every tab and keeps the r
   page,
   shoot,
 }) => {
-  const profile = await signedInAccount(page);
+  // Without the words on paper, this browser still holds the root key.
+  const profile = newProfile();
+  await openApp(page);
+  await createAccount(page);
+  await putPhraseOff(page);
+  await chooseProfile(page, profile);
   const other = await page.context().newPage();
   await openApp(other);
+  await putPhraseOff(other);
   await expectTabs(other);
 
   await openProfile(page);
@@ -265,11 +273,7 @@ test.describe("in German", () => {
     await expectNoHorizontalOverflow(page, "delete in German");
     await shoot(page, "delete in German");
     await page.getByRole("button", { name: text("deleteAccount.delete", undefined, de) }).click();
-    await expect(
-      page.getByLabel(
-        text("deleteAccount.typeHandle", { handle: isolated(`@${profile.handle}`) }, de),
-      ),
-    ).toBeVisible();
+    await expect(page.getByLabel(text("phrase.field", undefined, de))).toBeVisible();
     await expectNoHorizontalOverflow(page, "delete confirm in German");
     await shoot(page, "delete confirm in German");
   });

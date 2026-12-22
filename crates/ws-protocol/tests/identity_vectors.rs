@@ -22,9 +22,9 @@ use ws_protocol::{
     AccountId, Error, Extension, KeyId, StructureType, UnixTime,
     identity::{
         AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
-        HttpRequest, REQUEST_CONTEXT, RequestNonce, RequestSignature, SignOut,
-        SignedAccountDeletion, SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut,
-        canonical_request,
+        DeviceState, HttpRequest, REQUEST_CONTEXT, ROOT_KEY_ACCEPTANCE_CONTEXT, RequestNonce,
+        RequestSignature, SignOut, SignedAccountDeletion, SignedDeviceCertificate,
+        SignedDeviceRevocation, SignedRootKeyChange, SignedSignOut, canonical_request,
     },
     limits::MAX_SIGNATURE_HEADER_LEN,
 };
@@ -66,6 +66,7 @@ fn structure_name(structure: StructureType) -> &'static str {
         StructureType::DeviceCertificate => "device-certificate",
         StructureType::DeviceRevocation => "device-revocation",
         StructureType::SignOut => "sign-out",
+        StructureType::RootKeyChange => "root-key-change",
         StructureType::AccountDeletion => "account-deletion",
         _ => unreachable!("only identity structures"),
     }
@@ -76,6 +77,7 @@ fn structure_from_name(name: &str) -> StructureType {
         "device-certificate" => StructureType::DeviceCertificate,
         "device-revocation" => StructureType::DeviceRevocation,
         "sign-out" => StructureType::SignOut,
+        "root-key-change" => StructureType::RootKeyChange,
         "account-deletion" => StructureType::AccountDeletion,
         other => panic!("unknown structure {other}"),
     }
@@ -89,7 +91,7 @@ fn extensions_json(list: &[Extension]) -> Value {
 
 /// What verifying an envelope gives: the id and contents as JSON, or the
 /// error. `audience_key` names the key whose key id is the verifier's
-/// audience; only an account deletion uses it.
+/// audience; only a root key change and an account deletion use it.
 fn envelope_outcome(
     structure: StructureType,
     envelope: &[u8],
@@ -102,6 +104,7 @@ fn envelope_outcome(
     let key = key.verifying_key();
     let account = account_named(account);
     let now = UnixTime::from_secs(now);
+    let audience = audience_key.map(|name| Audience::of(identity_key(name).verifying_key()));
     match structure {
         StructureType::DeviceCertificate => {
             let v = SignedDeviceCertificate::from_bytes(envelope)?.verify(key, &account, now)?;
@@ -143,10 +146,34 @@ fn envelope_outcome(
                 },
             }))
         }
+        StructureType::RootKeyChange => {
+            let audience = audience.expect("a root key change case names an audience");
+            let v =
+                SignedRootKeyChange::from_bytes(envelope)?.verify(key, &account, &audience, now)?;
+            let c = v.contents();
+            let f = c.fields();
+            Ok(json!({
+                "id": v.content_id().to_text(),
+                "contents": {
+                    "audience": hex(f.audience.as_bytes()),
+                    "account": hex(f.account.as_bytes()),
+                    "old_root_key": hex(c.old_root_key().as_bytes()),
+                    "new_root_key": hex(c.new_root_key().as_bytes()),
+                    "previous_change": f.previous_change.map(|hash| hex(hash.as_bytes())),
+                    "signed_at": f.signed_at.as_secs(),
+                    "devices": f.devices.iter().map(|(key_id, state)| json!({
+                        "key_id": hex(key_id.as_bytes()),
+                        "state": match state {
+                            DeviceState::GoesOn => "goes-on",
+                            DeviceState::Ended => "ended",
+                        },
+                    })).collect::<Vec<_>>(),
+                    "extensions": extensions_json(&f.extensions),
+                },
+            }))
+        }
         StructureType::AccountDeletion => {
-            let audience_key =
-                identity_key(audience_key.expect("a deletion case names an audience"));
-            let audience = Audience::of(audience_key.verifying_key());
+            let audience = audience.expect("a deletion case names an audience");
             let v = SignedAccountDeletion::from_bytes(envelope)?
                 .verify(key, &account, &audience, now)?;
             let c = v.contents();
@@ -205,7 +232,11 @@ impl EnvelopeCase {
             envelope,
             key,
             account: "account",
-            audience_key: (verify_as == StructureType::AccountDeletion).then_some("hub"),
+            audience_key: matches!(
+                verify_as,
+                StructureType::RootKeyChange | StructureType::AccountDeletion
+            )
+            .then_some("hub"),
             now: NOW,
             intended,
         }
@@ -263,6 +294,129 @@ fn hand_account_deletion() -> Vec<u8> {
     p.extend(1_800_000_000u64.to_be_bytes());
     p.push(0);
     p
+}
+
+/// The payload of root-key-change-first by section 9.6, with `patches` made
+/// before the key `accepts` signs the acceptance: `old` hands the account to
+/// `new`, other-device ended and device goes on. Offsets: old root key 49, new
+/// root key 2642, previous change 5235, signed at 5267, device count 5275,
+/// devices 5277, acceptance 5343.
+fn hand_change(
+    [old, new, accepts]: [&str; 3],
+    patches: &[(usize, &[u8])],
+    extensions: &[u8],
+) -> Vec<u8> {
+    let mut p = vec![1];
+    p.extend(unhex(HUB_KEY_ID));
+    p.extend(unhex(ACCOUNT_HEX));
+    p.extend_from_slice(identity_key(old).verifying_key().as_bytes());
+    p.extend_from_slice(identity_key(new).verifying_key().as_bytes());
+    p.extend([0; 32]);
+    p.extend(NOW.to_be_bytes());
+    p.extend([0, 2]);
+    p.extend(unhex(OTHER_DEVICE_KEY_ID));
+    p.push(2);
+    p.extend(unhex(DEVICE_KEY_ID));
+    p.push(1);
+    for (offset, value) in patches {
+        p = patch(p, *offset, value);
+    }
+    let acceptance = identity_key(accepts)
+        .sign_deterministic(&ROOT_KEY_ACCEPTANCE_CONTEXT, &[&p, extensions].concat())
+        .unwrap();
+    [&p, acceptance.as_bytes(), extensions].concat()
+}
+
+/// A first and a second change, and each error of section 9.6 that needs no
+/// records.
+fn root_key_change_cases() -> Vec<EnvelopeCase> {
+    use Error::*;
+    let root = identity_key("root");
+    let case = |name, description, payload, signer: &'static str, intended| {
+        let key = identity_key(signer);
+        let envelope = EnvelopeSpec::new(StructureType::RootKeyChange, payload, &key).build();
+        let verify_as = StructureType::RootKeyChange;
+        EnvelopeCase::new(name, description, verify_as, envelope, signer, intended)
+    };
+    let keys = ["root", "other-root", "other-root"];
+    let patched = |patches: &[(usize, &[u8])]| hand_change(keys, patches, &[0]);
+    let first = patched(&[]);
+    let first_case =
+        |name, description, intended| case(name, description, first.clone(), "root", intended);
+    let valid = first_case(
+        "root-key-change-first",
+        "root hands the account to other-root. device goes on, other-device ended.",
+        None,
+    );
+    let second = hand_change(
+        ["other-root", "third-root", "third-root"],
+        &[
+            (5235, ContentHash::of(&valid.envelope).as_bytes()),
+            (5267, &(NOW + 300).to_be_bytes()),
+        ],
+        &[1, 0, 7, 0, 3, b'a', b'b', b'c'],
+    );
+    let mut wrong_signer = first_case(
+        "root-key-change-wrong-signer",
+        "root-key-change-first, verified with other-root.",
+        Some(WrongSigner),
+    );
+    wrong_signer.key = "other-root";
+    let mut extended = first.clone();
+    extended.splice(first.len() - 1.., [1, 0, 7, 0, 0]);
+    let third_root = identity_key("third-root");
+
+    let mut cases = vec![
+        valid,
+        case(
+            "root-key-change-second",
+            "The change after root-key-change-first, to third-root, with optional extension 7, signed 300 seconds after now.",
+            second,
+            "other-root",
+            None,
+        ),
+        wrong_signer,
+        first_case(
+            "root-key-change-wrong-account",
+            "root-key-change-first, verified for other-account.",
+            Some(WrongAccount),
+        )
+        .account("other-account"),
+        first_case(
+            "root-key-change-other-audience",
+            "root-key-change-first, verified by a hub whose audience is the key id of other-root.",
+            Some(WrongAudience),
+        )
+        .audience_key("other-root"),
+    ];
+    #[rustfmt::skip]
+    let refused: [(_, _, Vec<u8>, _); 12] = [
+        ("accepted-by-other-key", "third-root signed the acceptance, other-root is the new root key.",
+         hand_change(["root", "other-root", "third-root"], &[], &[0]), BadSignature),
+        ("extended-after-acceptance", "Optional extension 7 was added after the acceptance was signed.",
+         extended, BadSignature),
+        ("acceptance-tag", "The acceptance starts with the tag of an ML-DSA-65 signature.",
+         patch(first.clone(), 5343, &[0x32]), UnsupportedAlgorithm),
+        ("other-old-key", "root signs a change that names third-root as the old root key.",
+         patched(&[(49, third_root.verifying_key().as_bytes())]), WrongSigner),
+        ("same-key", "The new root key is the old one.",
+         patched(&[(2642, root.verifying_key().as_bytes())]), Malformed),
+        ("version-2", "Payload version 2.", patched(&[(0, &[2])]), UnknownVersion),
+        ("new-key-tag", "The new root key starts with the tag of an ML-DSA-65 key.",
+         patched(&[(2642, &[0x31])]), UnsupportedAlgorithm),
+        ("in-future", "Signed 301 seconds after now.",
+         patched(&[(5267, &(NOW + 301).to_be_bytes())]), NotYetValid),
+        ("over-device-limit", "The device count is 1025.", patched(&[(5275, &[4, 1])]), OverLimit),
+        ("unknown-state", "The state of other-device is 3.", patched(&[(5309, &[3])]), Malformed),
+        ("no-device-goes-on", "Both devices are listed as ended.", patched(&[(5342, &[2])]), Malformed),
+        ("devices-descend", "The first key id is above the second.",
+         patched(&[(5277, &[0xff; 32])]), Malformed),
+    ];
+    for (name, description, payload, error) in refused {
+        let name = format!("root-key-change-{name}").leak();
+        cases.push(case(name, description, payload, "root", Some(error)));
+    }
+    cases
 }
 
 /// The canonical form of request-valid, by section 10.3: `POST
@@ -747,6 +901,7 @@ fn envelope_cases() -> Vec<EnvelopeCase> {
             Some(Malformed),
         ),
     ];
+    cases.extend(root_key_change_cases());
     cases.sort_by_key(|c| c.name);
     cases
 }

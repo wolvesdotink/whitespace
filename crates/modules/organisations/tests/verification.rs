@@ -186,7 +186,7 @@ async fn a_failed_check_says_what_to_correct_and_nothing_of_the_network(pool: Pg
         (Ok((301, code.as_str())), 422, "website_redirects"),
         (Ok((200, "")), 422, "website_file_wrong"),
         (Ok((200, &twice)), 422, "website_file_wrong"),
-        (Err(FetchError::Encoded), 422, "website_file_wrong"),
+        (Err(FetchError::Encoded(200)), 422, "website_file_wrong"),
         (Err(FetchError::NoSlot), 503, "website_check_busy"),
     ] {
         let label = format!("{answer:?}");

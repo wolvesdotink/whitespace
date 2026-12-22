@@ -7,6 +7,7 @@ import {
   type OrganisationProblemCode,
   type ProjectProblemCode,
 } from "@whitespace/api-client";
+import type { PhraseFault, SignInResult } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import { Platform } from "react-native";
 import type { PhotoFault } from "../compose/refusals";
@@ -150,6 +151,8 @@ export function pageRefusal(problem: Problem): OrganisationRefusal | ProjectRefu
   return problem.kind === "organisation" || problem.kind === "project" ? problem.code : null;
 }
 
+export type SignInFault = "no_account" | "other_root_key" | "unverified" | "deleted" | "refused";
+
 export type Problem =
   /** No answer: offline, a dropped connection or a timeout. */
   | { readonly kind: "unreachable" }
@@ -159,6 +162,11 @@ export type Problem =
   | { readonly kind: "clock" }
   /** The hub refused this device's request. */
   | { readonly kind: "refused" }
+  /**
+   * The account shows this only to people who are signed in (401
+   * `sign_in_required`), and the read went without a reading pass.
+   */
+  | { readonly kind: "sign_in_required" }
   /**
    * The hub answered 429 `rate_limited`: too many requests from this
    * address or this account. `retryAt` is when a new request can pass, in
@@ -177,6 +185,14 @@ export type Problem =
    * again cannot help; only starting over can.
    */
   | { readonly kind: "creation_refused" }
+  /** The text is no recovery phrase (identity protocol section 6.1). */
+  | { readonly kind: "phrase"; readonly fault: PhraseFault }
+  /**
+   * Why a handle and a recovery phrase sign nobody in: the results of
+   * `signInWithPhrase` by their names, or `refused`, when the hub refused
+   * this device's key for good (the codes of `creation_refused`).
+   */
+  | { readonly kind: "sign_in"; readonly why: SignInFault }
   /** The hub deleted the account. */
   | { readonly kind: "account_deleted" }
   /**
@@ -216,6 +232,8 @@ export type Problem =
    * answer does not say which.
    */
   | { readonly kind: "story_gone" }
+  /** The hub shows no profile of the account a report named (404 `profile_not_found`). */
+  | { readonly kind: "profile_gone" }
   /**
    * The comment can no longer be appealed (404 `comment_not_found`): it
    * was published, deleted or replaced. A repeat of an open or rejected
@@ -340,7 +358,7 @@ const FIELDS: Record<string, ProfileField> = {
 
 const CLOCK_CODES = new Set(["expired", "not_yet_valid"]);
 
-/** The refusals of `POST /identity/accounts` that a retry of the same request gets again. */
+/** The refusals of an enrolment, a creation or a sign-in, that a retry of the same request gets again. */
 const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
   { status: 409, code: "revoked" },
   { status: 409, code: "key_in_use" },
@@ -353,6 +371,8 @@ const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
  *
  * - `signed`: a signed request of a signed-in device.
  * - `creation`: the account creation, `POST /identity/accounts`.
+ * - `sign_in`: the enrolment of this device with the recovery phrase,
+ *   `POST /identity/accounts/{account}/certificates`.
  * - `post`: the publication of a post, `PUT /posts/{post_id}`, signed.
  * - `comment`: the sending of a comment, `PUT /comments/{comment_id}`, signed.
  * - `story`: the publication of a story, `PUT /stories/{story_id}`, signed.
@@ -363,6 +383,7 @@ const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
 export type ProblemContext =
   | "signed"
   | "creation"
+  | "sign_in"
   | "post"
   | "comment"
   | "story"
@@ -474,11 +495,14 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
         return { kind: "block_limit" };
       }
       if (
-        context === "creation" &&
+        (context === "creation" || context === "sign_in") &&
         FINAL_CREATION_REFUSALS.some((r) => r.status === error.status && r.code === code)
       ) {
-        return { kind: "creation_refused" };
+        return context === "creation"
+          ? { kind: "creation_refused" }
+          : { kind: "sign_in", why: "refused" };
       }
+      if (code === "sign_in_required") return { kind: "sign_in_required" };
       if (error.status === 404 && code === "unknown_account") return { kind: "unknown_account" };
       if (error.status === 404 && code === "post_not_found") return { kind: "post_gone" };
       if (context === "report" && error.status === 404 && code === "comment_not_found") {
@@ -486,6 +510,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (context === "report" && error.status === 404 && code === "story_not_found") {
         return { kind: "story_gone" };
+      }
+      if (context === "report" && error.status === 404 && code === "profile_not_found") {
+        return { kind: "profile_gone" };
       }
       const field = data.pointer === null ? undefined : FIELDS[data.pointer];
       if (field !== undefined && isFieldCode(code)) {
@@ -527,6 +554,23 @@ export function problemOfDeletion(error: ApiError): Problem {
   return problemOf(error);
 }
 
+/** Why `signInWithPhrase`, or the later try of the same sign-in, enrolled nothing. */
+export function problemOfSignIn(
+  result: Exclude<SignInResult, { readonly ok: true } | { readonly step: "account" }>,
+): Problem {
+  switch (result.step) {
+    case "phrase":
+      return { kind: "phrase", fault: result.fault };
+    case "lookup":
+      return problemOf(result.error);
+    case "no_account":
+    case "other_root_key":
+    case "unverified":
+    case "deleted":
+      return { kind: "sign_in", why: result.step };
+  }
+}
+
 /** What an error from `GET /profiles/search` means. */
 export function searchProblemOf(error: ApiError): Problem {
   if (error.kind === "problem" && error.status === 400) {
@@ -566,6 +610,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.clock" };
     case "refused":
       return { id: "problem.refused" };
+    case "sign_in_required":
+      return { id: "problem.signInRequired" };
     case "rate_limited":
       return problem.retryAt === undefined
         ? { id: "problem.rateLimited" }
@@ -580,6 +626,12 @@ export function messageOf(problem: Problem): {
       return { id: "problem.deviceNotAccepted" };
     case "creation_refused":
       return { id: "problem.creationRefused" };
+    case "phrase":
+      return problem.fault.kind === "wrong_word"
+        ? { id: "signIn.error.wrong_word", values: { number: problem.fault.position } }
+        : { id: `signIn.error.${problem.fault.kind}` };
+    case "sign_in":
+      return { id: `signIn.error.${problem.why}` };
     case "account_deleted":
       return { id: "problem.accountDeleted" };
     case "account_suspended":
@@ -603,6 +655,8 @@ export function messageOf(problem: Problem): {
       return { id: "report.commentGone" };
     case "story_gone":
       return { id: "report.storyGone" };
+    case "profile_gone":
+      return { id: "report.profileGone" };
     case "appeal_gone":
       return { id: "comments.appealGone" };
     case "export_busy":
