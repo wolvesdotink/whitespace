@@ -252,7 +252,7 @@ A thief who has the phrase can sign everything its holder can. The hub cannot te
 | the phrase and a new device | sign in, act as the person, and block any other device except a new one that signed in earlier. The block pauses the device at once and becomes final when the asking device stops being new |
 | a device without the phrase | act as the person. It can block, replace and delete nothing |
 
-A paused device can do two things: sign out, and replace the phrase if its holder types the old one and the device is not new. Replacing the phrase ends every pause and every device the holder does not keep. So an owner whom a thief paused gets back in with what the thief lacks, an older device, and an owner who lost a phone stops it on the same day with what the finder lacks, the phrase.
+A paused device can do two things until the block is final: sign out, and replace the phrase if its holder types the old one and the device is not new. Replacing the phrase ends every pause and every device the holder does not keep. So an owner whom a thief paused gets back in with what the thief lacks, an older device, and an owner who lost a phone stops it on the same day with what the finder lacks, the phrase.
 
 Who wins, at a hub that follows this document. "Older" means not new.
 
@@ -260,7 +260,7 @@ Who wins, at a hub that follows this document. "Older" means not new.
 |---|---|---|
 | The owner has an older device and the phrase, the thief the phrase. The owner acts after an hour | the owner | at once. Until then the thief posts and reads as the owner, and can delete single posts |
 | The same, the owner acts after a month | the thief, if they replaced the phrase or blocked the owner's devices for good. If they only waited, the owner still wins at once | the thief can act from day 14 |
-| The thief adds a device first and waits | as the two rows above: from day 14 the first to act wins | 14 days for the owner to act without a race |
+| The thief adds a device first and waits | the owner, if they act before day 14. Then a block the thief asked for is final. Without one, the first to act wins | 14 days for the owner to act without a race |
 | The owner has only the phrase, and so has the thief | whoever signed in first. They pause the other's device at once | final 14 days after the first sign-in |
 | The owner's only device is new, and the thief has the phrase | as the row above | the owner can replace the phrase 14 days after their own sign-in |
 | The thief has the phrase and a stolen older device that is still signed in. The owner has the phrase and another older device | whoever acts first | at once |
@@ -288,15 +288,17 @@ Rejected alternatives:
 
 The device MUST do this in order. Its account record is what it stores of the account by section 6.2.
 
-1. Read the account's keys and its root key changes from the hub, and verify them against the root key it has pinned for its own account (directory section 8.6). If this device is new, say from when it can replace the phrase, and stop.
+1. Read the account's keys and its root key changes from the hub, and verify them against the root key it has pinned for its own account (directory section 8.6). If this device is new, say from when it can replace the phrase, and stop. If the account has 32 changes, say that it can have no more, and stop.
 2. Let the person type the old phrase, and check that it gives the account's current root key.
 3. Generate the new root key in memory, show its phrase, and let the person confirm that they wrote it down, as at the creation of the account. Say that the old phrase holds until the app says otherwise.
 4. Show the account's other devices that are not revoked, with the day each signed in and whether it is new. None is selected. The person selects those to keep. This device stays.
 5. Sign the change (section 9.6) with both root keys, store the signed envelope in the account record in one write, and wipe both root keys. The envelope holds no secret.
 6. Send the envelope in a signed request. If no answer comes, also after a restart, send the same envelope again under a new request signature.
-7. Read the root key statement and the changes from the directory, whatever the hub answered, because the answer is not signed. If the change is in the verified chain, store the new pin. Then replace the public half of the root key in the account record and drop the envelope, in one write. A crash between the two repeats this step. Only then say that the new phrase holds and that the old one can be destroyed.
+7. Read the root key statement and the changes from the directory, whatever the hub answered, because the answer is not signed. If the verified chain holds the new root key of the stored change, store the new pin. Then replace the public half of the root key in the account record and drop the envelope, in one write. A crash between the two repeats this step. Only then say that the new phrase holds and that the old one can be destroyed.
 
-Step 7 can also end without the change. If the verified chain holds another change in its place, someone else replaced the phrase first: the device drops the envelope and shows the notice for that. If a statement answered more than 86700 seconds after the change's signed at still names the old root key, the change can no longer be recorded (section 9.6): the device drops the envelope and says that the old phrase still holds. Until one of the three happens, it says to keep both papers.
+Step 7 can also end without the new root key. If the verified chain replaces the old root key with another one, someone else replaced the phrase first: the device drops the envelope and shows the notice for that. If a statement answered more than 86700 seconds after the stored change's signed at still names the old root key, the change can no longer be recorded (section 9.6): the device drops the envelope and says that the old phrase still holds. Until one of the three happens, it says to keep both papers.
+
+If the hub refuses the change, for example with `revoked` because a device to keep was signed out meanwhile, the device keeps the envelope, because the refusal is not signed. It reads the keys again, and lets the person type the old and the new phrase from the two papers. Then it signs a change with the same new root key, the devices as they are now and a signed at not before the first one's, and stores it in place of the first, in one write. So a forged refusal costs the person only the typing: whichever of the two changes the hub records, the same new phrase holds.
 
 | Interrupted | What holds | What the device does at its next start |
 |---|---|---|
@@ -308,7 +310,7 @@ So at every moment one of the two papers holds, and the person has confirmed bot
 
 Rejected alternatives: keeping the new root key on the device until the hub answered, which would put it back into storage (section 6.2), where the signed envelope does the same job; and sending first and showing the words afterwards, which loses the account in a crash between the two.
 
-**Notices.** A device compares the account's keys and changes with those it has shown, when the app starts, when it comes to the front, and once a day. It shows each difference until the person dismisses it on that device. A key that has signed out again counts too. Nothing wakes a closed app: the repository has no push delivery yet, and once it has, such a change sends a wake-up.
+**Notices.** A device compares the account's keys and changes with those it has shown, when the app starts, when it comes to the front, and once a day. It shows each difference until the person dismisses it on that device. A key that has signed out again counts too. The first version also sends a push for a new sign-in, from an event that the identity module publishes when it adds a device. A pause and a replaced phrase publish events of their own and take the same path.
 
 | What happened | Who sees it | The sentence | What the person can do there |
 |---|---|---|---|
@@ -539,7 +541,7 @@ The encrypted groups the account was in name it until their other members remove
 
 Of what else it held, such as the account's posts, the hub keeps nothing that names the account. It need not keep the account's deleted post ids (posts section 12.1): it accepts no request of the account any more, so no post of the account can be published again.
 
-A well-formed deletion envelope for an already deleted account returns the recorded deletion time and the current cleanup status without signature verification. The hub cannot verify it, because it no longer keeps the root key, and it answers every such envelope the same way.
+A well-formed deletion envelope for an already deleted account returns the recorded deletion time and the current cleanup status without signature verification. The hub cannot verify it, because it no longer keeps the root key, and it answers every such envelope the same way. Once section 9.7 is built, a deletion travels in a signed request, and the hub refuses its repeat with `wrong_signer`, because it no longer keeps the device keys either. A device that got no answer, or this one, reads the deletion status instead, which takes no signature.
 
 ### 9.6 Root key change
 
@@ -554,14 +556,14 @@ The old and the new root key state together that the new one takes over the acco
 | new root key | `bytes[2593]` | encoded ML-DSA-87 verifying key, first byte `0x41`; not the old one |
 | previous change | `bytes[32]` | BLAKE3 of the whole envelope of the account's change before this one, or 32 zero bytes for its first |
 | signed at | `u64` | seconds since the Unix epoch, signer's clock |
-| device count | `u16` | 1 to 256 |
+| device count | `u16` | 1 to 1024 |
 | devices | device count times: key id `bytes[32]`, then state `u8` | key ids strictly ascending; state 1 goes on, 2 ended; at least one goes on |
 | acceptance | `bytes[4628]` | the new root key's signature: tag byte `0x42`, then the 4627-byte ML-DSA-87 signature |
 | extensions | extension list | storage section 6.6 |
 
 The acceptance covers the payload without the acceptance field: the bytes before it, then the bytes after it, under the context `whitespace/identity/v1/root-key-acceptance`. It shows that whoever made the change holds the new root key, and makes the new key vouch for the devices listed.
 
-Parsing, in the order of the fields: version other than 1 gives `unknown_version`; a first byte other than `0x41` for a key, or `0x42` for the acceptance, `unsupported_algorithm`; a device count above 256 `over_limit`; every other broken rule of the table `malformed`; then no trailing bytes.
+Parsing, in the order of the fields: version other than 1 gives `unknown_version`; a first byte other than `0x41` for a key, or `0x42` for the acceptance, `unsupported_algorithm`; a device count above 1024 `over_limit`; every other broken rule of the table `malformed`; then no trailing bytes.
 
 Verifying, with the root key the verifier expects to be replaced, the account and the audience it expects:
 
@@ -571,16 +573,16 @@ Verifying, with the root key the verifier expects to be replaced, the account an
 4. Signed at more than 300 seconds after the current time: `not_yet_valid`.
 5. The acceptance does not verify with the new root key: `bad_signature`.
 
-**What the device lists.** Every device key of the account whose certificate it verified (directory section 11.3, step 7) and that no earlier change ended: those the person keeps as going on, and the others, revoked ones included, as ended. If there are more than 256, it leaves out the ended ones the hub recorded last. A device key that is not listed ends too, and nothing it signed verifies any more, so a thief who adds devices all the time cannot hold up the change.
+**What the device lists.** Every device key of the account whose certificate it verified (directory section 11.3, step 7) and that no earlier change ended: those the person keeps as going on, and the others, revoked ones included, as ended. If there are more than 1024, the places that the kept ones leave go to the ended ones the hub recorded last and those it recorded first, half each, and the ones in the middle are left out. A device key that is not listed ends too, and nothing it signed verifies any more. So a thief who adds devices all the time cannot hold up the change, and pushes the owner's devices out of the list only if there are about 500 of them. A person who signs in anew every week reaches 1024 after 19 years, and a change starts the count again.
 
-**What the hub does.** It takes the change in a request signed by a device key of the account, also a paused one, in the body of `POST /identity/accounts/{account}/root-key-changes`. If it has recorded the same envelope for the account, it answers 200 with the time it recorded it and changes nothing, and it looks for that again in the atomic step. Otherwise it verifies the change with the account's root key, and then, in one atomic step that excludes every enrolment, revocation, deletion and accepted request of the account:
+**What the hub does.** It takes the change in a request signed by a device key of the account, also a paused one, in the body of `POST /identity/accounts/{account}/root-key-changes`. If it has recorded the same envelope for the account, it answers 200 with the time it recorded it and changes nothing, and it looks for that again in the atomic step. Otherwise it verifies the change with the account's root key, and then, in one atomic step that excludes every enrolment, revocation, deletion and accepted request of the account, and in which a key whose waiting revocation is due counts as revoked (section 9.7):
 
 1. The account's root key is not the old root key any more: `wrong_signer`. So of two changes that replace the same key, only the first is recorded.
 2. The previous change is not the last one it recorded, or the new root key is one the account had before: `broken_chain`. The account has 32 changes: `over_limit`.
 3. The device key that signed the request is revoked or not listed as going on: `wrong_signer`. It is new: `device_too_new` (section 9.7).
-4. A listed key id is not a device key of the account: `wrong_account`. One listed as going on has a recorded revocation: `revoked`. The device then reads the keys again and signs a new change.
+4. A listed key id is not a device key of the account: `wrong_account`. One listed as going on is revoked: `revoked`. Section 6.5 says what the device does then.
 5. The hub clock is more than 86400 seconds plus the skew after signed at: `expired`. So an envelope that a device kept and the person gave up cannot take effect later.
-6. It records the envelope and the time C by the hub clock, makes the new root key the account's, records the change as the revocation, at R = C, of every device key that does not go on and has none yet, and drops every waiting revocation (section 9.7).
+6. It records the envelope and the time C by the hub clock, makes the new root key the account's, writes down the revocations that are due, records the change as the revocation, at R = C, of every device key that does not go on and has none yet, and drops the other waiting ones.
 
 The change takes effect at C, with no delay. A key revoked before keeps its first revocation and its R (section 9.4). The hub MUST keep every change until it deletes the account.
 
@@ -589,7 +591,7 @@ The change takes effect at C, with no delay. A key revoked before keeps its firs
 - The old root key can do nothing more at the hub. A certificate, revocation, deletion or change it signed that the hub had not recorded before C is refused with `wrong_signer`. The hub MUST check the root key again in the atomic step that records any of them.
 - A device key that goes on keeps its key, its certificate, the time the hub recorded it and its messaging leaves. The change is the new root key's signature for it. Wherever sections 8 to 13 ask for a certificate of the account's current root key, a certificate of an earlier one counts for a device key that every change since lists as going on.
 - A device that was offline notices nothing if it goes on, except for the notice. If it ended, its next request gets `wrong_signer`. It then reads the changes from the directory, which takes no signature, and shows the notice. An enrolment that was under way with a certificate of the old root key is refused, and the person signs in with the new phrase. A device that signs in again is new.
-- What a device key signed before stays valid by section 9.4, also for a device that ended (directory section 11.3).
+- What a device key signed before stays valid by section 9.4, also for a device that the change lists as ended (directory section 11.3). Only what an unlisted one signed does not.
 
 Why the list is in the change: one statement ends the old key, keeps some devices and ends the others, so there is no state in between, and the new root key is needed for one signature. Rejected alternatives:
 
@@ -605,17 +607,20 @@ Why it names its hub: section 9.5 gives the reason for deletions, and another hu
 
 A device key is new until the hub clock is 1209600 seconds (14 days) or more after the hub recorded its certificate. The key whose certificate created the account is never new. A root key change does not start the time again.
 
-- **Root key change and account deletion.** The hub accepts one only in a request signed by a device key of the account that is not new, and refuses it with `device_too_new` otherwise. It checks this again in the atomic step. A deletion of an account it has deleted is answered as section 9.5 says, whoever signed the request.
-- **Device revocation.** The hub accepts one only in a request signed by a device key of the account, the asking device, which is not the revoked one.
+- **Root key change and account deletion.** The hub accepts one only in a request signed by a device key of the account that is not new, and refuses it with `device_too_new` otherwise. It checks this again in the atomic step.
+- **Device revocation.** The hub accepts one only in a request signed by a device key of the account, the asking device, which is not the revoked one. It records or keeps the revocation in one atomic step that excludes every other step for either of the two keys, and checks there again that the asking key is neither revoked nor paused: `wrong_signer` or `device_paused`.
   - The asking device is not new: the hub records the revocation at once, as section 9.4 says.
   - It is new, and the target is new and was recorded before it: `device_too_new`. Of two keys recorded in the same second, the one with the smaller key id counts as recorded before.
-  - It is new otherwise: the hub keeps the revocation as waiting. The target is **paused** from then on, and the revocation is due when the asking device stops being new. A second one for the same target changes nothing.
-- **A waiting revocation ends** when it is recorded, when a root key change drops it, when another revocation of the target is recorded, or when the asking device is paused itself or revoked by a device revocation. A sign-out of the asking device does not end it. When it is due, the hub records it, with R the time it does so. A device that is paused MAY sign out.
-- **A paused device key.** The hub MUST refuse every request it signs with `device_paused`, except a root key change and the read of the account's keys, and does so in the atomic step of section 11. It is not revoked: the directory goes on answering that it acts for the account, and nobody else sees the pause. As the hub accepts nothing from it, a later R loses nothing.
+  - It is new otherwise: the hub keeps the revocation as waiting. The target is **paused** from then on, and the revocation is due when the asking device stops being new. If one waits for the target already, the hub keeps the one that is due first. Otherwise a thief could block a device of their own from a second one, and so put off the block that the holder asked for.
+- **A waiting revocation ends** when it is recorded, when a root key change drops it, when another revocation of the target is recorded, or, before it is due, when the asking device is paused itself or revoked by a device revocation. A sign-out of the asking device does not end it. A device that is paused MAY sign out.
+- **A paused device key.** The hub MUST refuse every request it signs with `device_paused`, except a root key change and the read of its own account's keys, and does so in the atomic step of section 11. It is not revoked: the directory goes on answering that it acts for the account, and nobody else sees the pause. As the hub accepts nothing from it, a later R loses nothing.
+- **A due revocation holds at once.** From the time a waiting revocation is due, its target counts as revoked in every atomic step: that of a request, an enrolment, a revocation, a root key change and a deletion. The step compares the due time with its own reading of the hub clock and MUST NOT rely on a background task having run. The task only writes the revocation down, with R the time it does so. Nothing the key signs is accepted between the two, so the later R loses nothing. Without this rule a paused thief whose own 14 days are over could replace the phrase before the task runs.
 
-The hub answers the read of the account's keys with, for each device key, until when it is new and whether, since when and by which key it is paused.
+The hub answers the read of the account's keys with, for each device key, until when it is new and, if it is paused, when the revocation is due.
 
-A paused device keeps what it already holds, and stays in its messaging groups until R, as the hub gives it nothing from their queues. The rate limits count changes and revocations against no account budget, so that a thief cannot use it up.
+A paused device keeps what it already holds, and stays in its messaging groups until R, as the hub gives it nothing from their queues.
+
+A device of the thief must not be able to use up what the owner needs to win. The read of an account's keys, the root key change, the device revocation and the deletion MUST NOT spend a rate limit budget of the account. They spend one of the device key that signs the request and one of the client address. A thief behind the same address can still use up the second, until the holder changes the network. An enrolment does spend a budget of the account, but it takes the phrase to spend it: a holder who is signed in needs none, and one who is not has lost to a signed-in thief with the phrase anyway (section 6.4).
 
 Rejected alternatives: a structure of its own for a pause, where the signed revocation that waits already says it; and a way to take a waiting revocation back, where a person who finds their phone again signs in on it anew, as after any revocation.
 
@@ -900,7 +905,7 @@ The directory protocol, `docs/protocol/directory.md`, defines the signed answers
 - For each account: its account id, its current root key, and when the hub recorded that root key.
 - For each device key: its certificate envelope, exactly as received, and when the hub recorded it. The hub records it only together with the enrolment request of section 10.8 that brought it.
 - For each revoked device key: the envelope of the revocation or sign-out that revoked it, exactly as received, and R, the time the hub recorded it. Later ones for the same key need not be kept (section 9.4).
-- For each account: its root key changes, exactly as received, with their times (section 9.6), and the waiting revocations of its device keys with the asking key, when each began and when it is due (section 9.7).
+- For each account: its root key changes, exactly as received, with their times (section 9.6), and the waiting revocations of its device keys with the asking key and when each is due (section 9.7).
 - For each deleted account: its account id and D, and the key ids of its device keys without the account. The hub removes every other record of a deleted account listed here (section 9.5).
 - The replay records and the replay clock of section 11.
 - The receipt time of each manifest, which storage section 12 requires, and of each post, which section 15 of the posts protocol requires.
@@ -934,8 +939,8 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | path | 1 to 2048 bytes |
 | raw query | 0 to 4096 bytes |
 | query pairs | 0 to 128 |
-| device keys listed in a root key change | 1 to 256 |
-| root key changes of an account | 32, one a year for a working life; at most 740 KB together |
+| device keys listed in a root key change | 1 to 1024 |
+| root key changes of an account | 32, one a year for a working life. A change that lists ten devices takes 15 KB, and 32 of the largest ones 1.8 MB, extensions included |
 | age of a root key change when it is recorded | 86400 seconds, plus the skew |
 | a device key is new | 1209600 seconds (14 days) |
 | clock skew | 300 seconds |
@@ -1028,12 +1033,12 @@ Each step is one change of at most 600 lines, tests included, vectors and genera
 
 1. **The structure.** `crates/ws-protocol`: `identity/root_key_change.rs` with the type, signing with both keys, parsing and verification; structure type 20 in `envelope.rs`; the limits; `broken_chain`, `device_too_new` and `device_paused`. Vectors in `identity-v1.json`: a first and a second change; each error of section 9.6 that needs no records; an acceptance by another key, and one over an extension list that was changed. A property test of the parser.
 2. **The chain.** `crates/ws-protocol/src/directory`: `RootKeyChain` in `root_key.rs`, the value of a pin, with the checks of directory section 8.6; steps 7 and 8 of directory section 11.3 in `standing.rs` take it; `state.rs` checks evidence against it. Vectors in `directory-v1.json` for the cases of those sections: a device kept, ended and not listed, under a pin that is current, behind and new.
-3. **The records.** `crates/modules/identity`: table `root_key_changes` (account, number, envelope, hash, recorded at), and in `revocations` the kind `root_key_change`, whose row names the change and copies no envelope. `KeyRecords` in `ws-core` gives the changes with the root key. Enrolment, revocation and deletion check the root key under the account's lock: today `add_device` and `record_revocation` in `store.rs` do not look again, and `delete_locked` answers 500.
-4. **The directory.** `crates/modules/directory`: `GET /directory/accounts/{account}/root-key` gets the member `changes`; `check_evidence` in `store.rs` checks against the chain; a standing carries a change as its revocation, and a key that a change ended without listing it gets no answer. `api/openapi.json` and the client.
+3. **The records.** `crates/modules/identity`: table `root_key_changes` (account, number, envelope, hash, recorded at), and in `revocations` the kind `root_key_change`, whose row names the change and copies no envelope. `delete_locked` deletes the changes with the account. `KeyRecords` in `ws-core` gives the changes with the root key. Enrolment, revocation and deletion check the root key under the account's lock: today `add_device` and `record_revocation` in `store.rs` do not look again, and `delete_locked` answers 500.
+4. **The directory.** `crates/modules/directory`: `GET /directory/accounts/{account}/root-key` gets the member `changes`; `check_evidence` in `store.rs` checks against the chain; a standing carries a change as its revocation, and a key that the changes leave out gets no answer (directory section 13), also if it was revoked before. `api/openapi.json` and the client.
 5. **The core.** `crates/ws-ffi`: `RootKey::change` signs with both keys; `ViewerState` pins with changes, and its stored form gets a new version that holds them. The WebAssembly module and the generated bindings. `pinAccount` in `packages/crypto/src/directory.ts`, which the app and the admin app use, and the app's own `#pin` pass the changes on.
-6. **The route.** `POST /identity/accounts/{account}/root-key-changes` in the class `device_keys`, without an account budget, with the check for a new device; `DeviceRevoked` for every key that ends, which the messaging module already handles; the record kind `root_key_change` in the export; `api/openapi.json` and the client. Races in the crate's unit tests: a change against a change, an enrolment, a revocation and a deletion.
-7. **Deletion and revocation from a device.** Both routes take a signed request and refuse a new device. The deletion screen signs its request. `docs/data-export-and-deletion.md` and the READMEs say so.
-8. **The pause.** Table `waiting_revocations` (device key, asking key, envelope, paused at, due at); the check in the acceptance step; the members of the keys answer; a task of the worker that records what is due. Until this step a new device cannot block at all.
+6. **The route.** `POST /identity/accounts/{account}/root-key-changes` with the check for a new device, in a new class `own_keys` without an account budget: 6000 requests in 60 seconds for a client, and 60 in 60 seconds for the device key that signed, a budget that `ws-core` and `rate_limit.rs` get here. `GET /identity/accounts/{account}/keys` moves into it from `account_read`; `DeviceRevoked` for every key that ends, which the messaging module already handles; an event for the push; the record kind `root_key_change` in the export; `api/openapi.json` and the client. Races in the crate's unit tests: a change against a change, an enrolment, a revocation and a deletion.
+7. **Revocation from a device, with the pause.** The two come together, so that a lost phone can be blocked at every step of this plan. The revocation route takes a signed request, in the class `own_keys`. Table `waiting_revocations` (device key, asking key, envelope, due at), which `delete_locked` empties too. The step that writes to it locks the account row shared, then both device keys in key id order, then reads the clock, as the lock table of `store.rs` has it, and checks the asking key again. Every step of `store.rs` that asks whether a key is revoked asks for a due revocation too; a task of the worker writes the due ones down. The members of the keys answer, and an event for the push.
+8. **Deletion from a device.** The route takes a signed request in the class `own_keys` and refuses a new device. The deletion screen signs its request, and reads the deletion status after a lost answer. `docs/data-export-and-deletion.md` and the READMEs say so.
 9. **The client flow.** `packages/crypto/src/account.ts`: the stored envelope in the account record, `replacePhrase`, its resumption, and a device revocation. Tests against a real hub, with a lost answer at each row of the table of section 6.5.
 10. **The notices.** `apps/mobile`: the comparison, the five sentences in both languages, the screen of a paused or ended device, and the question about lost devices after a sign-in. The app reads an author's root key again when a standing fails with `wrong_signer`.
 11. **The screens for replacing the words.** The steps of section 6.5 and one browser test of the whole way. Needs the screens that show and confirm a phrase.
