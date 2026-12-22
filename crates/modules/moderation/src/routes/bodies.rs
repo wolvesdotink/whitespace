@@ -397,6 +397,35 @@ pub struct CaseView {
     /// minutes and, for a closed case, since its decision, otherwise null.
     /// Nothing is locked: both can decide it.
     pub read_by_other: Option<OtherRead>,
+    /// What earlier decisions about the content's author allow a decision of
+    /// this case to do to their account. Null for a closed case, for an
+    /// appeal and once the author's account is deleted.
+    pub author_record: Option<AuthorRecord>,
+}
+
+/// The earlier decisions about the author of a case that stand and were made
+/// at or before its opening, as far as they count now. It names no other
+/// case, nothing of the content, and no report that led to no removal.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AuthorRecord {
+    /// The removals of the last 184 days that count as a warning, oldest
+    /// first. Of several whose content was all published before the first of
+    /// them was decided, only that first one counts.
+    pub removals: Vec<CountedRemoval>,
+    /// The grounds on which a removal in this case can suspend the author.
+    pub suspend_on: Vec<Ground>,
+    /// Whether an earlier suspension stands, also one that is over, so that
+    /// `close_account` can rest on `after_suspension`.
+    pub suspended: bool,
+}
+
+/// An earlier removal that counts.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CountedRemoval {
+    /// Illegal or against the guideline.
+    pub ground: Ground,
+    /// When it was decided, in seconds since the Unix epoch.
+    pub decided_at: i64,
 }
 
 /// A read of a case by another member of staff, from the staff log.
@@ -580,18 +609,19 @@ pub struct NewDecision {
     /// cannot undo it. Absent means false.
     #[serde(default)]
     pub delist_media: bool,
-    /// For the ground `illegal` only: also suspend the content's author
-    /// until this time, in seconds since the Unix epoch, 1 to 184 days from
-    /// now. Only an author with an earlier removal of illegal content that
-    /// stands and was decided at or before the opening of this case can be suspended.
+    /// For `removed` only: also suspend the content's author until this
+    /// time, in seconds since the Unix epoch, 1 to 184 days from now. On the
+    /// ground `illegal` it takes an earlier removal of illegal content of the
+    /// author, and on `guideline` two earlier removals on either ground, see
+    /// `AuthorRecord`. `suspend_on` in the case says whether they are there.
     /// Absent or null means no suspension.
     #[serde(default)]
     pub suspend_until: Option<i64>,
-    /// For the ground `illegal` only, and not beside `suspend_until`: also
+    /// For `removed` only, and not beside `suspend_until`: also
     /// close the account of the content's author, which does not end by
     /// itself. `after_suspension` takes an earlier suspension of the author
     /// that stands and was decided at or before the opening of this case.
-    /// `grave` is the moderator's word that the content is so grave that no
+    /// `grave`, for the ground `illegal` only, is the moderator's word that the content is so grave that no
     /// warning is due, which the author reads. Absent or null means the
     /// account stays open.
     #[serde(default)]
@@ -649,6 +679,11 @@ pub struct DecisionView {
     /// Once a complaint reversed the decision, the suspension is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_until: Option<i64>,
+    /// For a suspension for a breach of the guidelines: how many earlier
+    /// removals of the author's content counted when it was decided. Absent
+    /// for every other decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted_removals: Option<i32>,
     /// What closing the account of the content's author rests on. Absent for a
     /// decision that closes none. The account is closed until a complaint
     /// reverses the decision, not until `ends_at`.
@@ -692,6 +727,11 @@ pub struct Statement {
     /// Once a complaint reversed the decision, the suspension is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_until: Option<i64>,
+    /// For a suspension for a breach of the guidelines: how many earlier
+    /// removals of the author's content counted when it was decided. Absent
+    /// for every other decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted_removals: Option<i32>,
     /// What closing the account of the content's author rests on. Absent for a
     /// decision that closes none. The account is closed until a complaint
     /// reverses the decision, not until `ends_at`.

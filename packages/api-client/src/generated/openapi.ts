@@ -1430,7 +1430,7 @@ export interface paths {
          *     decision. No report names the reporter's account. The case names the
          *     content; the routes below this one read it. Every read writes an entry
          *     `case_read` to the staff log, and the answer says who else read the
-         *     case lately.
+         *     case lately, and which earlier removals count against the author.
          */
         get: operations["get_case"];
         put?: never;
@@ -1499,8 +1499,8 @@ export interface paths {
          *     than the case is about still decides the case, and answers `withheld`
          *     false: nothing is withheld or delisted.
          *
-         *     A removal of illegal content with `suspend_until` also suspends the
-         *     content's author until then: the hub refuses what would publish, follow or
+         *     A removal with `suspend_until` also suspends the content's author, once
+         *     earlier removals warned them, until then: the hub refuses what would publish, follow or
          *     upload, while the account reads, exports, contests and deletes as before.
          *     What the author published stays. The suspension ends by itself, or at once
          *     when their complaint reverses the decision. A removal with `close_account`
@@ -3553,6 +3553,26 @@ export interface components {
              */
             received_at: number;
         };
+        /**
+         * @description The earlier decisions about the author of a case that stand and were made
+         *     at or before its opening, as far as they count now. It names no other
+         *     case, nothing of the content, and no report that led to no removal.
+         */
+        AuthorRecord: {
+            /**
+             * @description The removals of the last 184 days that count as a warning, oldest
+             *     first. Of several whose content was all published before the first of
+             *     them was decided, only that first one counts.
+             */
+            removals: components["schemas"]["CountedRemoval"][];
+            /** @description The grounds on which a removal in this case can suspend the author. */
+            suspend_on: components["schemas"]["Ground"][];
+            /**
+             * @description Whether an earlier suspension stands, also one that is over, so that
+             *     `close_account` can rest on `after_suspension`.
+             */
+            suspended: boolean;
+        };
         /** @description Whether the caller blocks an account. */
         BlockView: {
             /**
@@ -3786,6 +3806,7 @@ export interface components {
         };
         /** @description A case with its reports. */
         CaseView: {
+            author_record?: components["schemas"]["AuthorRecord"] | null;
             /** @description The case id, 32 lowercase hex digits. */
             case_id: string;
             /** @description The complaints against the decision, oldest first. */
@@ -4261,6 +4282,16 @@ export interface components {
             /** @description The stock of each device of the caller. */
             devices: components["schemas"]["DeviceStockEntry"][];
         };
+        /** @description An earlier removal that counts. */
+        CountedRemoval: {
+            /**
+             * Format: int64
+             * @description When it was decided, in seconds since the Unix epoch.
+             */
+            decided_at: number;
+            /** @description Illegal or against the guideline. */
+            ground: components["schemas"]["Ground"];
+        };
         /** @description The caller's own counts. Nobody else can read them. */
         CountsView: {
             /**
@@ -4330,6 +4361,13 @@ export interface components {
             account_closed?: components["schemas"]["Closing"] | null;
             /** @description Whether automated means decided. Always false: a person decides. */
             automated: boolean;
+            /**
+             * Format: int32
+             * @description For a suspension for a breach of the guidelines: how many earlier
+             *     removals of the author's content counted when it was decided. Absent
+             *     for every other decision.
+             */
+            counted_removals?: number | null;
             /**
              * Format: int64
              * @description When the hub recorded the decision, in seconds since the Unix
@@ -5249,10 +5287,11 @@ export interface components {
             rule?: components["schemas"]["ReportCategory"] | null;
             /**
              * Format: int64
-             * @description For the ground `illegal` only: also suspend the content's author
-             *     until this time, in seconds since the Unix epoch, 1 to 184 days from
-             *     now. Only an author with an earlier removal of illegal content that
-             *     stands and was decided at or before the opening of this case can be suspended.
+             * @description For `removed` only: also suspend the content's author until this
+             *     time, in seconds since the Unix epoch, 1 to 184 days from now. On the
+             *     ground `illegal` it takes an earlier removal of illegal content of the
+             *     author, and on `guideline` two earlier removals on either ground, see
+             *     `AuthorRecord`. `suspend_on` in the case says whether they are there.
              *     Absent or null means no suspension.
              */
             suspend_until?: number | null;
@@ -6718,6 +6757,13 @@ export interface components {
             complaint: components["schemas"]["Complaint"];
             /** @description The content the decision is about. */
             content: components["schemas"]["ContentRef"];
+            /**
+             * Format: int32
+             * @description For a suspension for a breach of the guidelines: how many earlier
+             *     removals of the author's content counted when it was decided. Absent
+             *     for every other decision.
+             */
+            counted_removals?: number | null;
             /**
              * Format: int64
              * @description When the hub recorded the decision, in seconds since the Unix
@@ -11597,7 +11643,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and was decided at or before the opening of this case; the case stays open. */
+            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, see `AuthorRecord`; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and was decided at or before the opening of this case; the case stays open. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11606,7 +11652,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone; `close_account` is sent on anything but a removal of illegal content, beside `suspend_until`, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
                 headers: {
                     [name: string]: unknown;

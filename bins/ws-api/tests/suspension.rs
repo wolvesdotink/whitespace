@@ -116,6 +116,15 @@ impl Site {
         self.staff("POST", &path, Some(decision)).await
     }
 
+    /// Removes the content of the case as a breach of the guidelines, with
+    /// the members `more`.
+    async fn breach(&self, case_id: &str, mut more: Value) -> (StatusCode, Value) {
+        more["ground"] = json!("guideline");
+        more["law"] = Value::Null;
+        more["rule"] = json!("hate");
+        self.sanction(case_id, more).await
+    }
+
     /// Warns the author with a removal, then has a second post of theirs
     /// reported. Returns that post and its case.
     async fn warned(&self) -> (String, String) {
@@ -212,15 +221,73 @@ async fn only_an_author_warned_before_the_case_is_suspended_and_for_1_to_184_day
         let (_, refused) = site.remove(&last, Some(outside)).await;
         assert_eq!(refused["pointer"], "/suspend_until");
     }
-    let guideline = json!({"outcome": "removed", "ground": "guideline", "rule": "hate",
-                           "explanation": "Hateful.", "suspend_until": until});
-    let path = format!("/moderation/cases/{last}/decision");
-    let (_, refused) = site.staff("POST", &path, Some(guideline)).await;
-    assert_eq!(refused["pointer"], "/suspend_until");
     assert!(site.follows().await);
 
     let (status, _) = site.remove(&last, Some(start + 184 * DAY)).await;
     assert_eq!(status, StatusCode::CREATED);
+}
+
+/// The hub clock says when a post is published, the database when a decision
+/// is made, so a post of the next day follows every warning so far.
+#[sqlx::test(migrations = false)]
+async fn breaches_after_two_warnings_suspend_an_author_and_then_close_the_account(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let start = site.setup.now().as_secs();
+    let until = start + 7 * DAY;
+    let refused = async |case_id: &str, step: &str| {
+        let (_, refused) = site.breach(case_id, json!({"suspend_until": until})).await;
+        assert_eq!(refused["code"], "no_repeated_breaches", "{step}: {refused}");
+    };
+    let record = async |case_id: &str| {
+        let path = format!("/moderation/cases/{case_id}");
+        site.staff("GET", &path, None).await.1["author_record"].clone()
+    };
+    for text in ["The first of one day.", "The second.", "The third."] {
+        let (_, case_id) = site.reported(text).await;
+        refused(&case_id, text).await;
+        assert_eq!(
+            site.breach(&case_id, json!({})).await.0,
+            StatusCode::CREATED
+        );
+    }
+
+    site.clock.set(start + DAY);
+    let (_, poem) = site.reported("A poem of the next day.").await;
+    let (status, _) = site.breach(&poem, json!({})).await;
+    assert_eq!(status, StatusCode::CREATED);
+    site.reverse(&poem).await;
+    let (_, second) = site.reported("A call for violence.").await;
+    refused(&second, "a reversed removal").await;
+    assert_eq!(site.remove(&second, None).await.0, StatusCode::CREATED);
+    let contest = json!({"case_id": second, "explanation": "I disagree."});
+    let path = "/moderation/complaints";
+    let contested = site.send(&site.author, "POST", path, &contest).await;
+    assert_eq!(contested.status, StatusCode::CREATED);
+
+    let (_, third) = site.reported("Hateful once more.").await;
+    let age = "UPDATE moderation.decisions SET decided_at = decided_at + $1";
+    let age = async |days: i64| ok(sqlx::query(age).bind(days * 86_400).execute(&pool).await);
+    age(-185).await;
+    refused(&third, "removals of 185 days ago").await;
+    age(185).await;
+    let read = record(&third).await;
+    let grounds = [&read["removals"][0], &read["removals"][1]].map(|one| &one["ground"]);
+    assert_eq!(grounds, ["guideline", "illegal"], "{read}");
+    assert_eq!(read["suspend_on"], json!(["illegal", "guideline"]));
+    assert_eq!(read["suspended"], json!(false));
+    let closing = json!({"close_account": "after_suspension"});
+    let (_, early) = site.breach(&third, closing.clone()).await;
+    assert_eq!(early["code"], "no_prior_suspension");
+    let (_, decided) = site.breach(&third, json!({"suspend_until": until})).await;
+    assert_eq!(decided["counted_removals"], json!(2), "{decided}");
+    assert_eq!(site.stated(&third, "counted_removals").await, json!(2));
+    assert!(!site.follows().await);
+
+    site.clock.set(until);
+    let (_, last) = site.reported("Hateful after the suspension.").await;
+    assert_eq!(record(&last).await["suspended"], json!(true));
+    assert_eq!(site.breach(&last, closing).await.0, StatusCode::CREATED);
+    assert!(!site.follows().await);
 }
 
 #[sqlx::test(migrations = false)]

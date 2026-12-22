@@ -25,13 +25,13 @@ use crate::hex;
 use crate::store::{self, Named, Written};
 
 pub use bodies::{
-    AppealReceived, CaseComment, CaseCommentState, CaseDirectory, CaseList, CasePost,
+    AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList, CasePost,
     CasePostState, CaseProfile, CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState,
     CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
-    ComplaintSummary, ComplaintView, Contact, ContentRef, DecisionView, NewAppeal, NewComplaint,
-    NewComplaintDecision, NewDecision, NewRemoval, NewReport, OtherRead, OwnProfileReport,
-    OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode,
-    ReportReceived, ReportView, Statement, StatementList,
+    ComplaintSummary, ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView, NewAppeal,
+    NewComplaint, NewComplaintDecision, NewDecision, NewRemoval, NewReport, OtherRead,
+    OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport,
+    ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement, StatementList,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
 

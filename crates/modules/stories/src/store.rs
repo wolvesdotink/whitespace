@@ -75,7 +75,7 @@ fn time_to_db(at: UnixTime) -> Result<i64, Failure> {
     i64::try_from(at.as_secs()).map_err(|_| Failure::Internal("a time beyond the database"))
 }
 
-fn time_from_db(secs: i64) -> Result<UnixTime, Failure> {
+pub(crate) fn time_from_db(secs: i64) -> Result<UnixTime, Failure> {
     u64::try_from(secs)
         .map(UnixTime::from_secs)
         .map_err(|_| Failure::Internal("a negative time in the database"))

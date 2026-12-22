@@ -230,7 +230,7 @@ impl PublishedPosts for Posts {
         conn: &'a mut PgConnection,
         post_id: &'a ContentId,
         case_id: [u8; 16],
-    ) -> LookupFuture<'a, bool> {
+    ) -> LookupFuture<'a, Option<ws_protocol::UnixTime>> {
         Box::pin(async move {
             let withheld = sqlx::query(
                 "UPDATE test_posts.posts SET withheld_by = coalesce(withheld_by, $2)
@@ -240,7 +240,7 @@ impl PublishedPosts for Posts {
             .bind(&case_id[..])
             .execute(conn)
             .await?;
-            Ok(withheld.rows_affected() > 0)
+            Ok((withheld.rows_affected() > 0).then_some(ws_protocol::UnixTime::from_secs(0)))
         })
     }
 
@@ -314,7 +314,7 @@ impl PublishedComments for Comments {
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
         case_id: [u8; 16],
-    ) -> LookupFuture<'a, bool> {
+    ) -> LookupFuture<'a, Option<ws_protocol::UnixTime>> {
         Box::pin(async move {
             let withheld = sqlx::query(
                 "UPDATE test_comments.comments SET withheld_by = coalesce(withheld_by, $2)
@@ -324,7 +324,7 @@ impl PublishedComments for Comments {
             .bind(&case_id[..])
             .execute(conn)
             .await?;
-            Ok(withheld.rows_affected() > 0)
+            Ok((withheld.rows_affected() > 0).then_some(ws_protocol::UnixTime::from_secs(0)))
         })
     }
 
@@ -413,8 +413,8 @@ impl PublishedStories for NoStories {
         _: &'a mut PgConnection,
         _: &'a ContentId,
         _: [u8; 16],
-    ) -> LookupFuture<'a, bool> {
-        Box::pin(async { Ok(false) })
+    ) -> LookupFuture<'a, Option<ws_protocol::UnixTime>> {
+        Box::pin(async { Ok(None) })
     }
 
     fn lift<'a>(

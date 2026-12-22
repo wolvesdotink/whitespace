@@ -14,10 +14,10 @@ use ws_core::{
 use ws_protocol::{ContentId, KeyId, UnixTime};
 
 use super::bodies::{
-    CaseComment, CaseCommentState, CaseDirectory, CaseList, CasePost, CasePostState, CaseProfile,
-    CaseProfileState, CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView,
-    ComplaintList, ComplaintSummary, ComplaintView, Contact, DecisionView, NewComplaintDecision,
-    NewDecision, OtherRead, ReportView,
+    AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList, CasePost, CasePostState,
+    CaseProfile, CaseProfileState, CaseStory, CaseStoryState, CaseSummary, CaseView,
+    ComplaintDecisionView, ComplaintList, ComplaintSummary, ComplaintView, Contact, CountedRemoval,
+    DecisionView, NewComplaintDecision, NewDecision, OtherRead, ReportView,
 };
 use super::parse::{
     EXPLANATION_MAX_CHARS, bounded, case_id_of, cursor, invalid_cursor, malformed, next_cursor,
@@ -28,8 +28,8 @@ use super::{
     stories, wired, words_view,
 };
 use crate::error::{Code, Failure};
-use crate::hex;
-use crate::store::{self, AFTER_URGENT, Decided};
+use crate::store::{self, AFTER_URGENT, Decided, Earlier};
+use crate::{Ground, hex};
 
 fn decision_view(decided: Decided) -> DecisionView {
     let (outcome, ground, law, rule) = decided.decision.ruling.columns();
@@ -49,9 +49,23 @@ fn decision_view(decided: Decided) -> DecisionView {
         reach: decided.reach,
         ends_at: decided.ends_at,
         suspended_until,
+        counted_removals: decided.counted_removals,
         account_closed,
         staff: hex(decided.staff.as_bytes()),
         decided_at: decided.decided_at,
+    }
+}
+
+fn author_record(earlier: Earlier) -> AuthorRecord {
+    let grounds = Ground::ALL.iter().copied();
+    AuthorRecord {
+        suspend_on: grounds.filter(|on| earlier.suspends_on(*on)).collect(),
+        suspended: earlier.suspended,
+        removals: earlier
+            .removals
+            .into_iter()
+            .map(|(ground, decided_at)| CountedRemoval { ground, decided_at })
+            .collect(),
     }
 }
 
@@ -115,7 +129,7 @@ pub(super) async fn list_cases(
 /// decision. No report names the reporter's account. The case names the
 /// content; the routes below this one read it. Every read writes an entry
 /// `case_read` to the staff log, and the answer says who else read the
-/// case lately.
+/// case lately, and which earlier removals count against the author.
 #[utoipa::path(
     get,
     path = "/cases/{case_id}",
@@ -174,6 +188,7 @@ pub(super) async fn get_case(
             staff: hex(staff.as_bytes()),
             read_at,
         }),
+        author_record: case.earlier.map(author_record),
     }))
 }
 
@@ -504,8 +519,8 @@ pub(super) async fn get_case_profile(
 /// than the case is about still decides the case, and answers `withheld`
 /// false: nothing is withheld or delisted.
 ///
-/// A removal of illegal content with `suspend_until` also suspends the
-/// content's author until then: the hub refuses what would publish, follow or
+/// A removal with `suspend_until` also suspends the content's author, once
+/// earlier removals warned them, until then: the hub refuses what would publish, follow or
 /// upload, while the account reads, exports, contests and deletes as before.
 /// What the author published stays. The suspension ends by itself, or at once
 /// when their complaint reverses the decision. A removal with `close_account`
@@ -533,8 +548,8 @@ pub(super) async fn get_case_profile(
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the decision's log entry.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case has this id.", body = Problem, content_type = PROBLEM),
-        (status = 409, description = "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and was decided at or before the opening of this case; the case stays open.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone; `close_account` is sent on anything but a removal of illegal content, beside `suspend_until`, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
+        (status = 409, description = "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, see `AuthorRecord`; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and was decided at or before the opening of this case; the case stays open.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn decide_case(

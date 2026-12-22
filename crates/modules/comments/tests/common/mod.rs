@@ -482,7 +482,7 @@ impl ws_core::PublishedPosts for TestPosts {
         _conn: &'a mut PgConnection,
         _post_id: &'a ContentId,
         _case_id: [u8; 16],
-    ) -> LookupFuture<'a, bool> {
+    ) -> LookupFuture<'a, Option<ws_protocol::UnixTime>> {
         Box::pin(async { Err(ws_core::LookupError::Internal("these tests decide no case")) })
     }
 
@@ -1153,6 +1153,7 @@ impl Site {
         ws_core::PublishedComments::withhold(&ws_comments::CommentRecords, &mut conn, &id, case_id)
             .await
             .unwrap_or_else(|err| panic!("{err}"))
+            .is_some()
     }
 
     /// Lifts the withholding of the comment `id` by the case `case_id`, as

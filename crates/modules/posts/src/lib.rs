@@ -222,7 +222,7 @@ use ws_core::{
     AccountExport, AppState, HeldPost, LookupError, LookupFuture, ManifestRecords, ManifestUsers,
     Migration, Module, PublishedPosts, Subscription,
 };
-use ws_protocol::{AccountId, ContentId};
+use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use crate::env::Env;
 
@@ -391,7 +391,7 @@ impl PublishedPosts for PostsRecords {
         conn: &'a mut PgConnection,
         post_id: &'a ContentId,
         case_id: [u8; 16],
-    ) -> LookupFuture<'a, bool> {
+    ) -> LookupFuture<'a, Option<UnixTime>> {
         Box::pin(async move {
             store::withhold(conn, post_id, case_id)
                 .await

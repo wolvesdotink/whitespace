@@ -661,9 +661,10 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
     /// `case_id`, on the caller's transaction: once it commits, the post
     /// answers as a deleted one on every route and to every other method
     /// here, and the hub keeps it with its manifest. If the caller does
-    /// not commit, nothing is withheld. Returns whether the post is
-    /// withheld, by this case or an earlier one; false when the hub never
-    /// published it, or its author or the account deletion removed it.
+    /// not commit, nothing is withheld. Returns when the hub published the
+    /// post, once it is withheld, by this case or an earlier one; `None` when
+    /// the hub never published it, or its author or the account deletion
+    /// removed it.
     ///
     /// Locks the post id exclusively until the caller's transaction ends,
     /// and waits for every lock of [`lock_post`](Self::lock_post) on it.
@@ -674,7 +675,7 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         post_id: &'a ContentId,
         case_id: [u8; 16],
-    ) -> LookupFuture<'a, bool>;
+    ) -> LookupFuture<'a, Option<UnixTime>>;
 
     /// Lifts the withholding of `post_id` by the case `case_id`, on the
     /// caller's transaction, once a moderator reversed that case's
@@ -815,9 +816,9 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
     /// `case_id`, on the caller's transaction: once it commits, no route
     /// serves the comment to anyone but its writer, and
     /// [`published_comment`](Self::published_comment) finds it no more. If
-    /// the caller does not commit, nothing is withheld. Returns whether the
-    /// comment is withheld, by this case or an earlier one; false when the
-    /// hub holds no published or hidden comment of this id: one its writer
+    /// the caller does not commit, nothing is withheld. Returns when the hub
+    /// published the comment, once it is withheld, by this case or an earlier
+    /// one; `None` when the hub holds no published or hidden comment of this id: one its writer
     /// deleted, or one gone with its post or an account.
     ///
     /// Locks the comment's row until the caller's transaction ends, and
@@ -828,7 +829,7 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
         case_id: [u8; 16],
-    ) -> LookupFuture<'a, bool>;
+    ) -> LookupFuture<'a, Option<UnixTime>>;
 
     /// Lifts the withholding of `comment_id` by the case `case_id`, on the
     /// caller's transaction, once a moderator reversed that case's
@@ -999,14 +1000,14 @@ pub trait PublishedStories: Any + Send + Sync + 'static {
 
     /// Withholds `story_id` for the moderation decision of the case
     /// `case_id`: once the caller commits, no route serves it. Returns
-    /// whether the story is withheld, by this case or an earlier one; false
-    /// when it ended or was deleted before.
+    /// when the hub published the story, once it is withheld, by this case or
+    /// an earlier one; `None` when it ended or was deleted before.
     fn withhold<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         story_id: &'a ContentId,
         case_id: [u8; 16],
-    ) -> LookupFuture<'a, bool>;
+    ) -> LookupFuture<'a, Option<UnixTime>>;
 
     /// Lifts the withholding of `story_id` by the case `case_id`, once a
     /// moderator reversed that case's decision: once the caller commits,

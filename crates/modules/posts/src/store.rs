@@ -1689,26 +1689,28 @@ type HeldRow = (
 /// waits for it or it for them. A deleted post stays deleted, and a
 /// withheld one keeps the case that withheld it first, so a second call
 /// changes nothing, nor does a call for any case whose withholding of the
-/// post [`lift`] lifted, however many cases came after it. Returns whether
-/// the post is withheld now: false when no post that is not deleted has
-/// this id, or this case's withholding was lifted.
+/// post [`lift`] lifted, however many cases came after it. Returns when the
+/// post was published, if it is withheld now: `None` when no post that is not
+/// deleted has this id, or this case's withholding was lifted.
 pub(crate) async fn withhold(
     conn: &mut PgConnection,
     post_id: &ContentId,
     case_id: [u8; 16],
-) -> Result<bool, Failure> {
+) -> Result<Option<UnixTime>, Failure> {
     lock_post(conn, post_id).await?;
-    let withheld = sqlx::query(
+    let published_at: Option<i64> = sqlx::query_scalar(
         "UPDATE posts.posts SET withheld_by = coalesce(withheld_by, $2)
          WHERE post_id = $1 AND NOT deleted
-           AND NOT EXISTS (SELECT FROM posts.lifted WHERE post_id = $1 AND case_id = $2)",
+           AND NOT EXISTS (SELECT FROM posts.lifted WHERE post_id = $1 AND case_id = $2)
+         RETURNING published_at",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&case_id[..])
-    .execute(&mut *conn)
-    .await?
-    .rows_affected();
-    Ok(withheld > 0)
+    .fetch_optional(&mut *conn)
+    .await?;
+    published_at
+        .map(|at| text::time_from_db(at).map(UnixTime::from_secs))
+        .transpose()
 }
 
 /// Lifts the withholding of `post_id` by the case `case_id`, on the

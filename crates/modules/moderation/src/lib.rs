@@ -19,8 +19,8 @@
 //! [`ws_core::PublishedComments::withhold`], or the story through
 //! [`ws_core::PublishedStories::withhold`], or the profile through
 //! [`ws_core::PublishedProfiles::withhold`], in the decision's
-//! transaction. There a removal of illegal content can also suspend the
-//! author for a time, or close their account, through
+//! transaction. There a removal can also suspend the author for a time, or
+//! close their account, when earlier decisions about them warrant it, through
 //! [`ws_core::AccountSuspension::suspend`], with
 //! the event [`ws_core::AccountSuspended`].
 //!
@@ -108,13 +108,14 @@ use ws_core::{
 use ws_protocol::ContentId;
 
 pub use routes::{
-    AppealReceived, CaseComment, CaseCommentState, CaseDirectory, CaseList, CasePost,
+    AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList, CasePost,
     CasePostState, CaseProfile, CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState,
     CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
-    ComplaintSummary, ComplaintView, Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS,
-    NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewRemoval, NewReport, OtherRead,
-    OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport,
-    ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement, StatementList,
+    ComplaintSummary, ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView,
+    EXPLANATION_MAX_CHARS, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewRemoval,
+    NewReport, OtherRead, OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList,
+    OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement,
+    StatementList,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -547,6 +548,11 @@ impl Module for Moderation {
                 20,
                 "find reports with contact data",
                 include_str!("../migrations/0020_reports_with_contact.sql"),
+            ),
+            Migration::new(
+                22,
+                "suspensions for repeated breaches",
+                include_str!("../migrations/0022_repeated_breaches.sql"),
             ),
         ]
     }

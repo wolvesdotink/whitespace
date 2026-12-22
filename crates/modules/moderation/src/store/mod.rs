@@ -68,6 +68,7 @@ mod appeals;
 mod cases;
 mod complaints;
 mod decisions;
+mod earlier;
 mod own;
 mod reports;
 mod reversal;
@@ -93,6 +94,7 @@ pub(crate) use complaints::{
     ComplaintDecided, ComplaintRuling, Contested, complain, decide_complaint, open_complaints,
 };
 pub(crate) use decisions::{Basis, Decided, Decision, Restrictions, Ruling, Sanction, decide};
+pub(crate) use earlier::Earlier;
 pub(crate) use own::{
     OwnDecision, OwnReport, Statement, TimePosition, Verdict, own_reports, statements,
 };

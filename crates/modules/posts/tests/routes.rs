@@ -333,7 +333,7 @@ async fn withhold(site: &Site, post: ContentId, case: [u8; 16]) -> bool {
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
-    withheld
+    withheld.is_some()
 }
 
 /// Lifts the withholding of `post` by `case` through `PublishedPosts`, as

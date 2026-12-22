@@ -80,25 +80,27 @@ pub(crate) async fn held(
 /// Withholds the comment `id` for the decision of the case `case_id`, on
 /// the caller's transaction, see [`ws_core::PublishedComments::withhold`].
 /// A published or hidden comment becomes withheld and keeps whether it was
-/// hidden, and one withheld before keeps its first case. Returns whether
-/// the comment is withheld now. Takes the comment's row.
+/// hidden, and one withheld before keeps its first case. Returns when the
+/// comment was published, if it is withheld now. Takes the comment's row.
 pub(crate) async fn withhold(
     conn: &mut PgConnection,
     id: &ContentId,
     case_id: [u8; 16],
-) -> Result<bool, Failure> {
-    let withheld = sqlx::query(
+) -> Result<Option<UnixTime>, Failure> {
+    let published_at: Option<i64> = sqlx::query_scalar(
         "UPDATE comments.comments
          SET state = 'withheld', withheld_by = coalesce(withheld_by, $2),
              withheld_hidden = coalesce(withheld_hidden, state = 'hidden')
-         WHERE comment_id = $1 AND state IN ('published', 'hidden', 'withheld')",
+         WHERE comment_id = $1 AND state IN ('published', 'hidden', 'withheld')
+         RETURNING published_at",
     )
     .bind(&id.to_bytes()[..])
     .bind(&case_id[..])
-    .execute(conn)
-    .await?
-    .rows_affected();
-    Ok(withheld > 0)
+    .fetch_optional(conn)
+    .await?;
+    published_at
+        .map(|at| text::u64_from_db(at).map(UnixTime::from_secs))
+        .transpose()
 }
 
 /// Lifts the withholding of the comment `id` by the case `case_id`, on
