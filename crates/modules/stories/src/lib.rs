@@ -22,7 +22,10 @@
 //! through [`ws_core::HubDirectory`], and the media manifests through
 //! [`ws_core::ManifestRecords`]. It depends on no other module crate,
 //! reads no other module's tables, publishes no events and keeps nothing
-//! about who read a story. The README holds the routes, the refusals and
+//! about who read a story. The moderation module withholds a story and
+//! reads one a case names through [`ws_core::PublishedStories`], and the
+//! task asks it through [`ws_core::StoryCases`] which ended stories a case
+//! still needs. The README holds the routes, the refusals and
 //! the decisions; `src/store.rs` the locks.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
@@ -50,6 +53,7 @@
 mod bodies;
 mod error;
 mod export;
+mod moderation;
 mod routes;
 mod store;
 
@@ -69,6 +73,7 @@ pub use bodies::{
     DisplayHints, FollowedStories, FollowedStory, NewStory, StoryDirectory, StoryOrder, StoryPage,
     StoryPublished, StoryView,
 };
+pub use moderation::StoryRecords;
 pub use routes::BODY_LIMIT_BYTES;
 pub use store::{MAX_FOLLOWED_WITH_STORIES, MAX_LIVE_STORIES};
 
@@ -77,9 +82,9 @@ pub use store::{MAX_FOLLOWED_WITH_STORIES, MAX_LIVE_STORIES};
 /// runs, served only in its owner's export.
 pub const REMOVAL_INTERVAL: Duration = Duration::from_secs(300);
 
-/// The media module's question before it deletes a manifest, answered for
-/// two modules: whether a post names it, by `posts`, or a story that has
-/// not ended by the hub clock.
+/// The questions of the media module, answered for two modules: whether a
+/// post names a manifest, by `posts`, or a story that has not ended by the
+/// hub clock, and which manifest a post or a story names.
 pub struct ChainedManifestUsers<P> {
     posts: P,
     directory: Box<dyn KeyDirectory>,
@@ -118,12 +123,19 @@ impl<P: ManifestUsers> ManifestUsers for ChainedManifestUsers<P> {
         })
     }
 
-    fn post_manifest<'a>(
+    fn content_manifest<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        post_id: &'a ContentId,
+        content_id: &'a ContentId,
     ) -> LookupFuture<'a, Option<ContentId>> {
-        self.posts.post_manifest(conn, post_id)
+        Box::pin(async move {
+            // A content id is the digest of one envelope, so it names a post
+            // or a story, never both.
+            match self.posts.content_manifest(conn, content_id).await? {
+                Some(manifest) => Ok(Some(manifest)),
+                None => Ok(store::manifest_of(conn, content_id).await?),
+            }
+        })
     }
 }
 
@@ -151,6 +163,11 @@ impl Module for Stories {
                 "stories",
                 include_str!("../migrations/0002_manifest.sql"),
             ),
+            Migration::new(
+                3,
+                "stories",
+                include_str!("../migrations/0003_moderation.sql"),
+            ),
         ]
     }
 
@@ -172,8 +189,9 @@ impl Module for Stories {
 }
 
 /// One round of the task: removes the rows of every story that has ended
-/// by the hub clock, deleted or not, and returns how many. The worker runs
-/// it every [`REMOVAL_INTERVAL`].
+/// by the hub clock, deleted or not, unless a moderation case needs the
+/// story, and returns how many. The worker runs it every
+/// [`REMOVAL_INTERVAL`].
 ///
 /// # Errors
 ///
@@ -182,7 +200,10 @@ pub async fn remove_ended_now(state: &AppState) -> Result<u64, String> {
     let directory = state
         .key_directory()
         .ok_or("the app has no key directory")?;
-    store::remove_ended(state.pool(), directory)
+    let cases = state
+        .story_cases()
+        .ok_or("the app cannot tell which stories a case needs")?;
+    store::remove_ended(state.pool(), directory, cases)
         .await
         .map_err(|failure| error::loggable(&failure))
 }

@@ -366,9 +366,10 @@ async fn list_my_projects(
         projects: page
             .items
             .into_iter()
-            .map(|(id, name, role, _)| ProjectEntry {
+            .map(|(id, name, role, _, archived_at)| ProjectEntry {
                 id: hex(&id),
                 name,
+                archived_at: archived_at.map(OffsetDateTime::unix_timestamp),
                 role: store::role_name(role).to_owned(),
             })
             .collect(),

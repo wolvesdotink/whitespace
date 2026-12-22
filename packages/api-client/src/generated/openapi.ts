@@ -1096,30 +1096,54 @@ export interface paths {
         put?: never;
         /**
          * Decide a case. Requires `moderate`.
-         * @description The moderator decides no action, or that the content is no longer
-         *     shown, and gives what a statement of reasons holds: for a removal the
-         *     ground and the law or guideline rule it rests on, and for every
-         *     outcome an explanation for the person who will read it. The hub adds
-         *     that a report started the case, that a person decided, that the
-         *     decision reaches the whole platform with no end, who decided and when.
-         *     The decision closes the case. A removal stops the hub serving the post
-         *     or the comment on every route from the answer on, to anyone but a
-         *     comment's writer; the hub keeps it. A removal of
-         *     illegal content with `delist_media` also delists every object of the
-         *     post's media, for good and for every post that holds the same bytes:
-         *     from the answer on the hub issues no grant for them and names them
-         *     delisted wherever it serves their manifest, and its provider stops
-         *     serving them shortly after, also when the author's account is deleted
-         *     in between. A comment has no media, and `delist_media` on its case is
-         *     refused. A removal of content its author or the
-         *     account deletion removed before still decides the case, and answers
-         *     `withheld` false: nothing is withheld or delisted. Each decision writes
-         *     an entry `case_decide` to the staff log, and one that delists the
-         *     media of a post it withheld a second entry, `media_delist`. The same moderator sending the same
-         *     decision again gets the first, unchanged; any other decision of a
-         *     closed case is refused.
+         * @description The moderator decides no action, or that the content is no longer shown,
+         *     and gives what a statement of reasons holds: for a removal the ground and
+         *     the law or guideline rule it rests on, and for every outcome an explanation
+         *     for the person who will read it. The hub adds that a report started the
+         *     case, that a person decided, that the decision reaches the whole platform
+         *     with no end, who decided and when. The decision closes the case. A removal
+         *     stops the hub serving the content on every route from the answer on, to
+         *     anyone but a comment's writer; the hub keeps it, a story as `GET
+         *     /moderation/cases/{case_id}/story` says. A removal of illegal content with
+         *     `delist_media` also delists every object of the media of the post or the
+         *     story, for good and for every post that holds the same bytes: from the
+         *     answer on the hub issues no grant for them and names them delisted wherever
+         *     it serves their manifest, and its provider stops serving them shortly
+         *     after, also when the author's account is deleted in between. A comment has
+         *     no media, and `delist_media` on its case is refused. A removal of content
+         *     its author or the account deletion removed before, or of a story that
+         *     ended, still decides the case, and answers `withheld` false: nothing is
+         *     withheld or delisted. Each decision writes an entry `case_decide` to the
+         *     staff log, and one that delists the media of content it withheld a second
+         *     entry, `media_delist`. The same moderator sending the same decision again
+         *     gets the first, unchanged; any other decision of a closed case is refused.
          */
         post: operations["decide_case"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/cases/{case_id}/story": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The story a case names. Requires `moderate`.
+         * @description The story as the hub holds it now, live, withheld by a removal or ended,
+         *     with its signed bytes and the directory answers to verify them, or `gone`
+         *     with nothing. The hub keeps an ended story for its case alone, while the
+         *     case is open, for 184 days after its decision and while a complaint is
+         *     open, and serves it nowhere else. Every read writes an entry `case_read` to the staff log
+         *     before it answers.
+         */
+        get: operations["get_case_story"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1144,7 +1168,7 @@ export interface paths {
         put?: never;
         /**
          * Complain about a decision.
-         * @description The author of a post a decision withheld contests it by the `case_id`
+         * @description The author of content a decision withheld contests it by the `case_id`
          *     of its statement of reasons; a reporter contests the decision of their
          *     report's case by the `report_id`. The hub takes a complaint at any
          *     time after the decision. The answer is the complainant's confirmation.
@@ -1178,9 +1202,10 @@ export interface paths {
          *     before; media the removal delisted stays delisted, and a post its
          *     author deleted while it was withheld is deleted instead. On a
          *     comment's case it serves the comment again in its place, hidden if the
-         *     post's author had hidden it, unless its writer deleted it meanwhile.
-         *     Reversing a reporter's complaint against no action removes the post or
-         *     the comment with the `removal` it names, as a decision of a case
+         *     post's author had hidden it, unless its writer deleted it meanwhile. A
+         *     story is served again until it ends, and one that ended is not.
+         *     Reversing a reporter's complaint against no action removes the content
+         *     with the `removal` it names, as a decision of a case
          *     removes it: it decides the content's open case, or a new case closed
          *     at once, whose id the answer gives; the author or the writer reads its
          *     statement of reasons and can complain about it. A later reversal of
@@ -1212,27 +1237,28 @@ export interface paths {
          * The reports the caller sent, and what became of each.
          * @description Each report the caller sent, newest first, with its id and the time
          *     the hub received it, as the confirmation gave them, the post it named,
-         *     or the comment and the post it stands under, the reports of comments
-         *     in a list of their own,
+         *     the comment and the post it stands under, or the story, the reports of
+         *     comments and of stories each in a list of their own,
          *     and the decision of its case once a moderator decided it: when, no
          *     action or removed, for a removal whether as illegal or as against the
          *     guideline, that a person decided, and whether the platform takes a
-         *     complaint about it. It never names the post's author, another report
+         *     complaint about it. It never names the content's author, another report
          *     or how many there are, the moderator, or the case. Reading writes
          *     nothing. Pass `cursor` from the last page for the next.
          */
         get: operations["list_own_reports"];
         put?: never;
         /**
-         * Report a post or a comment.
-         * @description The signed-in caller tells the platform that a published post, or a
-         *     comment others can see under it, is illegal or breaks the guideline. A report of illegal content is a
-         *     notice of article 16 of the Digital Services Act: it states good faith
-         *     and, outside child sexual abuse material, gives the reporter's name and
-         *     email address. The report opens a case for the post or the comment, or
-         *     joins its open case. The answer is the reporter's confirmation.
-         *     Reporting the same content again while its case is open answers the
-         *     first report and changes nothing. Nobody but staff who moderate learns of a report.
+         * Report a post, a comment or a story.
+         * @description The signed-in caller tells the platform that a published post, a comment
+         *     others can see under it, or a live story is illegal or breaks the
+         *     guideline. A report of illegal content is a notice of article 16 of the
+         *     Digital Services Act: it states good faith and, outside child sexual abuse
+         *     material, gives the reporter's name and email address. The report opens a
+         *     case for the content, or joins its open case. The answer is the reporter's
+         *     confirmation. Reporting the same content again while its case is open
+         *     answers the first report and changes nothing. Nobody but staff who moderate
+         *     learns of a report.
          */
         post: operations["post_report"];
         delete?: never;
@@ -1251,16 +1277,16 @@ export interface paths {
         /**
          * The statements of reasons about the caller's own content.
          * @description Each decision of a moderator that restricts content the caller wrote,
-         *     newest first: today a removal that withheld a post or a comment, the
-         *     statements about comments in a list of their own. A statement says
-         *     which post or comment, what was decided, how far it reaches and until when, when,
-         *     what started the case and that a person decided, the ground with the
-         *     law or the guideline rule, the moderator's explanation, whether the
-         *     post's media was delisted, and whether the platform takes a complaint
-         *     about it. It never says who reported, how often, or what a report
-         *     said, and never names the moderator. A decision of no action is not
-         *     listed. Reading writes nothing. Pass `cursor` from the last page for
-         *     the next.
+         *     newest first: today a removal that withheld a post, a comment or a story,
+         *     the statements about comments and about stories each in a list of their
+         *     own. A statement says which content, what was decided, how far it reaches
+         *     and until when, when, what started the case and that a person decided, the
+         *     ground with the law or the guideline rule, the moderator's explanation,
+         *     whether the media of the post or the story was delisted, and whether the
+         *     platform takes a complaint about it. It never says who reported, how often,
+         *     or what a report said, and never names the moderator. A decision of no
+         *     action is not listed. Reading writes nothing. Pass `cursor` from the last
+         *     page for the next.
          */
         get: operations["list_statements"];
         put?: never;
@@ -1281,9 +1307,9 @@ export interface paths {
         /**
          * The caller's notifications.
          * @description Newest first, 50 a page: what was done to the caller or decided about
-         *     them, each a pointer to where they read it. Today four kinds,
-         *     `post_removed`, `report_decided`, `comment_removed` and
-         *     `complaint_decided`. Pass `cursor` from the last page
+         *     them, each a pointer to where they read it. The kinds are
+         *     `post_removed`, `report_decided`, `comment_removed`,
+         *     `complaint_decided` and `story_removed`. Pass `cursor` from the last page
          *     for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the
          *     newer ones. The hub keeps no record of what the caller read, and
          *     reading writes nothing.
@@ -2648,6 +2674,11 @@ export interface components {
             complaint_id: string;
             /** @enum {string} */
             kind: "complaint_decided";
+        } | {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @enum {string} */
+            kind: "story_removed";
         };
         /** @description The result of accepting an invitation. */
         AcceptView: {
@@ -2772,7 +2803,7 @@ export interface components {
             /** @description The comment envelope in base64url without padding, null when gone. */
             comment?: string | null;
             /** @description The directory answers to verify the comment, empty when gone. */
-            directory: components["schemas"]["CaseCommentDirectory"];
+            directory: components["schemas"]["CaseDirectory"];
             /**
              * Format: int64
              * @description Hub data, outside every signature: when the hub published the
@@ -2796,11 +2827,16 @@ export interface components {
             writer?: string | null;
         };
         /**
-         * @description The key directory's answers a moderator needs to verify the comment,
-         *     as the post's list serves them (section 9 of
-         *     docs/protocol/comments.md).
+         * @description Who the comment a case names is served to now.
+         * @enum {string}
          */
-        CaseCommentDirectory: {
+        CaseCommentState: "published" | "hidden" | "withheld" | "held" | "rephrase" | "gone";
+        /**
+         * @description The key directory's answers a moderator needs to verify the comment or
+         *     the story a case names, as the public reads serve them (section 9 of
+         *     docs/protocol/comments.md and of docs/protocol/stories.md).
+         */
+        CaseDirectory: {
             /**
              * @description The hub key certificate envelopes (structure type 48) of the hub
              *     media key that signed the record and of the hub directory key, in
@@ -2808,16 +2844,11 @@ export interface components {
              */
             hub_key_certificates: string[];
             /**
-             * @description The key standing envelopes (structure type 49) of the device key
-             *     that signed the comment, in base64url without padding.
+             * @description The key standing envelopes (structure type 49) of the device keys
+             *     that signed the content, in base64url without padding.
              */
             key_standings: string[];
         };
-        /**
-         * @description Who the comment a case names is served to now.
-         * @enum {string}
-         */
-        CaseCommentState: "published" | "hidden" | "withheld" | "held" | "rephrase" | "gone";
         /** @description A page of the queue. */
         CaseList: {
             /**
@@ -2836,6 +2867,39 @@ export interface components {
          * @enum {string}
          */
         CaseState: "open" | "closed";
+        /**
+         * @description The story a case names, as the hub holds it now. The hub does not vouch
+         *     for it: a client verifies the signatures, at the publication time in the
+         *     record, since the story may have ended.
+         */
+        CaseStory: {
+            /**
+             * @description The story's author, the `author` of the case, 32 lowercase hex
+             *     digits, or null once the hub deleted that account.
+             */
+            author?: string | null;
+            /** @description The content ids of the manifest's objects the hub delisted. */
+            delisted: string[];
+            /** @description The directory answers to verify the story, empty when gone. */
+            directory: components["schemas"]["CaseDirectory"];
+            /**
+             * @description The manifest envelope of an image story in base64url without
+             *     padding, null for a text story, when gone, and once the author
+             *     deleted the manifest after the story's end.
+             */
+            manifest?: string | null;
+            /** @description The publication record in base64url without padding, null when gone. */
+            record?: string | null;
+            /** @description Whether the hub serves the story now. */
+            state: components["schemas"]["CaseStoryState"];
+            /** @description The story envelope in base64url without padding, null when gone. */
+            story?: string | null;
+        };
+        /**
+         * @description Whether the hub serves the story a case names now.
+         * @enum {string}
+         */
+        CaseStoryState: "live" | "withheld" | "ended" | "gone";
         /** @description An open case as the queue lists it. */
         CaseSummary: {
             /** @description The case id, 32 lowercase hex digits. */
@@ -3096,11 +3160,12 @@ export interface components {
          * @description What kind of content a case names.
          * @enum {string}
          */
-        ContentKind: "post" | "comment";
+        ContentKind: "post" | "comment" | "story";
         /** @description The content a case names. */
         ContentRef: {
             /**
-             * @description The account id of the post's author, or of the comment's writer, 32
+             * @description The account id of the author of the post or the story, or of the
+             *     comment's writer, 32
              *     lowercase hex digits, or null once the hub deleted that account.
              */
             author?: string | null;
@@ -3112,8 +3177,14 @@ export interface components {
              * @description The post id, 66 lowercase hex digits: the post, or the post the
              *     comment stands under. Read the post through `GET /posts/{post_id}`
              *     and the comment through `GET /moderation/cases/{case_id}/comment`.
+             *     Absent for a story.
              */
-            post_id: string;
+            post_id?: string | null;
+            /**
+             * @description For a story only: the story id, 66 lowercase hex digits. Read the
+             *     story through `GET /moderation/cases/{case_id}/story`.
+             */
+            story_id?: string | null;
         };
         /**
          * @description The entries of one category and kind in a month that take-ins entered on
@@ -3325,9 +3396,10 @@ export interface components {
             /** @description What started the case. */
             started_by: components["schemas"]["StartedBy"];
             /**
-             * @description Whether the decision withheld the post: true for a removal of a
-             *     post the hub still held, false for no action and for a removal of
-             *     a post its author or the account deletion had removed before. A
+             * @description Whether the decision withheld the content: true for a removal of
+             *     content the hub still held, false for no action, for a removal of
+             *     content its author or the account deletion had removed before, and
+             *     for one of a story that had ended. A
              *     removal that withheld nothing delisted nothing either.
              */
             withheld: boolean;
@@ -4129,7 +4201,11 @@ export interface components {
             law?: string | null;
             rule?: components["schemas"]["ReportCategory"] | null;
         };
-        /** @description A report of a post, or of a comment under a post. */
+        /**
+         * @description A report of a post, of a comment under a post, or of a story. It names
+         *     a post by `post_id`, a comment by `post_id` and `comment_id`, and a story
+         *     by `story_id` alone.
+         */
         NewReport: {
             /** @description What the report says is wrong. */
             category: components["schemas"]["ReportCategory"];
@@ -4169,7 +4245,12 @@ export interface components {
              *     post: the post reported, or the post the reported comment stands
              *     under.
              */
-            post_id: string;
+            post_id?: string | null;
+            /**
+             * @description For a report of a story: the story id, 66 lowercase hex digits, as
+             *     the stories routes name a story.
+             */
+            story_id?: string | null;
         };
         /** @description A device revocation. */
         NewRevocation: {
@@ -4469,8 +4550,8 @@ export interface components {
             /**
              * @description The reports of comments, newest first, each with `comment_id`.
              *     Apart from `reports`, so that a client that knows only reports of
-             *     posts shows none of them as a report of a post. The two lists
-             *     together hold at most 50, and the cursor follows the last of both.
+             *     posts shows none of them as a report of a post. The lists
+             *     together hold at most 50, and the cursor follows the last of all.
              */
             comment_reports: components["schemas"]["OwnReport"][];
             /**
@@ -4480,6 +4561,24 @@ export interface components {
             next_cursor?: string | null;
             /** @description The reports of posts, newest first. */
             reports: components["schemas"]["OwnReport"][];
+            /** @description The reports of stories, newest first, apart for the same reason. */
+            story_reports: components["schemas"]["OwnStoryReport"][];
+        };
+        /** @description A report of a story the caller sent, with the decision of its case. */
+        OwnStoryReport: {
+            decision?: components["schemas"]["OwnReportDecision"] | null;
+            /**
+             * Format: int64
+             * @description When the hub received the report, in seconds since the Unix epoch.
+             */
+            received_at: number;
+            /**
+             * @description The report id, 32 lowercase hex digits, as the confirmation gave
+             *     it.
+             */
+            report_id: string;
+            /** @description The story id the report named, 66 lowercase hex digits. */
+            story_id: string;
         };
         /**
          * @description Who lodged a complaint against a decision.
@@ -4705,6 +4804,12 @@ export interface components {
         };
         /** @description One project in a list. */
         ProjectEntry: {
+            /**
+             * Format: int64
+             * @description When the project was archived, in seconds since the Unix epoch, or
+             *     null.
+             */
+            archived_at?: number | null;
             /**
              * @description The id, 32 lowercase hex digits.
              * @example 8f14e45fceea167a5a36dedd4bea2543
@@ -5151,8 +5256,8 @@ export interface components {
              * @description The statements about comments, newest first, each with a `content`
              *     of kind `comment`. Apart from `statements`, so that a client that
              *     knows only statements about posts shows none of them as one about a
-             *     post. The two lists together hold at most 50, and the cursor follows
-             *     the last of both.
+             *     post. The lists together hold at most 50, and the cursor follows
+             *     the last of all.
              */
             comment_statements: components["schemas"]["Statement"][];
             /**
@@ -5162,6 +5267,11 @@ export interface components {
             next_cursor?: string | null;
             /** @description The statements about posts, newest first. */
             statements: components["schemas"]["Statement"][];
+            /**
+             * @description The statements about stories, newest first, each with a `content` of
+             *     kind `story`, apart for the same reason and under the same bound.
+             */
+            story_statements: components["schemas"]["Statement"][];
         };
         /**
          * @description The key directory's answers a viewer needs to verify the stories of an
@@ -8480,7 +8590,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `case_not_found`: no case has this id. `comment_not_found`: the case names a post. */
+            /** @description `case_not_found`: no case has this id. `comment_not_found`: the case names no comment. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -8599,6 +8709,83 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_case_story: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case id, 32 lowercase hex digits. */
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The story. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseStory"];
+                };
+            };
+            /** @description `malformed`: the case id does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_not_found`: no case has this id. `story_not_found`: the case names no story. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8943,7 +9130,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReportReceived"];
                 };
             };
-            /** @description `malformed`: the body is not JSON of this shape, names an unknown category or ground, or the post id or comment id does not parse. Or the signature header does not parse. */
+            /** @description `malformed`: the body is not JSON of this shape, names an unknown category or ground, names no content or two, or an id does not parse. Or the signature header does not parse. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8961,7 +9148,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. */
+            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. */
             404: {
                 headers: {
                     [name: string]: unknown;

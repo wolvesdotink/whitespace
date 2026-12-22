@@ -8,9 +8,26 @@ import { COSTS_PATH } from "../costs/routes";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { ORGANISATIONS_PATH } from "../organisations/routes";
+import { PROJECTS_PATH } from "../projects/routes";
 import type { SessionState } from "../session/controller";
 import { needsOnboarding, useSession } from "../session/SessionProvider";
 import { storesFor, useSnapshot } from "../state/accountStores";
+
+/** What a person can be a member of, each with the way there. */
+const MEMBERSHIPS = [
+  {
+    title: "organisations.title",
+    what: "organisations.what",
+    link: "organisations.link",
+    path: ORGANISATIONS_PATH,
+  },
+  {
+    title: "projects.title",
+    what: "projects.what",
+    link: "projects.link",
+    path: PROJECTS_PATH,
+  },
+] as const;
 
 /**
  * The account: the way to its export and its deletion, and this device's
@@ -137,19 +154,20 @@ function SignedInDevice({
           disabled={busy}
         />
       </Panel>
-      {!needsOnboarding(state) && (
-        <Panel gap="lg">
-          <Text variant="title" level={2}>
-            {intl.formatMessage({ id: "organisations.title" })}
-          </Text>
-          <Text>{intl.formatMessage({ id: "organisations.what" })}</Text>
-          <PillButton
-            label={intl.formatMessage({ id: "organisations.link" })}
-            {...linkTo(ORGANISATIONS_PATH)}
-            disabled={busy}
-          />
-        </Panel>
-      )}
+      {!needsOnboarding(state) &&
+        MEMBERSHIPS.map(({ title, what, link, path }) => (
+          <Panel key={path} gap="lg">
+            <Text variant="title" level={2}>
+              {intl.formatMessage({ id: title })}
+            </Text>
+            <Text>{intl.formatMessage({ id: what })}</Text>
+            <PillButton
+              label={intl.formatMessage({ id: link })}
+              {...linkTo(path)}
+              disabled={busy}
+            />
+          </Panel>
+        ))}
       <Panel gap="lg">
         <Text variant="title" level={2}>
           {intl.formatMessage({ id: "statements.accountTitle" })}
