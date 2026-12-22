@@ -9,7 +9,8 @@ pub enum Limit {
     Duration,
     /// The average bitrate exceeds the limit.
     Bitrate,
-    /// The largest gap between sync samples exceeds the segment limit.
+    /// The pictures from one sync sample to the next, with their sound, do
+    /// not fit into one segment.
     SyncGap,
     /// The coded dimensions exceed the limit after rotation.
     Dimensions,
@@ -18,6 +19,8 @@ pub enum Limit {
     /// An SEI unit or a parameter set in a sample exceeds the size the parser
     /// reads into memory.
     UnitSize,
+    /// The video needs more segments than a derivation holds.
+    Segments,
 }
 
 impl core::fmt::Display for Limit {
@@ -30,6 +33,7 @@ impl core::fmt::Display for Limit {
             Self::Dimensions => "dimensions",
             Self::MoovSize => "moov_size",
             Self::UnitSize => "unit_size",
+            Self::Segments => "segments",
         })
     }
 }
