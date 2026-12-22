@@ -7,6 +7,7 @@ import { router } from "expo-router";
 import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
 import type { PropsWithChildren } from "react";
 import { COSTS_PATH } from "../costs/routes";
+import { storedDismissed } from "../devices/devices";
 import { legalHref } from "../legal/routes";
 import { storedSeen } from "../notifications/seen";
 import type { SessionEnvironment } from "../session/environment-types";
@@ -40,6 +41,7 @@ const loading: SessionEnvironment = {
   progress: memoryProgress(),
   opened: storedOpened(undefined),
   seen: storedSeen(undefined),
+  dismissed: storedDismissed(undefined),
   hub: {
     baseUrl: "https://hub.example",
     hubRootKey: new Uint8Array(),

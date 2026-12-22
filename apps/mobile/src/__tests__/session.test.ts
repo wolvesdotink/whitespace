@@ -627,12 +627,14 @@ describe("signing out", () => {
     return { device, hub, controller, state: signedIn(controller.getState()) };
   }
 
-  it("signs out once the hub records it, keeps the root key, and forgets the opened stories and the shown notification", async () => {
+  it("signs out once the hub records it, keeps the root key, and forgets what this device remembers", async () => {
     const { device, hub, controller, state } = await signedInDevice();
     await state.api.readProfile();
     state.api.openedStorage().write(new Set(["s1"]));
     state.api.seenStorage().write(5);
+    state.api.dismissedStorage().write(["k"]);
     await controller.signOut();
+    expect(device.dismissed.of(state.account).read()).toBeNull();
     expect(device.opened.of(state.account).read().size).toBe(0);
     expect(device.seen.of(state.account).read()).toBeNull();
     // The ended session writes none again.

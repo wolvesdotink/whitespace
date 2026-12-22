@@ -6,6 +6,7 @@ import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
+import { DEVICES_PATH } from "../devices/devices";
 import { isolate } from "../i18n/isolate";
 import { LegalLinks } from "../legal/LegalLinks";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -201,6 +202,18 @@ function SignedInDevice({
           />
         )}
       </Panel>
+      {!needsOnboarding(state) && (
+        <Panel gap="lg">
+          <Text variant="title" level={2}>
+            {intl.formatMessage({ id: "push.heading" })}
+          </Text>
+          <PillButton
+            label={intl.formatMessage({ id: "devices.title" })}
+            {...linkTo(DEVICES_PATH)}
+            disabled={busy}
+          />
+        </Panel>
+      )}
       {!needsOnboarding(state) &&
         MEMBERSHIPS.map(({ title, what, link, path }) => (
           <Panel key={path} gap="lg">

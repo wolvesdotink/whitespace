@@ -42,6 +42,7 @@ import type {
 } from "@whitespace/crypto";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { problemOfImageStory } from "../compose/refusals";
+import type { Device } from "../devices/devices";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
@@ -61,6 +62,7 @@ import {
   exportFileName,
 } from "./accountExport";
 import type { HubConfig } from "./config";
+import type { AccountValue } from "./deviceValue";
 import type { CryptoCore, SessionEnvironment, Unavailable } from "./environment-types";
 import {
   isCommentTextCode,
@@ -668,6 +670,13 @@ export interface AccountApi {
   /** The highest notification id this device showed the account (`notifications/seen.ts`). */
   seenStorage(): SeenStorage;
   /**
+   * The account's device keys as the hub lists them, which nothing signs:
+   * this device's, then those that act, then those that ended, newest first.
+   */
+  readDevices(): Promise<Outcome<readonly Device[]>>;
+  /** The keys whose sign-in the person dismissed on this device (`devices/devices.ts`). */
+  dismissedStorage(): AccountValue<readonly string[]>;
+  /**
    * Picking photos and writing their copies, where the platform can: the
    * web build. The native builds have neither yet, and offer text alone.
    */
@@ -864,6 +873,7 @@ export class SessionController {
     ) {
       this.#ready?.opened.clear(before.account);
       this.#ready?.seen.clear(before.account);
+      this.#ready?.dismissed.clear(before.account);
     }
     this.#state = state;
     for (const listener of this.#listeners) listener();
@@ -1670,8 +1680,7 @@ export class SessionController {
     if (record === null) {
       // Another tab ended the session, if this one was signed in until now.
       // Its message can come after an earlier one already led here.
-      const left =
-        ended ?? told ?? (this.#state.status === "signed_in" ? "signed_out" : undefined);
+      const left = ended ?? told ?? (this.#state.status === "signed_in" ? "signed_out" : undefined);
       this.#set({
         status: "none",
         ...(left !== undefined && { ended: left }),
@@ -1939,6 +1948,14 @@ export class SessionController {
     /** Verifies a page of other accounts' posts: the list of one account, or `null` for a mix. */
     const verifyOthers = (page: PostPage, list: string | null) =>
       this.#verifyOthers(env, crypto, hub, page, { own: account, list }, live, stored, lookupOf);
+    /**
+     * A value of this device that a session which ended no longer writes,
+     * so a late write cannot bring back what its end erased (`#set`).
+     */
+    const whileLive = <T>(stored: AccountValue<T>): AccountValue<T> => ({
+      read: stored.read,
+      write: (value) => live() && stored.write(value),
+    });
     const api: AccountApi = {
       organisations: organisationsApi(hub),
       projects: projectsApi(hub),
@@ -2584,19 +2601,28 @@ export class SessionController {
       pendingStore: () => new env.core.MemoryPendingStore(),
       openedStorage: () => {
         const stored = env.opened.of(account);
-        // A session that ended writes nothing, so a late open cannot bring
-        // back what its end erased (`#set`).
         return { read: stored.read, write: (ids) => live() && stored.write(ids) };
       },
-      seenStorage: () => {
-        const stored = env.seen.of(account);
-        return {
-          read: stored.read,
-          write: (id) => {
-            if (live()) stored.write(id);
-          },
-        };
+      seenStorage: () => whileLive(env.seen.of(account)),
+      readDevices: async () => {
+        const session = this.#session;
+        if (!live() || session === undefined) {
+          return { ok: false, problem: { kind: "unexpected" } };
+        }
+        const own = env.core.toHex(session.deviceKeyId);
+        const answer = await hub.get("/identity/accounts/{account}/keys", { path: { account } });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const devices = answer.data.devices.map(({ key_id, recorded_at, revocation: end }) => ({
+          id: key_id,
+          own: key_id === own,
+          signedInAt: recorded_at,
+          ended: end ? { at: end.recorded_at, signedOut: end.kind === "sign_out" } : null,
+        }));
+        const group = (device: Device) => (device.own ? 0 : device.ended === null ? 1 : 2);
+        devices.sort((a, b) => group(a) - group(b) || b.signedInAt - a.signedInAt);
+        return { ok: true, value: devices };
       },
+      dismissedStorage: () => whileLive(env.dismissed.of(account)),
       deletePost: async (postId) => {
         const answer = await hub.delete("/posts/{post_id}", { path: { post_id: postId } });
         if (answer.ok) return { ok: true, value: null };

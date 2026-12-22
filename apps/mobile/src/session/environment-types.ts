@@ -11,6 +11,7 @@ import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
 import type { DeviceOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import type { HubConfig } from "./config";
+import type { DeviceValue } from "./deviceValue";
 import type { Ended, ProgressStore } from "./progress";
 
 /** The functions of `@whitespace/crypto` the session layer calls. */
@@ -108,6 +109,8 @@ export type SessionEnvironment =
       readonly opened: DeviceOpened;
       /** The highest notification id the signed-in account was shown on this device. */
       readonly seen: DeviceSeen;
+      /** The device keys whose sign-in the person dismissed on this device. */
+      readonly dismissed: DeviceValue<readonly string[]>;
       readonly hub: HubConfig;
       /** The transport for every hub request, with a timeout. */
       readonly fetch: FetchFunction;

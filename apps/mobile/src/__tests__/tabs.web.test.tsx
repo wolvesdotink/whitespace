@@ -4,6 +4,7 @@
 import { ExpoRoot } from "expo-router";
 import { getMockContext } from "expo-router/build/testing-library/mock-config";
 import { act, type ComponentType, type PropsWithChildren, type ReactNode } from "react";
+import { storedDismissed } from "../devices/devices";
 import { storedSeen } from "../notifications/seen";
 import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
@@ -254,6 +255,7 @@ describe("the cover while the session loads", () => {
       progress: memoryProgress(),
       opened: storedOpened(undefined),
       seen: storedSeen(undefined),
+      dismissed: storedDismissed(undefined),
       hub: {
         baseUrl: "https://hub.example",
         hubRootKey: new Uint8Array(),

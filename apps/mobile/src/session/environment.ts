@@ -2,6 +2,7 @@
 // IndexedDB for the keys and the hub named by the build.
 
 import { webDecoder } from "@whitespace/crypto/web-decoder";
+import { storedDismissed } from "../devices/devices";
 import { storedSeen } from "../notifications/seen";
 import { webPhotoEncoder, webPickPhotos } from "../photos/webPhotos";
 import { storedOpened } from "../stories/opened";
@@ -22,14 +23,15 @@ export function defaultEnvironment(): SessionEnvironment {
   const hub = readHubConfig(buildHubSettings(), origin);
   if (!hub.ok) return { kind: "unavailable", reason: "no_hub" };
   const channel = broadcastChannel();
+  const storage = typeof localStorage === "undefined" ? undefined : localStorage;
   return {
     kind: "available",
     loadCore: () => import("@whitespace/crypto"),
     store: new IndexedDbSecretStore(indexedDB),
-    progress:
-      typeof localStorage === "undefined" ? memoryProgress() : localStorageProgress(localStorage),
-    opened: storedOpened(typeof localStorage === "undefined" ? undefined : localStorage),
-    seen: storedSeen(typeof localStorage === "undefined" ? undefined : localStorage),
+    progress: storage === undefined ? memoryProgress() : localStorageProgress(storage),
+    opened: storedOpened(storage),
+    seen: storedSeen(storage),
+    dismissed: storedDismissed(storage),
     hub: hub.config,
     fetch: timedFetch(),
     ...(typeof location !== "undefined" && { reload: () => location.reload() }),
