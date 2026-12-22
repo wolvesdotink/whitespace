@@ -1960,6 +1960,8 @@ async fn derived_objects_end_with_the_last_manifest_that_names_them(pool: PgPool
         .delete(quill.account, &manifest_id(&first))
         .await
         .assert_status(StatusCode::NO_CONTENT);
+    let late = attach_derivation(&world.site.state, &ContentId::of(&first), &source, vec![]).await;
+    assert_eq!(late, Err(DerivationError::Refused(Code::ManifestNotFound)));
     let first_ends = START + TERM / 2 + TERM + MAX_CLOCK_SKEW_SECS;
     world.pass(START + TERM).await;
     world.pass(first_ends - 1).await;
@@ -2024,18 +2026,17 @@ async fn a_deleted_accounts_derived_objects_leave_with_it(pool: PgPool) {
 
 /// The hub signs no derivation that names an object the provider does not
 /// hold, and the manifest keeps the one it had. A newer derivation of the
-/// original takes the place of the older. An object over the poster's
-/// limit is not stored.
+/// original takes the place of the older, whose objects then go. An object
+/// over the poster's limit is not stored.
 #[sqlx::test(migrations = false)]
 async fn a_derivation_names_only_objects_the_provider_holds(pool: PgPool) {
     let world = World::new(pool).await;
     let quill = world.site.creator(account(1), 1).await;
     let original = object(1, 2500);
+    let (older, newer) = (segment(1, 700), segment(2, 800));
     let source = ContentId::of(&original);
     let envelope = world.publish(&quill, &original, 0, None).await;
-    world
-        .attach(&quill, &envelope, source, &[&segment(1, 700)])
-        .await;
+    world.attach(&quill, &envelope, source, &[&older]).await;
     let before = world.derivation(&envelope).await;
 
     let absent = Item {
@@ -2053,15 +2054,19 @@ async fn a_derivation_names_only_objects_the_provider_holds(pool: PgPool) {
     assert_eq!(refused, Err(DerivationError::Refused(Code::ObjectsMissing)));
     assert_eq!(world.derivation(&envelope).await, before);
 
-    world
-        .attach(&quill, &envelope, source, &[&segment(2, 800)])
-        .await;
+    world.attach(&quill, &envelope, source, &[&newer]).await;
     assert_ne!(world.derivation(&envelope).await, before);
 
     assert_eq!(
         world.derive(&quill, &segment(3, 1_000_000)).await,
         Err(DerivationError::Refused(Code::StorageFull))
     );
+
+    for at in [TERM / 2, TERM, TERM + MAX_CLOCK_SKEW_SECS] {
+        world.pass(START + at).await;
+    }
+    assert!(!world.served(ContentId::of(&older)).await);
+    assert!(world.served(ContentId::of(&newer)).await);
 }
 
 /// Delisting an original takes what the hub derived from it off every

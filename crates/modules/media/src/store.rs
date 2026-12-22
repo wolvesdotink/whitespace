@@ -1588,11 +1588,13 @@ pub(crate) async fn delisted(
 }
 
 /// Puts the content id of every object of the manifest that `post_id`
-/// names on the hub's delist list, untold, on the caller's transaction,
-/// for [`ws_core::MediaDelisting`], and with an original every object
-/// derived from it, on whatever manifest. Takes no lock but that of the
-/// list's rows, see [`list`]: the post and the objects are read without
-/// one.
+/// names, also of those the hub derived for it, on the hub's delist list,
+/// untold, on the caller's transaction, for [`ws_core::MediaDelisting`].
+/// An entry already on the list stays as it is. Inserts in the order of the
+/// content ids, so two transactions that list a shared object wait for each
+/// other in one order. Takes no other lock: the post and the manifest's
+/// objects are read without one. [`tell_provider`] lists what other
+/// manifests hold that the hub derived from the same originals.
 pub(crate) async fn list_post_media(
     conn: &mut PgConnection,
     users: &dyn ManifestUsers,
@@ -1601,31 +1603,13 @@ pub(crate) async fn list_post_media(
     let Some(manifest) = users.post_manifest(conn, post_id).await? else {
         return Ok(());
     };
-    list(conn, Some(&manifest)).await
-}
-
-/// Lists the objects of `manifest`, if given, the objects derived from
-/// them on any manifest, and those derived from an original that is on the
-/// list already, such as by a derivation signed after its delisting. An
-/// entry already on the list stays as it is. One statement inserts them in
-/// the order of the content ids, so two transactions that list a shared
-/// object wait for each other in one order.
-async fn list(conn: &mut PgConnection, manifest: Option<&ContentId>) -> Result<(), Failure> {
     sqlx::query(
         "INSERT INTO media.delisted (content_id)
-         SELECT content_id FROM (
-             SELECT content_id FROM media.manifest_objects WHERE manifest_id = $1
-             UNION
-             SELECT derived.content_id FROM media.manifest_objects o
-             JOIN media.manifest_objects derived ON derived.source = o.content_id
-             WHERE o.manifest_id = $1
-             UNION
-             SELECT derived.content_id FROM media.delisted d
-             JOIN media.manifest_objects derived ON derived.source = d.content_id
-         ) AS objects ORDER BY content_id
+         SELECT DISTINCT content_id FROM media.manifest_objects WHERE manifest_id = $1
+         ORDER BY content_id
          ON CONFLICT (content_id) DO NOTHING",
     )
-    .bind(manifest.map(|id| id.to_bytes().to_vec()))
+    .bind(&manifest.to_bytes()[..])
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -1653,8 +1637,8 @@ pub(crate) async fn delist_post_media(
     tell_provider(pool).await
 }
 
-/// Lists what was derived from an original on the delist list since, and
-/// tells the hosted provider of every content id on the list it was not
+/// Lists every object derived from an original that is on the delist list,
+/// on any manifest, and tells the hosted provider of every content id on the list it was not
 /// told of, with [`ws_storage::delist_content`], which stops serving the
 /// object and lists its bytes for deletion, whatever its leases, and marks
 /// each told once the provider's step committed. With no provider state in
@@ -1662,13 +1646,18 @@ pub(crate) async fn delist_post_media(
 /// for a provider that starts later.
 ///
 /// The delivery of a removal and each renewal pass run it. So a derivation
-/// that commits beside or after the decision on its original, which the
-/// decision could not list, is delisted at the next pass; until then every
-/// read and grant finds it by its source.
+/// that commits after the delivery is delisted at the next pass; until then
+/// every read and grant finds its objects by their source.
 pub(crate) async fn tell_provider(pool: &PgPool) -> Result<(), Failure> {
-    let mut tx = begin(pool).await?;
-    list(&mut tx, None).await?;
-    tx.commit().await?;
+    sqlx::query(
+        "INSERT INTO media.delisted (content_id)
+         SELECT DISTINCT o.content_id FROM media.delisted d
+         JOIN media.manifest_objects o ON o.source = d.content_id
+         ORDER BY o.content_id
+         ON CONFLICT (content_id) DO NOTHING",
+    )
+    .execute(pool)
+    .await?;
     let untold: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT content_id FROM media.delisted WHERE NOT provider_told ORDER BY content_id",
     )
